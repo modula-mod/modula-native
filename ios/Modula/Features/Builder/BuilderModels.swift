@@ -239,10 +239,18 @@ struct BuilderReleaseJob: Equatable, Identifiable, Sendable {
     var issues: [BuilderValidationIssue]
     var logs: [BuilderLogLine]
     var canCancelJob: Bool
+    var canResumeJob: Bool
     var materialPermissionChanges: Bool?
+    var signatureRawStatus: String?
+    var permissionDiffSummary: String?
+    var addedPermissions: [String]
+    var removedPermissions: [String]
+    var reviewNotes: String?
+    var createdAt: String?
 
     var isPublished: Bool { status?.isPublished == true }
     var isPublishable: Bool { status?.isPublishable == true && !(status?.blocksPublication ?? false) }
+    var allowsResume: Bool { canResumeJob || status == .cancelled }
 }
 
 struct BuilderLogLine: Equatable, Identifiable, Sendable {

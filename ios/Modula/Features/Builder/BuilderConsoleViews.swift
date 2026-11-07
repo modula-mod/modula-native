@@ -414,6 +414,18 @@ private struct BuilderCandidatePreviewSection: View {
             if let commit = job.sourceCommit { LabeledContent("Commit", value: commit) }
             if let repository = job.sourceRepository { LabeledContent("Repository", value: repository) }
             if let tag = job.sourceTag { LabeledContent("Tag", value: tag) }
+            if let summary = job.permissionDiffSummary {
+                LabeledContent("Permission changes", value: summary)
+            }
+            if !job.addedPermissions.isEmpty {
+                LabeledContent("Added permissions", value: job.addedPermissions.joined(separator: ", "))
+            }
+            if !job.removedPermissions.isEmpty {
+                LabeledContent("Removed permissions", value: job.removedPermissions.joined(separator: ", "))
+            }
+            if let notes = job.reviewNotes {
+                LabeledContent("Review", value: notes)
+            }
         }
         .accessibilityIdentifier("builder.candidate-preview")
     }
@@ -466,6 +478,9 @@ private struct BuilderSignatureSection: View {
         Section {
             BuilderJobIdentity(job: job)
             BuilderStatusLabel(status: job.status, raw: job.rawStatus)
+            if let signature = job.signatureRawStatus {
+                LabeledContent("Signature", value: signature)
+            }
             Text(explanation)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -492,7 +507,7 @@ private struct BuilderReviewSection: View {
     let job: BuilderReleaseJob
     @Bindable var store: BuilderStore
     @State private var confirmPublish = false
-    @State private var acknowledgePermissionChanges = false
+    @State private var permissionChangeAcknowledged = false
 
     var body: some View {
         BuilderCandidatePreviewSection(job: job)
@@ -514,13 +529,22 @@ private struct BuilderReviewSection: View {
                 Text("Publication happens only after you confirm, and only if the publisher API accepts it. This console will not mark a release published unless the backend returns that status.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("I acknowledge any material permission changes", isOn: $acknowledgePermissionChanges)
+                Toggle("I acknowledge any material permission changes", isOn: $permissionChangeAcknowledged)
                     .accessibilityIdentifier("builder.review.acknowledge")
                 Button("Publish this release", role: .destructive) {
                     confirmPublish = true
                 }
-                .disabled(store.session == .loading || !acknowledgePermissionChanges)
+                .disabled(store.session == .loading || !permissionChangeAcknowledged)
                 .accessibilityIdentifier("builder.review.publish")
+            } else if job.allowsResume {
+                Text("Resuming a cancelled job returns it to fetching or ready for review. It does not publish the release.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Resume job") {
+                    Task { await store.resumeJob() }
+                }
+                .disabled(store.session == .loading)
+                .accessibilityIdentifier("builder.review.resume")
             } else {
                 Text("Publication is available only after independent validation succeeds and a verified publisher signature is present.")
                     .font(.caption)
@@ -529,7 +553,7 @@ private struct BuilderReviewSection: View {
         }
         .confirmationDialog("Publish this release to the public registry?", isPresented: $confirmPublish, titleVisibility: .visible) {
             Button("Publish", role: .destructive) {
-                Task { await store.publish(acknowledgePermissionChanges: acknowledgePermissionChanges) }
+                Task { await store.publish(permissionChangeAcknowledged: permissionChangeAcknowledged) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -587,6 +611,16 @@ private struct BuilderFailedReleaseSection: View {
             }
             .disabled((!job.canCancelJob && job.status == .cancelled) || job.isPublished || job.status == .cancelled || store.session == .loading)
             .accessibilityIdentifier("builder.failed.cancel")
+            if job.allowsResume {
+                Button("Resume job") {
+                    Task { await store.resumeJob() }
+                }
+                .disabled(store.session == .loading || job.isPublished)
+                .accessibilityIdentifier("builder.failed.resume")
+                Text("Resuming returns this job to fetching or ready for review. It does not publish the release.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if job.status == .conflicted {
                 Text("Another change conflicted with this job. Refresh and try again after the publisher API reports a non-conflicted status.")
                     .font(.caption)

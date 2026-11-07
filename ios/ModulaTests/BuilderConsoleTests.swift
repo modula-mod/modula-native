@@ -74,6 +74,8 @@ final class BuilderStatusKindTests: XCTestCase {
         XCTAssertEqual(BuilderStatusKind.parse("conflicted"), .conflicted)
         XCTAssertEqual(BuilderStatusKind.parse("canceled"), .unknown("canceled"))
         XCTAssertEqual(BuilderStatusKind.parse("resumed"), .unknown("resumed"))
+        XCTAssertEqual(BuilderStatusKind.parse("running"), .unknown("running"))
+        XCTAssertEqual(BuilderStatusKind.parse("queued"), .unknown("queued"))
         XCTAssertEqual(BuilderStatusKind.parse("error"), .unknown("error"))
     }
 
@@ -165,6 +167,51 @@ final class BuilderJSONDecodingTests: XCTestCase {
         XCTAssertEqual(job.sourceTag, "v1.0.1")
         XCTAssertEqual(job.packageDigest, "aaa")
     }
+
+    func testJobDecodesSignaturePermissionDiffAndReview() throws {
+        let json = JSONValue.object([
+            "jobId": .string("job-1"),
+            "moduleId": .string("digital.modula.example"),
+            "status": .string("ready_for_review"),
+            "signature": .object(["status": .string("signature_verified")]),
+            "permissionDiff": .object([
+                "summary": .string("Adds notes:write"),
+                "added": .array([.string("notes:write")]),
+                "removed": .array([.string("notes:delete")]),
+            ]),
+            "review": .object(["notes": .string("Ready for founder review")]),
+            "validation": .object([
+                "issues": .array([
+                    .object(["message": .string("ok"), "code": .string("INFO")]),
+                ]),
+            ]),
+        ])
+        let job = try BuilderJSON.job(from: json)
+        XCTAssertEqual(job.signatureRawStatus, "signature_verified")
+        XCTAssertEqual(job.permissionDiffSummary, "Adds notes:write")
+        XCTAssertEqual(job.addedPermissions, ["notes:write"])
+        XCTAssertEqual(job.removedPermissions, ["notes:delete"])
+        XCTAssertEqual(job.reviewNotes, "Ready for founder review")
+        XCTAssertEqual(job.issues.first?.message, "ok")
+        XCTAssertFalse(job.isPublished)
+    }
+
+    func testReleaseJobsListDecodesJobs() throws {
+        let json = JSONValue.object([
+            "jobs": .array([
+                .object([
+                    "jobId": .string("job-2"),
+                    "moduleId": .string("digital.modula.example"),
+                    "status": .string("cancelled"),
+                    "version": .string("1.0.2"),
+                ]),
+            ]),
+        ])
+        let jobs = BuilderJSON.jobs(from: json)
+        XCTAssertEqual(jobs.count, 1)
+        XCTAssertEqual(jobs[0].status, .cancelled)
+        XCTAssertFalse(jobs[0].isPublished)
+    }
 }
 
 @MainActor
@@ -221,7 +268,7 @@ final class BuilderStoreBehaviorTests: XCTestCase {
         client.publishResult = sampleJob(status: .unknown("live"), raw: "live")
         let store = BuilderStore(client: client)
         store.job = client.jobResult
-        await store.publish(acknowledgePermissionChanges: true)
+        await store.publish(permissionChangeAcknowledged: true)
         XCTAssertFalse(store.job?.isPublished == true)
         XCTAssertTrue(store.lastAction.contains("not shown as published"))
     }
@@ -230,7 +277,7 @@ final class BuilderStoreBehaviorTests: XCTestCase {
         let client = MockBuilderClient()
         let store = BuilderStore(client: client)
         store.job = sampleJob(status: .validationFailed, raw: "validation_failed")
-        await store.publish(acknowledgePermissionChanges: true)
+        await store.publish(permissionChangeAcknowledged: true)
         XCTAssertTrue(store.lastAction.contains("only after validation succeeds"))
         XCTAssertFalse(client.publishCalled)
     }
@@ -241,10 +288,49 @@ final class BuilderStoreBehaviorTests: XCTestCase {
         client.publishError = APIError.rejected(409, "CONFLICT")
         let store = BuilderStore(client: client)
         store.job = client.jobResult
-        await store.publish(acknowledgePermissionChanges: true)
+        await store.publish(permissionChangeAcknowledged: true)
         XCTAssertEqual(store.job?.status, .conflicted)
         XCTAssertEqual(store.session, .ready)
         XCTAssertFalse(store.job?.isPublished == true)
+    }
+
+    func testResumeDoesNotPublish() async {
+        let client = MockBuilderClient()
+        client.jobResult = sampleJob(status: .fetching, raw: "fetching")
+        client.resumeResult = sampleJob(status: .fetching, raw: "fetching")
+        let store = BuilderStore(client: client)
+        store.job = sampleJob(status: .cancelled, raw: "cancelled")
+        await store.resumeJob()
+        XCTAssertTrue(client.resumeCalled)
+        XCTAssertFalse(client.publishCalled)
+        XCTAssertEqual(store.job?.status, .fetching)
+        XCTAssertFalse(store.job?.isPublished == true)
+        XCTAssertTrue(store.lastAction.contains("will not publish automatically"))
+    }
+
+    func testResumeToReadyForReviewDoesNotAutoPublish() async {
+        let client = MockBuilderClient()
+        client.jobResult = sampleJob(status: .readyForReview, raw: "ready_for_review")
+        client.resumeResult = sampleJob(status: .readyForReview, raw: "ready_for_review")
+        let store = BuilderStore(client: client)
+        store.job = sampleJob(status: .cancelled, raw: "cancelled")
+        await store.resumeJob()
+        XCTAssertTrue(client.resumeCalled)
+        XCTAssertFalse(client.publishCalled)
+        XCTAssertEqual(store.job?.status, .readyForReview)
+        XCTAssertFalse(store.job?.isPublished == true)
+        XCTAssertTrue(store.job?.isPublishable == true)
+    }
+
+    func testReleaseHistoryUsesJobList() async {
+        let client = MockBuilderClient()
+        client.jobsResult = [sampleJob(status: .cancelled, raw: "cancelled")]
+        let store = BuilderStore(client: client)
+        await store.refresh(.releaseHistory("digital.modula.example"), signedIn: true)
+        XCTAssertEqual(store.session, .ready)
+        XCTAssertEqual(store.history.first?.jobId, "job-1")
+        XCTAssertEqual(store.history.first?.status, .cancelled)
+        XCTAssertFalse(store.history.first?.status?.isPublished == true)
     }
 }
 
@@ -266,7 +352,14 @@ private func sampleJob(status: BuilderStatusKind, raw: String) -> BuilderRelease
         issues: [],
         logs: [],
         canCancelJob: true,
-        materialPermissionChanges: false
+        canResumeJob: status == .cancelled,
+        materialPermissionChanges: false,
+        signatureRawStatus: nil,
+        permissionDiffSummary: nil,
+        addedPermissions: [],
+        removedPermissions: [],
+        reviewNotes: nil,
+        createdAt: nil
     )
 }
 
@@ -277,6 +370,9 @@ final class MockBuilderClient: BuilderPublishingClient, @unchecked Sendable {
     var publishResult: BuilderReleaseJob?
     var publishError: Error?
     var publishCalled = false
+    var resumeCalled = false
+    var resumeResult: BuilderReleaseJob?
+    var jobsResult: [BuilderReleaseJob] = []
 
     func modules() async throws -> [BuilderModuleSummary] {
         if let modulesError { throw modulesError }
@@ -290,6 +386,7 @@ final class MockBuilderClient: BuilderPublishingClient, @unchecked Sendable {
 
     func versions(moduleId: String) async throws -> [BuilderVersion] { [] }
     func githubReleases(moduleId: String) async throws -> [BuilderGitHubRelease] { [] }
+    func jobs(moduleId: String) async throws -> [BuilderReleaseJob] { jobsResult }
 
     func job(id: String) async throws -> BuilderReleaseJob {
         if let jobResult { return jobResult }
@@ -306,7 +403,7 @@ final class MockBuilderClient: BuilderPublishingClient, @unchecked Sendable {
         throw APIError.rejected(404, "NOT_FOUND")
     }
 
-    func publish(jobId: String, acknowledgePermissionChanges: Bool) async throws -> BuilderReleaseJob {
+    func publish(jobId: String, permissionChangeAcknowledged: Bool) async throws -> BuilderReleaseJob {
         publishCalled = true
         if let publishError { throw publishError }
         if let publishResult { return publishResult }
@@ -314,4 +411,9 @@ final class MockBuilderClient: BuilderPublishingClient, @unchecked Sendable {
     }
 
     func cancel(jobId: String) async throws -> BuilderReleaseJob? { nil }
+
+    func resume(jobId: String) async throws -> BuilderReleaseJob? {
+        resumeCalled = true
+        return resumeResult
+    }
 }
