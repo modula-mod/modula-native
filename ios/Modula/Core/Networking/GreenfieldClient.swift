@@ -171,7 +171,22 @@ private struct Envelope<T: Decodable>: Decodable {
     let ok: Bool
     let data: T?
     let error: Failure?
-    struct Failure: Decodable { let code: String }
+    struct Failure: Decodable {
+        let code: String
+        let publisherConsoleCode: String?
+
+        enum CodingKeys: String, CodingKey { case code, details }
+
+        struct Details: Decodable {
+            let publisherConsoleCode: String?
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            code = try container.decode(String.self, forKey: .code)
+            publisherConsoleCode = try container.decodeIfPresent(Details.self, forKey: .details)?.publisherConsoleCode
+        }
+    }
 }
 
 struct PasswordResetRequestResult: Codable, Sendable {
@@ -758,7 +773,7 @@ actor GreenfieldClient {
             throw mapped
         }
         guard (200..<300).contains(http.statusCode), envelope.ok else {
-            let rawCode = envelope.error?.code ?? "REQUEST_FAILED"
+            let rawCode = envelope.error?.publisherConsoleCode ?? envelope.error?.code ?? "REQUEST_FAILED"
             let safeCode = rawCode.range(of: "^[A-Z0-9_]{1,80}$", options: .regularExpression) != nil ? rawCode : "REQUEST_FAILED"
             if http.statusCode >= 500 || http.statusCode == 413 {
                 ModulaLog.network.error(

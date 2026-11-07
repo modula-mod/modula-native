@@ -104,14 +104,16 @@ enum BuilderStatusKind: Equatable, Sendable {
 
     var isActive: Bool {
         switch self {
-        case .created, .fetching, .validating, .publishing: true
+        case .created, .fetching, .validating, .signatureVerified, .publishing: true
         default: false
         }
     }
 
+    /// POST validate is allowed from these states. `signature_verified` is a runner
+    /// waypoint toward `ready_for_review` — do not POST validate from it.
     var canStartValidation: Bool {
         switch self {
-        case .created, .signatureVerified, .validationFailed: true
+        case .created, .signatureMissing, .signatureInvalid, .validationFailed, .failed: true
         default: false
         }
     }
@@ -212,6 +214,8 @@ struct BuilderGitHubRelease: Equatable, Identifiable, Sendable {
     var title: String?
     var publishedAt: String?
     var commitSha: String?
+    var valid: Bool?
+    var invalidReason: String?
 }
 
 struct BuilderValidationIssue: Equatable, Identifiable, Sendable {
@@ -247,10 +251,42 @@ struct BuilderReleaseJob: Equatable, Identifiable, Sendable {
     var removedPermissions: [String]
     var reviewNotes: String?
     var createdAt: String?
+    var actions: BuilderJobActions?
+    var permissionReviewRequired: Bool?
+    var permissionChangeAcknowledged: Bool?
 
     var isPublished: Bool { status?.isPublished == true }
-    var isPublishable: Bool { status?.isPublishable == true && !(status?.blocksPublication ?? false) }
-    var allowsResume: Bool { canResumeJob || status == .cancelled }
+
+    /// Prefer `job.actions` when the publisher API included them.
+    var isPublishable: Bool {
+        if let actions {
+            return actions.canPublish && !isPublished && !(status?.blocksPublication ?? false)
+        }
+        return status?.isPublishable == true && !(status?.blocksPublication ?? false)
+    }
+
+    var allowsValidation: Bool {
+        if let actions { return actions.canValidate }
+        return status?.canStartValidation == true
+    }
+
+    var allowsCancel: Bool {
+        if let actions { return actions.canCancel }
+        return canCancelJob && !isPublished && status != .cancelled && status != .conflicted
+    }
+
+    /// Resume is only valid from `cancelled` unless the payload provides `actions.canResume`.
+    var allowsResume: Bool {
+        if let actions { return actions.canResume && !isPublished && status != .conflicted }
+        return status == .cancelled && !isPublished
+    }
+}
+
+struct BuilderJobActions: Equatable, Sendable {
+    var canValidate: Bool
+    var canPublish: Bool
+    var canCancel: Bool
+    var canResume: Bool
 }
 
 struct BuilderLogLine: Equatable, Identifiable, Sendable {

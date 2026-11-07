@@ -323,9 +323,14 @@ private struct BuilderCreateReleaseSection: View {
                         if let repository = release.repository {
                             Text(repository).font(.caption).foregroundStyle(.secondary)
                         }
+                        if release.valid == false {
+                            Text(release.invalidReason ?? "This tagged release cannot start a console job.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
-                .disabled(store.session == .loading)
+                .disabled(store.session == .loading || release.valid == false)
                 .accessibilityIdentifier("builder.create-release.tag.\(release.tag)")
             }
             Text("This starts an async release job. It does not publish a public registry release.")
@@ -354,7 +359,7 @@ private struct BuilderCreateReleaseSection: View {
         switch job.status {
         case .validationFailed, .failed, .conflicted:
             return .builder(.failedRelease(moduleId: moduleId, jobId: job.jobId))
-        case .validating:
+        case .created, .signatureMissing, .signatureInvalid, .validating:
             return .builder(.releaseValidation(moduleId: moduleId, jobId: job.jobId))
         default:
             return .builder(.publicationReview(moduleId: moduleId, jobId: job.jobId))
@@ -370,7 +375,7 @@ private struct BuilderHistorySection: View {
     var body: some View {
         Section {
             if events.isEmpty {
-                Text("The publisher API returned no version history.")
+                Text("The publisher API returned no release jobs for this module.")
                     .foregroundStyle(.secondary)
             }
             ForEach(events) { event in
@@ -446,7 +451,7 @@ private struct BuilderValidationSection: View {
             Button("Start validation") {
                 Task { await store.validate() }
             }
-            .disabled(!(job.status?.canStartValidation ?? false) || store.session == .loading)
+            .disabled(!job.allowsValidation || store.session == .loading)
             .accessibilityIdentifier("builder.validation.start")
         }
         if !job.issues.isEmpty {
@@ -513,9 +518,12 @@ private struct BuilderReviewSection: View {
         BuilderCandidatePreviewSection(job: job)
         Section("Review") {
             BuilderStatusLabel(status: job.status, raw: job.rawStatus)
-            if job.status == .publishing {
-                ProgressView("Publishing")
-                    .accessibilityIdentifier("builder.review.publishing")
+            if job.status == .publishing || job.status == .fetching {
+                ProgressView(job.status == .publishing ? "Publishing" : "Fetching")
+                    .accessibilityIdentifier(job.status == .publishing ? "builder.review.publishing" : "builder.review.fetching")
+                Text("This job is queued for the publisher runner. That is not a published release.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             if job.isPublished {
                 Text("The backend reports this release as published.")
@@ -534,7 +542,7 @@ private struct BuilderReviewSection: View {
                 Button("Publish this release", role: .destructive) {
                     confirmPublish = true
                 }
-                .disabled(store.session == .loading || !permissionChangeAcknowledged)
+                .disabled(store.session == .loading || (job.permissionReviewRequired != false && !permissionChangeAcknowledged))
                 .accessibilityIdentifier("builder.review.publish")
             } else if job.allowsResume {
                 Text("Resuming a cancelled job returns it to fetching or ready for review. It does not publish the release.")
@@ -549,6 +557,11 @@ private struct BuilderReviewSection: View {
                 Text("Publication is available only after independent validation succeeds and a verified publisher signature is present.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: job.permissionChangeAcknowledged) { _, acknowledged in
+            if acknowledged != true {
+                permissionChangeAcknowledged = false
             }
         }
         .confirmationDialog("Publish this release to the public registry?", isPresented: $confirmPublish, titleVisibility: .visible) {
@@ -609,7 +622,7 @@ private struct BuilderFailedReleaseSection: View {
             Button("Cancel job") {
                 Task { await store.cancelJob() }
             }
-            .disabled((!job.canCancelJob && job.status == .cancelled) || job.isPublished || job.status == .cancelled || store.session == .loading)
+            .disabled(!job.allowsCancel || store.session == .loading)
             .accessibilityIdentifier("builder.failed.cancel")
             if job.allowsResume {
                 Button("Resume job") {

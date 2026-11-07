@@ -150,8 +150,8 @@ enum BuilderJSON {
             moduleId: moduleId,
             name: string(root, "name", "title", "displayName") ?? moduleId,
             summary: string(root, "summary", "description"),
-            latestVersion: string(root, "latestVersion", "version"),
-            latestJobId: string(root, "latestJobId", "jobId"),
+            latestVersion: string(root, "latestVersion", "version") ?? string(root, "latestPublishedVersion"),
+            latestJobId: string(root, "latestJobId", "jobId") ?? string(root["recentJobs"]?.array?.first, "jobId", "id"),
             rawStatus: raw,
             status: BuilderStatusKind.parse(raw)
         )
@@ -160,7 +160,13 @@ enum BuilderJSON {
     static func versions(from json: JSONValue) -> [BuilderVersion] {
         list(json).compactMap { item in
             guard let version = string(item, "version", "name", "tag") else { return nil }
-            let raw = string(item, "status", "state")
+            let origin = string(item, "origin")
+            let raw: String?
+            if origin == "job" {
+                raw = string(item, "jobState", "status", "state")
+            } else {
+                raw = string(item, "releaseState", "jobState", "status", "state")
+            }
             return BuilderVersion(
                 version: version,
                 jobId: string(item, "jobId", "id"),
@@ -181,7 +187,9 @@ enum BuilderJSON {
                 repository: string(item, "sourceRepository", "repository"),
                 title: string(item, "title", "name"),
                 publishedAt: string(item, "publishedAt", "createdAt"),
-                commitSha: string(item, "commitSha", "commit", "sha")
+                commitSha: string(item, "commitSha", "commit", "sha"),
+                valid: item["valid"]?.bool,
+                invalidReason: string(item, "invalidReason")
             )
         }
     }
@@ -208,31 +216,59 @@ enum BuilderJSON {
         guard let jobId = string(root, "jobId", "id") else { throw APIError.invalidResponse }
         let raw = string(root, "status", "state")
         let preview = root["preview"] ?? root["candidate"]
-        let diff = permissionDiff(root["permissionDiff"] ?? root["permissionsDiff"] ?? preview?["permissionDiff"])
+        let delta = root["permissionDelta"] ?? root["permissionDiff"] ?? root["permissionsDiff"] ?? preview?["permissionDiff"]
+        let diff = permissionDiff(delta)
         let validation = root["validation"] ?? preview?["validation"]
         var parsedIssues = issues(from: root)
         if parsedIssues.isEmpty, let validation {
             parsedIssues = issues(from: validation)
         }
+        if parsedIssues.isEmpty, let checks = validation?["checks"]?.array {
+            parsedIssues = checks.compactMap { check in
+                guard string(check, "status") == "failed" else { return nil }
+                return BuilderValidationIssue(
+                    code: string(check, "code", "id"),
+                    message: string(check, "message") ?? string(check, "id") ?? "Check failed",
+                    path: string(check, "id")
+                )
+            }
+        }
+        let actionsJSON = root["actions"]
+        let actions = actionsJSON.map {
+            BuilderJobActions(
+                canValidate: bool($0, "canValidate"),
+                canPublish: bool($0, "canPublish"),
+                canCancel: bool($0, "canCancel"),
+                canResume: bool($0, "canResume")
+            )
+        }
+        let previewIdentity = string(preview?["identity"], "name", "moduleId")
+            ?? string(root, "identity", "previewIdentity")
+            ?? string(preview, "identity")
+        let digests = preview?["digests"]
+        var parsedLogs = logs(from: root)
+        if parsedLogs.isEmpty {
+            parsedLogs = logs(from: .object(["entries": root["logSummary"] ?? .array([])]))
+        }
         return BuilderReleaseJob(
             jobId: jobId,
             moduleId: string(root, "moduleId", "module_id") ?? fallbackModuleId ?? "",
             version: string(root, "version") ?? string(preview, "version"),
-            identity: string(root, "identity", "previewIdentity") ?? string(preview, "identity"),
-            permissions: strings(root["permissions"] ?? preview?["permissions"]),
-            packageDigest: string(root, "packageDigest") ?? string(preview, "packageDigest"),
-            manifestDigest: string(root, "manifestDigest") ?? string(preview, "manifestDigest"),
-            frontendDigest: string(root, "frontendDigest") ?? string(preview, "frontendDigest"),
+            identity: previewIdentity,
+            permissions: permissionNames(root["permissions"] ?? preview?["permissions"]),
+            packageDigest: string(root, "packageDigest") ?? string(preview, "packageDigest") ?? string(digests, "package"),
+            manifestDigest: string(root, "manifestDigest") ?? string(preview, "manifestDigest") ?? string(digests, "manifest"),
+            frontendDigest: string(root, "frontendDigest") ?? string(preview, "frontendDigest") ?? string(digests, "frontend"),
             rawStatus: raw,
             status: BuilderStatusKind.parse(raw),
             sourceRepository: string(root, "sourceRepository", "repository") ?? string(root["source"], "repository"),
             sourceTag: string(root, "releaseTag", "sourceTag", "tag") ?? string(root["source"], "tag"),
             sourceCommit: string(root, "sourceCommit", "commit", "commitSha") ?? string(preview, "sourceCommit", "commit"),
             issues: parsedIssues,
-            logs: logs(from: root),
-            canCancelJob: bool(root, "canCancel") || bool(root["job"], "canCancel"),
-            canResumeJob: bool(root, "canResume") || bool(root["job"], "canResume"),
-            materialPermissionChanges: root["materialPermissionChanges"]?.bool ?? preview?["materialPermissionChanges"]?.bool,
+            logs: parsedLogs,
+            canCancelJob: actions?.canCancel ?? (bool(root, "canCancel") || bool(root["job"], "canCancel")),
+            canResumeJob: actions?.canResume ?? (bool(root, "canResume") || bool(root["job"], "canResume")),
+            materialPermissionChanges: delta?["reviewRequired"]?.bool ?? root["materialPermissionChanges"]?.bool ?? preview?["materialPermissionChanges"]?.bool,
             signatureRawStatus: string(root, "signatureStatus")
                 ?? string(root["signature"], "status", "state", "result")
                 ?? root["signature"]?.string,
@@ -240,7 +276,10 @@ enum BuilderJSON {
             addedPermissions: diff.added,
             removedPermissions: diff.removed,
             reviewNotes: string(root["review"], "notes", "summary", "detail") ?? string(root, "reviewNotes"),
-            createdAt: string(root, "createdAt", "updatedAt", "timestamp")
+            createdAt: string(root, "createdAt", "updatedAt", "timestamp"),
+            actions: actions,
+            permissionReviewRequired: delta?["reviewRequired"]?.bool,
+            permissionChangeAcknowledged: root["permissionChangeAcknowledged"]?.bool
         )
     }
 
@@ -254,12 +293,17 @@ enum BuilderJSON {
     }
 
     static func logs(from json: JSONValue) -> [BuilderLogLine] {
-        let raw = json["logs"]?.array ?? json["lines"]?.array ?? json["items"]?.array ?? []
+        let raw = json["entries"]?.array
+            ?? json["logSummary"]?.array
+            ?? json["logs"]?.array
+            ?? json["lines"]?.array
+            ?? json["items"]?.array
+            ?? []
         return raw.compactMap { item in
             if let message = item.string { return BuilderLogLine(timestamp: nil, level: nil, message: message) }
             guard let message = string(item, "message", "text", "line") else { return nil }
             return BuilderLogLine(
-                timestamp: string(item, "timestamp", "time", "createdAt"),
+                timestamp: string(item, "at", "timestamp", "time", "createdAt"),
                 level: string(item, "level", "severity"),
                 message: message
             )
@@ -303,11 +347,17 @@ enum BuilderJSON {
     static func permissionDiff(_ json: JSONValue?) -> (summary: String?, added: [String], removed: [String]) {
         guard let json else { return (nil, [], []) }
         if let summary = json.string { return (summary, [], []) }
-        return (
-            string(json, "summary", "detail", "description"),
-            strings(json["added"] ?? json["addedPermissions"]),
-            strings(json["removed"] ?? json["removedPermissions"])
-        )
+        let added = permissionNames(json["added"] ?? json["addedPermissions"])
+        let removed = permissionNames(json["removed"] ?? json["removedPermissions"])
+        let summary = string(json, "summary", "reason", "detail", "description")
+            ?? (json["reviewRequired"]?.bool == true ? "Permission review required" : nil)
+        return (summary, added, removed)
+    }
+
+    static func permissionNames(_ json: JSONValue?) -> [String] {
+        json?.array?.compactMap { item in
+            item.string ?? string(item, "permission", "name", "id")
+        } ?? []
     }
 }
 
@@ -395,7 +445,11 @@ final class BuilderStore {
     }
 
     func validate() async {
-        guard let jobId = job?.jobId else { return }
+        guard let current = job, current.allowsValidation else {
+            lastAction = "Validation can be started from created, signature missing, signature invalid, validation failed, or failed — not from signature verified."
+            return
+        }
+        let jobId = current.jobId
         session = .loading
         do {
             job = try await client.validate(jobId: jobId)
@@ -412,6 +466,10 @@ final class BuilderStore {
             lastAction = "Publication is available only after validation succeeds and the signature is verified."
             return
         }
+        if current.permissionReviewRequired == true, !permissionChangeAcknowledged {
+            lastAction = "Publication requires acknowledging material permission changes (PERMISSION_EXPANSION_UNACKNOWLEDGED)."
+            return
+        }
         session = .loading
         do {
             let published = try await client.publish(
@@ -421,6 +479,8 @@ final class BuilderStore {
             job = published
             if published.isPublished {
                 lastAction = "The backend reported this release as published."
+            } else if published.status == .fetching || published.status == .publishing {
+                lastAction = "The publisher API queued this job. Fetching or publishing means it is waiting for the runner, not that it is published."
             } else if let raw = published.rawStatus, !raw.isEmpty {
                 lastAction = "The backend returned status “\(raw)”. It is not shown as published."
             } else {
@@ -436,7 +496,11 @@ final class BuilderStore {
     }
 
     func cancelJob() async {
-        guard let jobId = job?.jobId else { return }
+        guard let current = job, current.allowsCancel else {
+            lastAction = "This job cannot be cancelled."
+            return
+        }
+        let jobId = current.jobId
         session = .loading
         do {
             if let updated = try await client.cancel(jobId: jobId) { job = updated }
@@ -449,11 +513,15 @@ final class BuilderStore {
     }
 
     func resumeJob() async {
-        guard let jobId = job?.jobId else { return }
+        guard let current = job, current.allowsResume else {
+            lastAction = "This job cannot be resumed (RESUME_NOT_ALLOWED)."
+            return
+        }
+        let jobId = current.jobId
         session = .loading
         do {
             if let updated = try await client.resume(jobId: jobId) { job = updated }
-            lastAction = "Asked the backend to resume this job. The console will show the status the publisher API returns and will not publish automatically."
+            lastAction = "Asked the backend to resume this job. Acknowledgement is cleared and must be sent again if review is required. The console will show the status the publisher API returns and will not publish automatically."
             session = .ready
             await refreshJob()
         } catch {
@@ -476,17 +544,27 @@ final class BuilderStore {
             current.status = .conflicted
             job = current
             session = .ready
-            lastAction = "The publisher API reported a concurrency conflict."
+            lastAction = "The publisher API reported a concurrency conflict (\(Self.publisherConsoleCode(from: error) ?? "CONFLICT"))."
+            return
+        }
+        if Self.publisherConsoleCode(from: error) == "PERMISSION_EXPANSION_UNACKNOWLEDGED" {
+            session = .ready
+            lastAction = Self.message(forPublisherConsoleCode: "PERMISSION_EXPANSION_UNACKNOWLEDGED")
             return
         }
         session = Self.session(for: error)
+        if case .failed(let message) = session {
+            lastAction = message
+        }
         if case .unauthorized = session { clearData() }
     }
 
     private func isConflict(_ error: Error) -> Bool {
         guard let error = error as? APIError else { return false }
         switch error {
-        case .rejected(409, _), .rejected(_, "CONFLICT"), .rejected(_, "CONCURRENT_CONFLICT"):
+        case .rejected(_, "CONFLICT"), .rejected(_, "CONCURRENT_CONFLICT"),
+                .rejected(_, "VERSION_CONFLICT"), .rejected(_, "JOB_IN_FLIGHT"),
+                .rejected(_, "IDEMPOTENCY_KEY_CONFLICT"):
             return true
         default:
             return false
@@ -501,16 +579,65 @@ final class BuilderStore {
         case .unauthenticated, .rejected(401, _):
             return .unauthorized(.signedOut)
         case .rejected(403, _), .rejected(_, "FORBIDDEN"), .rejected(_, "PERMISSION_DENIED"),
-                .rejected(_, "NOT_A_PUBLISHER"), .rejected(_, "PUBLISHER_UNAUTHORIZED"):
+                .rejected(_, "NOT_A_PUBLISHER"), .rejected(_, "PUBLISHER_UNAUTHORIZED"),
+                .rejected(_, "FORBIDDEN_NOT_PUBLISHER"):
             return .unauthorized(.notAPublisher)
-        case .rejected(404, _):
+        case .rejected(404, _), .rejected(_, "MODULE_NOT_FOUND"), .rejected(_, "JOB_NOT_FOUND"):
             return .unavailable("The publisher API did not return this resource. Builder Console will not invent a published state.")
         case .unconfigured:
             return .unavailable("Greenfield is not configured, so publisher data cannot be loaded.")
-        case .rejected(409, _), .rejected(_, "CONFLICT"), .rejected(_, "CONCURRENT_CONFLICT"):
+        case .rejected(_, "CONFLICT"), .rejected(_, "CONCURRENT_CONFLICT"),
+                .rejected(_, "VERSION_CONFLICT"), .rejected(_, "JOB_IN_FLIGHT"),
+                .rejected(_, "IDEMPOTENCY_KEY_CONFLICT"):
             return .failed("The publisher API reported a concurrency conflict.")
         default:
+            if let code = publisherConsoleCode(from: error) {
+                return .failed(message(forPublisherConsoleCode: code, fallback: error.userFacingMessage))
+            }
             return .failed(error.userFacingMessage)
         }
+    }
+
+    nonisolated static func publisherConsoleCode(from error: Error) -> String? {
+        guard let error = error as? APIError, case .rejected(_, let code) = error else { return nil }
+        switch code {
+        case "UNAUTHENTICATED", "INVALID_REQUEST", "FORBIDDEN_NOT_PUBLISHER", "MODULE_NOT_FOUND",
+                "JOB_NOT_FOUND", "INVALID_SOURCE_RELEASE", "INVALID_JOB_STATE", "VERSION_CONFLICT",
+                "JOB_IN_FLIGHT", "VALIDATION_FAILED", "SIGNATURE_MISSING", "SIGNATURE_INVALID",
+                "SIGNATURE_REVOKED", "PERMISSION_EXPANSION_UNACKNOWLEDGED", "IDEMPOTENCY_KEY_CONFLICT",
+                "CANCEL_NOT_ALLOWED", "RESUME_NOT_ALLOWED", "GITHUB_UNAVAILABLE", "INTERNAL_ERROR":
+            return code
+        default:
+            return nil
+        }
+    }
+
+    nonisolated static func message(forPublisherConsoleCode code: String, fallback: String? = nil) -> String {
+        let detail: String
+        switch code {
+        case "FORBIDDEN_NOT_PUBLISHER":
+            detail = "This account is not an authorized publisher for this module"
+        case "INVALID_JOB_STATE":
+            detail = "The publisher API rejected that action because the job is not in a valid state for it"
+        case "PERMISSION_EXPANSION_UNACKNOWLEDGED":
+            detail = "Publication requires acknowledging material permission changes"
+        case "RESUME_NOT_ALLOWED":
+            detail = "This job cannot be resumed"
+        case "CANCEL_NOT_ALLOWED":
+            detail = "This job cannot be cancelled"
+        case "SIGNATURE_MISSING":
+            detail = "The publisher API reports the signature is missing"
+        case "SIGNATURE_INVALID", "SIGNATURE_REVOKED":
+            detail = "The publisher API reports the signature cannot be used"
+        case "VALIDATION_FAILED":
+            detail = "The publisher API reported that validation failed"
+        case "INVALID_SOURCE_RELEASE":
+            detail = "The selected GitHub release is not a valid source for a console job"
+        case "GITHUB_UNAVAILABLE":
+            detail = "GitHub is unavailable, so this publisher action cannot continue"
+        default:
+            detail = fallback ?? "The publisher API rejected this request"
+        }
+        return "\(detail) (\(code))."
     }
 }
