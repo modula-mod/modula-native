@@ -507,19 +507,19 @@ enum RouteParser {
             default: return nil
             }
         }
-        if p.count == 5, p[3] == "releases", p[4] == "new" {
+        if p.count == 5, p[3] == "jobs", p[4] == "new" {
             return .builder(.createRelease(id))
         }
-        guard p.count >= 5, p[3] == "releases", validID(p[4]) else { return nil }
-        let releaseId = p[4]
-        if p.count == 5 { return .builder(.publicationReview(moduleId: id, releaseId: releaseId)) }
+        guard p.count >= 5, p[3] == "jobs", validID(p[4]) else { return nil }
+        let jobId = p[4]
+        if p.count == 5 { return .builder(.publicationReview(moduleId: id, jobId: jobId)) }
         guard p.count == 6 else { return nil }
         switch p[5] {
-        case "validation": return .builder(.releaseValidation(moduleId: id, releaseId: releaseId))
-        case "signature": return .builder(.signatureStatus(moduleId: id, releaseId: releaseId))
-        case "review": return .builder(.publicationReview(moduleId: id, releaseId: releaseId))
-        case "logs": return .builder(.buildLogs(moduleId: id, releaseId: releaseId))
-        case "failed": return .builder(.failedRelease(moduleId: id, releaseId: releaseId))
+        case "validation": return .builder(.releaseValidation(moduleId: id, jobId: jobId))
+        case "signature": return .builder(.signatureStatus(moduleId: id, jobId: jobId))
+        case "review": return .builder(.publicationReview(moduleId: id, jobId: jobId))
+        case "logs": return .builder(.buildLogs(moduleId: id, jobId: jobId))
+        case "failed": return .builder(.failedRelease(moduleId: id, jobId: jobId))
         default: return nil
         }
     }
@@ -688,13 +688,13 @@ enum RouteSerializer {
         case .myModules: "/builder"
         case .moduleDetails(let id): path("builder", "modules", id)
         case .versions(let id): path("builder", "modules", id, "versions")
-        case .createRelease(let id): path("builder", "modules", id, "releases", "new")
+        case .createRelease(let id): path("builder", "modules", id, "jobs", "new")
         case .releaseHistory(let id): path("builder", "modules", id, "history")
-        case .releaseValidation(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "validation")
-        case .signatureStatus(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "signature")
-        case .publicationReview(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "review")
-        case .buildLogs(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "logs")
-        case .failedRelease(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "failed")
+        case .releaseValidation(let id, let jobId): path("builder", "modules", id, "jobs", jobId, "validation")
+        case .signatureStatus(let id, let jobId): path("builder", "modules", id, "jobs", jobId, "signature")
+        case .publicationReview(let id, let jobId): path("builder", "modules", id, "jobs", jobId, "review")
+        case .buildLogs(let id, let jobId): path("builder", "modules", id, "jobs", jobId, "logs")
+        case .failedRelease(let id, let jobId): path("builder", "modules", id, "jobs", jobId, "failed")
         }
     }
     private static func path(_ values: String?...) -> String { "/" + values.compactMap { $0 }.joined(separator: "/") }

@@ -1,24 +1,18 @@
 import Foundation
 import Observation
 
-/// Publisher API surface owned by Mosaic. Prism only consumes it.
+/// Mosaic publisher API. Prism only consumes these routes — never `/v1/admin/registry/*`.
 ///
-/// Expected GreenField paths (remap here if Mosaic publishes a different contract):
-/// - GET  /v1/publisher/modules
-/// - GET  /v1/publisher/modules/:id
-/// - GET  /v1/publisher/modules/:id/versions
-/// - GET  /v1/publisher/modules/:id/releases
-/// - POST /v1/publisher/modules/:id/releases
-/// - GET  /v1/publisher/releases/:releaseId
-/// - GET  /v1/publisher/releases/:releaseId/validation
-/// - GET  /v1/publisher/releases/:releaseId/signature
-/// - GET  /v1/publisher/releases/:releaseId/review
-/// - POST /v1/publisher/releases/:releaseId/review
-/// - POST /v1/publisher/releases/:releaseId/publish
-/// - GET  /v1/publisher/releases/:releaseId/history
-/// - GET  /v1/publisher/releases/:releaseId/logs
-/// - POST /v1/publisher/jobs/:jobId/cancel
-/// - POST /v1/publisher/jobs/:jobId/resume
+/// GET  /v1/publisher/modules
+/// GET  /v1/publisher/modules/:moduleId
+/// GET  /v1/publisher/modules/:moduleId/versions
+/// GET  /v1/publisher/modules/:moduleId/github-releases
+/// POST /v1/publisher/modules/:moduleId/release-jobs    body { sourceRepository, releaseTag } → 202 job
+/// GET  /v1/publisher/release-jobs/:jobId
+/// GET  /v1/publisher/release-jobs/:jobId/logs
+/// POST /v1/publisher/release-jobs/:jobId/validate
+/// POST /v1/publisher/release-jobs/:jobId/publish
+/// POST /v1/publisher/release-jobs/:jobId/cancel
 ///
 /// A missing collection endpoint is `unavailable`, not an empty catalogue and
 /// not a published release.
@@ -26,21 +20,20 @@ protocol BuilderPublishingClient: Sendable {
     func modules() async throws -> [BuilderModuleSummary]
     func module(id: String) async throws -> BuilderModuleSummary
     func versions(moduleId: String) async throws -> [BuilderVersion]
-    func history(moduleId: String) async throws -> [BuilderHistoryEvent]
-    func release(id: String) async throws -> BuilderReleaseDetail
-    func createRelease(_ request: BuilderCreateReleaseRequest) async throws -> BuilderReleaseDetail
-    func submitForReview(releaseId: String) async throws -> BuilderReleaseDetail
-    func publish(releaseId: String) async throws -> BuilderReleaseDetail
-    func cancelJob(id: String) async throws -> BuilderReleaseDetail?
-    func resumeJob(id: String) async throws -> BuilderReleaseDetail?
+    func githubReleases(moduleId: String) async throws -> [BuilderGitHubRelease]
+    func job(id: String) async throws -> BuilderReleaseJob
+    func logs(jobId: String) async throws -> [BuilderLogLine]
+    func createJob(_ request: BuilderCreateJobRequest) async throws -> BuilderReleaseJob
+    func validate(jobId: String) async throws -> BuilderReleaseJob
+    func publish(jobId: String, acknowledgePermissionChanges: Bool) async throws -> BuilderReleaseJob
+    func cancel(jobId: String) async throws -> BuilderReleaseJob?
 }
 
 struct GreenfieldBuilderClient: BuilderPublishingClient {
     let client: GreenfieldClient
 
     func modules() async throws -> [BuilderModuleSummary] {
-        let json = try await get("/v1/publisher/modules")
-        return BuilderJSON.modules(from: json)
+        BuilderJSON.modules(from: try await get("/v1/publisher/modules"))
     }
 
     func module(id: String) async throws -> BuilderModuleSummary {
@@ -52,106 +45,67 @@ struct GreenfieldBuilderClient: BuilderPublishingClient {
     }
 
     func versions(moduleId: String) async throws -> [BuilderVersion] {
-        let json = try await get("/v1/publisher/modules/\(moduleId)/versions")
-        return BuilderJSON.versions(from: json)
+        BuilderJSON.versions(from: try await get("/v1/publisher/modules/\(moduleId)/versions"))
     }
 
-    func history(moduleId: String) async throws -> [BuilderHistoryEvent] {
-        let json = try await get("/v1/publisher/modules/\(moduleId)/releases")
-        let fromReleases = BuilderJSON.history(from: json)
-        if !fromReleases.isEmpty { return fromReleases }
-        if let extra = try? await get("/v1/publisher/modules/\(moduleId)/history") {
-            return BuilderJSON.history(from: extra)
-        }
-        return fromReleases
+    func githubReleases(moduleId: String) async throws -> [BuilderGitHubRelease] {
+        BuilderJSON.githubReleases(from: try await get("/v1/publisher/modules/\(moduleId)/github-releases"))
     }
 
-    func release(id: String) async throws -> BuilderReleaseDetail {
-        var detail = try BuilderJSON.release(from: try await get("/v1/publisher/releases/\(id)"))
-        if detail.issues.isEmpty {
-            if let extra = try? await get("/v1/publisher/releases/\(id)/validation") {
-                let issues = BuilderJSON.issues(from: extra)
-                if !issues.isEmpty { detail.issues = issues }
-                if detail.status == nil, let status = BuilderJSON.status(from: extra) {
-                    detail.rawStatus = BuilderJSON.string(extra, "status", "state", "validationStatus")
-                    detail.status = status
-                }
-            }
-        }
-        if detail.signatureStatus == nil {
-            if let extra = try? await get("/v1/publisher/releases/\(id)/signature") {
-                detail.signatureRawStatus = BuilderJSON.string(extra, "status", "state", "signatureStatus")
-                detail.signatureStatus = BuilderStatusKind.parse(detail.signatureRawStatus)
-            }
-        }
+    func job(id: String) async throws -> BuilderReleaseJob {
+        var detail = try BuilderJSON.job(from: try await get("/v1/publisher/release-jobs/\(id)"))
         if detail.logs.isEmpty {
-            if let extra = try? await get("/v1/publisher/releases/\(id)/logs") {
-                let logs = BuilderJSON.logs(from: extra)
-                if !logs.isEmpty { detail.logs = logs }
-            }
-        }
-        if detail.reviewNotes == nil {
-            if let extra = try? await get("/v1/publisher/releases/\(id)/review") {
-                detail.reviewNotes = BuilderJSON.string(extra, "notes", "reviewNotes", "summary")
-            }
+            detail.logs = (try? await logs(jobId: id)) ?? []
         }
         return detail
     }
 
-    func createRelease(_ request: BuilderCreateReleaseRequest) async throws -> BuilderReleaseDetail {
+    func logs(jobId: String) async throws -> [BuilderLogLine] {
+        BuilderJSON.logs(from: try await get("/v1/publisher/release-jobs/\(jobId)/logs"))
+    }
+
+    func createJob(_ request: BuilderCreateJobRequest) async throws -> BuilderReleaseJob {
         let body = JSONValue.object([
-            "source": .string("github_release"),
-            "repository": .string(request.repository),
-            "tag": .string(request.tag),
-            "notes": .string(request.notes),
+            "sourceRepository": .string(request.sourceRepository),
+            "releaseTag": .string(request.releaseTag),
         ])
         let json = try await client.authenticatedJSON(
             "POST",
-            path: "/v1/publisher/modules/\(request.moduleId)/releases",
+            path: "/v1/publisher/modules/\(request.moduleId)/release-jobs",
             body: body,
-            idempotencyKey: Self.idempotencyKey("create", request.moduleId, request.tag)
+            idempotencyKey: Self.idempotencyKey("create", request.moduleId, request.releaseTag)
         )
-        return try BuilderJSON.release(from: json, fallbackModuleId: request.moduleId)
+        return try BuilderJSON.job(from: json, fallbackModuleId: request.moduleId)
     }
 
-    func submitForReview(releaseId: String) async throws -> BuilderReleaseDetail {
+    func validate(jobId: String) async throws -> BuilderReleaseJob {
         let json = try await client.authenticatedJSON(
             "POST",
-            path: "/v1/publisher/releases/\(releaseId)/review",
+            path: "/v1/publisher/release-jobs/\(jobId)/validate",
             body: .object([:]),
-            idempotencyKey: Self.idempotencyKey("review", releaseId)
+            idempotencyKey: Self.idempotencyKey("validate", jobId)
         )
-        return try BuilderJSON.release(from: json)
+        return try BuilderJSON.job(from: json)
     }
 
-    func publish(releaseId: String) async throws -> BuilderReleaseDetail {
+    func publish(jobId: String, acknowledgePermissionChanges: Bool) async throws -> BuilderReleaseJob {
         let json = try await client.authenticatedJSON(
             "POST",
-            path: "/v1/publisher/releases/\(releaseId)/publish",
-            body: .object([:]),
-            idempotencyKey: Self.idempotencyKey("publish", releaseId)
+            path: "/v1/publisher/release-jobs/\(jobId)/publish",
+            body: .object(["acknowledgePermissionChanges": .bool(acknowledgePermissionChanges)]),
+            idempotencyKey: Self.idempotencyKey("publish", jobId)
         )
-        return try BuilderJSON.release(from: json)
+        return try BuilderJSON.job(from: json)
     }
 
-    func cancelJob(id: String) async throws -> BuilderReleaseDetail? {
+    func cancel(jobId: String) async throws -> BuilderReleaseJob? {
         let json = try await client.authenticatedJSON(
             "POST",
-            path: "/v1/publisher/jobs/\(id)/cancel",
+            path: "/v1/publisher/release-jobs/\(jobId)/cancel",
             body: .object([:]),
-            idempotencyKey: Self.idempotencyKey("cancel", id)
+            idempotencyKey: Self.idempotencyKey("cancel", jobId)
         )
-        return try? BuilderJSON.release(from: json)
-    }
-
-    func resumeJob(id: String) async throws -> BuilderReleaseDetail? {
-        let json = try await client.authenticatedJSON(
-            "POST",
-            path: "/v1/publisher/jobs/\(id)/resume",
-            body: .object([:]),
-            idempotencyKey: Self.idempotencyKey("resume", id)
-        )
-        return try? BuilderJSON.release(from: json)
+        return try? BuilderJSON.job(from: json)
     }
 
     private func get(_ path: String) async throws -> JSONValue {
@@ -173,13 +127,13 @@ enum BuilderJSON {
     static func module(from json: JSONValue) -> BuilderModuleSummary? {
         let root = unwrap(json) ?? json
         guard let moduleId = string(root, "moduleId", "module_id", "id") else { return nil }
-        let raw = string(root, "status", "latestReleaseStatus", "releaseStatus", "state")
+        let raw = string(root, "status", "latestJobStatus", "latestReleaseStatus", "state")
         return BuilderModuleSummary(
             moduleId: moduleId,
             name: string(root, "name", "title", "displayName") ?? moduleId,
             summary: string(root, "summary", "description"),
             latestVersion: string(root, "latestVersion", "version"),
-            latestReleaseId: string(root, "latestReleaseId", "releaseId"),
+            latestJobId: string(root, "latestJobId", "jobId"),
             rawStatus: raw,
             status: BuilderStatusKind.parse(raw)
         )
@@ -191,56 +145,65 @@ enum BuilderJSON {
             let raw = string(item, "status", "state")
             return BuilderVersion(
                 version: version,
-                releaseId: string(item, "releaseId", "id"),
+                jobId: string(item, "jobId", "id"),
                 rawStatus: raw,
                 status: BuilderStatusKind.parse(raw),
                 createdAt: string(item, "createdAt", "publishedAt", "timestamp"),
-                sourceTag: string(item, "tag", "sourceTag", "gitTag"),
-                sourceRepository: string(item, "repository", "sourceRepository")
+                sourceTag: string(item, "releaseTag", "tag", "sourceTag", "gitTag"),
+                sourceRepository: string(item, "sourceRepository", "repository")
             )
         }
     }
 
-    static func history(from json: JSONValue) -> [BuilderHistoryEvent] {
+    static func githubReleases(from json: JSONValue) -> [BuilderGitHubRelease] {
         list(json).compactMap { item in
-            let title = string(item, "title", "version", "event", "name") ?? string(item, "releaseId", "id")
-            guard let title else { return nil }
-            let raw = string(item, "status", "state")
-            return BuilderHistoryEvent(
-                title: title,
-                detail: string(item, "detail", "summary", "message", "notes"),
-                rawStatus: raw,
-                status: BuilderStatusKind.parse(raw),
-                timestamp: string(item, "timestamp", "createdAt", "occurredAt"),
-                releaseId: string(item, "releaseId", "id")
+            guard let tag = string(item, "releaseTag", "tag", "name") else { return nil }
+            return BuilderGitHubRelease(
+                tag: tag,
+                repository: string(item, "sourceRepository", "repository"),
+                title: string(item, "title", "name"),
+                publishedAt: string(item, "publishedAt", "createdAt"),
+                commitSha: string(item, "commitSha", "commit", "sha")
             )
         }
     }
 
-    static func release(from json: JSONValue, fallbackModuleId: String? = nil) throws -> BuilderReleaseDetail {
+    static func history(from versions: [BuilderVersion]) -> [BuilderHistoryEvent] {
+        versions.map { version in
+            BuilderHistoryEvent(
+                title: version.version,
+                detail: [version.sourceRepository, version.sourceTag].compactMap { $0 }.joined(separator: " @ "),
+                rawStatus: version.rawStatus,
+                status: version.status,
+                timestamp: version.createdAt,
+                jobId: version.jobId
+            )
+        }
+    }
+
+    static func job(from json: JSONValue, fallbackModuleId: String? = nil) throws -> BuilderReleaseJob {
         let root = unwrap(json) ?? json
-        guard let releaseId = string(root, "releaseId", "id") else { throw APIError.invalidResponse }
+        guard let jobId = string(root, "jobId", "id") else { throw APIError.invalidResponse }
         let raw = string(root, "status", "state")
-        let signatureRaw = string(root, "signatureStatus") ?? string(root["signature"], "status", "state")
-        let job = root["job"]
-        return BuilderReleaseDetail(
-            releaseId: releaseId,
+        let preview = root["preview"] ?? root["candidate"]
+        return BuilderReleaseJob(
+            jobId: jobId,
             moduleId: string(root, "moduleId", "module_id") ?? fallbackModuleId ?? "",
-            version: string(root, "version"),
+            version: string(root, "version") ?? string(preview, "version"),
+            identity: string(root, "identity", "previewIdentity") ?? string(preview, "identity"),
+            permissions: strings(root["permissions"] ?? preview?["permissions"]),
+            packageDigest: string(root, "packageDigest") ?? string(preview, "packageDigest"),
+            manifestDigest: string(root, "manifestDigest") ?? string(preview, "manifestDigest"),
+            frontendDigest: string(root, "frontendDigest") ?? string(preview, "frontendDigest"),
             rawStatus: raw,
             status: BuilderStatusKind.parse(raw),
-            sourceRepository: string(root, "repository", "sourceRepository") ?? string(root["source"], "repository"),
-            sourceTag: string(root, "tag", "sourceTag") ?? string(root["source"], "tag"),
-            signatureRawStatus: signatureRaw,
-            signatureStatus: BuilderStatusKind.parse(signatureRaw),
-            jobId: string(root, "jobId") ?? string(job, "id"),
-            jobRawStatus: string(root, "jobStatus") ?? string(job, "status", "state"),
-            canCancelJob: bool(root, "canCancel") || bool(job, "canCancel"),
-            canResumeJob: bool(root, "canResume") || bool(job, "canResume"),
+            sourceRepository: string(root, "sourceRepository", "repository") ?? string(root["source"], "repository"),
+            sourceTag: string(root, "releaseTag", "sourceTag", "tag") ?? string(root["source"], "tag"),
+            sourceCommit: string(root, "sourceCommit", "commit", "commitSha") ?? string(preview, "sourceCommit", "commit"),
             issues: issues(from: root),
             logs: logs(from: root),
-            reviewNotes: string(root, "notes", "reviewNotes", "summary"),
-            history: history(from: root)
+            canCancelJob: bool(root, "canCancel") || bool(root["job"], "canCancel"),
+            materialPermissionChanges: root["materialPermissionChanges"]?.bool ?? preview?["materialPermissionChanges"]?.bool
         )
     }
 
@@ -266,12 +229,8 @@ enum BuilderJSON {
         }
     }
 
-    static func status(from json: JSONValue) -> BuilderStatusKind? {
-        BuilderStatusKind.parse(string(json, "status", "state", "validationStatus"))
-    }
-
     static func unwrap(_ json: JSONValue) -> JSONValue? {
-        json["module"] ?? json["release"] ?? json["data"] ?? json["item"]
+        json["module"] ?? json["job"] ?? json["release"] ?? json["data"] ?? json["item"]
     }
 
     static func list(_ json: JSONValue) -> [JSONValue] {
@@ -279,6 +238,7 @@ enum BuilderJSON {
             ?? json["modules"]?.array
             ?? json["versions"]?.array
             ?? json["releases"]?.array
+            ?? json["jobs"]?.array
             ?? json["events"]?.array
             ?? json["data"]?.array
             ?? json.array
@@ -295,6 +255,10 @@ enum BuilderJSON {
         return nil
     }
 
+    static func strings(_ json: JSONValue?) -> [String] {
+        json?.array?.compactMap(\.string) ?? []
+    }
+
     static func bool(_ json: JSONValue?, _ key: String) -> Bool {
         json?[key]?.bool == true
     }
@@ -307,8 +271,9 @@ final class BuilderStore {
     var modules: [BuilderModuleSummary] = []
     var selectedModule: BuilderModuleSummary?
     var versions: [BuilderVersion] = []
+    var githubReleases: [BuilderGitHubRelease] = []
     var history: [BuilderHistoryEvent] = []
-    var release: BuilderReleaseDetail?
+    var job: BuilderReleaseJob?
     var lastAction: String = ""
 
     init(client: any BuilderPublishingClient) {
@@ -336,15 +301,17 @@ final class BuilderStore {
                 session = .ready
             case .createRelease(let id):
                 selectedModule = try? await client.module(id: id)
+                githubReleases = try await client.githubReleases(moduleId: id)
                 session = .ready
             case .releaseHistory(let id):
                 selectedModule = try? await client.module(id: id)
-                history = try await client.history(moduleId: id)
+                versions = try await client.versions(moduleId: id)
+                history = BuilderJSON.history(from: versions)
                 session = .ready
-            case .releaseValidation(_, let releaseId), .signatureStatus(_, let releaseId),
-                    .publicationReview(_, let releaseId), .buildLogs(_, let releaseId),
-                    .failedRelease(_, let releaseId):
-                release = try await client.release(id: releaseId)
+            case .releaseValidation(_, let jobId), .signatureStatus(_, let jobId),
+                    .publicationReview(_, let jobId), .buildLogs(_, let jobId),
+                    .failedRelease(_, let jobId):
+                job = try await client.job(id: jobId)
                 session = .ready
             }
         } catch {
@@ -352,13 +319,27 @@ final class BuilderStore {
         }
     }
 
-    func createRelease(_ request: BuilderCreateReleaseRequest) async -> BuilderReleaseDetail? {
+    func refreshJob() async {
+        guard let jobId = job?.jobId else { return }
+        do {
+            var updated = try await client.job(id: jobId)
+            if updated.logs.isEmpty {
+                updated.logs = (try? await client.logs(jobId: jobId)) ?? updated.logs
+            }
+            job = updated
+            session = .ready
+        } catch {
+            apply(error)
+        }
+    }
+
+    func createJob(_ request: BuilderCreateJobRequest) async -> BuilderReleaseJob? {
         session = .loading
         do {
-            let created = try await client.createRelease(request)
-            release = created
+            let created = try await client.createJob(request)
+            job = created
             session = .ready
-            lastAction = "Submitted \(request.tag) for validation. This is not a public publication."
+            lastAction = "Created a release job for \(request.releaseTag). This is not a public publication."
             return created
         } catch {
             apply(error)
@@ -366,22 +347,31 @@ final class BuilderStore {
         }
     }
 
-    func submitForReview(releaseId: String) async {
+    func validate() async {
+        guard let jobId = job?.jobId else { return }
         session = .loading
         do {
-            release = try await client.submitForReview(releaseId: releaseId)
+            job = try await client.validate(jobId: jobId)
+            lastAction = "Started validation. Waiting for the publisher API to report results."
             session = .ready
-            lastAction = "Submitted for publication review."
+            await refreshJob()
         } catch {
             apply(error)
         }
     }
 
-    func publish(releaseId: String) async {
+    func publish(acknowledgePermissionChanges: Bool) async {
+        guard let current = job, current.isPublishable else {
+            lastAction = "Publication is available only after validation succeeds and the signature is verified."
+            return
+        }
         session = .loading
         do {
-            let published = try await client.publish(releaseId: releaseId)
-            release = published
+            let published = try await client.publish(
+                jobId: current.jobId,
+                acknowledgePermissionChanges: acknowledgePermissionChanges
+            )
+            job = published
             if published.isPublished {
                 lastAction = "The backend reported this release as published."
             } else if let raw = published.rawStatus, !raw.isEmpty {
@@ -390,30 +380,22 @@ final class BuilderStore {
                 lastAction = "The backend did not return a published status."
             }
             session = .ready
+            if published.status?.isActive == true {
+                await refreshJob()
+            }
         } catch {
             apply(error)
         }
     }
 
     func cancelJob() async {
-        guard let jobId = release?.jobId else { return }
+        guard let jobId = job?.jobId else { return }
         session = .loading
         do {
-            if let updated = try await client.cancelJob(id: jobId) { release = updated }
+            if let updated = try await client.cancel(jobId: jobId) { job = updated }
             lastAction = "Asked the backend to cancel this job."
             session = .ready
-        } catch {
-            apply(error)
-        }
-    }
-
-    func resumeJob() async {
-        guard let jobId = release?.jobId else { return }
-        session = .loading
-        do {
-            if let updated = try await client.resumeJob(id: jobId) { release = updated }
-            lastAction = "Asked the backend to resume this job."
-            session = .ready
+            await refreshJob()
         } catch {
             apply(error)
         }
@@ -423,13 +405,32 @@ final class BuilderStore {
         modules = []
         selectedModule = nil
         versions = []
+        githubReleases = []
         history = []
-        release = nil
+        job = nil
     }
 
     private func apply(_ error: Error) {
+        if isConflict(error), var current = job {
+            current.rawStatus = "conflicted"
+            current.status = .conflicted
+            job = current
+            session = .ready
+            lastAction = "The publisher API reported a concurrency conflict."
+            return
+        }
         session = Self.session(for: error)
         if case .unauthorized = session { clearData() }
+    }
+
+    private func isConflict(_ error: Error) -> Bool {
+        guard let error = error as? APIError else { return false }
+        switch error {
+        case .rejected(409, _), .rejected(_, "CONFLICT"), .rejected(_, "CONCURRENT_CONFLICT"):
+            return true
+        default:
+            return false
+        }
     }
 
     nonisolated static func session(for error: Error) -> BuilderSessionState {
@@ -446,6 +447,8 @@ final class BuilderStore {
             return .unavailable("The publisher API did not return this resource. Builder Console will not invent a published state.")
         case .unconfigured:
             return .unavailable("Greenfield is not configured, so publisher data cannot be loaded.")
+        case .rejected(409, _), .rejected(_, "CONFLICT"), .rejected(_, "CONCURRENT_CONFLICT"):
+            return .failed("The publisher API reported a concurrency conflict.")
         default:
             return .failed(error.userFacingMessage)
         }

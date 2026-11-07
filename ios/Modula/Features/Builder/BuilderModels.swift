@@ -8,11 +8,11 @@ enum BuilderConsoleRoute: Hashable, Sendable {
     case versions(String)
     case createRelease(String)
     case releaseHistory(String)
-    case releaseValidation(moduleId: String, releaseId: String)
-    case signatureStatus(moduleId: String, releaseId: String)
-    case publicationReview(moduleId: String, releaseId: String)
-    case buildLogs(moduleId: String, releaseId: String)
-    case failedRelease(moduleId: String, releaseId: String)
+    case releaseValidation(moduleId: String, jobId: String)
+    case signatureStatus(moduleId: String, jobId: String)
+    case publicationReview(moduleId: String, jobId: String)
+    case buildLogs(moduleId: String, jobId: String)
+    case failedRelease(moduleId: String, jobId: String)
 
     var title: String {
         switch self {
@@ -36,11 +36,11 @@ enum BuilderConsoleRoute: Hashable, Sendable {
         case .versions(let id): "builder.versions.\(id)"
         case .createRelease(let id): "builder.create-release.\(id)"
         case .releaseHistory(let id): "builder.history.\(id)"
-        case .releaseValidation(_, let releaseId): "builder.validation.\(releaseId)"
-        case .signatureStatus(_, let releaseId): "builder.signature.\(releaseId)"
-        case .publicationReview(_, let releaseId): "builder.review.\(releaseId)"
-        case .buildLogs(_, let releaseId): "builder.logs.\(releaseId)"
-        case .failedRelease(_, let releaseId): "builder.failed.\(releaseId)"
+        case .releaseValidation(_, let jobId): "builder.validation.\(jobId)"
+        case .signatureStatus(_, let jobId): "builder.signature.\(jobId)"
+        case .publicationReview(_, let jobId): "builder.review.\(jobId)"
+        case .buildLogs(_, let jobId): "builder.logs.\(jobId)"
+        case .failedRelease(_, let jobId): "builder.failed.\(jobId)"
         }
     }
 
@@ -55,7 +55,7 @@ enum BuilderConsoleRoute: Hashable, Sendable {
         }
     }
 
-    var releaseId: String? {
+    var jobId: String? {
         switch self {
         case .releaseValidation(_, let id), .signatureStatus(_, let id), .publicationReview(_, let id),
                 .buildLogs(_, let id), .failedRelease(_, let id):
@@ -66,19 +66,22 @@ enum BuilderConsoleRoute: Hashable, Sendable {
     }
 }
 
-/// Release status derived only from backend tokens. Unknown values are displayed
-/// raw and never treated as published.
+/// Mosaic publisher job states, rendered exactly. Unknown values stay raw and
+/// are never treated as published.
 enum BuilderStatusKind: Equatable, Sendable {
+    case created
+    case fetching
     case validating
-    case validationFailed
     case signatureMissing
     case signatureInvalid
     case signatureVerified
-    case publicationReview
+    case validationFailed
+    case readyForReview
+    case publishing
     case published
     case cancelled
-    case resumed
     case failed
+    case conflicted
     case unknown(String)
 
     var isPublished: Bool {
@@ -86,19 +89,68 @@ enum BuilderStatusKind: Equatable, Sendable {
         return false
     }
 
+    /// Publication is allowed only in `ready_for_review`.
+    var isPublishable: Bool {
+        if case .readyForReview = self { return true }
+        return false
+    }
+
+    var blocksPublication: Bool {
+        switch self {
+        case .signatureMissing, .signatureInvalid, .validationFailed: true
+        default: false
+        }
+    }
+
+    var isActive: Bool {
+        switch self {
+        case .created, .fetching, .validating, .publishing: true
+        default: false
+        }
+    }
+
+    var canStartValidation: Bool {
+        switch self {
+        case .created, .signatureVerified, .validationFailed: true
+        default: false
+        }
+    }
+
     var label: String {
         switch self {
+        case .created: "Created"
+        case .fetching: "Fetching"
         case .validating: "Validation in progress"
-        case .validationFailed: "Validation failed"
         case .signatureMissing: "Signature missing"
         case .signatureInvalid: "Signature invalid"
         case .signatureVerified: "Signature verified"
-        case .publicationReview: "Publication review"
+        case .validationFailed: "Validation failed"
+        case .readyForReview: "Publication review"
+        case .publishing: "Publishing"
         case .published: "Published"
         case .cancelled: "Cancelled"
-        case .resumed: "Resumed"
         case .failed: "Failed"
+        case .conflicted: "Concurrent conflict"
         case .unknown(let raw): raw
+        }
+    }
+
+    var accessibilityToken: String {
+        switch self {
+        case .created: "created"
+        case .fetching: "fetching"
+        case .validating: "validating"
+        case .signatureMissing: "signature-missing"
+        case .signatureInvalid: "signature-invalid"
+        case .signatureVerified: "signature-verified"
+        case .validationFailed: "validation-failed"
+        case .readyForReview: "review"
+        case .publishing: "publishing"
+        case .published: "published"
+        case .cancelled: "cancelled"
+        case .failed: "failed"
+        case .conflicted: "conflicted"
+        case .unknown: "unknown"
         }
     }
 
@@ -109,28 +161,20 @@ enum BuilderStatusKind: Equatable, Sendable {
         guard !trimmed.isEmpty else { return nil }
         let normalized = trimmed.lowercased().replacingOccurrences(of: "-", with: "_")
         switch normalized {
-        case "published":
-            return .published
-        case "validating", "validation_in_progress", "validation_running":
-            return .validating
-        case "validation_failed":
-            return .validationFailed
-        case "signature_missing", "unsigned":
-            return .signatureMissing
-        case "signature_invalid":
-            return .signatureInvalid
-        case "signature_verified", "signed":
-            return .signatureVerified
-        case "publication_review", "pending_review", "in_review", "review":
-            return .publicationReview
-        case "cancelled", "canceled":
-            return .cancelled
-        case "resumed", "running", "queued":
-            return .resumed
-        case "failed", "error":
-            return .failed
-        default:
-            return .unknown(trimmed)
+        case "created": return .created
+        case "fetching": return .fetching
+        case "validating": return .validating
+        case "signature_missing": return .signatureMissing
+        case "signature_invalid": return .signatureInvalid
+        case "signature_verified": return .signatureVerified
+        case "validation_failed": return .validationFailed
+        case "ready_for_review": return .readyForReview
+        case "publishing": return .publishing
+        case "published": return .published
+        case "cancelled": return .cancelled
+        case "failed": return .failed
+        case "conflicted": return .conflicted
+        default: return .unknown(trimmed)
         }
     }
 }
@@ -141,7 +185,7 @@ struct BuilderModuleSummary: Equatable, Identifiable, Sendable {
     var name: String
     var summary: String?
     var latestVersion: String?
-    var latestReleaseId: String?
+    var latestJobId: String?
     var rawStatus: String?
     var status: BuilderStatusKind?
 
@@ -151,7 +195,7 @@ struct BuilderModuleSummary: Equatable, Identifiable, Sendable {
 struct BuilderVersion: Equatable, Identifiable, Sendable {
     var id: String { version }
     var version: String
-    var releaseId: String?
+    var jobId: String?
     var rawStatus: String?
     var status: BuilderStatusKind?
     var createdAt: String?
@@ -161,6 +205,15 @@ struct BuilderVersion: Equatable, Identifiable, Sendable {
     var isPublished: Bool { status?.isPublished == true }
 }
 
+struct BuilderGitHubRelease: Equatable, Identifiable, Sendable {
+    var id: String { "\(repository ?? "")@\(tag)" }
+    var tag: String
+    var repository: String?
+    var title: String?
+    var publishedAt: String?
+    var commitSha: String?
+}
+
 struct BuilderValidationIssue: Equatable, Identifiable, Sendable {
     var id: String { "\(code ?? "issue")-\(message)-\(path ?? "")" }
     var code: String?
@@ -168,27 +221,28 @@ struct BuilderValidationIssue: Equatable, Identifiable, Sendable {
     var path: String?
 }
 
-struct BuilderReleaseDetail: Equatable, Identifiable, Sendable {
-    var id: String { releaseId }
-    var releaseId: String
+struct BuilderReleaseJob: Equatable, Identifiable, Sendable {
+    var id: String { jobId }
+    var jobId: String
     var moduleId: String
     var version: String?
+    var identity: String?
+    var permissions: [String]
+    var packageDigest: String?
+    var manifestDigest: String?
+    var frontendDigest: String?
     var rawStatus: String?
     var status: BuilderStatusKind?
     var sourceRepository: String?
     var sourceTag: String?
-    var signatureRawStatus: String?
-    var signatureStatus: BuilderStatusKind?
-    var jobId: String?
-    var jobRawStatus: String?
-    var canCancelJob: Bool
-    var canResumeJob: Bool
+    var sourceCommit: String?
     var issues: [BuilderValidationIssue]
     var logs: [BuilderLogLine]
-    var reviewNotes: String?
-    var history: [BuilderHistoryEvent]
+    var canCancelJob: Bool
+    var materialPermissionChanges: Bool?
 
     var isPublished: Bool { status?.isPublished == true }
+    var isPublishable: Bool { status?.isPublishable == true && !(status?.blocksPublication ?? false) }
 }
 
 struct BuilderLogLine: Equatable, Identifiable, Sendable {
@@ -205,16 +259,15 @@ struct BuilderHistoryEvent: Equatable, Identifiable, Sendable {
     var rawStatus: String?
     var status: BuilderStatusKind?
     var timestamp: String?
-    var releaseId: String?
+    var jobId: String?
 
     var isPublished: Bool { status?.isPublished == true }
 }
 
-struct BuilderCreateReleaseRequest: Equatable, Sendable {
+struct BuilderCreateJobRequest: Equatable, Sendable {
     var moduleId: String
-    var repository: String
-    var tag: String
-    var notes: String
+    var sourceRepository: String
+    var releaseTag: String
 }
 
 enum BuilderAuthorization: Equatable, Sendable {

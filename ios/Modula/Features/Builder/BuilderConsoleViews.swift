@@ -68,6 +68,7 @@ private struct BuilderConsoleBody: View {
         }
         .task(id: taskKey) {
             await store.refresh(route, signedIn: app.auth.isSignedIn)
+            await pollWhileActive()
         }
         .refreshable {
             await store.refresh(route, signedIn: app.auth.isSignedIn)
@@ -76,6 +77,14 @@ private struct BuilderConsoleBody: View {
 
     private var taskKey: String {
         "\(route.accessibilityIdentifier)-\(app.auth.isSignedIn)"
+    }
+
+    private func pollWhileActive() async {
+        while !Task.isCancelled, store.job?.status?.isActive == true {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await store.refreshJob()
+        }
     }
 
     @ViewBuilder
@@ -94,15 +103,15 @@ private struct BuilderConsoleBody: View {
         case .releaseHistory(let moduleId):
             BuilderHistorySection(moduleId: moduleId, events: store.history)
         case .releaseValidation:
-            if let release = store.release { BuilderValidationSection(release: release) }
+            if let job = store.job { BuilderValidationSection(job: job, store: store) }
         case .signatureStatus:
-            if let release = store.release { BuilderSignatureSection(release: release) }
+            if let job = store.job { BuilderSignatureSection(job: job) }
         case .publicationReview:
-            if let release = store.release { BuilderReviewSection(release: release, store: store) }
+            if let job = store.job { BuilderReviewSection(job: job, store: store) }
         case .buildLogs:
-            if let release = store.release { BuilderLogsSection(release: release) }
+            if let job = store.job { BuilderLogsSection(job: job) }
         case .failedRelease:
-            if let release = store.release { BuilderFailedReleaseSection(release: release, store: store) }
+            if let job = store.job { BuilderFailedReleaseSection(job: job, store: store) }
         }
     }
 }
@@ -137,7 +146,7 @@ private struct BuilderUnauthorizedSection: View {
         case .signedOut:
             "Release management requires a signed-in publisher account. Local Developer Studio previews stay separate from public publication."
         case .notAPublisher:
-            "The publisher API did not authorize this account. Owned modules and releases won’t appear until the backend says this account can publish."
+            "The publisher API did not authorize this account for this module. Founder or admin access is not a substitute for publisher ownership."
         }
     }
 }
@@ -230,22 +239,22 @@ private struct BuilderModuleDetailsSection: View {
             Button("Versions") { app.navigation.open(.builder(.versions(module.moduleId))) }
             Button("Create release") { app.navigation.open(.builder(.createRelease(module.moduleId))) }
             Button("Release history") { app.navigation.open(.builder(.releaseHistory(module.moduleId))) }
-            if let releaseId = module.latestReleaseId {
+            if let jobId = module.latestJobId {
                 Button("Release validation") {
-                    app.navigation.open(.builder(.releaseValidation(moduleId: module.moduleId, releaseId: releaseId)))
+                    app.navigation.open(.builder(.releaseValidation(moduleId: module.moduleId, jobId: jobId)))
                 }
                 Button("Signature status") {
-                    app.navigation.open(.builder(.signatureStatus(moduleId: module.moduleId, releaseId: releaseId)))
+                    app.navigation.open(.builder(.signatureStatus(moduleId: module.moduleId, jobId: jobId)))
                 }
                 Button("Publication review") {
-                    app.navigation.open(.builder(.publicationReview(moduleId: module.moduleId, releaseId: releaseId)))
+                    app.navigation.open(.builder(.publicationReview(moduleId: module.moduleId, jobId: jobId)))
                 }
                 Button("Build logs") {
-                    app.navigation.open(.builder(.buildLogs(moduleId: module.moduleId, releaseId: releaseId)))
+                    app.navigation.open(.builder(.buildLogs(moduleId: module.moduleId, jobId: jobId)))
                 }
-                if module.status == .failed || module.status == .validationFailed {
+                if module.status == .failed || module.status == .validationFailed || module.status == .conflicted {
                     Button("Failed release details") {
-                        app.navigation.open(.builder(.failedRelease(moduleId: module.moduleId, releaseId: releaseId)))
+                        app.navigation.open(.builder(.failedRelease(moduleId: module.moduleId, jobId: jobId)))
                     }
                 }
             }
@@ -278,9 +287,9 @@ private struct BuilderVersionsSection: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if let releaseId = version.releaseId {
-                        Button("Open release") {
-                            app.navigation.open(.builder(.publicationReview(moduleId: moduleId, releaseId: releaseId)))
+                    if let jobId = version.jobId {
+                        Button("Open job") {
+                            app.navigation.open(.builder(.publicationReview(moduleId: moduleId, jobId: jobId)))
                         }
                     }
                 }
@@ -293,52 +302,63 @@ private struct BuilderCreateReleaseSection: View {
     let moduleId: String
     @Bindable var store: BuilderStore
     @Environment(AppEnvironment.self) private var app
-    @State private var repository = ""
-    @State private var tag = ""
-    @State private var notes = ""
 
     var body: some View {
-        Section("Existing GitHub release") {
+        Section("Tagged GitHub releases") {
             Text("Connect a tagged GitHub release that already exists. Builder Console does not edit module source in the app.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            TextField("Repository (owner/name)", text: $repository)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("builder.create-release.repository")
-            TextField("Tag", text: $tag)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("builder.create-release.tag")
-            TextField("Notes", text: $notes, axis: .vertical)
-                .accessibilityIdentifier("builder.create-release.notes")
-            Button("Submit for validation") {
-                Task {
-                    let created = await store.createRelease(
-                        BuilderCreateReleaseRequest(
-                            moduleId: moduleId,
-                            repository: repository.trimmingCharacters(in: .whitespacesAndNewlines),
-                            tag: tag.trimmingCharacters(in: .whitespacesAndNewlines),
-                            notes: notes.trimmingCharacters(in: .whitespacesAndNewlines)
-                        )
-                    )
-                    if let created {
-                        app.navigation.open(.builder(.releaseValidation(moduleId: moduleId, releaseId: created.releaseId)))
+            if store.githubReleases.isEmpty {
+                Text("The publisher API returned no tagged GitHub releases for this module.")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("builder.create-release.empty")
+            }
+            ForEach(store.githubReleases) { release in
+                Button {
+                    Task { await submit(release) }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(release.title ?? release.tag).font(.headline)
+                        Text(release.tag).font(.caption).foregroundStyle(.secondary)
+                        if let repository = release.repository {
+                            Text(repository).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
+                .disabled(store.session == .loading)
+                .accessibilityIdentifier("builder.create-release.tag.\(release.tag)")
             }
-            .disabled(!canSubmit)
-            .accessibilityIdentifier("builder.create-release.submit")
-            Text("This starts validation. It does not publish a public registry release.")
+            Text("This starts an async release job. It does not publish a public registry release.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        if let job = store.job {
+            BuilderCandidatePreviewSection(job: job)
+        }
     }
 
-    private var canSubmit: Bool {
-        !repository.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && store.session != .loading
+    private func submit(_ release: BuilderGitHubRelease) async {
+        guard let repository = release.repository, !repository.isEmpty else {
+            store.lastAction = "The publisher API did not include a repository for this tag."
+            return
+        }
+        let created = await store.createJob(
+            BuilderCreateJobRequest(moduleId: moduleId, sourceRepository: repository, releaseTag: release.tag)
+        )
+        if let created {
+            app.navigation.open(nextRoute(for: created))
+        }
+    }
+
+    private func nextRoute(for job: BuilderReleaseJob) -> AppRoute {
+        switch job.status {
+        case .validationFailed, .failed, .conflicted:
+            return .builder(.failedRelease(moduleId: moduleId, jobId: job.jobId))
+        case .validating:
+            return .builder(.releaseValidation(moduleId: moduleId, jobId: job.jobId))
+        default:
+            return .builder(.publicationReview(moduleId: moduleId, jobId: job.jobId))
+        }
     }
 }
 
@@ -350,45 +370,76 @@ private struct BuilderHistorySection: View {
     var body: some View {
         Section {
             if events.isEmpty {
-                Text("The publisher API returned no release history.")
+                Text("The publisher API returned no version history.")
                     .foregroundStyle(.secondary)
             }
             ForEach(events) { event in
                 Button {
-                    if let releaseId = event.releaseId {
-                        app.navigation.open(.builder(.publicationReview(moduleId: moduleId, releaseId: releaseId)))
+                    if let jobId = event.jobId {
+                        app.navigation.open(.builder(.publicationReview(moduleId: moduleId, jobId: jobId)))
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(event.title).font(.headline)
-                        if let detail = event.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                        if let detail = event.detail, !detail.isEmpty {
+                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                        }
                         BuilderStatusLabel(status: event.status, raw: event.rawStatus)
                         if let timestamp = event.timestamp {
                             Text(timestamp).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                 }
-                .disabled(event.releaseId == nil)
+                .disabled(event.jobId == nil)
             }
         }
     }
 }
 
+private struct BuilderCandidatePreviewSection: View {
+    let job: BuilderReleaseJob
+
+    var body: some View {
+        Section("Candidate preview") {
+            BuilderJobIdentity(job: job)
+            if let identity = job.identity {
+                LabeledContent("Identity", value: identity)
+            }
+            if !job.permissions.isEmpty {
+                LabeledContent("Permissions", value: job.permissions.joined(separator: ", "))
+            }
+            if let digest = job.packageDigest { LabeledContent("Package", value: digest) }
+            if let digest = job.manifestDigest { LabeledContent("Manifest", value: digest) }
+            if let digest = job.frontendDigest { LabeledContent("Frontend", value: digest) }
+            if let commit = job.sourceCommit { LabeledContent("Commit", value: commit) }
+            if let repository = job.sourceRepository { LabeledContent("Repository", value: repository) }
+            if let tag = job.sourceTag { LabeledContent("Tag", value: tag) }
+        }
+        .accessibilityIdentifier("builder.candidate-preview")
+    }
+}
+
 private struct BuilderValidationSection: View {
-    let release: BuilderReleaseDetail
+    let job: BuilderReleaseJob
+    @Bindable var store: BuilderStore
 
     var body: some View {
         Section("Status") {
-            BuilderReleaseIdentity(release: release)
-            BuilderStatusLabel(status: release.status, raw: release.rawStatus)
-            if release.status == .validating {
+            BuilderJobIdentity(job: job)
+            BuilderStatusLabel(status: job.status, raw: job.rawStatus)
+            if job.status == .validating {
                 ProgressView("Validation in progress")
                     .accessibilityIdentifier("builder.validation.in-progress")
             }
+            Button("Start validation") {
+                Task { await store.validate() }
+            }
+            .disabled(!(job.status?.canStartValidation ?? false) || store.session == .loading)
+            .accessibilityIdentifier("builder.validation.start")
         }
-        if !release.issues.isEmpty {
+        if !job.issues.isEmpty {
             Section("Actionable errors") {
-                ForEach(release.issues) { issue in
+                ForEach(job.issues) { issue in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(issue.message)
                         HStack {
@@ -399,7 +450,7 @@ private struct BuilderValidationSection: View {
                 }
             }
             .accessibilityIdentifier("builder.validation.errors")
-        } else if release.status == .validationFailed {
+        } else if job.status == .validationFailed {
             Section {
                 Text("Validation failed, but the backend did not return specific errors.")
                     .foregroundStyle(.secondary)
@@ -409,12 +460,12 @@ private struct BuilderValidationSection: View {
 }
 
 private struct BuilderSignatureSection: View {
-    let release: BuilderReleaseDetail
+    let job: BuilderReleaseJob
 
     var body: some View {
         Section {
-            BuilderReleaseIdentity(release: release)
-            BuilderStatusLabel(status: release.signatureStatus, raw: release.signatureRawStatus)
+            BuilderJobIdentity(job: job)
+            BuilderStatusLabel(status: job.status, raw: job.rawStatus)
             Text(explanation)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -422,82 +473,82 @@ private struct BuilderSignatureSection: View {
     }
 
     private var explanation: String {
-        switch release.signatureStatus {
+        switch job.status {
         case .signatureMissing:
-            "The backend reports this release has no signature yet."
+            "The backend reports this release has no signature yet. It cannot be published."
         case .signatureInvalid:
-            "The backend reports the signature is invalid. A public publication should not proceed until this is corrected."
+            "The backend reports the signature is invalid. It cannot be published until this is corrected."
         case .signatureVerified:
-            "The backend verified this release’s signature."
+            "The backend verified this release’s publisher signature."
         case .none:
             "No signature status was returned."
         default:
-            "Showing the signature status exactly as the backend returned it."
+            "Showing the job status exactly as the backend returned it."
         }
     }
 }
 
 private struct BuilderReviewSection: View {
-    let release: BuilderReleaseDetail
+    let job: BuilderReleaseJob
     @Bindable var store: BuilderStore
     @State private var confirmPublish = false
+    @State private var acknowledgePermissionChanges = false
 
     var body: some View {
-        Section("Candidate") {
-            BuilderReleaseIdentity(release: release)
-            BuilderStatusLabel(status: release.status, raw: release.rawStatus)
-            if let repository = release.sourceRepository {
-                LabeledContent("Repository", value: repository)
-            }
-            if let tag = release.sourceTag {
-                LabeledContent("Tag", value: tag)
-            }
-            if let notes = release.reviewNotes, !notes.isEmpty {
-                Text(notes)
-            }
-        }
+        BuilderCandidatePreviewSection(job: job)
         Section("Review") {
-            if release.isPublished {
+            BuilderStatusLabel(status: job.status, raw: job.rawStatus)
+            if job.status == .publishing {
+                ProgressView("Publishing")
+                    .accessibilityIdentifier("builder.review.publishing")
+            }
+            if job.isPublished {
                 Text("The backend reports this release as published.")
                     .accessibilityIdentifier("builder.review.published")
-            } else {
+            } else if job.status?.blocksPublication == true {
+                Text("This job cannot be published while the signature is missing or invalid, or while validation has failed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("builder.review.not-publishable")
+            } else if job.isPublishable {
                 Text("Publication happens only after you confirm, and only if the publisher API accepts it. This console will not mark a release published unless the backend returns that status.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Toggle("I acknowledge any material permission changes", isOn: $acknowledgePermissionChanges)
+                    .accessibilityIdentifier("builder.review.acknowledge")
+                Button("Publish this release", role: .destructive) {
+                    confirmPublish = true
+                }
+                .disabled(store.session == .loading || !acknowledgePermissionChanges)
+                .accessibilityIdentifier("builder.review.publish")
+            } else {
+                Text("Publication is available only after independent validation succeeds and a verified publisher signature is present.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Button("Submit for review") {
-                Task { await store.submitForReview(releaseId: release.releaseId) }
-            }
-            .disabled(release.isPublished || store.session == .loading)
-            .accessibilityIdentifier("builder.review.submit")
-            Button("Publish this release", role: .destructive) {
-                confirmPublish = true
-            }
-            .disabled(release.isPublished || store.session == .loading)
-            .accessibilityIdentifier("builder.review.publish")
         }
         .confirmationDialog("Publish this release to the public registry?", isPresented: $confirmPublish, titleVisibility: .visible) {
             Button("Publish", role: .destructive) {
-                Task { await store.publish(releaseId: release.releaseId) }
+                Task { await store.publish(acknowledgePermissionChanges: acknowledgePermissionChanges) }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This asks the publisher API to publish \(release.version ?? release.releaseId). Only do this with founder approval.")
+            Text("This asks the publisher API to publish \(job.version ?? job.jobId). Only do this with founder approval.")
         }
     }
 }
 
 private struct BuilderLogsSection: View {
-    let release: BuilderReleaseDetail
+    let job: BuilderReleaseJob
 
     var body: some View {
         Section {
-            BuilderReleaseIdentity(release: release)
-            if release.logs.isEmpty {
-                Text("The publisher API returned no build logs for this release.")
+            BuilderJobIdentity(job: job)
+            if job.logs.isEmpty {
+                Text("The publisher API returned no build logs for this job.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(release.logs) { line in
+            ForEach(job.logs) { line in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(line.message).font(.footnote.monospaced())
                     HStack {
@@ -511,20 +562,17 @@ private struct BuilderLogsSection: View {
 }
 
 private struct BuilderFailedReleaseSection: View {
-    let release: BuilderReleaseDetail
+    let job: BuilderReleaseJob
     @Bindable var store: BuilderStore
 
     var body: some View {
         Section("Failure") {
-            BuilderReleaseIdentity(release: release)
-            BuilderStatusLabel(status: release.status, raw: release.rawStatus)
-            if let job = release.jobRawStatus {
-                LabeledContent("Job", value: job)
-            }
+            BuilderJobIdentity(job: job)
+            BuilderStatusLabel(status: job.status, raw: job.rawStatus)
         }
-        if !release.issues.isEmpty {
+        if !job.issues.isEmpty {
             Section("Actionable errors") {
-                ForEach(release.issues) { issue in
+                ForEach(job.issues) { issue in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(issue.message)
                         if let code = issue.code { Text(code).font(.caption).foregroundStyle(.secondary) }
@@ -537,33 +585,29 @@ private struct BuilderFailedReleaseSection: View {
             Button("Cancel job") {
                 Task { await store.cancelJob() }
             }
-            .disabled(!release.canCancelJob || release.jobId == nil || store.session == .loading)
+            .disabled((!job.canCancelJob && job.status == .cancelled) || job.isPublished || job.status == .cancelled || store.session == .loading)
             .accessibilityIdentifier("builder.failed.cancel")
-            Button("Resume job") {
-                Task { await store.resumeJob() }
-            }
-            .disabled(!release.canResumeJob || release.jobId == nil || store.session == .loading)
-            .accessibilityIdentifier("builder.failed.resume")
-            if release.jobId == nil {
-                Text("The backend did not return a job that can be cancelled or resumed.")
+            if job.status == .conflicted {
+                Text("Another change conflicted with this job. Refresh and try again after the publisher API reports a non-conflicted status.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("builder.failed.conflicted")
             }
         }
     }
 }
 
-private struct BuilderReleaseIdentity: View {
-    let release: BuilderReleaseDetail
+private struct BuilderJobIdentity: View {
+    let job: BuilderReleaseJob
 
     var body: some View {
-        if !release.moduleId.isEmpty {
-            LabeledContent("Module", value: release.moduleId)
+        if !job.moduleId.isEmpty {
+            LabeledContent("Module", value: job.moduleId)
         }
-        if let version = release.version {
+        if let version = job.version {
             LabeledContent("Version", value: version)
         }
-        LabeledContent("Release", value: release.releaseId)
+        LabeledContent("Job", value: job.jobId)
     }
 }
 
@@ -576,7 +620,7 @@ private struct BuilderStatusLabel: View {
             Text(status.label)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(status.isPublished ? Color.accentColor : .primary)
-                .accessibilityIdentifier(status.isPublished ? "builder.status.published" : "builder.status.\(identifier(for: status))")
+                .accessibilityIdentifier(status.isPublished ? "builder.status.published" : "builder.status.\(status.accessibilityToken)")
         } else if let raw, !raw.isEmpty {
             Text(raw)
                 .font(.subheadline)
@@ -586,22 +630,6 @@ private struct BuilderStatusLabel: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("builder.status.missing")
-        }
-    }
-
-    private func identifier(for status: BuilderStatusKind) -> String {
-        switch status {
-        case .validating: "validating"
-        case .validationFailed: "validation-failed"
-        case .signatureMissing: "signature-missing"
-        case .signatureInvalid: "signature-invalid"
-        case .signatureVerified: "signature-verified"
-        case .publicationReview: "review"
-        case .published: "published"
-        case .cancelled: "cancelled"
-        case .resumed: "resumed"
-        case .failed: "failed"
-        case .unknown: "unknown"
         }
     }
 }

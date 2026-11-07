@@ -3,28 +3,32 @@ import XCTest
 
 final class BuilderConsoleRouteTests: XCTestCase {
     func testBuilderRoutesRoundTrip() {
-        let moduleId = "digital.modula.vault-notes"
-        let releaseId = "rel-1"
+        let moduleId = "digital.modula.example"
+        let jobId = "job-1"
         let routes: [AppRoute] = [
             .builder(.myModules),
             .builder(.moduleDetails(moduleId)),
             .builder(.versions(moduleId)),
             .builder(.createRelease(moduleId)),
             .builder(.releaseHistory(moduleId)),
-            .builder(.releaseValidation(moduleId: moduleId, releaseId: releaseId)),
-            .builder(.signatureStatus(moduleId: moduleId, releaseId: releaseId)),
-            .builder(.publicationReview(moduleId: moduleId, releaseId: releaseId)),
-            .builder(.buildLogs(moduleId: moduleId, releaseId: releaseId)),
-            .builder(.failedRelease(moduleId: moduleId, releaseId: releaseId)),
+            .builder(.releaseValidation(moduleId: moduleId, jobId: jobId)),
+            .builder(.signatureStatus(moduleId: moduleId, jobId: jobId)),
+            .builder(.publicationReview(moduleId: moduleId, jobId: jobId)),
+            .builder(.buildLogs(moduleId: moduleId, jobId: jobId)),
+            .builder(.failedRelease(moduleId: moduleId, jobId: jobId)),
         ]
         XCTAssertEqual(RouteSerializer.serialize(.builder(.myModules)), "/builder")
         XCTAssertEqual(
             RouteSerializer.serialize(.builder(.moduleDetails(moduleId))),
-            "/builder/modules/digital.modula.vault-notes"
+            "/builder/modules/digital.modula.example"
         )
         XCTAssertEqual(
             RouteSerializer.serialize(.builder(.createRelease(moduleId))),
-            "/builder/modules/digital.modula.vault-notes/releases/new"
+            "/builder/modules/digital.modula.example/jobs/new"
+        )
+        XCTAssertEqual(
+            RouteSerializer.serialize(.builder(.publicationReview(moduleId: moduleId, jobId: jobId))),
+            "/builder/modules/digital.modula.example/jobs/job-1/review"
         )
         XCTAssertEqual(RouteParser.parse("/builder/modules"), .builder(.myModules))
         for route in routes {
@@ -45,27 +49,42 @@ final class BuilderStatusKindTests: XCTestCase {
         XCTAssertEqual(BuilderStatusKind.parse("live"), .unknown("live"))
         XCTAssertEqual(BuilderStatusKind.parse("released"), .unknown("released"))
         XCTAssertEqual(BuilderStatusKind.parse("public"), .unknown("public"))
+        XCTAssertEqual(BuilderStatusKind.parse("review"), .unknown("review"))
+        XCTAssertEqual(BuilderStatusKind.parse("unsigned"), .unknown("unsigned"))
         XCTAssertFalse(BuilderStatusKind.parse("live")?.isPublished == true)
-        XCTAssertFalse(BuilderStatusKind.parse("released")?.isPublished == true)
-        XCTAssertFalse(BuilderStatusKind.parse("ok")?.isPublished == true)
+        XCTAssertFalse(BuilderStatusKind.parse("ready_for_review")?.isPublished == true)
+        XCTAssertFalse(BuilderStatusKind.parse("publishing")?.isPublished == true)
         XCTAssertNil(BuilderStatusKind.parse(nil))
         XCTAssertNil(BuilderStatusKind.parse(""))
         XCTAssertNil(BuilderStatusKind.parse("   "))
     }
 
-    func testKnownReleaseStates() {
+    func testExactJobStates() {
+        XCTAssertEqual(BuilderStatusKind.parse("created"), .created)
+        XCTAssertEqual(BuilderStatusKind.parse("fetching"), .fetching)
         XCTAssertEqual(BuilderStatusKind.parse("validating"), .validating)
-        XCTAssertEqual(BuilderStatusKind.parse("validation-in-progress"), .validating)
-        XCTAssertEqual(BuilderStatusKind.parse("validation_failed"), .validationFailed)
         XCTAssertEqual(BuilderStatusKind.parse("signature_missing"), .signatureMissing)
-        XCTAssertEqual(BuilderStatusKind.parse("unsigned"), .signatureMissing)
-        XCTAssertEqual(BuilderStatusKind.parse("signature_invalid"), .signatureInvalid)
+        XCTAssertEqual(BuilderStatusKind.parse("signature-invalid"), .signatureInvalid)
         XCTAssertEqual(BuilderStatusKind.parse("signature_verified"), .signatureVerified)
-        XCTAssertEqual(BuilderStatusKind.parse("pending_review"), .publicationReview)
+        XCTAssertEqual(BuilderStatusKind.parse("validation_failed"), .validationFailed)
+        XCTAssertEqual(BuilderStatusKind.parse("ready_for_review"), .readyForReview)
+        XCTAssertEqual(BuilderStatusKind.parse("publishing"), .publishing)
         XCTAssertEqual(BuilderStatusKind.parse("cancelled"), .cancelled)
-        XCTAssertEqual(BuilderStatusKind.parse("canceled"), .cancelled)
-        XCTAssertEqual(BuilderStatusKind.parse("resumed"), .resumed)
         XCTAssertEqual(BuilderStatusKind.parse("failed"), .failed)
+        XCTAssertEqual(BuilderStatusKind.parse("conflicted"), .conflicted)
+        XCTAssertEqual(BuilderStatusKind.parse("canceled"), .unknown("canceled"))
+        XCTAssertEqual(BuilderStatusKind.parse("resumed"), .unknown("resumed"))
+        XCTAssertEqual(BuilderStatusKind.parse("error"), .unknown("error"))
+    }
+
+    func testPublicationRules() {
+        XCTAssertTrue(BuilderStatusKind.parse("ready_for_review")?.isPublishable == true)
+        XCTAssertTrue(BuilderStatusKind.parse("signature_missing")?.blocksPublication == true)
+        XCTAssertTrue(BuilderStatusKind.parse("signature_invalid")?.blocksPublication == true)
+        XCTAssertTrue(BuilderStatusKind.parse("validation_failed")?.blocksPublication == true)
+        XCTAssertFalse(BuilderStatusKind.parse("signature_verified")?.isPublishable == true)
+        XCTAssertFalse(BuilderStatusKind.parse("created")?.isPublishable == true)
+        XCTAssertFalse(BuilderStatusKind.parse("publishing")?.isPublishable == true)
     }
 }
 
@@ -84,9 +103,10 @@ final class BuilderSessionMappingTests: XCTestCase {
         } else {
             XCTFail("unconfigured must be unavailable")
         }
-        if case .failed = BuilderStore.session(for: APIError.rejected(500, "SERVER_UNAVAILABLE")) {
+        if case .failed(let message) = BuilderStore.session(for: APIError.rejected(409, "CONFLICT")) {
+            XCTAssertTrue(message.lowercased().contains("conflict"))
         } else {
-            XCTFail("server errors stay failed")
+            XCTFail("409 without a current job stays failed")
         }
     }
 }
@@ -96,15 +116,14 @@ final class BuilderJSONDecodingTests: XCTestCase {
         let json = JSONValue.object([
             "items": .array([
                 .object([
-                    "moduleId": .string("digital.modula.vault-notes"),
-                    "name": .string("Vault Notes"),
+                    "moduleId": .string("digital.modula.example"),
+                    "name": .string("Example"),
                     "status": .string("live"),
                 ]),
             ]),
         ])
         let modules = BuilderJSON.modules(from: json)
         XCTAssertEqual(modules.count, 1)
-        XCTAssertEqual(modules[0].moduleId, "digital.modula.vault-notes")
         XCTAssertEqual(modules[0].status, .unknown("live"))
         XCTAssertFalse(modules[0].isPublished)
     }
@@ -121,6 +140,30 @@ final class BuilderJSONDecodingTests: XCTestCase {
         ])
         let module = try XCTUnwrap(BuilderJSON.module(from: json))
         XCTAssertTrue(module.isPublished)
+    }
+
+    func testJobPreviewFieldsAndExactStatus() throws {
+        let json = JSONValue.object([
+            "jobId": .string("job-1"),
+            "moduleId": .string("digital.modula.example"),
+            "status": .string("ready_for_review"),
+            "sourceRepository": .string("modula-mod/example"),
+            "releaseTag": .string("v1.0.1"),
+            "preview": .object([
+                "version": .string("1.0.1"),
+                "identity": .string("digital.modula.example@1.0.1"),
+                "packageDigest": .string("aaa"),
+                "manifestDigest": .string("bbb"),
+                "frontendDigest": .string("ccc"),
+            ]),
+        ])
+        let job = try BuilderJSON.job(from: json)
+        XCTAssertEqual(job.status, .readyForReview)
+        XCTAssertTrue(job.isPublishable)
+        XCTAssertFalse(job.isPublished)
+        XCTAssertEqual(job.version, "1.0.1")
+        XCTAssertEqual(job.sourceTag, "v1.0.1")
+        XCTAssertEqual(job.packageDigest, "aaa")
     }
 }
 
@@ -148,7 +191,7 @@ final class BuilderStoreBehaviorTests: XCTestCase {
                 name: "Example",
                 summary: nil,
                 latestVersion: "1.0.0",
-                latestReleaseId: "rel-1",
+                latestJobId: "job-1",
                 rawStatus: "validation_failed",
                 status: .validationFailed
             ),
@@ -174,36 +217,66 @@ final class BuilderStoreBehaviorTests: XCTestCase {
 
     func testPublishDoesNotMarkUnknownStatusPublished() async {
         let client = MockBuilderClient()
-        client.releaseResult = BuilderReleaseDetail(
-            releaseId: "rel-1",
-            moduleId: "digital.modula.example",
-            version: "1.0.1",
-            rawStatus: "live",
-            status: .unknown("live"),
-            sourceRepository: "modula-mod/example",
-            sourceTag: "v1.0.1",
-            signatureRawStatus: nil,
-            signatureStatus: nil,
-            jobId: nil,
-            jobRawStatus: nil,
-            canCancelJob: false,
-            canResumeJob: false,
-            issues: [],
-            logs: [],
-            reviewNotes: nil,
-            history: []
-        )
+        client.jobResult = sampleJob(status: .readyForReview, raw: "ready_for_review")
+        client.publishResult = sampleJob(status: .unknown("live"), raw: "live")
         let store = BuilderStore(client: client)
-        await store.publish(releaseId: "rel-1")
-        XCTAssertFalse(store.release?.isPublished == true)
+        store.job = client.jobResult
+        await store.publish(acknowledgePermissionChanges: true)
+        XCTAssertFalse(store.job?.isPublished == true)
         XCTAssertTrue(store.lastAction.contains("not shown as published"))
     }
+
+    func testPublishIsRefusedUnlessReadyForReview() async {
+        let client = MockBuilderClient()
+        let store = BuilderStore(client: client)
+        store.job = sampleJob(status: .validationFailed, raw: "validation_failed")
+        await store.publish(acknowledgePermissionChanges: true)
+        XCTAssertTrue(store.lastAction.contains("only after validation succeeds"))
+        XCTAssertFalse(client.publishCalled)
+    }
+
+    func testConflictUpdatesCurrentJob() async {
+        let client = MockBuilderClient()
+        client.jobResult = sampleJob(status: .readyForReview, raw: "ready_for_review")
+        client.publishError = APIError.rejected(409, "CONFLICT")
+        let store = BuilderStore(client: client)
+        store.job = client.jobResult
+        await store.publish(acknowledgePermissionChanges: true)
+        XCTAssertEqual(store.job?.status, .conflicted)
+        XCTAssertEqual(store.session, .ready)
+        XCTAssertFalse(store.job?.isPublished == true)
+    }
+}
+
+private func sampleJob(status: BuilderStatusKind, raw: String) -> BuilderReleaseJob {
+    BuilderReleaseJob(
+        jobId: "job-1",
+        moduleId: "digital.modula.example",
+        version: "1.0.1",
+        identity: "digital.modula.example@1.0.1",
+        permissions: ["notes:read"],
+        packageDigest: "aaa",
+        manifestDigest: "bbb",
+        frontendDigest: "ccc",
+        rawStatus: raw,
+        status: status,
+        sourceRepository: "modula-mod/example",
+        sourceTag: "v1.0.1",
+        sourceCommit: "abc123",
+        issues: [],
+        logs: [],
+        canCancelJob: true,
+        materialPermissionChanges: false
+    )
 }
 
 final class MockBuilderClient: BuilderPublishingClient, @unchecked Sendable {
     var modulesResult: [BuilderModuleSummary] = []
     var modulesError: Error?
-    var releaseResult: BuilderReleaseDetail?
+    var jobResult: BuilderReleaseJob?
+    var publishResult: BuilderReleaseJob?
+    var publishError: Error?
+    var publishCalled = false
 
     func modules() async throws -> [BuilderModuleSummary] {
         if let modulesError { throw modulesError }
@@ -216,26 +289,29 @@ final class MockBuilderClient: BuilderPublishingClient, @unchecked Sendable {
     }
 
     func versions(moduleId: String) async throws -> [BuilderVersion] { [] }
-    func history(moduleId: String) async throws -> [BuilderHistoryEvent] { [] }
+    func githubReleases(moduleId: String) async throws -> [BuilderGitHubRelease] { [] }
 
-    func release(id: String) async throws -> BuilderReleaseDetail {
-        if let releaseResult { return releaseResult }
+    func job(id: String) async throws -> BuilderReleaseJob {
+        if let jobResult { return jobResult }
         throw APIError.rejected(404, "NOT_FOUND")
     }
 
-    func createRelease(_ request: BuilderCreateReleaseRequest) async throws -> BuilderReleaseDetail {
+    func logs(jobId: String) async throws -> [BuilderLogLine] { [] }
+
+    func createJob(_ request: BuilderCreateJobRequest) async throws -> BuilderReleaseJob {
         throw APIError.rejected(404, "NOT_FOUND")
     }
 
-    func submitForReview(releaseId: String) async throws -> BuilderReleaseDetail {
+    func validate(jobId: String) async throws -> BuilderReleaseJob {
         throw APIError.rejected(404, "NOT_FOUND")
     }
 
-    func publish(releaseId: String) async throws -> BuilderReleaseDetail {
-        if let releaseResult { return releaseResult }
+    func publish(jobId: String, acknowledgePermissionChanges: Bool) async throws -> BuilderReleaseJob {
+        publishCalled = true
+        if let publishError { throw publishError }
+        if let publishResult { return publishResult }
         throw APIError.rejected(404, "NOT_FOUND")
     }
 
-    func cancelJob(id: String) async throws -> BuilderReleaseDetail? { nil }
-    func resumeJob(id: String) async throws -> BuilderReleaseDetail? { nil }
+    func cancel(jobId: String) async throws -> BuilderReleaseJob? { nil }
 }
