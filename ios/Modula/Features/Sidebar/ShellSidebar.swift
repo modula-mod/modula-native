@@ -10,6 +10,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
     case settings
     case appearance
     case developer
+    case builder
 
     var id: String { rawValue }
 
@@ -21,6 +22,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .settings: "Settings"
         case .appearance: "Appearance"
         case .developer: "Module Studio"
+        case .builder: "Builder Console"
         }
     }
 
@@ -32,6 +34,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .settings: "Account and device"
         case .appearance: "Theme, type and motion"
         case .developer: "Create and edit modules"
+        case .builder: "Publish verified registry releases"
         }
     }
 
@@ -43,6 +46,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .settings: "gearshape"
         case .appearance: "paintpalette"
         case .developer: "wrench.and.screwdriver"
+        case .builder: "shippingbox"
         }
     }
 
@@ -54,6 +58,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .settings: .gray
         case .appearance: .pink
         case .developer: .indigo
+        case .builder: .teal
         }
     }
 
@@ -65,6 +70,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .settings: .settings(.root)
         case .appearance: .settings(.appearance(.root))
         case .developer: .developer(.studio)
+        case .builder: .builder(.myModules)
         }
     }
 
@@ -72,6 +78,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         switch self {
         case .saved, .drafts, .collections: true
         case .settings, .appearance, .developer: false
+        case .builder: true
         }
     }
 
@@ -79,7 +86,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         switch self {
         case .saved, .drafts, .collections: .library
         case .settings, .appearance: .manage
-        case .developer: .developer
+        case .developer, .builder: .developer
         }
     }
 
@@ -479,6 +486,7 @@ struct ShellSidebarView: View {
         var items = ShellSidebarDestination.allCases
             .filter { $0.section == .library }
             .map { ShellSidebarItem(id: $0.id, title: $0.title, symbol: $0.symbol, route: $0.route, requiresSignIn: $0.requiresSignIn) }
+        items.append(.init(id: "builder-console", title: "Builder Console", symbol: "shippingbox", route: .builder(.myModules), requiresSignIn: true))
         #if DEBUG
         items.append(.init(id: "developer", title: "Module Studio", symbol: "wrench.and.screwdriver", route: .developer(.studio), requiresSignIn: false))
         items.append(.init(id: "components", title: "Component Catalog", symbol: "square.grid.3x3", route: .developer(.components), requiresSignIn: false))

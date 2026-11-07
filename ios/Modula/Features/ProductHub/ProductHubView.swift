@@ -1592,6 +1592,10 @@ struct ProductHubView: View {
                         }
                     }
                     Section("Developers") {
+                        Button("Builder Console", systemImage: "shippingbox") {
+                            app.navigation.open(.builder(.myModules))
+                        }
+                        .accessibilityIdentifier("product-hub.builder-console")
                         Button("Developer Studio", systemImage: "hammer") {
                             app.navigation.open(.developer(.studio))
                         }

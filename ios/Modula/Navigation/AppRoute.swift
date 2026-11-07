@@ -219,6 +219,8 @@ enum AppRoute: Hashable {
     case reels(ReelsRoute)
     case teams(TeamsRoute)
     case developer(DeveloperRoute)
+    /// Authenticated publisher release-management console.
+    case builder(BuilderConsoleRoute)
     /// Transient Command Center surface — not a sixth root tab.
     case command
     case saved(SavedRoute)
@@ -231,7 +233,7 @@ enum AppRoute: Hashable {
         switch self {
         case .home: .home
         case .discover, .search: .discover
-        case .productHub, .module: .modules
+        case .productHub, .module, .builder: .modules
         case .activity, .notification: .activity
         case .profile, .me, .saved, .collections, .drafts: .profile
         default: nil
@@ -318,6 +320,8 @@ enum RouteParser {
         case "developer":
             guard p.count == 2, let route = DeveloperRoute(rawValue: p[1]) else { return nil }
             return .developer(route)
+        case "builder":
+            return parseBuilder(p)
         case "command":
             guard p.count == 1 else { return nil }
             return .command
@@ -489,6 +493,37 @@ enum RouteParser {
         return (parts, query)
     }
 
+    private static func parseBuilder(_ p: [String]) -> AppRoute? {
+        if p.count == 1 || (p.count == 2 && p[1] == "modules") {
+            return .builder(.myModules)
+        }
+        guard p.count >= 3, p[1] == "modules", validID(p[2]) else { return nil }
+        let id = p[2]
+        if p.count == 3 { return .builder(.moduleDetails(id)) }
+        if p.count == 4 {
+            switch p[3] {
+            case "versions": return .builder(.versions(id))
+            case "history": return .builder(.releaseHistory(id))
+            default: return nil
+            }
+        }
+        if p.count == 5, p[3] == "releases", p[4] == "new" {
+            return .builder(.createRelease(id))
+        }
+        guard p.count >= 5, p[3] == "releases", validID(p[4]) else { return nil }
+        let releaseId = p[4]
+        if p.count == 5 { return .builder(.publicationReview(moduleId: id, releaseId: releaseId)) }
+        guard p.count == 6 else { return nil }
+        switch p[5] {
+        case "validation": return .builder(.releaseValidation(moduleId: id, releaseId: releaseId))
+        case "signature": return .builder(.signatureStatus(moduleId: id, releaseId: releaseId))
+        case "review": return .builder(.publicationReview(moduleId: id, releaseId: releaseId))
+        case "logs": return .builder(.buildLogs(moduleId: id, releaseId: releaseId))
+        case "failed": return .builder(.failedRelease(moduleId: id, releaseId: releaseId))
+        default: return nil
+        }
+    }
+
     static func validID(_ value: String) -> Bool {
         !value.isEmpty && value.count <= 160 && value != "." && value != ".." &&
         value.range(of: "^[A-Za-z0-9._:-]+$", options: .regularExpression) != nil
@@ -545,6 +580,7 @@ enum RouteSerializer {
         case .teams(let route):
             switch route { case .root: "/teams"; case .create: "/teams/create"; case .team(let id, let section): path("teams", id, section.rawValue) }
         case .developer(let route): path("developer", route.rawValue)
+        case .builder(let route): builder(route)
         case .command: "/command"
         case .saved(let route):
             switch route {
@@ -646,6 +682,20 @@ enum RouteSerializer {
         guard let query, !query.isEmpty else { return path }
         var components = URLComponents(); components.path = path; components.queryItems = [URLQueryItem(name: "q", value: query)]
         return components.string ?? path
+    }
+    private static func builder(_ route: BuilderConsoleRoute) -> String {
+        switch route {
+        case .myModules: "/builder"
+        case .moduleDetails(let id): path("builder", "modules", id)
+        case .versions(let id): path("builder", "modules", id, "versions")
+        case .createRelease(let id): path("builder", "modules", id, "releases", "new")
+        case .releaseHistory(let id): path("builder", "modules", id, "history")
+        case .releaseValidation(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "validation")
+        case .signatureStatus(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "signature")
+        case .publicationReview(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "review")
+        case .buildLogs(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "logs")
+        case .failedRelease(let id, let releaseId): path("builder", "modules", id, "releases", releaseId, "failed")
+        }
     }
     private static func path(_ values: String?...) -> String { "/" + values.compactMap { $0 }.joined(separator: "/") }
 }

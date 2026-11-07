@@ -1090,6 +1090,8 @@ struct DeveloperSettingsHost: View {
                 CommunityDeveloperEntry()
                 Button("Module Studio") { app.navigation.open(.developer(.studio)) }
                     .accessibilityIdentifier("developer.settings.studio")
+                Button("Builder Console") { app.navigation.open(.builder(.myModules)) }
+                    .accessibilityIdentifier("developer.settings.builder")
                 Button("Runtime") { app.navigation.open(.settings(.developer(.runtime))) }
                 Button("Modules") { app.navigation.open(.settings(.developer(.modules))) }
                 Button("Network") { app.navigation.open(.settings(.developer(.network))) }

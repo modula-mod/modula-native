@@ -221,6 +221,9 @@
 		M90100000000000000000007 /* ModuleActionBroker.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000007 /* ModuleActionBroker.swift */; };
 		M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000008 /* ModuleProjectGenerator.swift */; };
 		M90100000000000000000009 /* DeveloperStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000009 /* DeveloperStudioView.swift */; };
+		B90100000000000000000001 /* BuilderModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80100000000000000000001 /* BuilderModels.swift */; };
+		B90100000000000000000002 /* BuilderAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80100000000000000000002 /* BuilderAPI.swift */; };
+		B90100000000000000000003 /* BuilderConsoleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80100000000000000000003 /* BuilderConsoleViews.swift */; };
 		93AFDE81000E32DA131CDFB4 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46F14EB7791E789BBE2A473A /* HomeView.swift */; };
 		98B1FF0A78D3F224FB40C690 /* IntelligenceToolValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4CC36E2CB4875EBEDB19A1A /* IntelligenceToolValidation.swift */; };
 		9B142191BFBCE380907C8378 /* GeneratedDesignContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69B093117E45986E847387DC /* GeneratedDesignContract.swift */; };
@@ -355,6 +358,7 @@
 		DD2D9165C4BF6D11F9F01BC4 /* ProductHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAE09CBC367DDAC2E39D358A /* ProductHubView.swift */; };
 		D98B000000000000000000B3 /* ProductHubLayouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A3 /* ProductHubLayouts.swift */; };
 		D98B000000000000000000B4 /* ProductHubLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A4 /* ProductHubLayoutTests.swift */; };
+		B901000000000000000000B4 /* BuilderConsoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B801000000000000000000A4 /* BuilderConsoleTests.swift */; };
 		37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */; };
 		E0D95AA46131E2250F52B55D /* NodusKnowledgeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC3695AE2813EB68FE1AE272 /* NodusKnowledgeModels.swift */; };
 		E20100000000000000000001 /* DiscoverModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000001 /* DiscoverModels.swift */; };
@@ -795,6 +799,9 @@
 		M80100000000000000000007 /* ModuleActionBroker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleActionBroker.swift; path = ModuleRuntime/ModuleActionBroker.swift; sourceTree = "<group>"; };
 		M80100000000000000000008 /* ModuleProjectGenerator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleProjectGenerator.swift; path = Features/Developer/ModuleProjectGenerator.swift; sourceTree = "<group>"; };
 		M80100000000000000000009 /* DeveloperStudioView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeveloperStudioView.swift; path = Features/Developer/DeveloperStudioView.swift; sourceTree = "<group>"; };
+		B80100000000000000000001 /* BuilderModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderModels.swift; path = Features/Builder/BuilderModels.swift; sourceTree = "<group>"; };
+		B80100000000000000000002 /* BuilderAPI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderAPI.swift; path = Features/Builder/BuilderAPI.swift; sourceTree = "<group>"; };
+		B80100000000000000000003 /* BuilderConsoleViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BuilderConsoleViews.swift; path = Features/Builder/BuilderConsoleViews.swift; sourceTree = "<group>"; };
 		AD892F52CC60A67EF80BCB01 /* IntelligenceError.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceError.swift; path = Core/Intelligence/Contracts/IntelligenceError.swift; sourceTree = "<group>"; };
 		ADB419E3CAE3BA05CB1C1E59 /* ModulaDesignSystem.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaDesignSystem.swift; path = DesignSystem/ModulaDesignSystem.swift; sourceTree = "<group>"; };
 		B1CE650B6C652A42BE2E3FE4 /* AppRoute.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppRoute.swift; path = Navigation/AppRoute.swift; sourceTree = "<group>"; };
@@ -864,6 +871,7 @@
 		DAE09CBC367DDAC2E39D358A /* ProductHubView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubView.swift; path = Features/ProductHub/ProductHubView.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A3 /* ProductHubLayouts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubLayouts.swift; path = Features/ProductHub/ProductHubLayouts.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A4 /* ProductHubLayoutTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductHubLayoutTests.swift; sourceTree = "<group>"; };
+		B801000000000000000000A4 /* BuilderConsoleTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BuilderConsoleTests.swift; sourceTree = "<group>"; };
 		15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GubicBridgeTests.swift; sourceTree = "<group>"; };
 		DC4EF43E9E96C1202C4F7E36 /* Debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		DE7A82A7615F703ED7EFABC2 /* libPods-ModulaTests.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-ModulaTests.a"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1118,6 +1126,7 @@
 				E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */,
 				D98B000000000000000000A1 /* AppearanceExperienceTests.swift */,
 				D98B000000000000000000A4 /* ProductHubLayoutTests.swift */,
+				B801000000000000000000A4 /* BuilderConsoleTests.swift */,
 				15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */,
 				04756B524E52AA56A61D2E0D /* LocalizationCatalogTests.swift */,
 				BFC9EF1CC67951AB29E6F94B /* ModuleSecurityTests.swift */,
@@ -1572,6 +1581,9 @@
 				C90100000000000000000022 /* NodusLibraryBrowser.swift */,
 				M80100000000000000000008 /* ModuleProjectGenerator.swift */,
 				M80100000000000000000009 /* DeveloperStudioView.swift */,
+				B80100000000000000000001 /* BuilderModels.swift */,
+				B80100000000000000000002 /* BuilderAPI.swift */,
+				B80100000000000000000003 /* BuilderConsoleViews.swift */,
 				A60100000000000000000001 /* NodusAnswer.swift */,
 				A60100000000000000000002 /* NodusFreshnessClassifier.swift */,
 				A60100000000000000000003 /* NodusConfidenceEngine.swift */,
@@ -1952,6 +1964,7 @@
 				C59E2B2B2C1ADAAEF63808CA /* NativeFoundationTests.swift in Sources */,
 				D98B000000000000000000B1 /* AppearanceExperienceTests.swift in Sources */,
 				D98B000000000000000000B4 /* ProductHubLayoutTests.swift in Sources */,
+				B901000000000000000000B4 /* BuilderConsoleTests.swift in Sources */,
 				37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */,
 				5900B968FE1D07B3EE4DAEA0 /* LocalizationCatalogTests.swift in Sources */,
 				6ACC1709897F66B0E80839F2 /* ModuleSecurityTests.swift in Sources */,
@@ -2251,6 +2264,9 @@
 				M90100000000000000000007 /* ModuleActionBroker.swift in Sources */,
 				M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */,
 				M90100000000000000000009 /* DeveloperStudioView.swift in Sources */,
+				B90100000000000000000001 /* BuilderModels.swift in Sources */,
+				B90100000000000000000002 /* BuilderAPI.swift in Sources */,
+				B90100000000000000000003 /* BuilderConsoleViews.swift in Sources */,
 				36217ECF8FA82AEF220905B2 /* ModuleSession.swift in Sources */,
 				EE84C2D615FD8B38CF506921 /* ModuleCompatibility.swift in Sources */,
 				18C0C36383D976CD0F415505 /* ReactNativeContainer.swift in Sources */,

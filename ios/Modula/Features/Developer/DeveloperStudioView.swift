@@ -136,12 +136,18 @@ struct DeveloperStudioView: View {
                     .accessibilityIdentifier("developer.studio.validate")
                 Button("Install in this app") { generate(install: true) }
                     .accessibilityIdentifier("developer.studio.install")
-                Button("Publish update") { publishUpdate() }
-                    .accessibilityIdentifier("developer.studio.update")
+                Button("Update local preview") { updateLocalPreview() }
+                    .accessibilityIdentifier("developer.studio.local-preview")
                 Button("Roll back") { rollback() }
                     .accessibilityIdentifier("developer.studio.rollback")
                 Button(showPreview ? "Hide native preview" : "Preview on this device") { showPreview.toggle(); refreshPreview() }
                     .accessibilityIdentifier("developer.studio.preview")
+                Button("Builder Console") { app.navigation.open(.builder(.myModules)) }
+                    .accessibilityIdentifier("developer.studio.builder-console")
+                Text("Updating a local preview installs this draft on this device. It does not publish a verified registry release.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("developer.studio.local-preview.note")
                 if !status.isEmpty {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
                 }
@@ -193,7 +199,7 @@ struct DeveloperStudioView: View {
         }
     }
 
-    private func publishUpdate() {
+    private func updateLocalPreview() {
         draft.version = draft.bumpedVersion()
         draft.paragraphs.append("Updated to \(draft.version) without rebuilding Modula.")
         generate(install: true)

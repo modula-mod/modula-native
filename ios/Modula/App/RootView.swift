@@ -316,6 +316,7 @@ struct RouteView: View {
             #endif
         case .developer(.studio): DeveloperStudioView()
         case .developer(let route): DevelopmentRouteView(title: route.rawValue.capitalized, symbol: "hammer")
+        case .builder(let route): BuilderConsoleView(route: route)
         case .command:
             CommandCenterView(context: .global)
         case .saved(let section):
