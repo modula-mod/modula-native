@@ -150,7 +150,7 @@ struct ConversationListView: View {
 
     /// Scope, search and filters scroll with the list (like Messages), so the large title
     /// collapses normally instead of starting half-faded under a tall pinned bar.
-    private var header: some View {
+    private func header(matches: Int) -> some View {
         VStack(spacing: 8) {
             if circleOpen && !circle.isEmpty {
                 circleRow
@@ -159,9 +159,33 @@ struct ConversationListView: View {
             MessagesScopePicker(selection: .inbox)
             MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation")
                 .padding(.horizontal, ModulaLayout.contentInset)
+            searchScopeCaption(matches: matches)
             filterRow
         }
         .padding(.bottom, 6)
+    }
+
+    /// Roadmap #07: say exactly what a search covered, so a partial local search is never
+    /// mistaken for a full account-history search.
+    @ViewBuilder
+    private func searchScopeCaption(matches: Int) -> some View {
+        let query = app.messaging.conversationQuery.trimmingCharacters(in: .whitespaces)
+        if !query.isEmpty {
+            let loaded = app.messaging.conversations.count
+            let found = matches == 1 ? "1 match" : "\(matches) matches"
+            let scope = loaded == 1 ? "1 loaded conversation" : "\(loaded) loaded conversations"
+            Label {
+                Text("\(found) · searched \(scope) on this device: names, nicknames, handles and latest messages")
+            } icon: {
+                Image(systemName: "iphone")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, ModulaLayout.contentInset + 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("messages.search.scope")
+        }
     }
 
     /// The circle springs open into a scrollable row; tap a face to jump into that chat (Fitts: big targets).
@@ -245,14 +269,14 @@ struct ConversationListView: View {
         let searching = !app.messaging.conversationQuery.trimmingCharacters(in: .whitespaces).isEmpty
         if items.isEmpty {
             VStack(spacing: 0) {
-                header
+                header(matches: items.count)
                 emptyState(searching: searching)
                     .frame(maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity, alignment: .top)
         } else {
             List {
-                header
+                header(matches: items.count)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -427,6 +451,44 @@ struct ConversationListView: View {
     }
 }
 
+/// Roadmap #03: marks where this device's unread messages start.
+struct MessageUnreadSeparator: View {
+    @Environment(AppEnvironment.self) private var app
+    var body: some View {
+        HStack(spacing: 8) {
+            Rectangle().fill(app.appearance.liveAccent.opacity(0.5)).frame(height: 1)
+            Text("New messages")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(app.appearance.liveAccent)
+                .fixedSize()
+            Rectangle().fill(app.appearance.liveAccent.opacity(0.5)).frame(height: 1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("New messages start here")
+        .accessibilityIdentifier("messages.unreadSeparator")
+    }
+}
+
+/// Roadmap #07: bold, accent-coloured search matches (case and accent insensitive).
+enum MessageSearchHighlight {
+    static func attributed(_ text: String, query: String, accent: Color) -> AttributedString {
+        var result = AttributedString(text)
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return result }
+        var searchStart = text.startIndex
+        while searchStart < text.endIndex,
+              let found = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: searchStart..<text.endIndex) {
+            if let lower = AttributedString.Index(found.lowerBound, within: result),
+               let upper = AttributedString.Index(found.upperBound, within: result) {
+                result[lower..<upper].inlinePresentationIntent = .stronglyEmphasized
+                result[lower..<upper].foregroundColor = accent
+            }
+            searchStart = found.upperBound
+        }
+        return result
+    }
+}
+
 /// Liquid Glass search capsule (local filter over loaded chats).
 struct MessagesGlassSearchField: View {
     @Binding var text: String
@@ -522,6 +584,7 @@ struct ConversationRow: View {
     var draft: String? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.routeTransitionNamespace) private var routeTransitions
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var isGroup: Bool { conversation.kind == .group || conversation.participants.count > 1 }
     private var lastIsOwn: Bool {
@@ -533,11 +596,16 @@ struct ConversationRow: View {
         let unread = conversation.isUnread
         let accent = app.appearance.liveAccent
         HStack(alignment: .center, spacing: 12) {
-            ConversationAvatar(participants: conversation.participants, unread: unread, size: 54)
+            ConversationAvatar(participants: conversation.participants, unread: unread, size: dynamicTypeSize.isAccessibilitySize ? 40 : 54)
                 .modulaZoomSource(id: "conversation.\(conversation.id)", namespace: routeTransitions)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(app.messaging.title(for: conversation))
+                // Roadmap #18: at accessibility sizes the time moves under the name instead of
+                // squeezing it.
+                let titleLayout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                titleLayout {
+                    Text(MessageSearchHighlight.attributed(app.messaging.title(for: conversation), query: app.messaging.conversationQuery, accent: accent))
                         .font(.body.weight(unread ? .semibold : .medium))
                         .lineLimit(1)
                     if isGroup {
@@ -552,7 +620,7 @@ struct ConversationRow: View {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(accent)
                             .accessibilityHidden(true)
                     }
-                    Spacer(minLength: 6)
+                    if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
                     Text(Self.relative(conversation.updatedAt))
                         .font(.caption.weight(unread ? .semibold : .regular))
                         .foregroundStyle(unread ? accent : Color.secondary)
@@ -585,15 +653,17 @@ struct ConversationRow: View {
         if let draft {
             return Text("Draft: ").fontWeight(.semibold).foregroundStyle(app.appearance.liveAccent) + Text(draft)
         }
-        let body = conversation.lastMessage?.body ?? ""
-        if body.isEmpty { return Text("No messages yet").italic() }
-        if lastIsOwn { return Text("You: ").fontWeight(.medium) + Text(body) }
+        let raw = conversation.lastMessage?.body ?? ""
+        if raw.isEmpty { return Text("No messages yet").italic() }
+        // Roadmap #07: matched words are highlighted while searching.
+        let body = Text(MessageSearchHighlight.attributed(raw, query: app.messaging.conversationQuery, accent: app.appearance.liveAccent))
+        if lastIsOwn { return Text("You: ").fontWeight(.medium) + body }
         if isGroup, let senderID = conversation.lastMessage?.senderID,
            let sender = conversation.participants.first(where: { $0.id == senderID }) {
             let first = sender.displayName.split(separator: " ").first.map(String.init) ?? sender.displayName
-            return Text("\(first): ").fontWeight(.medium) + Text(body)
+            return Text("\(first): ").fontWeight(.medium) + body
         }
-        return Text(body)
+        return body
     }
 
     private var accessibilityLabel: String {
@@ -690,6 +760,8 @@ struct ConversationView: View {
     @State private var replyQuote: String?
     @State private var composerFocused = false
     @State private var isAtBottom = true
+    @State private var pinnedBeforeKeyboard = false
+    @State private var pinnedBeforeInfo = false
     @State private var unseenCount = 0
     @State private var forwarding: Message?
     @State private var showInfo = false
@@ -699,6 +771,10 @@ struct ConversationView: View {
     @State private var unsending: Message?
     @State private var flyText: String?
     @State private var flyUp = false
+    @State private var firstUnreadID: MessageID?
+    @State private var resolvedUnread = false
+    @State private var highlightedID: MessageID?
+    @AppStorage("messages.gestureTip.dismissed") private var gestureTipDismissed = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -725,6 +801,7 @@ struct ConversationView: View {
             // Composer floats over the thread so messages scroll under its glass.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    gestureTip
                     smartReplies
                     composer
                 }
@@ -734,7 +811,11 @@ struct ConversationView: View {
             }
             .sheet(isPresented: $showInfo) {
                 ChatInfoSheet(conversationID: conversationID) { id in jumpTarget = id }
+                    .messageLinkInspector()
             }
+            // Roadmap #14: links in this chat (bubbles and Chat info) open an inspector first,
+            // so the real destination is visible before leaving the conversation.
+            .messageLinkInspector()
             .navigationBarTitleDisplayMode(.inline)
             .modulaSoftScrollEdge()
             .navigationTitle(conversation?.title ?? "Conversation")
@@ -833,8 +914,22 @@ struct ConversationView: View {
                                     .padding(.top, index == 0 ? 0 : 14)
                                     .padding(.bottom, 6)
                             }
+                            if message.id == firstUnreadID {
+                                MessageUnreadSeparator()
+                                    .padding(.top, 14)
+                                    .padding(.bottom, 6)
+                            }
                             MessageBubble(message: message, position: position, showsStatus: message.id == lastOwnID) { action in
                                 handle(action, message: message)
+                            }
+                            // Roadmap #09: the original of a tapped reply quote glows briefly.
+                            .background {
+                                if highlightedID == message.id {
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                        .fill(app.appearance.liveAccent.opacity(0.18))
+                                        .padding(-6)
+                                        .transition(.opacity)
+                                }
                             }
                             // Tight spacing inside a run of messages, roomier between senders.
                             .padding(.top, index == 0 ? 0 : (position.startsGroup ? 10 : 2))
@@ -866,6 +961,25 @@ struct ConversationView: View {
                         isAtBottom = atBottom
                         if atBottom { unseenCount = 0 }
                     }
+                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
+                }
+                // Roadmap #03: open at the first message that arrived since this device last
+                // reached the end of the chat, marked "New messages". Otherwise the newest.
+                .onAppear {
+                    guard !resolvedUnread else { return }
+                    resolvedUnread = true
+                    firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
+                    if let target = firstUnreadID {
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(60))
+                            proxy.scrollTo(target, anchor: .top)
+                        }
+                    } else if let last = items.last?.id {
+                        app.messaging.markReadLocally(last, in: conversationID)
+                    }
+                }
+                .onDisappear {
+                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
                 }
                 // Follow the conversation only when the reader is already at the end or just sent:
                 // never yank someone reading history (respect for the user's place = control).
@@ -873,6 +987,7 @@ struct ConversationView: View {
                     guard let last = items.last else { return }
                     if last.isOwn || isAtBottom {
                         scrollToLatest(items, proxy: proxy)
+                        app.messaging.markReadLocally(last.id, in: conversationID)
                     } else {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { unseenCount += 1 }
                     }
@@ -882,8 +997,70 @@ struct ConversationView: View {
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.35)) { proxy.scrollTo(target, anchor: .center) }
                     jumpTarget = nil
                 }
+                // Roadmap #02: the keyboard shrinks the viewport without moving the content, so a
+                // reader pinned to the newest message lost it behind the keyboard. Remember "pinned"
+                // before the keyboard animates, and re-pin once it is up. Readers in history keep
+                // their place (the top of the viewport doesn't move).
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    pinnedBeforeKeyboard = isAtBottom
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    guard pinnedBeforeKeyboard else { return }
+                    scrollToLatest(items, proxy: proxy)
+                }
+                // Returning from Chat info: a reader who was at the end comes back at the end,
+                // including anything that arrived while the sheet was up.
+                .onChange(of: showInfo) { _, open in
+                    if open {
+                        pinnedBeforeInfo = isAtBottom
+                    } else if pinnedBeforeInfo {
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(80))
+                            scrollToLatest(items, proxy: proxy)
+                        }
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) { jumpControl(items: items, proxy: proxy) }
             }
+        }
+    }
+
+    /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
+    /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
+    @ViewBuilder
+    private var gestureTip: some View {
+        if !gestureTipDismissed, !app.messaging.messages(for: conversationID).isEmpty {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "hand.tap").font(.title3).foregroundStyle(app.appearance.liveAccent)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Chat shortcuts").font(.subheadline.weight(.semibold))
+                    Text("Touch and hold a message for Reply, React, Copy and more. Shortcuts: double-tap to ❤️, swipe right to reply. Tap a quote to see the original.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Gesture settings") {
+                        app.navigation.open(.settings(.gestures(.root)))
+                    }
+                    .font(.caption.weight(.semibold))
+                    .accessibilityIdentifier("messages.gestureTip.settings")
+                }
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy) { gestureTipDismissed = true }
+                } label: {
+                    Image(systemName: "xmark").font(.caption.weight(.bold)).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss chat shortcuts")
+                .accessibilityIdentifier("messages.gestureTip.dismiss")
+            }
+            .padding(12)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, 6)
+            .transition(.opacity)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("messages.gestureTip")
         }
     }
 
@@ -985,10 +1162,47 @@ struct ConversationView: View {
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
             guard scenePhase == .active else { continue }
-            if await app.messaging.pollThread(conversationID) > 0 {
+            let added = await app.messaging.pollThread(conversationID)
+            if added > 0 {
                 HapticEngine.shared.play(.selection)
+                announceIncoming(count: added)
             }
         }
+    }
+
+    /// Roadmap #09: scroll to (and briefly highlight) the message a reply quotes, when it is in
+    /// the loaded history. Otherwise say so plainly rather than reconstructing it.
+    private func jumpToOriginal(_ id: MessageID, deleted: Bool) {
+        let items = app.messaging.messages(for: conversationID)
+        guard let original = items.first(where: { $0.id == id }) else {
+            app.navigation.flash(deleted ? "The original message was unsent" : "The original message isn’t loaded", symbol: "text.bubble")
+            return
+        }
+        if original.isDeleted {
+            app.navigation.flash("The original message was unsent", symbol: "text.bubble")
+            return
+        }
+        HapticEngine.shared.play(.selection)
+        jumpTarget = id
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { highlightedID = id }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.6))
+            withAnimation(.easeOut(duration: 0.4)) { if highlightedID == id { highlightedID = nil } }
+        }
+        AccessibilityNotification.Announcement("Showing the original message from \(original.isOwn ? "you" : original.sender.displayName)").post()
+    }
+
+    /// Roadmap #13: tell VoiceOver users something arrived without moving their focus or
+    /// reading the message aloud (they choose when to go and read it).
+    private func announceIncoming(count: Int) {
+        guard UIAccessibility.isVoiceOverRunning else { return }
+        let sender = app.messaging.messages(for: conversationID).last(where: { !$0.isOwn })?.sender.displayName
+        let text = count == 1
+            ? "New message" + (sender.map { " from \($0)" } ?? "")
+            : "\(count) new messages"
+        var announcement = AttributedString(text)
+        announcement.accessibilitySpeechAnnouncementPriority = .low
+        AccessibilityNotification.Announcement(announcement).post()
     }
 
     private func scrollToLatest(_ items: [Message], proxy: ScrollViewProxy) {
@@ -1037,14 +1251,15 @@ struct ConversationView: View {
     }
 
     /// The words lift off the composer and settle into the thread (peak-end: sending feels good).
+    /// Roadmap #19: under Reduce Motion the sent words fade out in place instead of
+    /// lifting off, so the "sent" confirmation is still there without movement.
     private func launchFlyIn(_ text: String) {
-        guard !reduceMotion else { return }
         flyUp = false
         flyText = text
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(16))
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { flyUp = true }
-            try? await Task.sleep(for: .milliseconds(460))
+            withAnimation(reduceMotion ? .easeOut(duration: 0.4) : .spring(response: 0.42, dampingFraction: 0.8)) { flyUp = true }
+            try? await Task.sleep(for: .milliseconds(reduceMotion ? 420 : 460))
             flyText = nil
             flyUp = false
         }
@@ -1061,8 +1276,8 @@ struct ConversationView: View {
                 .padding(.vertical, 10)
                 .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(app.appearance.liveAccent))
                 .frame(maxWidth: 280, alignment: .trailing)
-                .scaleEffect(flyUp ? 1 : 0.9, anchor: .bottomTrailing)
-                .offset(y: flyUp ? -96 : 0)
+                .scaleEffect(reduceMotion || flyUp ? 1 : 0.9, anchor: .bottomTrailing)
+                .offset(y: reduceMotion ? 0 : (flyUp ? -96 : 0))
                 .opacity(flyUp ? 0 : 1)
                 .padding(.trailing, ModulaLayout.contentInset)
                 .padding(.bottom, 4)
@@ -1142,6 +1357,8 @@ struct ConversationView: View {
             Task { _ = await app.messaging.report(message: message) }
         case let id where id.hasPrefix("react:"):
             Task { await app.messaging.toggleReaction(String(id.dropFirst(6)), on: message) }
+        case let id where id.hasPrefix("jumpReply:"):
+            jumpToOriginal(MessageID(id.dropFirst(10)), deleted: message.replyTo?.deleted == true)
         case "reply":
             // Swipe-to-reply (Settings → Gestures): quote the message into the composer.
             // There is no reply-to field on POST /v1/conversations/:id/messages, so the quote stays in the text.
@@ -1198,14 +1415,19 @@ struct MessageBubble: View {
     var onAction: (ModulaContextAction) -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
+    /// Roadmap #18: at accessibility text sizes bubbles use nearly the full width (smaller side
+    /// gutter, no avatar column) so large text wraps less and stays readable.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private var largeText: Bool { dynamicTypeSize.isAccessibilitySize }
+    private var sideGutter: CGFloat { largeText ? 12 : 48 }
 
     private static let avatarSize = 28.0
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if message.isOwn {
-                Spacer(minLength: 48)
-            } else {
+                Spacer(minLength: sideGutter)
+            } else if !largeText {
                 // Avatar only on the last bubble of an incoming run; keep the
                 // gutter elsewhere so the run stays aligned.
                 Group {
@@ -1220,7 +1442,15 @@ struct MessageBubble: View {
             }
             VStack(alignment: message.isOwn ? .trailing : .leading, spacing: 6) {
                 if let replyTo = message.replyTo, !message.isDeleted {
-                    MessageReplyQuote(preview: replyTo)
+                    // Roadmap #09: tapping the quote jumps to the original message.
+                    Button {
+                        onAction(.init(id: "jumpReply:\(replyTo.id)", title: "Show original"))
+                    } label: {
+                        MessageReplyQuote(preview: replyTo)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows the original message")
+                    .accessibilityIdentifier("messages.replyQuote")
                 }
                 if message.isDeleted {
                     Text(message.isOwn ? "You unsent a message" : "This message was unsent")
@@ -1282,7 +1512,7 @@ struct MessageBubble: View {
                     }
                 }
             }
-            if !message.isOwn { Spacer(minLength: 48) }
+            if !message.isOwn { Spacer(minLength: sideGutter) }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.55), value: message.reactions)
         .offset(x: replyOffset)
@@ -1309,8 +1539,9 @@ struct MessageBubble: View {
             if message.delivery == .failed {
                 Button("Retry") { onAction(.init(id: "retry", title: "Retry")) }
             }
-            Button("Copy") { onAction(.init(id: "copy", title: "Copy")) }
-            Button("Reply") { onAction(.init(id: "reply", title: "Reply")) }
+            ForEach(voiceOverActions) { action in
+                Button(action.accessibilityLabel ?? action.title) { onAction(action) }
+            }
         }
         .accessibilityIdentifier("messages.bubble.\(message.id)")
     }
@@ -1409,6 +1640,28 @@ struct MessageBubble: View {
                                children: emojis.map { ModulaContextAction(id: "react:\($0)", title: $0) }), at: 0)
         }
         return items
+    }
+
+    /// Roadmap #13: every action the long-press menu offers is also a named VoiceOver action
+    /// (React, Star, Edit, Forward, Unsend…), with Copy and Reply always first as before.
+    private var voiceOverActions: [ModulaContextAction] {
+        var flat: [ModulaContextAction] = [
+            .init(id: "copy", title: "Copy"),
+            .init(id: "reply", title: "Reply"),
+        ]
+        if let replyTo = message.replyTo, !message.isDeleted {
+            flat.append(.init(id: "jumpReply:\(replyTo.id)", title: "Show original message"))
+        }
+        for action in actions where !["copy", "reply", "retry"].contains(action.id) {
+            if action.children.isEmpty {
+                flat.append(action)
+            } else {
+                flat += action.children.map {
+                    ModulaContextAction(id: $0.id, title: $0.title, accessibilityLabel: "\(action.title) \($0.title)")
+                }
+            }
+        }
+        return flat
     }
 
     private var accessibilityLabel: String {
