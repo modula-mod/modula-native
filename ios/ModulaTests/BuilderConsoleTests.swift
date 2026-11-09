@@ -162,7 +162,7 @@ final class BuilderJSONDecodingTests: XCTestCase {
         XCTAssertTrue(BuilderJSON.modules(from: .object(["items": .array([])])).isEmpty)
     }
 
-    func testPublishedOnlyWhenBackendSaysPublished() {
+    func testPublishedOnlyWhenBackendSaysPublished() throws {
         let json = JSONValue.object([
             "moduleId": .string("digital.modula.example"),
             "name": .string("Example"),
