@@ -67,9 +67,9 @@ enum CommunityDetailTab: String, CaseIterable, Hashable, Identifiable, Sendable 
 struct CommunityDetailRedesignView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var tab: CommunityDetailTab = .overview
-    @State private var postText = ""
-    @State private var postIdempotencyKey = "community-post-\(UUID().uuidString.lowercased())"
     @State private var confirmLeave = false
+    @State private var showsCreatePost = false
+    @State private var eventDetail: CommunityEvent?
 
     private var accent: Color { app.appearance.liveAccent }
     private var community: CommunityDetails? { app.communities.selectedCommunity }
@@ -115,6 +115,18 @@ struct CommunityDetailRedesignView: View {
                 }
             }
             Button("Cancel", role: .cancel) {}
+        }
+        .sheet(item: $eventDetail) { event in
+            NavigationStack {
+                CommunityEventDetailView(event: event)
+            }
+            .presentationDetents([.medium, .large])
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsCreatePost) {
+            CommunityCreatePostSheet()
+                .presentationDetents([.medium, .large])
+                .modulaSheetStyle()
         }
         .accessibilityIdentifier("community.detail.screen")
     }
@@ -415,7 +427,7 @@ struct CommunityDetailRedesignView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     Button {
-                        app.navigation.push(.community(.event))
+                        eventDetail = event
                         HapticEngine.shared.play(.navigation)
                     } label: {
                         Image(systemName: "chevron.right")
@@ -495,9 +507,7 @@ struct CommunityDetailRedesignView: View {
 
     private var feedBody: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if app.communities.capabilities.canPost {
-                postComposer
-            }
+            createPostButton
             if app.communities.posts.isEmpty {
                 CommunityPanel { Text(CommunityCopy.postsEmpty).font(.subheadline).foregroundStyle(.secondary) }
             } else {
@@ -523,37 +533,30 @@ struct CommunityDetailRedesignView: View {
         return [featured] + posts.filter { $0.id != featured.id }
     }
 
-    private var postComposer: some View {
+    /// Opens the create-post sheet (collages 3–4). The sheet owns the text
+    /// field, the "Soon" attachment rows and the Join path for non-members,
+    /// so the feed keeps no inline composer and no duplicate `createPost`
+    /// call site. Always shown — the sheet explains itself when posting is
+    /// unavailable instead of the feed hiding the entry point.
+    private var createPostButton: some View {
         CommunityPanel {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Create a post").font(.headline)
-                TextField("Share with the community", text: $postText, axis: .vertical)
-                    .lineLimit(2...6)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("community.post.text")
-                Button {
-                    Task {
-                        if await app.communities.createPost(text: postText, idempotencyKey: postIdempotencyKey) {
-                            postText = ""
-                            postIdempotencyKey = "community-post-\(UUID().uuidString.lowercased())"
-                            HapticEngine.shared.play(.success)
-                        } else {
-                            HapticEngine.shared.play(.failure)
-                        }
-                    }
-                } label: {
-                    Group {
-                        if app.communities.actionInProgress { ProgressView() } else { Text("Post") }
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity).frame(minHeight: 44)
+            Button {
+                showsCreatePost = true
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.and.pencil")
+                        .foregroundStyle(.secondary)
+                    Text("Create a post")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.modulaOnPrimary)
-                .modulaPrimaryCTA()
-                .disabled(postText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app.communities.actionInProgress)
-                .accessibilityIdentifier("community.post.send")
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("community.post.create")
         }
     }
 
@@ -566,7 +569,8 @@ struct CommunityDetailRedesignView: View {
             } else {
                 ForEach(app.communities.events) { event in
                     CommunityEventCard(event: event) {
-                        app.navigation.push(.community(.event))
+                        eventDetail = event
+                        HapticEngine.shared.play(.navigation)
                     }
                     if event.id == app.communities.events.last?.id, app.communities.eventsNextCursor != nil {
                         ProgressView().task { await app.communities.loadMoreEvents() }

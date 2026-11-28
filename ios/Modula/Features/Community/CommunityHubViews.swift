@@ -30,6 +30,8 @@ struct CommunityRootView: View {
         case .settings: CommunitySettingsView()
         case .poll: CommunityPollView()
         case .event: CommunityEventView()
+        case .stories: CommunityStoriesFeedView()
+        case .createStory: CommunityCreateStoryEntry()
         default: CommunityHomeRedesignView(route: route)
         }
     }
@@ -40,6 +42,8 @@ struct CommunityRootView: View {
         case .settings: CommunityLocalSettingsView()
         case .poll: CommunityLocalPollView()
         case .event: CommunityLocalEventView()
+        case .stories: CommunityStoriesFeedView()
+        case .createStory: CommunityCreateStoryEntry()
         default: CommunityHomeRedesignView(route: route)
         }
     }
@@ -50,6 +54,8 @@ struct CommunityRootView: View {
         case .settings: "community.settings"
         case .poll: "community.poll"
         case .event: "community.event"
+        case .stories: "community.stories"
+        case .createStory: "community.stories.create"
         default: "community.hub"
         }
     }

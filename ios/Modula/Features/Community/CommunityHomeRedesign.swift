@@ -216,7 +216,7 @@ struct CommunityHomeRedesignView: View {
                         .font(.headline)
                     Spacer(minLength: 8)
                     Button {
-                        app.navigation.open(.stories(.root))
+                        app.navigation.open(.community(.stories))
                         HapticEngine.shared.play(.navigation)
                     } label: {
                         Label("See all", systemImage: "chevron.right")

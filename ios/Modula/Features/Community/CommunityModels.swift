@@ -69,12 +69,19 @@ enum CommunityRoute: String, CaseIterable, Codable, Hashable, Identifiable {
     case settings
     case poll
     case event
+    /// Community-scoped stories feed (mockup 7): Stories / Reels / Live over
+    /// `app.stories`. Distinct from the global `.stories(.root)` — the hub
+    /// stories rail "See all" opens this, not the global feed.
+    case stories
+    /// Create Story chooser (mockup 6): a thin screen over the real composer
+    /// (`StoryCreateView`, reached via `.stories(.create)`).
+    case createStory = "create-story"
 
     var id: String { rawValue }
 
     var isHub: Bool {
         switch self {
-        case .modulaBuilders, .settings, .poll, .event: false
+        case .modulaBuilders, .settings, .poll, .event, .stories, .createStory: false
         default: true
         }
     }
@@ -97,6 +104,8 @@ enum CommunityRoute: String, CaseIterable, Codable, Hashable, Identifiable {
         case .settings: "Community Settings"
         case .poll: "Community poll"
         case .event: "Community Event"
+        case .stories: "Stories"
+        case .createStory: "Create Story"
         case .modulaBuilders: "Community"
         default: ""
         }

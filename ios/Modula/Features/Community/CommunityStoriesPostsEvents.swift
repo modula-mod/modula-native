@@ -189,9 +189,13 @@ struct CommunityStoriesFeedView: View {
         }
     }
 
+    /// Create from the Community stories feed goes through the Create Story
+    /// chooser (`.community(.createStory)`, mockup 6), which explains the
+    /// flow and shows the honest banner when creation is unavailable. The
+    /// chooser's own tiles then open the real composer (`.stories(.create)`).
     private func create() {
         HapticEngine.shared.play(.navigation)
-        app.navigation.push(.stories(.create))
+        app.navigation.push(.community(.createStory))
     }
 }
 
@@ -455,6 +459,10 @@ struct CommunityCreatePostSheet: View {
 /// `CommunityEvent` has no agenda items — that needs a backend field first
 /// (see notes). There is no bookmark button either — there is no saved-events
 /// API to back it.
+///
+/// Sheet presentation: this view sets a navigation title and a Close toolbar
+/// button, so present it inside a `NavigationStack` at the sheet call site
+/// (e.g. `.sheet(item:) { event in NavigationStack { CommunityEventDetailView(event: event) } ... }`).
 struct CommunityEventDetailView: View {
     let event: CommunityEvent
     @Environment(AppEnvironment.self) private var app
