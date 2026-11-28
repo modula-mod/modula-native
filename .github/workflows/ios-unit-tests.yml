@@ -1,19 +1,18 @@
 name: iOS unit tests
 
 # Hosted macOS unit tests for unsigned simulator builds.
-# Dispatch from main (once this file is on the default branch) with
+# Runs on push to main and pull requests to main, and can be dispatched
+# from main with
 #   ref: prism/auth-pending-signup-01   (#299)
 #   ref: prism/gubic-host-hardening     (#300)
 # Leave `ref` blank to test the branch this workflow was dispatched from.
-# pull_request is included so this unmerged PR can be certified without
-# landing the file on main first.
 #
-# If Xcode 26.6 is missing on macos-26, this job fails rather than
-# switching toolchains. A previously successful hosted compile used the
-# public-preview runner `xcode-27` with
-#   DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer
-#   destination: platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0
-# That fallback is not applied automatically.
+# Runs on the `xcode-27` runner with Xcode 27.1: the app target uses
+# FoundationModels types (SystemLanguageModel.Error, LanguageModelError)
+# under `if #available(iOS 27.0, *)`, which guards runtime, not
+# compile-time — those types do not exist in the Xcode 26.6 SDK, so the
+# Xcode 26.6 / macos-26 pin could not compile this tree.
+# (Same runner/toolchain as cloud-ios-acceptance.yml.)
 #
 # MLX trust: the 23 Nov 2026 first run failed at
 #   Validate plug-in "CudaBuild" in package "mlx-swift"
@@ -35,6 +34,8 @@ on:
         type: string
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 
 concurrency:
   group: ios-unit-tests-${{ github.event.pull_request.head.sha || inputs.ref || github.sha }}
@@ -45,11 +46,11 @@ permissions:
 
 jobs:
   simulator-unit:
-    name: Xcode 26.6 / iOS 26.5 / iPhone 17 Pro
-    runs-on: macos-26
+    name: Xcode 27.1 / iOS 27.0 / iPhone 18 Pro
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       NODE_VERSION: "22.21.0"
       SWIFT_PACKAGE_DIR: ${{ github.workspace }}/artifacts/SourcePackages
     steps:
@@ -58,22 +59,21 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
 
-      - name: Select Xcode 26.6
+      - name: Select Xcode 27.1
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs
           if [[ ! -d "${DEVELOPER_DIR}" ]]; then
-            echo "::error::Xcode 26.6 was not found at ${DEVELOPER_DIR}."
+            echo "::error::Xcode 27.1 was not found at ${DEVELOPER_DIR}."
             echo "Installed Xcode apps:"
             ls -d /Applications/Xcode*.app 2>/dev/null || echo "(none)"
-            echo "Optional fallback (not applied): runs-on: xcode-27 with DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer and -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0'."
             exit 1
           fi
           sudo xcode-select --switch "${DEVELOPER_DIR}"
           xcodebuild -runFirstLaunch
           xcodebuild -version | tee artifacts/logs/xcode-version.txt
-          if ! grep -q 'Xcode 26.6' artifacts/logs/xcode-version.txt; then
-            echo "::error::Expected Xcode 26.6 after selecting ${DEVELOPER_DIR}."
+          if ! grep -q 'Xcode 27.1' artifacts/logs/xcode-version.txt; then
+            echo "::error::Expected Xcode 27.1 after selecting ${DEVELOPER_DIR}."
             cat artifacts/logs/xcode-version.txt
             exit 1
           fi
@@ -203,7 +203,7 @@ jobs:
               -workspace ios/Modula.xcworkspace \
               -scheme Modula \
               -configuration Debug \
-              -destination "platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5" \
+              -destination "platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0" \
               -derivedDataPath artifacts/DerivedData \
               -resultBundlePath artifacts/build.xcresult \
               -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \
@@ -228,8 +228,8 @@ jobs:
               echo "signing=adhoc" >> "${GITHUB_OUTPUT}"
             else
               echo "::error::Unsigned build-for-testing failed, and the log does not look like a signing issue. Not retrying with ad-hoc codesign."
-              if ! xcrun simctl list devices available | tee artifacts/logs/simulators.txt | grep -q 'iPhone 17 Pro'; then
-                echo "::error::iPhone 17 Pro was not in the available simulator list. Check artifacts/logs/simulators.txt."
+              if ! xcrun simctl list devices available | tee artifacts/logs/simulators.txt | grep -q 'iPhone 18 Pro'; then
+                echo "::error::iPhone 18 Pro was not in the available simulator list. Check artifacts/logs/simulators.txt."
               fi
               exit 1
             fi
@@ -247,7 +247,7 @@ jobs:
             -workspace ios/Modula.xcworkspace \
             -scheme Modula \
             -configuration Debug \
-            -destination "platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5" \
+            -destination "platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0" \
             -derivedDataPath artifacts/DerivedData \
             -resultBundlePath artifacts/unit-tests.xcresult \
             -clonedSourcePackagesDirPath "${SWIFT_PACKAGE_DIR}" \

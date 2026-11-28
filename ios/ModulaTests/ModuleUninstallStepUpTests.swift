@@ -159,10 +159,8 @@ final class ModuleUninstallStepUpTests: XCTestCase {
 
         _ = try await client.signIn(email: "owner@modula.test", password: "pw")
         let flow = ModuleUninstallFlow(client: client)
-        XCTAssertEqual(
-            await flow.requestUninstall(moduleID: moduleID, choice: .deleteData, confirmDelete: true, idempotencyKey: "ios-uninstall-notes-dddddddd"),
-            .needsPasswordStepUp
-        )
+        let uninstallResult = await flow.requestUninstall(moduleID: moduleID, choice: .deleteData, confirmDelete: true, idempotencyKey: "ios-uninstall-notes-dddddddd")
+        XCTAssertEqual(uninstallResult, .needsPasswordStepUp)
         let afterFirstSubmit = await flow.submitPasswordAndRetryDelete(
             moduleID: moduleID, password: "correct-horse", confirmDelete: true, idempotencyKey: "ios-uninstall-notes-dddddddd", isReprompt: false
         )

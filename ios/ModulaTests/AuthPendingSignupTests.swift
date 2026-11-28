@@ -720,7 +720,8 @@ final class AuthPendingSignupTests: XCTestCase {
             default: return (404, "{}")
             }
         }
-        XCTAssertTrue(await store.signIn(email: "existing@example.com", password: "other-account-pw"))
+        let signedIn = await store.signIn(email: "existing@example.com", password: "other-account-pw")
+        XCTAssertTrue(signedIn)
         XCTAssertNotNil(store.account)
 
         let pending = PendingSignup(
