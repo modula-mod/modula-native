@@ -59,7 +59,7 @@
 	<key>ModulaNodusChatEnabled</key>
 	<true/>
 	<key>ModulaPushEnabled</key>
-	<false/>
+	<true/>
 	<key>ModulaAPIURL</key>
 	<string>$(MODULA_API_URL)</string>
 	<key>RCTNewArchEnabled</key>
