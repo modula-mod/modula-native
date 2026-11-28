@@ -352,6 +352,23 @@ struct ShellChromePolicy: Equatable {
                 immersive: false,
                 hidesForKeyboard: true
             )
+        case .productHub:
+            // Every other Product Hub route — featured / collection / category /
+            // publisher / search, and Gubic (.productHub(.gubic)) — is a Hub
+            // surface, not a Home feed: the Home feed-mode pill floats over
+            // their content (Gubic Discover / Library / Create) just as it did
+            // over the module detail page. The tab bar stays: these are
+            // tab-root-like destinations (see isContextRoot).
+            Self(
+                bottomBarVisible: true,
+                contextRailVisible: false,
+                shellAccessoryVisible: false,
+                topBarStyle: .standard,
+                showsBack: true,
+                showsClose: false,
+                immersive: false,
+                hidesForKeyboard: true
+            )
         case .activity:
             // Activity owns its filters (chip row) and Mark all read (nav bar): no rail, no Tools bar.
             Self(
@@ -402,10 +419,14 @@ struct ShellChromePolicy: Equatable {
                 hidesForKeyboard: true
             )
         case .discover:
+            // Discover owns its own chip row (Trending / People / Topics / Posts /
+            // Modules): the Home feed-mode pill (Following / For You / Discover /
+            // Modules) is not its control, and it floats over Discover's content
+            // — over the "People to discover" cards and the rails below them.
             Self(
                 bottomBarVisible: true,
                 contextRailVisible: false,
-                shellAccessoryVisible: true,
+                shellAccessoryVisible: false,
                 topBarStyle: .standard,
                 showsBack: false,
                 showsClose: false,
@@ -537,10 +558,15 @@ struct ShellChromePolicy: Equatable {
                 hidesForKeyboard: true
             )
         default:
+            // Fail-closed: only `.home` shows the Home feed-mode pill
+            // (Following / For You / Discover / Modules). Any route not listed
+            // above — boot, notification detail, Teams, the remaining developer
+            // screens, and any future route — must not inherit the pill; a route
+            // that genuinely needs it opts in with its own explicit case.
             Self(
                 bottomBarVisible: true,
                 contextRailVisible: false,
-                shellAccessoryVisible: true,
+                shellAccessoryVisible: false,
                 topBarStyle: .standard,
                 showsBack: true,
                 showsClose: false,
