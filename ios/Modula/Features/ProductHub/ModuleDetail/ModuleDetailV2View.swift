@@ -24,6 +24,7 @@ struct ModuleDetailV2View: View {
     @State private var versionPhase: ModuleVersionSwitchSheet.Phase = .loading
     @State private var versionPackagePlan: PackageInstallPlan?
     @State private var installFeedback: String?
+    @State private var isSaved = false
 
     private var product: CatalogueProduct? { app.catalogue.product(moduleID) }
     private var manifest: ModuleManifest? { app.runtime.manifests.first { $0.id == moduleID } }
@@ -45,6 +46,7 @@ struct ModuleDetailV2View: View {
             }
         }
         .task(id: moduleID) {
+            isSaved = ProductHubSaved.contains(moduleID)
             if !app.catalogue.loaded { await app.catalogue.load() }
             await app.catalogue.loadListing(moduleID)
         }
@@ -62,22 +64,7 @@ struct ModuleDetailV2View: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    if let product {
-                        Button("Share", systemImage: "square.and.arrow.up") {
-                            app.navigation.presented = .universalShare(.module(id: moduleID, name: product.name, publisher: product.publisherName))
-                        }
-                        if installed {
-                            Button("Configure", systemImage: "slider.horizontal.3") {
-                                app.navigation.open(.settings(.modules(.module(moduleID, .general))))
-                            }
-                        }
-                        Button("Publisher", systemImage: "person.crop.square") {
-                            app.navigation.open(.productHub(.publisher(product.publisherId)))
-                        }
-                        if presentation(product).canUninstall {
-                            Button("Uninstall", systemImage: "trash", role: .destructive) { confirmUninstall = true }
-                        }
-                    }
+                    if let product { moreMenu(product) }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -196,6 +183,25 @@ struct ModuleDetailV2View: View {
         )
     }
 
+    /// The ••• menu, shared by the toolbar and the floating bottom bar: same actions,
+    /// one definition.
+    @ViewBuilder private func moreMenu(_ product: CatalogueProduct) -> some View {
+        Button("Share", systemImage: "square.and.arrow.up") {
+            app.navigation.presented = .universalShare(.module(id: moduleID, name: product.name, publisher: product.publisherName))
+        }
+        if installed {
+            Button("Configure", systemImage: "slider.horizontal.3") {
+                app.navigation.open(.settings(.modules(.module(moduleID, .general))))
+            }
+        }
+        Button("Publisher", systemImage: "person.crop.square") {
+            app.navigation.open(.productHub(.publisher(product.publisherId)))
+        }
+        if presentation(product).canUninstall {
+            Button("Uninstall", systemImage: "trash", role: .destructive) { confirmUninstall = true }
+        }
+    }
+
     // MARK: Layout
 
     private func content(_ product: CatalogueProduct) -> some View {
@@ -204,21 +210,25 @@ struct ModuleDetailV2View: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    hero(product)
+                    hero(product, state: state)
+                    // The info card straddles the hero: it renders 28 pt higher than its
+                    // layout slot and gives the 28 back below, so the sections underneath
+                    // sit exactly where they would without the overlap.
+                    infoCard(product)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .offset(y: -28)
+                        .padding(.bottom, -28)
                     VStack(alignment: .leading, spacing: 22) {
-                        header(product, state: state, art: art)
                         if let message = app.catalogue.lifecycleErrors[moduleID] {
                             lifecycleNotice(message)
                         }
-                        stats(product)
-                        Divider()
-                        whatsNew(product).id(ModuleDetailSection.whatsNew)
+                        whatsNew(product, scroll: proxy).id(ModuleDetailSection.whatsNew)
                         if installed {
                             versions(state).id(ModuleDetailSection.versionHistory)
                         }
                         screenshots(art).id(ModuleDetailSection.screenshots)
                         about(product)
-                        ratings
+                        ratings.id("module.ratings")
                         privacy.id(ModuleDetailSection.privacy)
                         permissions.id(ModuleDetailSection.permissions)
                         information(product, state: state).id(ModuleDetailSection.information)
@@ -226,11 +236,15 @@ struct ModuleDetailV2View: View {
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 18)
-                    .padding(.bottom, 44)
+                    // Clear the floating bottom action bar.
+                    .padding(.bottom, 112)
                 }
             }
             .ignoresSafeArea(edges: .top)
             .modulaSoftScrollEdge()
+            .safeAreaInset(edge: .bottom) {
+                bottomActionBar(product, state: state, scroll: proxy)
+            }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
                 // Saturates at 140 pt: no per-frame body passes once the header is collapsed.
                 let progress = ModulaScrollProgress.progress(offsetY: max(0, offset), collapseDistance: 140)
@@ -263,39 +277,35 @@ struct ModuleDetailV2View: View {
         }
     }
 
-    private func hero(_ product: CatalogueProduct) -> some View {
-        FullBleedHero(height: 300, scrollProgress: headerProgress) {
+    private func hero(_ product: CatalogueProduct, state: ModuleDetailPresentation) -> some View {
+        FullBleedHero(height: 320, scrollProgress: headerProgress) {
             ProductBackdrop(product: product)
         } overlay: {
-            EmptyView()
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func header(_ product: CatalogueProduct, state: ModuleDetailPresentation, art: ModuleArtwork) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            ProductArtwork(product: product, size: 108)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 10) {
+                Spacer()
+                Text((listing?.category ?? product.productKind).uppercased())
+                    .font(.caption2.weight(.bold))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .modulaGlass(in: Capsule(), interactive: false, tint: .white.opacity(0.14))
                 Text(product.name)
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text(listing?.category ?? product.productKind.capitalized)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(.white)
                     .lineLimit(2)
-                Button {
-                    app.navigation.open(.productHub(.publisher(product.publisherId)))
-                } label: {
-                    PublisherLabel(name: listing?.publisherName ?? product.publisherName)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Developer \(listing?.publisherName ?? product.publisherName)")
-                Spacer(minLength: 8)
+                    .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+                    // The name is announced once, as the header, from the info card below.
+                    .accessibilityHidden(true)
+                Text(product.displayDescription)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(3)
                 HStack(spacing: 10) {
                     primaryButton(state)
                     if state.primaryAction == .update {
-                        // Secondary to the accent Update CTA: one strong action per screen (Von Restorff),
-                        // the alternative reads as neutral glass so the choice is obvious (Hick's law).
+                        // Secondary to the accent Update CTA: one strong action per screen
+                        // (Von Restorff); the alternative reads as neutral glass so the
+                        // choice is obvious (Hick's law).
                         Button { open() } label: {
                             Text("Open")
                                 .font(.subheadline.weight(.semibold))
@@ -304,12 +314,66 @@ struct ModuleDetailV2View: View {
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .foregroundStyle(brand)
-                        .modulaGlass(in: Capsule())
+                        .foregroundStyle(.white)
+                        .modulaGlass(in: Capsule(), interactive: true)
                         .accessibilityIdentifier("module.open")
                     }
-                    Spacer(minLength: 0)
+                    Button {
+                        isSaved = ProductHubSaved.toggle(moduleID)
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .modulaGlass(in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isSaved ? "Remove \(product.name) from Saved" : "Save \(product.name)")
                 }
+            }
+            .padding(.horizontal, 20)
+            // Clear the info card overlapping the hero's bottom edge.
+            .padding(.bottom, 48)
+        }
+    }
+
+    /// The white info card straddling the hero: icon, name, category, verified
+    /// publisher, Installed pill, and the stats row. The primary action lives in
+    /// the hero above and the floating bar below, not here.
+    private func infoCard(_ product: CatalogueProduct) -> some View {
+        ModulaCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    ProductArtwork(product: product, size: 72)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(product.name)
+                            .font(.title3.bold())
+                            .accessibilityAddTraits(.isHeader)
+                        Text(listing?.category ?? product.productKind.capitalized)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Button {
+                            app.navigation.open(.productHub(.publisher(product.publisherId)))
+                        } label: {
+                            PublisherLabel(name: listing?.publisherName ?? product.publisherName)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Developer \(listing?.publisherName ?? product.publisherName)")
+                    }
+                    Spacer(minLength: 8)
+                    if installed {
+                        Label("Installed", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                            .accessibilityLabel("Installed")
+                    }
+                }
+                Divider()
+                infoCardStats(product)
                 if let installFeedback {
                     Text(installFeedback)
                         .font(.footnote)
@@ -325,6 +389,32 @@ struct ModuleDetailV2View: View {
             }
         }
         .accessibilitySortPriority(90)
+    }
+
+    /// The stats row inside the info card: rating, age, chart, developer — the four
+    /// cells from the reference design, in that order (value, then detail, then
+    /// caption). Size, installs and version already live in Information below.
+    private func infoCardStats(_ product: CatalogueProduct) -> some View {
+        let items = statItems(product)
+        return HStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Divider().frame(height: 40) }
+                VStack(spacing: 3) {
+                    if let symbol = item.symbol {
+                        Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(.secondary)
+                    } else {
+                        Text(item.value).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.6)
+                    }
+                    Text(item.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+                    Text(item.caption).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 4)
+                .accessibilityIdentifier("module.stat.\(item.id)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(item.caption.capitalized): \(item.value) \(item.detail)")
+            }
+        }
     }
 
     private func primaryButton(_ state: ModuleDetailPresentation) -> some View {
@@ -350,8 +440,78 @@ struct ModuleDetailV2View: View {
         .accessibilityIdentifier("module.primary")
     }
 
-    private var brand: Color {
-        app.appearance.liveAccent
+    /// The floating bottom action bar: Open (the same primary action as the hero),
+    /// Ratings (scrolls to the section — there is no rating-submission route, so it
+    /// does not pretend to submit one), Share, More. It replaces the tab bar on this
+    /// page: the shell policy hides the tab bar and the Tools accessory here.
+    private func bottomActionBar(_ product: CatalogueProduct, state: ModuleDetailPresentation, scroll: ScrollViewProxy) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                perform(state.primaryAction)
+            } label: {
+                HStack(spacing: 6) {
+                    if state.primaryAction.isBusy {
+                        ProgressView().controlSize(.small).tint(Color.modulaOnPrimary)
+                    } else {
+                        Image(systemName: state.primaryAction == .open ? "play.fill" : "arrow.down.circle")
+                            .font(.caption.weight(.bold))
+                    }
+                    Text(state.primaryAction.title)
+                        .font(.subheadline.weight(.bold))
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .modulaPrimaryCTA()
+            .disabled(!state.primaryAction.isEnabled)
+            .accessibilityLabel(state.primaryAction.title)
+            .accessibilityIdentifier("module.bottom.primary")
+            Button {
+                withAnimation { scroll.scrollTo("module.ratings", anchor: .top) }
+                HapticEngine.shared.play(.selection)
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "star").font(.system(size: 17, weight: .semibold))
+                    Text("Ratings").font(.caption2.weight(.semibold))
+                }
+                .frame(width: 52, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Ratings and reviews")
+            Button {
+                app.navigation.presented = .universalShare(.module(id: moduleID, name: product.name, publisher: product.publisherName))
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
+                    Text("Share").font(.caption2.weight(.semibold))
+                }
+                .frame(width: 52, height: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+            .accessibilityLabel("Share")
+            Menu {
+                moreMenu(product)
+            } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                    Text("More").font(.caption2.weight(.semibold))
+                }
+                .frame(width: 52, height: 44)
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(.primary)
+            .accessibilityLabel("More")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .modulaGlass(in: Capsule(), interactive: false)
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.bottom, 8)
     }
 
     private func lifecycleNotice(_ message: String) -> some View {
@@ -374,6 +534,9 @@ struct ModuleDetailV2View: View {
 
     private struct Stat: Identifiable { let id: String; let caption: String; let value: String; let detail: String; var symbol: String? = nil }
 
+    /// The info card's four stats. Only registry data: rating (when the listing has
+    /// any), age, chart rank, developer. Size, installs and version are not repeated
+    /// here — they already live in Information below.
     private func statItems(_ product: CatalogueProduct) -> [Stat] {
         var items: [Stat] = []
         if let listing, listing.ratingCount > 0, let average = listing.ratingAverage {
@@ -388,36 +551,7 @@ struct ModuleDetailV2View: View {
             items.append(Stat(id: "category", caption: "CATEGORY", value: "", detail: category, symbol: "square.grid.2x2"))
         }
         items.append(Stat(id: "developer", caption: "DEVELOPER", value: "", detail: listing?.publisherName ?? product.publisherName, symbol: "person.crop.square"))
-        items.append(Stat(id: "size", caption: "SIZE", value: listing?.sizeBytes.map(Self.size) ?? "—", detail: listing?.sizeBytes == nil ? "Not published" : "MB"))
-        if let count = listing?.installCount { items.append(Stat(id: "installs", caption: "INSTALLS", value: "\(count)", detail: count == 1 ? "Account" : "Accounts")) }
-        items.append(Stat(id: "version", caption: "VERSION", value: product.latestVersion ?? manifest?.version ?? "—", detail: "Latest"))
         return items
-    }
-
-    private func stats(_ product: CatalogueProduct) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(Array(statItems(product).enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Divider().frame(height: 40) }
-                    VStack(spacing: 5) {
-                        Text(item.caption).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                        if let symbol = item.symbol {
-                            Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(.secondary)
-                        } else {
-                            Text(item.value).font(.subheadline.weight(.bold)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
-                        }
-                        Text(item.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
-                    }
-                    .frame(minWidth: 84, maxWidth: 132)
-                    .padding(.horizontal, 6)
-                    .accessibilityIdentifier("module.stat.\(item.id)")
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(item.caption.capitalized): \(item.value) \(item.detail)")
-                }
-            }
-        }
-        .modulaHorizontalRail()
-        .accessibilityIdentifier("module.stats")
     }
 
     private func stars(_ value: Double) -> String {
@@ -435,30 +569,55 @@ struct ModuleDetailV2View: View {
         Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
     }
 
-    private func whatsNew(_ product: CatalogueProduct) -> some View {
+    private func whatsNew(_ product: CatalogueProduct, scroll: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("What’s New")
-            HStack {
-                Text("Version \(product.latestVersion ?? manifest?.version ?? "—")")
+            HStack(alignment: .firstTextBaseline) {
+                sectionTitle("What’s New")
                 Spacer()
-                if let date = listing?.publishedAt { Text(date, format: .dateTime.day().month(.abbreviated).year()) }
+                // Installed only: scrolls to the Versions section in place instead of
+                // pushing a second copy of this page (open() would stack it).
+                if installed {
+                    Button("Version History") {
+                        withAnimation { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
+                        HapticEngine.shared.play(.selection)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ModulaColor.accent)
+                    .accessibilityIdentifier("module.version-history")
+                }
             }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            let notes = listing?.releaseNotes ?? []
-            if notes.isEmpty {
-                Text(listing == nil && !app.catalogue.listingFailed.contains(moduleID) ? "Loading release notes…" : "No release notes were published for this version.")
-                    .foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("•").foregroundStyle(.secondary)
-                            Text(note)
+            ModulaCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Version \(product.latestVersion ?? manifest?.version ?? "—")")
+                        if installed, installedVersion == product.latestVersion {
+                            Text("Installed")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(Color.green.opacity(0.12), in: Capsule())
                         }
+                        Spacer()
+                        if let date = listing?.publishedAt { Text(date, format: .dateTime.day().month(.abbreviated).year()) }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    let notes = listing?.releaseNotes ?? []
+                    if notes.isEmpty {
+                        Text(listing == nil && !app.catalogue.listingFailed.contains(moduleID) ? "Loading release notes…" : "No release notes were published for this version.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(notes.enumerated()), id: \.offset) { _, note in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text("•").foregroundStyle(.secondary)
+                                    Text(note)
+                                }
+                            }
+                        }
+                        .font(.subheadline)
                     }
                 }
-                .font(.subheadline)
             }
         }
         .accessibilityElement(children: .combine)
@@ -482,12 +641,25 @@ struct ModuleDetailV2View: View {
                     LazyHStack(spacing: 12) {
                         ForEach(art.screenshots) { shot in
                             Button { zoomedShot = shot } label: {
-                                ModuleArtImage(source: shot.source) {
-                                    Rectangle().fill(Color.primary.opacity(0.06))
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ModuleArtImage(source: shot.source) {
+                                        Rectangle().fill(Color.primary.opacity(0.06))
+                                    }
+                                    .frame(width: 200, height: 200 / max(0.3, min(shot.aspect, 2)))
+                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.08)))
+                                    // The caption is the registry's own alt text for the shot.
+                                    // The "Screenshot" fallback is not a caption, so it is
+                                    // not shown — a bare image is more honest than an invented
+                                    // feature name.
+                                    if shot.alt != "Screenshot" {
+                                        Text(shot.alt)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(2)
+                                    }
                                 }
-                                .frame(width: 220, height: 220 / max(0.3, min(shot.aspect, 2)))
-                                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.primary.opacity(0.08)))
+                                .frame(width: 200, alignment: .leading)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(shot.alt)
@@ -505,7 +677,7 @@ struct ModuleDetailV2View: View {
 
     private func about(_ product: CatalogueProduct) -> some View {
         let text = listing?.description ?? product.description
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 12) {
             sectionTitle("About")
             Text(text)
                 .lineLimit(expandedDescription ? nil : 3)
@@ -513,7 +685,34 @@ struct ModuleDetailV2View: View {
                 Button(expandedDescription ? "less" : "more") { withAnimation { expandedDescription.toggle() } }
                     .font(.subheadline.weight(.semibold))
             }
+            // Feature chips, each backed by a real fact — never a claim the listing
+            // doesn't make. Offline only when the listing declares it; "Fully
+            // integrated" only for first-party modules.
+            HStack(alignment: .top, spacing: 12) {
+                if listing?.offlineSupport == true {
+                    aboutChip(title: "Offline-capable", subtitle: "Work without internet", symbol: "wifi.slash", tint: .orange)
+                }
+                aboutChip(title: "Your data", subtitle: "Stored in your account", symbol: "lock.fill", tint: .purple)
+                if listing?.trust == "firstParty" || product.publisherName.localizedCaseInsensitiveContains("modula") {
+                    aboutChip(title: "Fully integrated", subtitle: "Built for Modula", symbol: "square.stack.3d.up", tint: .green)
+                }
+            }
         }
+    }
+
+    private func aboutChip(title: String, subtitle: String, symbol: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(subtitle)")
     }
 
     private var ratings: some View {

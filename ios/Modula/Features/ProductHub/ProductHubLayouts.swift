@@ -107,7 +107,9 @@ struct ProductHubVariantView: View {
     @Binding var segment: ProductHubSpaceSegment
     var onCategory: (String) -> Void
     var onOpen: (CatalogueProduct) -> Void
+    var onWhatsNew: (CatalogueProduct) -> Void
     var onUpdates: () -> Void
+    @State private var recommendedExpanded = false
 
     private var scoped: [CatalogueProduct] { ProductHubCatalogue.matching(products, query: "", kind: category) }
     private var installed: [CatalogueProduct] { ProductHubCatalogue.installedProducts(scoped, installed: installedIDs) }
@@ -130,7 +132,13 @@ struct ProductHubVariantView: View {
     }
 
     @ViewBuilder private var story: some View {
-        ProductHubFeaturedCarousel(products: featuredRail, installedIDs: installedIDs, onOpen: onOpen)
+        ProductHubFeaturedCarousel(
+            products: featuredRail,
+            installedIDs: installedIDs,
+            onOpen: onOpen,
+            onCategory: onCategory,
+            onWhatsNew: onWhatsNew
+        )
         ProductHubChipRow(purposes: purposes, total: products.count, selected: category, onCategory: onCategory)
         let recent = ProductHubRecents.load().compactMap { id in installed.first { $0.id == id } }
         if !recent.isEmpty {
@@ -144,6 +152,14 @@ struct ProductHubVariantView: View {
             }
             .modulaHorizontalRail()
             .scrollClipDisabled()
+        }
+        let saved = ProductHubSaved.load().compactMap { id in products.first { $0.id == id } }
+        if !saved.isEmpty {
+            sectionHeader("Saved")
+            ForEach(saved) { product in
+                ProductCard(product: product, installed: installedIDs.contains(product.id)) { onOpen(product) }
+                    .modulaScrollReveal(depth: true)
+            }
         }
         if !updates.isEmpty {
             HStack(spacing: 8) {
@@ -159,16 +175,40 @@ struct ProductHubVariantView: View {
             }
         }
         if !discover.isEmpty || !installed.isEmpty {
-            sectionHeader("Recommended for you")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach((discover + installed).prefix(10)) { product in
-                        ProductHubRecommendedCard(product: product, installed: installedIDs.contains(product.id)) { onOpen(product) }
+            let recommended = discover + installed
+            HStack(alignment: .firstTextBaseline) {
+                Text("Recommended for you").font(.title3.bold())
+                Spacer()
+                if recommended.count > 4 {
+                    Button(recommendedExpanded ? "Show less" : "See all") {
+                        withAnimation(.snappy) { recommendedExpanded.toggle() }
+                        HapticEngine.shared.play(.selection)
                     }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("product-hub.recommended.see-all")
                 }
             }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
+            .accessibilityAddTraits(.isHeader)
+            if recommendedExpanded {
+                // See all: the full list, as full-width cards, in place. No new route —
+                // the same products, the same open action, just all of them.
+                VStack(spacing: 10) {
+                    ForEach(recommended) { product in
+                        ProductCard(product: product, installed: installedIDs.contains(product.id)) { onOpen(product) }
+                    }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(recommended.prefix(10)) { product in
+                            ProductHubRecommendedCard(product: product, installed: installedIDs.contains(product.id), onOpen: onOpen)
+                        }
+                    }
+                }
+                .modulaHorizontalRail()
+                .scrollClipDisabled()
+            }
         }
         let withShots = scoped.filter { !($0.presentation?.screenshots ?? []).compactMap(\.url).isEmpty }
         if !withShots.isEmpty {
@@ -188,7 +228,7 @@ struct ProductHubVariantView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(collection.products.prefix(8)) { product in
-                        ProductHubRecommendedCard(product: product, installed: installedIDs.contains(product.id)) { onOpen(product) }
+                        ProductHubRecommendedCard(product: product, installed: installedIDs.contains(product.id), onOpen: onOpen)
                     }
                 }
             }
@@ -215,7 +255,7 @@ struct ProductHubVariantView: View {
             }
             VStack(spacing: 10) {
                 ForEach(installed) { product in
-                    ProductHubInstalledRow(product: product, version: installations[product.id]?.version ?? product.latestVersion) { onOpen(product) }
+                    ProductHubInstalledRow(product: product, version: installations[product.id]?.version ?? product.latestVersion, onOpen: onOpen)
                 }
             }
             updatesButton
@@ -536,6 +576,8 @@ struct ProductHubFeaturedCarousel: View {
     let products: [CatalogueProduct]
     let installedIDs: Set<String>
     var onOpen: (CatalogueProduct) -> Void
+    var onCategory: (String) -> Void
+    var onWhatsNew: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var page = 0
@@ -549,7 +591,7 @@ struct ProductHubFeaturedCarousel: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: 220)
+                .frame(height: 300)
                 HStack(spacing: 6) {
                     ForEach(products.indices, id: \.self) { i in
                         Capsule().fill(i == page ? app.appearance.liveAccent : Color.primary.opacity(0.18))
@@ -563,35 +605,81 @@ struct ProductHubFeaturedCarousel: View {
     }
 
     private func card(_ product: CatalogueProduct) -> some View {
-        Button { onOpen(product); HapticEngine.shared.play(.navigation) } label: {
-            ZStack(alignment: .leading) {
-                ProductBackdrop(product: product)
-                LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(installedIDs.contains(product.id) ? "INSTALLED" : "FEATURED")
-                            .font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 10).frame(height: 24)
-                            .modulaGlass(in: Capsule(), interactive: false)
-                        Text(product.name).font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                        Text(product.description).font(.subheadline).foregroundStyle(.white.opacity(0.88)).lineLimit(3)
-                        HStack(spacing: 8) { Text("View module"); Image(systemName: "arrow.right") }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.black.opacity(0.85))
-                            .padding(.horizontal, 16).frame(height: 40)
-                            .background(.white, in: Capsule())
+        let installed = installedIDs.contains(product.id)
+        return ZStack(alignment: .trailing) {
+            Button { onOpen(product); HapticEngine.shared.play(.navigation) } label: {
+                ZStack(alignment: .leading) {
+                    ProductBackdrop(product: product)
+                    LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(installed ? "INSTALLED" : "FEATURED")
+                                .font(.caption2.weight(.bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 10).frame(height: 24)
+                                .modulaGlass(in: Capsule(), interactive: false)
+                            Text(product.name).font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
+                            Text(product.displayDescription).font(.subheadline).foregroundStyle(.white.opacity(0.88)).lineLimit(3)
+                            HStack(spacing: 8) { Text("View module"); Image(systemName: "arrow.right") }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.black.opacity(0.85))
+                                .padding(.horizontal, 16).frame(height: 40)
+                                .background(.white, in: Capsule())
+                        }
+                        Spacer(minLength: 8)
+                        ProductArtwork(product: product, size: 96)
+                            .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
                     }
-                    Spacer(minLength: 8)
-                    ProductArtwork(product: product, size: 96)
-                        .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+                    .padding(20)
+                    // Clear the floating action stack on the right edge.
+                    .padding(.trailing, 52)
                 }
-                .padding(20)
+                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
+            .buttonStyle(.modulaPressTilt)
+            .accessibilityLabel("Featured: \(product.name)")
+            // Three quick actions down the right edge, siblings of the card button
+            // (never nested inside it): install/open, filter by this kind, what's new.
+            VStack(spacing: 10) {
+                Button {
+                    HapticEngine.shared.play(.navigation)
+                    if installed { app.openInstalledModule(product.id) } else { onOpen(product) }
+                } label: {
+                    Image(systemName: installed ? "arrow.up.forward.app" : "arrow.down.circle")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .modulaGlass(in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(installed ? "Open \(product.name)" : "Install \(product.name)")
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    onCategory(product.productKind)
+                } label: {
+                    Image(systemName: "tag")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .modulaGlass(in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More \(product.productKind) modules")
+                Button {
+                    HapticEngine.shared.play(.navigation)
+                    onWhatsNew(product)
+                } label: {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .modulaGlass(in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("What’s new in \(product.name)")
+            }
+            .padding(.trailing, 12)
         }
-        .buttonStyle(.modulaPressTilt)
-        .accessibilityLabel("Featured: \(product.name)")
     }
 }
 
@@ -618,39 +706,75 @@ struct ProductHubChipRow: View {
 struct ProductHubRecommendedCard: View {
     let product: CatalogueProduct
     let installed: Bool
-    var action: () -> Void
+    var onOpen: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                ProductArtwork(product: product, size: 72)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(app.appearance.liveAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(product.productKind.replacingOccurrences(of: "-", with: " ").capitalized).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                Group {
-                    if installed {
-                        Label("Installed", systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.green)
-                            .frame(maxWidth: .infinity).frame(height: 30)
-                            .background(Color.green.opacity(0.12), in: Capsule())
-                    } else {
-                        Text(product.installable ? "Install" : "Soon")
-                            .font(.caption.weight(.bold))
-                            .frame(maxWidth: .infinity).frame(height: 30)
-                            .modulaPrimaryCTA()
-                            .disabled(!product.installable)
+        VStack(alignment: .leading, spacing: 6) {
+            Button { onOpen(product) } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProductArtwork(product: product, size: 72)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(app.appearance.liveAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(product.productKind.replacingOccurrences(of: "-", with: " ").capitalized).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            HStack(spacing: 6) {
+                // The pill is a real action, not a label: Open goes straight into the
+                // module; Install goes to the module page, where the permission review
+                // lives (installing must never skip it).
+                Button {
+                    HapticEngine.shared.play(.navigation)
+                    if installed { app.openInstalledModule(product.id) } else { onOpen(product) }
+                } label: {
+                    Group {
+                        if installed {
+                            Label("Installed", systemImage: "checkmark.circle.fill")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.green)
+                                .frame(maxWidth: .infinity).frame(height: 30)
+                                .background(Color.green.opacity(0.12), in: Capsule())
+                        } else {
+                            Text(product.installable ? "Install" : "Soon")
+                                .font(.caption.weight(.bold))
+                                .frame(maxWidth: .infinity).frame(height: 30)
+                                .modulaPrimaryCTA()
+                        }
                     }
                 }
-                .padding(.top, 2)
+                .buttonStyle(.plain)
+                .disabled(!installed && !product.installable)
+                .accessibilityLabel(installed ? "Open \(product.name)" : (product.installable ? "Install \(product.name)" : "\(product.name) coming soon"))
+                Menu {
+                    Button("View module", systemImage: "square.grid.2x2") { onOpen(product) }
+                    Button("What’s New", systemImage: "sparkles") {
+                        app.navigation.open(.productHub(.module(product.id, .whatsNew)))
+                    }
+                    Button("Share", systemImage: "square.and.arrow.up") {
+                        app.navigation.presented = .universalShare(.module(id: product.id, name: product.name, publisher: product.publisherName))
+                    }
+                    // No Uninstall here on purpose: uninstall (with its confirmation
+                    // dialog and password step-up for delete-data) lives on the module
+                    // page, and a menu item labelled Uninstall that only opened the
+                    // page would be a lie.
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .modulaGlass(in: Circle(), interactive: true)
+                }
+                .accessibilityLabel("More actions for \(product.name)")
             }
-            .padding(10)
-            .frame(width: 150)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
+            .padding(.top, 2)
         }
-        .buttonStyle(.plain)
+        .padding(10)
+        .frame(width: 150)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
         .accessibilityLabel("\(product.name), \(installed ? "installed" : "not installed")")
     }
 }
@@ -658,31 +782,58 @@ struct ProductHubRecommendedCard: View {
 struct ProductHubInstalledRow: View {
     let product: CatalogueProduct
     let version: String?
-    var action: () -> Void
+    var onOpen: (CatalogueProduct) -> Void
+    @Environment(AppEnvironment.self) private var app
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ProductArtwork(product: product, size: 56)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(product.name).font(.headline).lineLimit(1)
-                    Text(product.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.seal.fill").font(.caption2)
-                        Text([product.publisherName, version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+        HStack(spacing: 10) {
+            Button { onOpen(product) } label: {
+                HStack(spacing: 12) {
+                    ProductArtwork(product: product, size: 56)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(product.name).font(.headline).lineLimit(1)
+                        Text(product.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.seal.fill").font(.caption2)
+                            Text([product.publisherName, version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                        }
+                        .font(.caption2).foregroundStyle(.secondary)
                     }
-                    .font(.caption2).foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button { app.openInstalledModule(product.id) } label: {
                 Text("Open")
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 14).frame(height: 32)
                     .modulaPrimaryCTA()
             }
-            .padding(12)
-            .frame(minHeight: 80)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(product.name)")
+            Menu {
+                Button("View module", systemImage: "square.grid.2x2") { onOpen(product) }
+                Button("What’s New", systemImage: "sparkles") {
+                    app.navigation.open(.productHub(.module(product.id, .whatsNew)))
+                }
+                Button("Version History", systemImage: "clock.arrow.circlepath") {
+                    app.navigation.open(.productHub(.module(product.id, .versionHistory)))
+                }
+                Button("Share", systemImage: "square.and.arrow.up") {
+                    app.navigation.presented = .universalShare(.module(id: product.id, name: product.name, publisher: product.publisherName))
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .modulaGlass(in: Circle(), interactive: true)
+            }
+            .accessibilityLabel("More actions for \(product.name)")
         }
-        .buttonStyle(.plain)
+        .padding(12)
+        .frame(minHeight: 80)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
         .accessibilityLabel("\(product.name), open")
     }
 }
@@ -699,6 +850,42 @@ enum ProductHubRecents {
         var list = load().filter { $0 != id }
         list.insert(id, at: 0)
         UserDefaults.standard.set(Array(list.prefix(12)), forKey: key)
+    }
+}
+
+/// Modules the user bookmarked from a module page, newest first. Stored on this
+/// iPhone only, same pattern as recents — there is no "saved modules" route.
+enum ProductHubSaved {
+    static let key = "productHub.savedModules"
+    static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    static func contains(_ id: String) -> Bool { load().contains(id) }
+    static func toggle(_ id: String) -> Bool {
+        var list = load()
+        if let index = list.firstIndex(of: id) {
+            list.remove(at: index)
+            UserDefaults.standard.set(list, forKey: key)
+            return false
+        }
+        list.insert(id, at: 0)
+        UserDefaults.standard.set(Array(list.prefix(50)), forKey: key)
+        return true
+    }
+}
+
+extension AppEnvironment {
+    /// Opens an installed module directly when its verified frontend is already cached
+    /// for the installed version; otherwise opens the module page, where the
+    /// redownload prompt lives. Mirrors ModuleDetailV2View.openInstalledRelease's
+    /// guard, without its confirmation sheet.
+    func openInstalledModule(_ id: String) {
+        let installed = catalogue.installations[id]?.version
+        let account = runtime.accountID ?? auth.account?.accountId
+        let cached = moduleActivation.active(accountID: account, moduleId: id)?.version
+        if let installed, cached != installed {
+            navigation.open(.productHub(.module(id, .overview)))
+            return
+        }
+        navigation.open(.module(id, localPath: nil))
     }
 }
 

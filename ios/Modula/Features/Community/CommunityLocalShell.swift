@@ -543,20 +543,20 @@ struct CommunityLocalSettingsView: View {
                     }
                 }
                 section("Membership", footnote: "Not published") {
-                    Picker("Community type", selection: $settings.isPrivate) {
-                        Text("Public").tag(false)
-                        Text("Private").tag(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Community type").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        ModulaSegmentedControl("Community type", selection: $settings.isPrivate, segments: [(false, "Public"), (true, "Private")])
                     }
-                    .pickerStyle(.segmented)
+                    .padding(.vertical, 2)
                     Toggle("Join approval", isOn: $settings.joinApproval)
                     Toggle("Invite links", isOn: $settings.inviteLinks)
                 }
                 section("Posting", footnote: "Not published") {
-                    Picker("Who can post", selection: $settings.adminsOnlyPosting) {
-                        Text("Everyone").tag(false)
-                        Text("Admins").tag(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Who can post").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        ModulaSegmentedControl("Who can post", selection: $settings.adminsOnlyPosting, segments: [(false, "Everyone"), (true, "Admins")])
                     }
-                    .pickerStyle(.segmented)
+                    .padding(.vertical, 2)
                     Toggle("Allow file attachments", isOn: $settings.allowAttachments)
                     Toggle("Reactions", isOn: $settings.reactions)
                     Toggle("Featured posts", isOn: $settings.featuredPosts)

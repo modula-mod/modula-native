@@ -50,25 +50,25 @@ struct CommunitySettingsView: View {
         }
         .disabled(!canManage)
         section("Membership", footnote: canManage ? "Server-enforced policy" : "Administrator only") {
-            Picker("Community type", selection: draft.visibility) {
-                Text("Public").tag(CommunityVisibility.public)
-                Text("Private").tag(CommunityVisibility.private)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Community type").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                ModulaSegmentedControl("Community type", selection: draft.visibility, segments: [(CommunityVisibility.public, "Public"), (CommunityVisibility.private, "Private")])
             }
-            .pickerStyle(.segmented)
-            Picker("Join policy", selection: draft.membershipPolicy) {
-                Text("Open").tag(CommunityMembershipPolicy.open)
-                Text("Approval").tag(CommunityMembershipPolicy.approval)
+            .padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Join policy").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                ModulaSegmentedControl("Join policy", selection: draft.membershipPolicy, segments: [(CommunityMembershipPolicy.open, "Open"), (CommunityMembershipPolicy.approval, "Approval")])
             }
-            .pickerStyle(.segmented)
+            .padding(.vertical, 2)
             Toggle("Invite links", isOn: draft.inviteLinksEnabled)
         }
         .disabled(!canManage)
         section("Posting", footnote: canManage ? "Server-enforced policy" : "Administrator only") {
-            Picker("Who can post", selection: draft.postingPolicy) {
-                Text("Members").tag(CommunityPostingPolicy.members)
-                Text("Moderators").tag(CommunityPostingPolicy.moderators)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Who can post").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                ModulaSegmentedControl("Who can post", selection: draft.postingPolicy, segments: [(CommunityPostingPolicy.members, "Members"), (CommunityPostingPolicy.moderators, "Moderators")])
             }
-            .pickerStyle(.segmented)
+            .padding(.vertical, 2)
             Toggle("Allow file attachments", isOn: draft.allowAttachments)
             Toggle("Reactions", isOn: draft.reactionsEnabled)
             Toggle("Featured posts", isOn: draft.featuredPostsEnabled)

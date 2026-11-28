@@ -111,8 +111,7 @@ struct ModuleUninstallStepUpSheet: View {
                             Text("Sign in again")
                                 .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(app.appearance.liveAccent)
+                        .buttonStyle(.modulaPrimary)
                         .accessibilityIdentifier("module.uninstall.stepup.signInAgain")
                     }
                 } else {
@@ -130,8 +129,7 @@ struct ModuleUninstallStepUpSheet: View {
                             }
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(app.appearance.liveAccent)
+                        .buttonStyle(.modulaPrimary)
                         .disabled(!canSubmit)
                         .accessibilityIdentifier("module.uninstall.stepup.confirm")
                     }

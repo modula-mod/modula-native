@@ -503,6 +503,24 @@ struct ModulaComposerMascot: View {
     var custom: CustomMascot? = nil
     var onSelect: (ModulaMascotKind) -> Void
 
+    /// Explicit memberwise initializer. The synthesized one is private because
+    /// the struct holds private @State/@Environment storage, which made
+    /// `ModulaComposerMascot(...)` unusable from other files (DebugSettingsHarness
+    /// failed CI's Xcode 26.6 "Build for testing" with 'initializer is
+    /// inaccessible due to private protection level'). Defaults match the
+    /// property declarations above, so every existing call site keeps working.
+    init(kind: ModulaMascotKind, busy: Bool, touch: CGPoint?, text: String = "", attachmentCount: Int = 0, placement: ModulaMascotPlacement = .other, size: CGFloat = 48, custom: CustomMascot? = nil, onSelect: @escaping (ModulaMascotKind) -> Void) {
+        self.kind = kind
+        self.busy = busy
+        self.touch = touch
+        self.text = text
+        self.attachmentCount = attachmentCount
+        self.placement = placement
+        self.size = size
+        self.custom = custom
+        self.onSelect = onSelect
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var brain = MascotBrain()

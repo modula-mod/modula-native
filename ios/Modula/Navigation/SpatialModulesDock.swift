@@ -215,8 +215,7 @@ struct SpatialModulesDock: View {
             VStack(spacing: ModulaSpacing.sm) {
                 message(title: "No modules installed", detail: "Install something from Product Hub and it lands here.", symbol: "shippingbox")
                 Button("Open Product Hub") { navigate(.productHub(.featured)) }
-                    .buttonStyle(.borderedProminent)
-                    .tint(app.appearance.liveAccent)
+                    .buttonStyle(.modulaPrimary)
                     .accessibilityIdentifier("spatial.dock.hub")
             }
         } else {

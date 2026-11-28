@@ -793,7 +793,6 @@ struct ProductUINode: View {
             if let systemSymbol { Label(label, systemImage: systemSymbol) }
             else { Text(label) }
         }
-        .tint(app.appearance.liveAccent)
         .confirmationDialog("Confirm \(label)?", isPresented: $showsConfirmation) {
             Button(label, role: .destructive) {
                 if let actionId { runtime.perform(actionId: actionId, record: record) }

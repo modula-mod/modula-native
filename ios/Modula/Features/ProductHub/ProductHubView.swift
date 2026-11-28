@@ -1711,6 +1711,7 @@ struct ProductHero: View {
 struct ProductHubView: View {
     let route: ProductHubRoute
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @AppStorage("modula.productHub.layout") private var layoutRaw = ProductHubLayout.story.rawValue
     @State private var query = ""
     @State private var categoryFilter: String?
@@ -1745,13 +1746,19 @@ struct ProductHubView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 sessionState
-                GubicProductHubEntry()
                 catalogueContent
+                // Gubic lives at the bottom of the hub now: the mockup's top flow is the
+                // featured carousel, chips, recommended and installed — the games entry
+                // stays reachable, it just no longer pushes the carousel down.
+                GubicProductHubEntry()
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.top, 10)
-            // Clear the floating Modules accessory and the tab bar.
-            .padding(.bottom, 140)
+            // Clear the tab bar + floating Tools accessory with the shared shell metrics
+            // (same source Home uses), not a magic number: +72 keeps the previous 140
+            // of clearance for the standard chrome and grows if the chrome grows, so the
+            // last section is never cut off by the tab bar.
+            .padding(.bottom, shellChromeMetrics.contentBottomInset + 72)
             .modulaPullContentEffects()
             // Roadmap #16: re-tapping the Modules tab scrolls back to the top, like the other tabs.
             .modulaScrollsToTopOnReselect(.modules)
@@ -1887,6 +1894,9 @@ struct ProductHubView: View {
                     withAnimation(.snappy) { categoryFilter = categoryFilter == kind ? nil : kind }
                 },
                 onOpen: open,
+                onWhatsNew: { product in
+                    app.navigation.open(.productHub(.module(product.id, .whatsNew)))
+                },
                 onUpdates: { app.navigation.open(.productHub(.collection(.updates))) }
             )
         } else if visible.isEmpty {

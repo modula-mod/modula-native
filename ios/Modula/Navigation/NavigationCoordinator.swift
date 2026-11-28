@@ -338,10 +338,14 @@ struct ShellChromePolicy: Equatable {
                 hidesForKeyboard: true
             )
         case .productHub(.module):
+            // A module page is a focused detail page, not a tab root: the tab bar and the
+            // floating Tools accessory (Following / For You / Discover / Modules) stay off
+            // it, or the accessory floats over the bottom of the page content. The page
+            // draws its own floating action bar instead (ModuleDetailV2View).
             Self(
-                bottomBarVisible: true,
+                bottomBarVisible: false,
                 contextRailVisible: false,
-                shellAccessoryVisible: true,
+                shellAccessoryVisible: false,
                 topBarStyle: .floating,
                 showsBack: true,
                 showsClose: false,
