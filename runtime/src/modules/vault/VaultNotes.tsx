@@ -19,6 +19,10 @@ import {useDebounced} from '../../ui/hooks';
  */
 export const VAULT_NOTES_NATIVE_FALLBACK = {temporary: true, until: 'declarative host renders verified Vault Notes 1.7.0 frontend'} as const;
 
+// `lifecycle` is part of the shared module contract (ModulaModuleRoot passes it to
+// every module) so it stays in Props — but Vault Notes renders nothing from it. The
+// diagnostics line that used to show it was removed: environment details and lifecycle
+// state are developer information and must never render in the module UI.
 type Props = {context: ModuleContext; host: Host; lifecycle: string};
 type ListPrefs = {query: string; sort: NoteSort; filter: NoteFilter};
 type ListItem = {kind: 'header'; key: string; title: string; count: number} | {kind: 'note'; key: string; row: NoteRow};
@@ -35,25 +39,16 @@ function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export function VaultNotes({context, host, lifecycle}: Props) {
+export function VaultNotes({context, host}: Props) {
   const initialNoteID = context.initialPath?.match(/^\/note\/([A-Za-z0-9._:-]+)(?:\/edit)?$/)?.[1];
   const [editor, setEditor] = useState<{record?: NoteRow} | null>(context.initialPath === '/new' ? {} : null);
   const [revision, setRevision] = useState(0);
   // Search and sort survive opening and closing a note.
   const [prefs, setPrefs] = useState<ListPrefs>({query: '', sort: 'updatedAt', filter: 'all'});
   const theme = useMemo(() => moduleTheme(context.environment), [context.environment]);
-  const openProfile = useCallback(() => {
-    void host.request('navigation.open', {route: 'profile', userId: context.userID ?? 'me'}).catch(() => {});
-  }, [host, context.userID]);
   const open = useCallback((record: NoteRow) => setEditor({record}), []);
   const create = useCallback(() => setEditor({}), []);
   return <View style={[styles.root, {backgroundColor: theme.colors.canvas}]}>
-    <View style={[styles.meta, {paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xs, gap: theme.spacing.xs}]}>
-      {/* Diagnostics kept for UI tests; visually reduced to a caption. */}
-      <ThemedText theme={theme} role="caption" secondary testID="vault.environment">
-        {context.environment.colorScheme} · OLED {String(context.environment.oled)} · {context.environment.accent}</ThemedText>
-      <ThemedText theme={theme} role="caption" secondary testID="vault.lifecycle">{lifecycle}</ThemedText>
-    </View>
     {!context.signedIn
       ? <ModuleFallback theme={theme} title="Sign in to open your Vault" message="Sign in through native Settings, then reopen Vault Notes."/>
       : editor
@@ -61,10 +56,6 @@ export function VaultNotes({context, host, lifecycle}: Props) {
             close={() => { setEditor(null); setRevision(value => value + 1); }}/>
         : <Notes key={revision} host={host} theme={theme} initialNoteID={initialNoteID} prefs={prefs} setPrefs={setPrefs}
             open={open} create={create}/>}
-    <View style={{paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.xs, borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: theme.colors.border, backgroundColor: theme.colors.canvas}}>
-      <ModuleButton theme={theme} title="Open my native Profile" variant="secondary" onPress={openProfile}/>
-    </View>
   </View>;
 }
 
@@ -420,7 +411,6 @@ function SegmentEditor({theme, segment, disabled, onChange, onRemove}: {
 
 const styles = StyleSheet.create({
   root: {flex: 1},
-  meta: {flexDirection: 'row', flexWrap: 'wrap'},
   flex: {flex: 1},
   row: {flexDirection: 'row', alignItems: 'center'},
   rowBetween: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},

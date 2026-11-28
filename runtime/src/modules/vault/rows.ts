@@ -1,4 +1,5 @@
 import type {NoteRow} from './model';
+import {plainTextProjection, validateStructuredDocument} from './domain/document';
 
 /**
  * Backend rows are untrusted. One row with a missing `data` object or title used to
@@ -25,7 +26,7 @@ export function normalizeNoteRows(items: unknown, existing: NoteRow[] = []): Not
       data: {
         ...(data as NoteRow['data']),
         title,
-        plainTextProjection: typeof data.plainTextProjection === 'string' ? data.plainTextProjection : '',
+        plainTextProjection: repairedProjection(data),
         archived: data.archived === true,
         pinned: data.pinned === true,
         favourite: data.favourite === true,
@@ -34,4 +35,36 @@ export function normalizeNoteRows(items: unknown, existing: NoteRow[] = []): Not
     });
   }
   return result;
+}
+
+/**
+ * A stored projection that is really a serialized document. Some older records were
+ * saved with `plainTextProjection` set to the raw document JSON instead of the text
+ * extracted from its blocks, so the list showed `{"blocks": [...]}` as the preview.
+ * Re-derive the text from the note's own blocks; anything else passes through
+ * untouched. Saving the note again recomputes the stored projection correctly
+ * (`finish()` in model.ts), so a repaired row also heals on next edit.
+ */
+function repairedProjection(data: Partial<NoteRow['data']>): string {
+  const stored = typeof data.plainTextProjection === 'string' ? data.plainTextProjection : '';
+  if (!looksLikeSerializedDocument(stored)) return stored;
+  const validated = validateStructuredDocument(data.document);
+  return validated.valid && validated.document ? plainTextProjection(validated.document) : '';
+}
+
+/**
+ * A serialized document starts with `{` and carries a `blocks` array. The parse is
+ * attempted first; a truncated serialization never parses, so the `"blocks"` key is
+ * the fallback tell. A genuine note text starting with `{` and containing `"blocks"`
+ * would be re-derived from its own document, which holds the same words.
+ */
+function looksLikeSerializedDocument(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('{')) return false;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return !!parsed && typeof parsed === 'object' && Array.isArray((parsed as {blocks?: unknown}).blocks);
+  } catch {
+    return trimmed.includes('"blocks"');
+  }
 }

@@ -113,6 +113,9 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     func flip() {
         position = position == .back ? .front : .back
         zoom = 1
+        // The shutter stays disabled while the session restarts (configureAndRun
+        // sets isReady again once the new camera is running).
+        isReady = false
         configureAndRun()
     }
 
@@ -174,6 +177,17 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
         sessionQueue.async { [weak self] in
             guard let self else { return }
             let position = DispatchQueue.main.sync { self.position }
+            // Stop first. AVCaptureVideoDataOutput physically rotates the
+            // buffers it delivers, and that rotation (plus mirroring) is part
+            // of the capture render pipeline, which is built when the session
+            // starts. Reconfiguring the input while the session is running
+            // leaves the old pipeline in place, so the new camera's frames
+            // come through with the previous camera's rotation — that is why
+            // the front camera preview came out sideways while the back camera
+            // (configured before the first startRunning) was fine. Stopping
+            // here guarantees the pipeline is rebuilt for the new camera on
+            // the restart below. No-op on first start (session not running).
+            if self.session.isRunning { self.session.stopRunning() }
             self.session.beginConfiguration()
             if self.session.canSetSessionPreset(.hd1920x1080) { self.session.sessionPreset = .hd1920x1080 }
             self.session.inputs.forEach { self.session.removeInput($0) }
@@ -198,12 +212,18 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
                 if self.session.canAddOutput(self.movieOutput) { self.session.addOutput(self.movieOutput) }
                 self.configured = true
             }
+            self.session.commitConfiguration()
+            // Orient AFTER commit, while the session is still stopped.
+            // Swapping the input re-negotiates the output connections and can
+            // reset videoRotationAngle / isVideoMirrored to their defaults, so
+            // orienting before commit can be wiped by the commit itself.
+            // Setting them here is the last word, and the restart below builds
+            // the render pipeline with these values.
             for output in [self.videoOutput as AVCaptureOutput, self.movieOutput] {
                 if let connection = output.connection(with: .video) {
                     StoryCameraEngine.orient(connection, position: position)
                 }
             }
-            self.session.commitConfiguration()
             if !self.session.isRunning { self.session.startRunning() }
             DispatchQueue.main.async { self.unavailable = nil; self.isReady = true }
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
@@ -212,9 +232,14 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
         }
     }
 
-    /// Portrait, upright, selfie-mirrored for the front camera. Mirroring is set
-    /// *before* rotation: on the front camera, setting it after a 90° rotation
-    /// flips the rotated frame and the image comes out upside down / sideways.
+    /// Portrait, upright, selfie-mirrored for the front camera. Both cameras
+    /// use a 90° rotation in portrait (the front sensor needs the same angle;
+    /// mirroring is what differs). Mirroring is set before rotation.
+    /// Call this only while the session is stopped (see configureAndRun):
+    /// the video data output physically rotates its buffers, and that rotation
+    /// is baked into the capture render pipeline when the session starts, so
+    /// setting it while the session is running leaves the old camera's
+    /// rotation in place and the new camera's preview comes out sideways.
     nonisolated static func orient(_ connection: AVCaptureConnection, position: AVCaptureDevice.Position) {
         if connection.isVideoMirroringSupported {
             connection.automaticallyAdjustsVideoMirroring = false

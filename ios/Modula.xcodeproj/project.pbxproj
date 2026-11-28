@@ -490,6 +490,9 @@
 		C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */; };
 		C0MM00010000000000000011 /* CommunityModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000012 /* CommunityModels.swift */; };
 		C0MM00010000000000000021 /* CommunityHubViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000022 /* CommunityHubViews.swift */; };
+		69E5BBF595514C8D8514E078 /* CommunityStoriesPostsEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C20809F2D854625BFDE7DD9 /* CommunityStoriesPostsEvents.swift */; };
+		636CDA6132FC4197B66314F0 /* CommunityDetailRedesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6D5882F680449FB607BDF8 /* CommunityDetailRedesign.swift */; };
+		5B079A9958AD4A8FA38524F3 /* CommunityHomeRedesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 285ABE261AD34BCCAC736262 /* CommunityHomeRedesign.swift */; };
 		C0MM00010000000000000031 /* CommunityDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000032 /* CommunityDetailViews.swift */; };
 		C0MM00010000000000000051 /* CommunityLocalShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000052 /* CommunityLocalShell.swift */; };
 		C0MM00010000000000000041 /* CommunityShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000042 /* CommunityShellTests.swift */; };
@@ -1049,6 +1052,9 @@
 		C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhotoFilterDialTests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000012 /* CommunityModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityModels.swift; path = Features/Community/CommunityModels.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000022 /* CommunityHubViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityHubViews.swift; path = Features/Community/CommunityHubViews.swift; sourceTree = "<group>"; };
+		6C20809F2D854625BFDE7DD9 /* CommunityStoriesPostsEvents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityStoriesPostsEvents.swift; path = Features/Community/CommunityStoriesPostsEvents.swift; sourceTree = "<group>"; };
+		3A6D5882F680449FB607BDF8 /* CommunityDetailRedesign.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityDetailRedesign.swift; path = Features/Community/CommunityDetailRedesign.swift; sourceTree = "<group>"; };
+		285ABE261AD34BCCAC736262 /* CommunityHomeRedesign.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityHomeRedesign.swift; path = Features/Community/CommunityHomeRedesign.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000032 /* CommunityDetailViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityDetailViews.swift; path = Features/Community/CommunityDetailViews.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000052 /* CommunityLocalShell.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityLocalShell.swift; path = Features/Community/CommunityLocalShell.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000042 /* CommunityShellTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommunityShellTests.swift; sourceTree = "<group>"; };
@@ -1354,6 +1360,9 @@
 				C0F11D1A0000000000000A02 /* PhotoFilterDial.swift */,
 				C0MM00010000000000000012 /* CommunityModels.swift */,
 				C0MM00010000000000000022 /* CommunityHubViews.swift */,
+				6C20809F2D854625BFDE7DD9 /* CommunityStoriesPostsEvents.swift */,
+				3A6D5882F680449FB607BDF8 /* CommunityDetailRedesign.swift */,
+				285ABE261AD34BCCAC736262 /* CommunityHomeRedesign.swift */,
 				C0MM00010000000000000032 /* CommunityDetailViews.swift */,
 				C0MM00010000000000000052 /* CommunityLocalShell.swift */,
 				N40100000000000000000FFE /* StoryVideo.swift */,
@@ -2210,6 +2219,9 @@
 				C0F11D1A0000000000000A01 /* PhotoFilterDial.swift in Sources */,
 				C0MM00010000000000000011 /* CommunityModels.swift in Sources */,
 				C0MM00010000000000000021 /* CommunityHubViews.swift in Sources */,
+				69E5BBF595514C8D8514E078 /* CommunityStoriesPostsEvents.swift in Sources */,
+				636CDA6132FC4197B66314F0 /* CommunityDetailRedesign.swift in Sources */,
+				5B079A9958AD4A8FA38524F3 /* CommunityHomeRedesign.swift in Sources */,
 				C0MM00010000000000000031 /* CommunityDetailViews.swift in Sources */,
 				C0MM00010000000000000051 /* CommunityLocalShell.swift in Sources */,
 				N50100000000000000000FFE /* StoryVideo.swift in Sources */,

@@ -28,6 +28,18 @@ struct ModuleHost: View {
     }
     private var palette: ModulaPalette { ModulaPalette.resolve(app.appearance, scheme: scheme) }
 
+    /// The version the shell shows: the version the account has installed, not the
+    /// version of the frontend bytes sitting in the active slot. The two can diverge
+    /// while a stale slot waits for a re-install (the digest-mismatch banner on the
+    /// module page is the same situation) — the header must agree with the Product
+    /// Hub, so it reads the catalogue first and only falls back to the running
+    /// manifest when the catalogue has no installation record for this module
+    /// (offline, bundled, or local-dev). ProductHubStore is @Observable, so the
+    /// header flips to the installed version as soon as the catalogue loads.
+    private var displayedVersion: String? {
+        app.catalogue.installations[moduleID]?.version ?? session?.manifest.version
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if let session {
@@ -101,7 +113,7 @@ struct ModuleHost: View {
                     Text(session?.manifest.name ?? "Module")
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
-                    if let version = session?.manifest.version {
+                    if let version = displayedVersion {
                         Text(version)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -150,8 +162,14 @@ struct ModuleHost: View {
             NavigationStack {
                 Form {
                     LabeledContent("Module", value: session?.manifest.name ?? "Module")
-                    if let version = session?.manifest.version {
+                    if let version = displayedVersion {
                         LabeledContent("Version", value: version)
+                    }
+                    // When the running frontend is older than the installed release
+                    // (stale slot), say so plainly instead of hiding the gap.
+                    if let installed = app.catalogue.installations[moduleID]?.version,
+                       let running = session?.manifest.version, running != installed {
+                        LabeledContent("Running version", value: running)
                     }
                 }
                 .navigationTitle("Module info")

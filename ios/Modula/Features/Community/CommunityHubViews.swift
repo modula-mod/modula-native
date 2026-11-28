@@ -26,11 +26,11 @@ struct CommunityRootView: View {
 
     @ViewBuilder private var liveBody: some View {
         switch route {
-        case .modulaBuilders: CommunityBuildersView()
+        case .modulaBuilders: CommunityDetailRedesignView()
         case .settings: CommunitySettingsView()
         case .poll: CommunityPollView()
         case .event: CommunityEventView()
-        default: CommunityHubView(route: route)
+        default: CommunityHomeRedesignView(route: route)
         }
     }
 
@@ -40,7 +40,7 @@ struct CommunityRootView: View {
         case .settings: CommunityLocalSettingsView()
         case .poll: CommunityLocalPollView()
         case .event: CommunityLocalEventView()
-        default: CommunityLocalHubView(route: route)
+        default: CommunityHomeRedesignView(route: route)
         }
     }
 
