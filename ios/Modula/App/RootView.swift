@@ -42,7 +42,6 @@ struct RootView: View {
         .overlay { ModulaPullOverlayHost() }
         // Liquid Glass post menu: above tabs and chrome so it can blur the whole screen.
         .overlay { PostMenuHost() }
-        .overlay { CommandPaletteHost() }
         .overlay { CelebrationHost() }
         // Persistent mini player (video dock): above every screen, below sheets.
         .overlay { ModulaVideoDockHost() }
@@ -110,7 +109,9 @@ struct RootView: View {
         }
         .modulaCommandKeyboard(
             onCommandK: {
-                CommandPaletteCenter.shared.present()
+                // iPhone hardware-keyboard Cmd-K opens the one Command Center,
+                // the same destination as the pull chooser's Command slot.
+                PresentationCoordinator.present(.commandCenter, in: app.navigation)
             },
             onCommandN: {
                 app.navigation.presented = .createPicker

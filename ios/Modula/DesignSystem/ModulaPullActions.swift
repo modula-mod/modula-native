@@ -341,7 +341,8 @@ struct ModulaShellPullActionsModifier: ViewModifier {
         content.modulaPullActions(
             onRefresh: onRefresh,
             onCommand: {
-                CommandPaletteCenter.shared.present()
+                // The pull's Command slot opens the one Command Center (the sheet).
+                PresentationCoordinator.present(.commandCenter, in: app.navigation)
             },
             onSearch: {
                 app.navigation.open(.search(.root(nil)))

@@ -301,7 +301,7 @@ struct ShellAccessorySystemSlot: View {
         .animation(.snappy(duration: 0.28), value: title)
         .contentShape(Capsule())
         .modifier(QuickTabSwipe(current: quick))
-        .onLongPressGesture(minimumDuration: 0.5) { CommandPaletteCenter.shared.present() }
+        .onLongPressGesture(minimumDuration: 0.5) { PresentationCoordinator.present(.commandCenter, in: app.navigation) }
         .modifier(AccessoryModulesLift())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)
@@ -629,9 +629,9 @@ struct ShellAccessoryHost: View {
             page = (next + Self.pageTitles.count) % Self.pageTitles.count
             HapticEngine.shared.play(.selection)
         })
-        // Long-press anywhere on the Tools accessory: glass command palette.
+        // Long-press anywhere on the Tools accessory: Command Center.
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-            CommandPaletteCenter.shared.present()
+            PresentationCoordinator.present(.commandCenter, in: app.navigation)
         })
         .modifier(AccessoryModulesLift())
         .accessibilityElement(children: .contain)
@@ -644,7 +644,7 @@ struct ShellAccessoryHost: View {
             if app.navigation.spatialEnabled { app.navigation.spatial.openProfile(.me) } else { app.navigation.open(.me(.overview)) }
         }
         .accessibilityAction(named: "Open sidebar") { app.navigation.presentSidebar() }
-        .accessibilityAction(named: "Command palette") { CommandPaletteCenter.shared.present() }
+        .accessibilityAction(named: "Command Center") { PresentationCoordinator.present(.commandCenter, in: app.navigation) }
         .accessibilityIdentifier("tab.accessory")
         .onChange(of: route) { _, next in page = Self.defaultPage(for: next) }
         .onAppear { page = Self.defaultPage(for: route) }

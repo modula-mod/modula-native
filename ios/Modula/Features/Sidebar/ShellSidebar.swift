@@ -827,7 +827,7 @@ struct ShellSidebarView: View {
         section(items.isEmpty && chats.isEmpty ? "No matches" : nil) {
             Button {
                 onClose()
-                CommandPaletteCenter.shared.present()
+                PresentationCoordinator.present(.commandCenter, in: app.navigation)
                 HapticEngine.shared.play(.selection)
             } label: {
                 rowLabel(symbol: "magnifyingglass", title: "Search all of Modula")
