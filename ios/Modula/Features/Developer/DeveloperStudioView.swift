@@ -152,7 +152,8 @@ struct DeveloperStudioView: View {
                     Text("This is the actual Product UI renderer, not the web Studio.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ProductUIHostView(session: previewSession(previewDocument), document: previewDocument)
+                    // Embedded preview inside a Studio screen: the Studio keeps its tab bar.
+                    ProductUIHostView(session: previewSession(previewDocument), document: previewDocument, hidesTabBar: false)
                         .frame(minHeight: 420)
                         .accessibilityIdentifier("developer.studio.native-preview")
                 }

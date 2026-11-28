@@ -6,6 +6,11 @@ import QuickLook
 struct ProductUIHostView: View {
     let session: ModuleSession
     let document: ProductUIDocument
+    /// Whether this host hides the system tab bar. True for a running module (the
+    /// `.module` shell policy is immersive: no bottom bar); false for the Developer
+    /// Studio's embedded preview, which lives inside a Studio screen whose tab bar
+    /// stays.
+    let hidesTabBar: Bool
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
     @State private var runtime: ProductUIRuntime
@@ -14,9 +19,10 @@ struct ProductUIHostView: View {
     @State private var previewURL: URL?
     @State private var previewFilename = "Attachment"
 
-    init(session: ModuleSession, document: ProductUIDocument) {
+    init(session: ModuleSession, document: ProductUIDocument, hidesTabBar: Bool = true) {
         self.session = session
         self.document = document
+        self.hidesTabBar = hidesTabBar
         _runtime = State(initialValue: ProductUIRuntime(
             document: document, session: session, initialPath: session.initialLocalPath
         ))
@@ -66,7 +72,11 @@ struct ProductUIHostView: View {
             }
         }
         .navigationBarBackButtonHidden(runtime.route != "/")
-        .toolbar(runtime.currentView?["kind"]?.string == "form" ? .hidden : .visible, for: .tabBar)
+        // A running module is immersive (`.module` policy: no bottom bar), so the
+        // declarative host hides the tab bar — it must not re-show it for non-form
+        // views, or the shell's hiding is defeated from inside. The Studio's
+        // embedded preview opts out via `hidesTabBar: false`.
+        .toolbar((hidesTabBar || runtime.currentView?["kind"]?.string == "form") ? .hidden : .visible, for: .tabBar)
         .task(id: runtime.route) {
             #if DEBUG
             runtime.online = app.auth.account != nil && !ModulaAppNetworkIsolation.isActive

@@ -325,9 +325,17 @@ struct RootView: View {
         }
     }
 
+    /// Pushed destinations hide the system tab bar exactly when the shell policy says
+    /// the route has no bottom bar. The `.toolbar(... for: .tabBar)` in shell() is
+    /// ignored on iOS 26+ when applied to the TabView itself, so this is the operative
+    /// hiding path for pushed routes — and a hardcoded list here drifts from the
+    /// policy (that drift is why a running module still showed the tab bar even
+    /// though `.module` declares `bottomBarVisible: false`). Tab roots are untouched
+    /// (this modifier only wraps pushed destinations); per-view toolbar modifiers
+    /// (Reels, Messages, Post, ...) still apply inside it.
     private static func hidesTabBar(on route: AppRoute) -> Bool {
-        if case .settings = route { return true }
-        return false
+        // Pushed destinations are never tab roots.
+        !ShellChromePolicy.policy(for: route, isTabRoot: false).bottomBarVisible
     }
 
     /// Badge per Custom navigation › Badges (count / dot / off).
