@@ -540,6 +540,7 @@ struct CreationStudioView: View {
                 ? (store.capabilities.maxMediaCount ?? 10) : 1,
             matching: .images,
             cameraModes: modes,
+            initialCameraMode: initialCameraMode,
             onPhotosPicked: { items in
                 Task { await store.attachImages(items) }
             },
@@ -747,6 +748,21 @@ struct CreationStudioView: View {
         reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.36, dampingFraction: 0.84)
     }
 
+    /// The media stage this entry opens in: photo goes straight to the library,
+    /// video straight to the camera (in video mode), everything else is plain text.
+    private var initialMediaStage: ComposeMediaStage {
+        switch kind {
+        case .photo: .library
+        case .video: .camera
+        default: .collapsed
+        }
+    }
+
+    /// Camera mode for a video entry; photo entries use the library, so this is .photo there.
+    private var initialCameraMode: ModulaInlineCamera.Mode {
+        kind == .video ? .video : .photo
+    }
+
     private func toggleStage(_ target: ComposeMediaStage) {
         editorFocused = false
         mediaPanelActive = false
@@ -880,7 +896,13 @@ struct CreationStudioView: View {
             created.draft.audience = .everyone
         }
         store = created
-        editorFocused = !created.kindUnavailable
+        // Photo / video entries open straight into their media stage. The editor stays
+        // unfocused there: focusing it collapses the stage (see onChange of editorFocused),
+        // which would undo the entry the user just tapped.
+        editorFocused = !created.kindUnavailable && initialMediaStage == .collapsed
+        if !created.kindUnavailable {
+            mediaStage = initialMediaStage
+        }
     }
 
     private func publish(_ store: CreationStudioStore) async {

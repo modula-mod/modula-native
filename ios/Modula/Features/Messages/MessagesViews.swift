@@ -14,7 +14,8 @@ struct MessagesRootView: View {
     @Environment(\.modulaTabRoot) private var isTabRoot
 
     var body: some View {
-        Group {
+        CommunicationShell {
+            Group {
             if sizeClass == .regular, usesSplit {
                 NavigationSplitView {
                     ConversationListView()
@@ -53,6 +54,7 @@ struct MessagesRootView: View {
                     // as a coloured flash plus a lag on open. A standard push starts drawing at once.
                     ConversationView(conversationID: id)
                 }
+            }
             }
         }
         .modulaCanvas()
@@ -172,6 +174,12 @@ struct ConversationListView: View {
 
     var body: some View {
         content
+            // The list itself is transparent; without this the tab is flat canvas.
+            // Same wallpaper family as an open chat (the user's default wallpaper),
+            // so the inbox stops reading as empty grey. Renders nothing when no
+            // default wallpaper is set. (New main retired the old `.accent` theme
+            // and MessagesWallpaper takes conversationID, not theme.)
+            .background { MessagesWallpaper(conversationID: nil) }
             .modulaSoftScrollEdge()
             .navigationTitle("Messages")
             // One title: the big "Messages" is the first row of the list, and the small bar title
@@ -217,21 +225,6 @@ struct ConversationListView: View {
                             .accessibilityLabel(circleOpen ? "Hide your circle" : "Show your circle")
                             .accessibilityIdentifier("messages.circle.toggle")
                         }
-                        Button {
-                            HapticEngine.shared.play(.navigation)
-                            showCompose = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.body.weight(.bold))
-                                .frame(width: 36, height: 36)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-                        .modulaPrimaryCTA(in: Circle())
-                        .accessibilityLabel("New message")
-                        .accessibilityIdentifier("messages.compose")
-                        .opacity(selecting ? 0 : 1)
-                        .disabled(selecting)
                         if selecting {
                             // Notes-style: a row of three icon actions, then a short list. Outline
                             // SF Symbols throughout (no filled/outlined mix).
@@ -396,7 +389,6 @@ struct ConversationListView: View {
                 circleRow
                     .transition(.opacity)
             }
-            MessagesScopePicker(selection: .inbox)
             MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation")
                 .padding(.horizontal, ModulaLayout.contentInset)
             searchScopeCaption(matches: matches)
@@ -723,6 +715,7 @@ struct ConversationListView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modulaSoftScrollEdge()
+            .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
             // Bool output: only flips state when the title crosses the bar, not per frame.
             .onScrollGeometryChange(for: Bool.self) { geo in
                 geo.contentOffset.y + geo.contentInsets.top > 44
@@ -1272,37 +1265,6 @@ enum MessagesScope: Hashable {
     case inbox, inMail, requests, calls
 }
 
-struct MessagesScopePicker: View {
-    let selection: MessagesScope
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        ModulaSegmentedControl("Message sections", selection: Binding(get: { selection }, set: navigate),
-                               segments: [(MessagesScope.inbox, "Chats"), (MessagesScope.inMail, "In-Mail"),
-                                          (MessagesScope.requests, "Requests"), (MessagesScope.calls, "Calls")],
-                               identifier: { scope in
-                                   switch scope {
-                                   case .inbox: "messages.scope.Chats"
-                                   case .inMail: "messages.scope.In-Mail"
-                                   case .requests: "messages.scope.Requests"
-                                   case .calls: "messages.scope.Calls"
-                                   }
-                               })
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.vertical, 6)
-        .accessibilityIdentifier("messages.scope")
-    }
-
-    private func navigate(_ scope: MessagesScope) {
-        switch scope {
-        case .inbox: app.navigation.replaceTop(with: .messages(.inbox))
-        case .inMail: app.navigation.replaceTop(with: .messages(.inMail(.inbox)))
-        case .requests: app.navigation.replaceTop(with: .messages(.requests))
-        case .calls: app.navigation.replaceTop(with: .messages(.calls))
-        }
-    }
-}
-
 struct ConversationRow: View {
     let conversation: Conversation
     var viewerID: String? = nil
@@ -1608,24 +1570,26 @@ struct ConversationView: View {
             // Composer floats over the thread so messages scroll under its glass.
             .safeAreaInset(edge: .top, spacing: 0) {
                 if searching {
-                  VStack(spacing: 0) {
-                    ConversationSearchBar(
-                        query: $searchQuery,
-                        scope: $searchScope,
-                        fromCount: searchMatches.count,
-                        total: searchMatches.count,
-                        index: searchIndex,
-                        onPrevious: { stepSearch(-1) },
-                        onNext: { stepSearch(1) },
-                        onClose: {
-                            searching = false
-                            searchQuery = ""
-                            searchScope = .all
-                        }
-                    )
+                    VStack(spacing: 0) {
+                        ConversationSearchBar(
+                            query: $searchQuery,
+                            scope: $searchScope,
+                            fromCount: searchMatches.count,
+                            total: searchMatches.count,
+                            index: searchIndex,
+                            onPrevious: { stepSearch(-1) },
+                            onNext: { stepSearch(1) },
+                            onClose: {
+                                searching = false
+                                searchQuery = ""
+                                searchScope = .all
+                                app.messaging.clearThreadSearch()
+                            }
+                        )
+                        if showThreadHistory { threadHistoryHits }
+                    }
                     .padding(.bottom, 6)
                     .transition(.opacity)
-                }
                 } else {
                     ConversationExtrasHeader(
                         conversationID: conversationID,
@@ -1864,6 +1828,14 @@ struct ConversationView: View {
         .onAppear { ModulaSignpost.begin("ChatOpen", conversationID) }
         .onDisappear { ModulaSignpost.end("ChatOpen", conversationID) }
         .task(id: conversationID) { await pollLoop() }
+        // Server-side in-chat search (debounced like the inbox): the same
+        // GET /v1/messages/search the inbox uses, scoped to this conversation.
+        .task(id: searchQuery) {
+            guard searching, app.messaging.capabilities.historySearch else { return }
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            await app.messaging.searchThread(searchQuery, conversationID: conversationID)
+        }
         .onChange(of: searchQuery) { _, _ in
             searchIndex = 0
             if let id = currentSearchID { jumpTarget = id }
@@ -2637,6 +2609,82 @@ struct ConversationView: View {
         guard !items.isEmpty else { return }
         searchIndex = ((searchIndex + step) % items.count + items.count) % items.count
         jumpTarget = items[searchIndex].id
+    }
+
+    /// Server hits for the in-chat search: only while searching this chat, and only
+    /// the hits the server returned for this conversation (never another chat's).
+    private var showThreadHistory: Bool {
+        searching && app.messaging.capabilities.historySearch
+            && app.messaging.threadSearchConversationID == conversationID
+            && app.messaging.threadSearchState != .idle
+    }
+
+    private var threadHistoryHits: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("From your full history")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if app.messaging.threadSearchState == .loading { ProgressView() }
+            }
+            if case .failed(let message) = app.messaging.threadSearchState {
+                Text(message).font(.caption).foregroundStyle(.secondary)
+            } else if app.messaging.threadSearchHits.isEmpty, app.messaging.threadSearchState == .loaded {
+                Text("Nothing in your full history matches.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(app.messaging.threadSearchHits) { hit in
+                            Button {
+                                Task { await jumpToHistoryHit(hit) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack {
+                                        Text(hit.isOwn ? "You" : hit.sender.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                        Spacer()
+                                        Text(MessageTimeline.label(for: hit.sentAt))
+                                            .font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                    Text(hit.kind == .voice && hit.snippet.isEmpty ? "Voice note" : hit.snippet)
+                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if app.messaging.threadSearchHasMore {
+                            Button("Load more results") { Task { await app.messaging.loadMoreThreadSearch() } }
+                                .font(.caption.weight(.semibold))
+                                .padding(.vertical, 4)
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, ModulaLayout.contentInset)
+    }
+
+    /// A server hit may predate the loaded thread: page older messages in until it
+    /// is on screen, then jump to it. Capped so a missing hit can't spin forever;
+    /// if it never loads, the search simply stays open (no fake jump).
+    private func jumpToHistoryHit(_ hit: HistorySearchHit) async {
+        for _ in 0..<20 {
+            if app.messaging.messages(for: conversationID).contains(where: { $0.id == hit.id }) { break }
+            guard app.messaging.threadHasMore[conversationID] == true else { break }
+            guard await app.messaging.loadOlderMessages(conversationID) else { break }
+        }
+        if app.messaging.messages(for: conversationID).contains(where: { $0.id == hit.id }) {
+            jumpTarget = hit.id
+        }
     }
 
     private func prefetchOlderIfNeeded(y: CGFloat, items: [Message], proxy: ScrollViewProxy) {
@@ -3636,7 +3684,6 @@ struct MessageRequestsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MessagesScopePicker(selection: .requests)
             content
         }
         .modulaSoftScrollEdge()
@@ -3711,6 +3758,7 @@ struct MessageRequestsView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modulaSoftScrollEdge()
+            .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
         }
     }
 }
@@ -4851,6 +4899,7 @@ struct ChatInfoSheet: View {
                 .padding(.bottom, 28)
             }
             .scrollDismissesKeyboard(.interactively)
+            .scrollContentBackground(.hidden)
             .navigationTitle("Chat info")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -4861,6 +4910,10 @@ struct ChatInfoSheet: View {
         }
         .presentationDetents([.large])
         .modulaSheetStyle()
+        // Translucent sheet (same precedent as ModulaMascotHost): the thread shows
+        // through blurred instead of a solid white slab. The info sections are
+        // already glass, so they stay readable over it.
+        .presentationBackground(.thinMaterial)
         .sheet(isPresented: $showSchedule) { ChatScheduleSheet(conversationID: conversationID) }
         .sheet(isPresented: $showsWallpaper) { ChatWallpaperPickerSheet(conversationID: conversationID) }
         .onAppear { nickname = app.messaging.nicknames[conversationID] ?? "" }

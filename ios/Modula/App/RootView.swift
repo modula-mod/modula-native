@@ -192,6 +192,9 @@ struct RootView: View {
     /// which read as a stray notifications button. On Discover it collapses to a lone compass
     /// bubble with the Tools pill squeezed in beside it, both floating over the rails —
     /// keep the bar expanded on those tabs so the bottom chrome has one stable shape.
+    /// On Home the collapse also moves the bottom chrome mid-scroll, and the page's bottom
+    /// soft-edge fade re-anchors with it — the blur "jumps up" over content that should be
+    /// fully visible. Home keeps its bar expanded so the fade stays pinned above the tab bar.
     /// Custom navigation › Size: Compact always shrinks on scroll, Regular never does.
     static func tabBarMinimizes(on tab: AppTab, size: TabBarSize) -> Bool {
         switch size {
@@ -203,7 +206,7 @@ struct RootView: View {
 
     static func tabBarMinimizes(on tab: AppTab) -> Bool {
         switch tab {
-        case .activity, .discover: false
+        case .activity, .discover, .home: false
         default: true
         }
     }

@@ -285,6 +285,36 @@ final class CallManager {
 
     func flipCamera() { media?.flipCamera() }
 
+    /// Sends DTMF tones to the far end (in-band over WebRTC). The in-call keypad
+    /// plays the local tone itself; this is the part the far end hears.
+    func sendDTMF(_ tones: String) {
+        guard session != nil else { return }
+        _ = media?.sendDTMF(tones)
+    }
+
+    /// For CallKit (lock-screen / system call UI keypad). Same path as the in-call keypad.
+    func playDTMF(_ digits: String) {
+        guard session != nil, !digits.isEmpty else { return }
+        _ = media?.sendDTMF(digits)
+    }
+
+    var isVoiceOnly: Bool { media?.isVoiceOnly ?? false }
+
+    /// Video call → voice-only: camera off and a fresh offer with no video, so the
+    /// far end stops sending video too. The call itself never drops.
+    func switchToVoiceOnly() {
+        guard let media, session?.record.mediaKind == .video else { return }
+        media.setVoiceOnly(true)
+        renegotiateMedia(iceRestart: false)
+    }
+
+    /// Voice-only → video: camera back on and a fresh offer with video.
+    func switchToVideo() {
+        guard let media, session?.record.mediaKind == .video else { return }
+        media.setVoiceOnly(false)
+        renegotiateMedia(iceRestart: false)
+    }
+
     func dismissError() { lastError = nil }
 
     static func requestPermissions(for kind: CallMediaKind) async -> Bool {
@@ -637,14 +667,24 @@ final class CallManager {
 
     /// The lexically lower actor owns the ICE-restart offer while reconnecting (server rule).
     private func restartIce() {
-        guard let media, let signalling, signalling.isOpen else { return }
+        renegotiateMedia(iceRestart: true)
+    }
+
+    /// Re-offers the current media under a fresh negotiation id. With `iceRestart`
+    /// this is the ICE-restart path; without it, it is how a voice-only switch
+    /// changes the video direction mid-call. The call never drops: the offer only
+    /// changes what each side sends and receives.
+    private func renegotiateMedia(iceRestart: Bool) {
+        guard let media, let signalling, signalling.isOpen, let current = session,
+              !current.record.state.isTerminal else { return }
+        if case .ended = current.phase { return }
         let negotiation = CallSignalling.newNegotiationID()
         negotiationID = negotiation
         reportedConnectedNegotiation = nil
         media.beginRenegotiation()
         holdLocalCandidates = true
         Task {
-            if let sdp = try? await media.makeOffer(iceRestart: true),
+            if let sdp = try? await media.makeOffer(iceRestart: iceRestart),
                let messageID = self.signalling?.sendOffer(sdp: sdp, negotiationID: negotiation) {
                 self.lastOffer = (messageID, negotiation)
                 self.offerResends = 0
@@ -816,6 +856,8 @@ final class CallManager {
     }
 
     private func teardownMedia() {
+        // A system PiP window must not outlive its call.
+        CallPiPController.shared.callDidEnd()
         watchdog?.cancel(); watchdog = nil
         media?.close(); media = nil
         signalling?.onEvent = nil
@@ -904,7 +946,7 @@ final class CallKitBridge: NSObject, @preconcurrency CXProviderDelegate {
         update.supportsHolding = false
         update.supportsGrouping = false
         update.supportsUngrouping = false
-        update.supportsDTMF = false
+        update.supportsDTMF = true
         return update
     }
 
@@ -954,6 +996,12 @@ final class CallKitBridge: NSObject, @preconcurrency CXProviderDelegate {
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) { CallManager.shared.perform(answer: action) }
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) { CallManager.shared.perform(end: action) }
     func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) { CallManager.shared.perform(mute: action) }
+    func provider(_ provider: CXProvider, perform action: CXPlayDTMFCallAction) {
+        // The system call UI keypad (lock screen, CallKit) sends tones the same way
+        // the in-call keypad does: in-band over WebRTC, so the far end hears them.
+        CallManager.shared.playDTMF(action.digits)
+        action.fulfill()
+    }
     func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) { action.fail() }
     func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) { CallManager.shared.audioActivated(audioSession) }
     func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) { CallManager.shared.audioDeactivated(audioSession) }

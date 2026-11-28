@@ -1,0 +1,146 @@
+import SwiftUI
+
+/// Moliboo Care widget — the equipped Moliboo's face + name, today's streak,
+/// coins, and the next achievement's progress bar (or the daily chest state).
+///
+/// Data (all on-device, no new permissions/backend):
+/// - Equipped Moliboo: read from `ModulaMascotSettings.kindKey` in
+///   UserDefaults (the same key the persona seam reads; `ModulaMascotKind`
+///   is a String enum, "off" or absent means none equipped).
+/// - Streak / coins / achievements / chest: `MascotProgressStore.shared`
+///   (UserDefaults-backed, "composer.mascot.progress").
+///
+/// Sizes: Small + Medium. Tap opens the Moliboo settings (handled in
+/// `BoardView.tapped`, case `.molibooCare`).
+/// Empty state: no Moliboo equipped -> face placeholder + "Choose your Moliboo".
+struct BoardMolibooCareFace: View {
+    let size: BoardWidgetSize
+
+    /// The equipped Moliboo kind, or nil when none is equipped.
+    private var equippedKind: ModulaMascotKind? {
+        guard let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey),
+              raw != "off",
+              let kind = ModulaMascotKind(rawValue: raw) else { return nil }
+        return kind
+    }
+
+    private var progress: MascotProgressStore { MascotProgressStore.shared }
+
+    /// First achievement not yet unlocked (nil when all are unlocked).
+    private var nextAchievement: MascotAchievement? {
+        MascotAchievement.all.first { !progress.isUnlocked($0) }
+    }
+
+    var body: some View {
+        switch BoardFamily(size) {
+        case .square, .round, .inline:
+            // Small (square) / circle / pill: face + streak flame + count.
+            smallFace
+        default:
+            // Medium (wide): face + name + streak + next-achievement progress.
+            mediumFace
+        }
+    }
+
+    // MARK: - Small
+
+    private var smallFace: some View {
+        VStack(spacing: 4) {
+            molibooArt(size: 44)
+            HStack(spacing: 4) {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.orange)
+                Text("\(progress.streak)")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+            }
+            .accessibilityLabel("\(progress.streak) day streak")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(8)
+    }
+
+    // MARK: - Medium
+
+    private var mediumFace: some View {
+        HStack(spacing: 14) {
+            molibooArt(size: 56)
+            VStack(alignment: .leading, spacing: 4) {
+                if let kind = equippedKind {
+                    Text(kind.name)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                } else {
+                    Text("Choose your Moliboo")
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.orange)
+                    Text(progress.streak == 1 ? "1 day" : "\(progress.streak) days")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("· \(progress.coins) coins")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityLabel("\(progress.streak) day streak, \(progress.coins) coins")
+                Spacer(minLength: 0)
+                nextAchievementRow
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(BoardMetrics.padding)
+    }
+
+    /// Next achievement progress bar, or the daily chest state when all are done.
+    private var nextAchievementRow: some View {
+        Group {
+            if let next = nextAchievement {
+                let p = progress.progress(for: next)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Image(systemName: next.symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(next.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text("\(p.value)/\(p.goal)")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    ProgressView(value: Double(p.value), total: Double(max(p.goal, 1)))
+                        .progressViewStyle(.linear)
+                        .tint(.orange)
+                }
+                .accessibilityLabel("\(next.title), \(p.value) of \(p.goal)")
+            } else if progress.canOpenChest {
+                Label("Daily chest ready", systemImage: "gift.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.orange)
+            } else {
+                Label("All achievements unlocked", systemImage: "checkmark.seal.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Art
+
+    /// The equipped Moliboo's figure (still, happy pose), or a placeholder
+    /// when none is equipped.
+    @ViewBuilder
+    private func molibooArt(size: CGFloat) -> some View {
+        if let kind = equippedKind {
+            ModulaMascotFigure(kind: kind, pose: .still(.happy), size: size)
+        } else {
+            MolibooEmptyArt(mood: .happy, size: size * 1.6)
+        }
+    }
+}

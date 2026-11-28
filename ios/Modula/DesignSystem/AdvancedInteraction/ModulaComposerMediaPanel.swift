@@ -107,14 +107,16 @@ struct ModulaComposerMediaPanel: View {
             let needed = min(inset, max(0, maxY - limit))
             if abs(needed - homeIndicatorPadding) > 1 { homeIndicatorPadding = needed }
         }
-        // Keyboard-replacement surface: opaque enough that the comment list never bleeds
-        // through. Liquid Glass is reserved for the small tab chips above — a full-bleed
-        // glassEffect here was compositing above the composer and chopping the mascot.
+        // Keyboard-replacement surface: translucent material so the thread shows through
+        // blurred, instead of a solid slab. The opaque canvas stays only for Reduce
+        // Transparency, where material would go solid anyway. (A full-bleed glassEffect
+        // is still avoided — it composited above the composer and chopped the mascot;
+        // system material does not.)
         .background {
             ZStack {
-                // Opaque canvas first so comment-list content can never bleed through.
-                shape.fill(canvas)
-                if !reduceTransparency {
+                if reduceTransparency {
+                    shape.fill(canvas)
+                } else {
                     shape.fill(Color.clear)
                         .background(.ultraThickMaterial, in: shape)
                 }
@@ -210,7 +212,6 @@ struct ModulaEmojiGrid: View {
     }
 
     var body: some View {
-        let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 ModulaGlassSearchField(prompt: "Search emoji or words like “love”", text: $query)
@@ -293,7 +294,9 @@ struct ModulaEmojiGrid: View {
                         categoryBar(proxy)
                             .padding(.top, 6)
                             .padding(.bottom, 2)
-                            .background(canvas)
+                            // Translucent like the panel itself; the old opaque canvas
+                            // read as a solid strip inside it.
+                            .background(.ultraThinMaterial)
                     }
                 }
             }

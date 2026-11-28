@@ -187,6 +187,7 @@ final class AppLockStore {
     func setShowsGreeting(_ value: Bool) { settings.showsGreeting = value; persist() }
     func setHidesPatternTrail(_ value: Bool) { settings.hidesPatternTrail = value; persist() }
     func setHapticsEnabled(_ value: Bool) { settings.hapticsEnabled = value; persist() }
+    func setClockStyle(_ style: AppLockClockStyle) { settings.clockStyle = style; persist() }
 
     func haptic(_ semantic: HapticSemantic) {
         guard settings.hapticsEnabled else { return }

@@ -131,6 +131,9 @@ struct ComposeMediaAttachStage: View {
     var maxSelectionCount: Int = 10
     var matching: PHPickerFilter = .any(of: [.images, .videos])
     var cameraModes: [ModulaInlineCamera.Mode] = [.photo, .video]
+    /// Mode the inline camera starts in when the stage opens on Camera. Nil (default)
+    /// keeps the existing behaviour: the first mode in `cameraModes`.
+    var initialCameraMode: ModulaInlineCamera.Mode? = nil
     var onPhotosPicked: ([PhotosPickerItem]) -> Void
     var onCameraPhoto: (UIImage) -> Void
     var onCameraVideo: ((URL) -> Void)? = nil
@@ -258,6 +261,7 @@ struct ComposeMediaAttachStage: View {
             if UIImagePickerController.isSourceTypeAvailable(.camera) {
                 ModulaInlineCamera(
                     modes: cameraModes,
+                    initialMode: initialCameraMode ?? .photo,
                     idPrefix: "\(idPrefix).camera",
                     height: height,
                     onPhoto: { image in

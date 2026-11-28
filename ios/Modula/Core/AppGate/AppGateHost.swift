@@ -29,7 +29,6 @@ struct AppGateHost: View {
         }
         .onChange(of: app.gate.state) { _, state in
             if state == .ready { ModulaPerf.mark("gateReady") }
-            if state == .ready { UserDefaults.standard.removeObject(forKey: AppLockView.pendingKey) }
             showPrivacyCover = shouldCover(scenePhase)
         }
         .onChange(of: app.auth.account?.accountId) { _, _ in

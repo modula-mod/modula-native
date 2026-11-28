@@ -72,6 +72,15 @@ final class MessagingStore {
     private(set) var historyCursor: String?
     private(set) var historyState: MessagingLoadState = .idle
     private(set) var historyQuery = ""
+    /// In-chat history search (one conversation): same endpoint as the inbox
+    /// history search, scoped with conversationId. The conversationID is kept
+    /// alongside the hits so a chat switch can't show another chat's results.
+    private(set) var threadSearchHits: [HistorySearchHit] = []
+    private(set) var threadSearchHasMore = false
+    private(set) var threadSearchCursor: String?
+    private(set) var threadSearchState: MessagingLoadState = .idle
+    private(set) var threadSearchQuery = ""
+    private(set) var threadSearchConversationID: ConversationID?
     private(set) var reactionDetails: [MessageID: [MessageReactionDetail]] = [:]
     private(set) var receiptsByMessage: [MessageID: MessageReceipts] = [:]
     private(set) var realtimeConnected = false
@@ -502,6 +511,9 @@ final class MessagingStore {
             || ((nicknames[conversation.id] ?? "").lowercased().contains(query))
             || (conversation.handleLabel?.lowercased().contains(query) ?? false)
             || (conversation.lastMessage?.body.lowercased().contains(query) ?? false)
+            // Content search, not just the last message: any message already loaded
+            // for this conversation counts. (Full history goes through searchHistory.)
+            || (threads[conversation.id] ?? []).contains { $0.body.text.lowercased().contains(query) }
     }
 
     var searchIsLocalOnly: Bool { true }
@@ -1753,7 +1765,9 @@ enum MessageThreadSearchScope: String, CaseIterable, Identifiable, Sendable {
     func matches(_ message: Message, query: String, starredIDs: Set<MessageID>, senderNeedle: String?) -> Bool {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let text = message.body.text.lowercased()
-        let hasText = q.isEmpty || text.contains(q) || message.sender.displayName.lowercased().contains(q) || message.sender.handle.lowercased().contains(q)
+        // Sticker tokens read as "{{sticker:mascot:pip}}"; match their human labels too ("Pip").
+        let stickerHit = !q.isEmpty && ModulaLocalSticker.extract(message.body.text).stickers.contains { $0.label.lowercased().contains(q) }
+        let hasText = q.isEmpty || text.contains(q) || stickerHit || message.sender.displayName.lowercased().contains(q) || message.sender.handle.lowercased().contains(q)
         let url = MessageInlineContent.firstURL(in: message.body.text)
         switch self {
         case .all: return hasText
@@ -2037,6 +2051,62 @@ extension MessagingStore {
         } catch {
             historyState = .loaded
         }
+    }
+
+    // MARK: In-chat history search
+
+    /// Server-side search scoped to one conversation, so "Search this chat" is not
+    /// limited to the messages loaded on this device. Same endpoint as the inbox
+    /// history search (`GET /v1/messages/search?conversationId=`); the server
+    /// re-checks membership and only searches message bodies (no voice transcripts
+    /// exist to search — see MessageThreadSearchScope.voice).
+    func searchThread(_ query: String, conversationID: ConversationID) async {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        threadSearchConversationID = conversationID
+        threadSearchQuery = q
+        guard capabilities.historySearch else {
+            threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil; threadSearchState = .idle
+            return
+        }
+        guard q.count >= 2 else {
+            threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil; threadSearchState = .idle
+            return
+        }
+        threadSearchState = .loading
+        do {
+            let page = try await repository.searchMessages(query: q, conversationID: conversationID, cursor: nil)
+            // The user may have switched chats while the request was in flight.
+            guard threadSearchConversationID == conversationID else { return }
+            threadSearchHits = page.items
+            threadSearchCursor = page.nextCursor
+            threadSearchHasMore = page.hasMore
+            threadSearchState = .loaded
+        } catch {
+            threadSearchHits = []
+            threadSearchState = .failed("Couldn't search this chat's history.")
+        }
+    }
+
+    func loadMoreThreadSearch() async {
+        guard capabilities.historySearch, threadSearchHasMore, let cursor = threadSearchCursor,
+              let conversationID = threadSearchConversationID, threadSearchState != .loading else { return }
+        threadSearchState = .loading
+        do {
+            let page = try await repository.searchMessages(query: threadSearchQuery, conversationID: conversationID, cursor: cursor)
+            guard threadSearchConversationID == conversationID else { return }
+            let seen = Set(threadSearchHits.map(\.id))
+            threadSearchHits.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+            threadSearchCursor = page.nextCursor
+            threadSearchHasMore = page.hasMore
+            threadSearchState = .loaded
+        } catch {
+            threadSearchState = .loaded
+        }
+    }
+
+    func clearThreadSearch() {
+        threadSearchHits = []; threadSearchHasMore = false; threadSearchCursor = nil
+        threadSearchState = .idle; threadSearchQuery = ""; threadSearchConversationID = nil
     }
 
     // MARK: Presence

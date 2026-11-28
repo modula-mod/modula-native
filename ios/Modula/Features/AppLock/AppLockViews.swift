@@ -15,14 +15,11 @@ struct AppLockView: View {
     @State private var unlocking = false
     @State private var unlockedIcon = false
     @State private var appeared = false
-    /// Set once the header has real, on-screen geometry. If it never does within 1.5s we
-    /// switch to `safeMode`: a plain keypad with no scroll view, timeline or Metal effects.
-    @State private var contentVisible = false
     @AppStorage("modula.lock.backdrop") private var lockBackdrop = "aurora"
-    @State private var safeMode = UserDefaults.standard.bool(forKey: AppLockView.pendingKey)
-    /// Set when the animated lock appears, cleared once the app is unlocked. Still set on the
-    /// next launch means the user got stuck last time: open straight into the plain keypad.
-    static let pendingKey = "modula.applock.fancyPending"
+    /// Destination to open once the user unlocks, set by tapping a lock-screen shortcut.
+    /// Unlock is never bypassed: the shortcut only records where to go after a successful
+    /// passcode / Face ID / pattern / Orbit unlock.
+    @State private var pendingShortcutRoute: AppRoute?
     @State private var confirmsForgot = false
     /// Passcode is always one tap away, whatever the chosen method.
     @State private var forcePasscode = false
@@ -40,86 +37,11 @@ struct AppLockView: View {
     private var effects: Bool { lock.settings.effectsEnabled && !reduceMotion }
 
     var body: some View {
-        if safeMode {
-            safeLock
-        } else {
-            fancyLock
-        }
-    }
-
-    // MARK: Safe mode (guaranteed escape)
-
-    private var safeLock: some View {
-        VStack(spacing: 20) {
-            Spacer(minLength: 0)
-            Image(systemName: "lock.fill").font(.title2.weight(.bold))
-            Text(lock.isSlideOnly ? "Modula is locked" : "Enter your Modula passcode")
-                .font(.title3.bold())
-            if lock.isSlideOnly {
-                Button("Unlock") {
-                    if lock.unlockBySlide() { lock.haptic(.success); app.refreshLaunchState() }
-                }
-                .buttonStyle(.modulaPrimary)
-            } else if lock.settings.method == .pattern {
-                PatternPad(hideTrail: lock.settings.hidesPatternTrail, disabled: busy,
-                           haptics: lock.settings.hapticsEnabled) { nodes in
-                    guard nodes.count >= PatternLock.minimumDots else { lock.haptic(.warning); shakes += 1; return }
-                    safeAttempt(PatternLock.encode(nodes), .pattern)
-                }
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 260)
-                .modifier(ShakeEffect(animatableData: CGFloat(shakes)))
-            } else if lock.settings.method == .orbit {
-                OrbitDial(randomizes: true, disabled: busy, haptics: lock.settings.hapticsEnabled,
-                          actionLabel: "Unlock") { indices in
-                    safeAttempt(OrbitLock.encode(indices), .orbit)
-                }
-                .aspectRatio(1, contentMode: .fit)
-                .frame(maxWidth: 280)
-            } else if lock.hasPasscode {
-                PasscodeDots(filled: digits.count, shakes: shakes, error: lock.lastError != nil && digits.isEmpty, ripple: false)
-                PasscodeKeypad(value: $digits, disabled: busy, keySize: 70) { complete in
-                    let ok = lock.unlock(withPasscode: complete)
-                    digits = ""
-                    if ok { lock.haptic(.success); app.refreshLaunchState() } else { lock.haptic(.failure); shakes += 1 }
-                }
-            }
-            if let message = lock.lastError {
-                Text(message).font(.footnote.weight(.semibold)).foregroundStyle(.red)
-            }
-            HStack(spacing: 12) {
-                if lock.canUseBiometrics {
-                    Button {
-                        Task { if await lock.unlockWithBiometrics() { lock.haptic(.success); app.refreshLaunchState() } }
-                    } label: {
-                        Label(lock.biometricAvailability.kind.unlockLabel, systemImage: lock.biometricAvailability.kind.systemImage)
-                    }
-                    .buttonStyle(.modulaSecondary)
-                }
-                Button("Forgot?") { confirmsForgot = true }
-                    .buttonStyle(.modulaSecondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
-        .accessibilityIdentifier("applock.safe")
-        .confirmationDialog("Forgot how to unlock?", isPresented: $confirmsForgot, titleVisibility: .visible) {
-            Button("Sign Out and Reset App Lock", role: .destructive) {
-                Task { await app.performSignOut(resetAppLock: true) }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .task { await autoPromptIfNeeded() }
-    }
-
-    private func safeAttempt(_ secret: String, _ m: AppLockMethod) {
-        if lock.unlock(withSecret: secret, method: m) {
-            lock.haptic(.success); app.refreshLaunchState()
-        } else {
-            lock.haptic(.failure); shakes += 1
-        }
+        // One layout, always: the rich lock screen (clock, date, avatar, greeting, keypad).
+        // The old plain "safe mode" keypad is gone — it was the second layout users saw the
+        // screen flip into, whenever the 1.5s header watchdog fired or a previous session
+        // ended while locked (the sticky `modula.applock.fancyPending` flag).
+        fancyLock
     }
 
     private var fancyLock: some View {
@@ -176,16 +98,8 @@ struct AppLockView: View {
         } message: {
             Text("Sign out to remove App Lock from this device, then sign back in. Drafts on this device are kept.")
         }
-        .task {
-            // Guaranteed escape: no on-screen lock content after 1.5s → plain safe mode.
-            try? await Task.sleep(for: .milliseconds(1500))
-            print("[AppLock] watchdog contentVisible=\(contentVisible) locked=\(lock.isLocked) slideOnly=\(lock.isSlideOnly) method=\(lock.settings.method)")
-            if !contentVisible { safeMode = true }
-        }
         .onAppear {
-            print("[AppLock] fancy onAppear")
-            UserDefaults.standard.set(true, forKey: AppLockView.pendingKey)
-            // Content is always visible; `appeared` only drives a small entry motion.
+            // `appeared` only drives a small entry motion.
             withAnimation(effects ? .spring(response: 0.7, dampingFraction: 0.8) : .easeOut(duration: 0.2)) { appeared = true }
         }
         .task {
@@ -258,11 +172,7 @@ struct AppLockView: View {
     private func header(now: Date) -> some View {
         VStack(spacing: compact ? 6 : 10) {
             if lock.settings.showsGreeting {
-                Text(now, format: .dateTime.hour().minute())
-                    .font(.system(size: compact ? 52 : 72, weight: .semibold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .accessibilityAddTraits(.updatesFrequently)
+                clockView(now: now)
                 Text(now, format: .dateTime.weekday(.wide).day().month(.wide))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -303,15 +213,41 @@ struct AppLockView: View {
                 .multilineTextAlignment(.center)
         }
         .offset(y: appeared ? 0 : (effects ? -24 : 0))
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-            let screen = UIScreen.main.bounds
-            let ok = frame.width > 10 && frame.height > 10 && frame.intersects(screen)
-            print("[AppLock] header frame \(frame) visible=\(ok)")
-            if ok { contentVisible = true }
-        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Modula is locked. \(instruction)")
         .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The lock-screen clock, in the user's chosen style (Settings › App Lock › Clock Style).
+    /// The parent TimelineView ticks every second, so the Seconds style stays live.
+    @ViewBuilder
+    private func clockView(now: Date) -> some View {
+        switch lock.settings.clockStyle {
+        case .large:
+            Text(now, format: .dateTime.hour().minute())
+                .font(.system(size: compact ? 52 : 72, weight: .semibold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .accessibilityAddTraits(.updatesFrequently)
+        case .compact:
+            Text(now, format: .dateTime.hour().minute())
+                .font(.system(size: compact ? 40 : 52, weight: .semibold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .accessibilityAddTraits(.updatesFrequently)
+        case .seconds:
+            HStack(alignment: .lastTextBaseline, spacing: 2) {
+                Text(now, format: .dateTime.hour().minute())
+                    .font(.system(size: compact ? 52 : 72, weight: .semibold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                Text(now, format: .dateTime.second())
+                    .font(.system(size: compact ? 20 : 28, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityAddTraits(.updatesFrequently)
+        }
     }
 
     private var instruction: String {
@@ -343,7 +279,17 @@ struct AppLockView: View {
                                      error: shakes > 0 && digits.isEmpty && lock.lastError != nil,
                                      ripple: false)
                             .accessibilityLabel("Passcode, \(digits.count) of 6 digits entered")
-                        PasscodeKeypad(value: $digits, disabled: disabled, keySize: compact ? 62 : 76) { complete in
+                        // Face ID sits in the keypad's empty bottom-left slot (the standard
+                        // iOS passcode layout: [Face ID] [0] [delete]) — not a button below it.
+                        PasscodeKeypad(
+                            value: $digits, disabled: disabled, keySize: compact ? 62 : 76,
+                            biometricSystemImage: lock.canUseBiometrics ? lock.biometricAvailability.kind.systemImage : nil,
+                            biometricLabel: lock.biometricAvailability.kind.unlockLabel,
+                            onBiometrics: {
+                                lock.haptic(.lightImpact)
+                                Task { await biometric() }
+                            }
+                        ) { complete in
                             busy = true
                             Task { @MainActor in
                                 try? await Task.sleep(for: .milliseconds(reduceMotion ? 30 : 90))
@@ -386,7 +332,10 @@ struct AppLockView: View {
             .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.14)),
                                     removal: .opacity.animation(.easeIn(duration: 0.12))))
             statusLine(cooldown: cooldown, coolingDown: coolingDown)
-            footerButtons
+            if !lock.isSlideOnly {
+                shortcutsRow
+            }
+            underPadActions
             Spacer(minLength: 0)
         }
         .animation(effects ? .spring(response: 0.45, dampingFraction: 0.85) : nil, value: method)
@@ -420,41 +369,91 @@ struct AppLockView: View {
         }
     }
 
-    private var footerButtons: some View {
-        ModulaGlassGroup(spacing: 12) {
-            HStack(spacing: 10) {
-                if lock.canUseBiometrics {
-                    Button {
-                        lock.haptic(.lightImpact)
+    // MARK: Shortcuts + under-keypad actions
+
+    /// Quick destinations, unlocked first: tapping one records the destination, runs Face ID
+    /// (or waits for the passcode), and navigates there once the lock opens. The lock is never
+    /// bypassed — a shortcut is a "go here after unlocking" intent, not a back door.
+    private struct LockShortcut: Identifiable {
+        var id: AppRoute { route }
+        let route: AppRoute
+        let title: String
+        let systemImage: String
+    }
+
+    private var lockShortcuts: [LockShortcut] {
+        [
+            LockShortcut(route: .messages(.inbox), title: "Messages", systemImage: "bubble.left.and.bubble.right"),
+            LockShortcut(route: .messages(.calls), title: "Calls", systemImage: "phone"),
+            LockShortcut(route: .settings(.moliboo), title: "Moliboo", systemImage: "pawprint"),
+            LockShortcut(route: .board, title: "Board", systemImage: "square.grid.2x2"),
+        ]
+    }
+
+    private var shortcutsRow: some View {
+        HStack(spacing: 18) {
+            ForEach(lockShortcuts) { shortcut in
+                Button {
+                    lock.haptic(.selection)
+                    pendingShortcutRoute = shortcut.route
+                    // Face ID first if it's available; otherwise the user types the passcode
+                    // and finishUnlock() navigates once it succeeds.
+                    if lock.canUseBiometrics {
                         Task { await biometric() }
-                    } label: {
-                        Image(systemName: lock.biometricAvailability.kind.systemImage)
+                    }
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: shortcut.systemImage)
                             .font(.title3.weight(.semibold))
-                            .frame(width: ModulaLayout.minimumTouch + 6, height: ModulaLayout.minimumTouch + 6)
-                            .modulaGlass(in: Circle())
+                            .frame(width: 52, height: 52)
+                            .modulaGlass(in: Circle(), interactive: false, specular: true)
+                        Text(shortcut.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(lock.isAuthenticating || unlocking)
-                    .accessibilityLabel(lock.biometricAvailability.kind.unlockLabel)
-                    .accessibilityIdentifier("applock.biometrics")
                 }
-                if lock.settings.method != .passcode, lock.hasPasscode, !lock.isSlideOnly {
-                    Button {
-                        lock.haptic(.selection)
-                        hint = nil
-                        forcePasscode.toggle()
-                        digits = ""
-                    } label: {
-                        Text(forcePasscode ? "Use \(lock.settings.method.title)" : "Use Passcode")
-                            .font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: ModulaLayout.minimumTouch)
-                            .modulaGlass(in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("applock.switch-method")
+                .buttonStyle(.plain)
+                .accessibilityLabel("Unlock and open \(shortcut.title)")
+                .accessibilityIdentifier("applock.shortcut.\(shortcut.title.lowercased())")
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    /// Small text actions under the keypad. Face ID lives in the keypad for the passcode
+    /// method; for pattern/Orbit there is no keypad, so it stays here as a compact glass
+    /// button. "Forgot?" is a quiet text button, not a pill fighting the keypad.
+    private var underPadActions: some View {
+        HStack(spacing: 16) {
+            if method != .passcode, lock.canUseBiometrics {
+                Button {
+                    lock.haptic(.lightImpact)
+                    Task { await biometric() }
+                } label: {
+                    Image(systemName: lock.biometricAvailability.kind.systemImage)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .modulaGlass(in: Circle())
                 }
-                if !lock.isSlideOnly {
+                .buttonStyle(.plain)
+                .disabled(lock.isAuthenticating || unlocking)
+                .accessibilityLabel(lock.biometricAvailability.kind.unlockLabel)
+                .accessibilityIdentifier("applock.biometrics")
+            }
+            if method != .passcode, lock.hasPasscode, !lock.isSlideOnly {
+                Button {
+                    lock.haptic(.selection)
+                    hint = nil
+                    forcePasscode.toggle()
+                    digits = ""
+                } label: {
+                    Text(forcePasscode ? "Use \(lock.settings.method.title)" : "Use Passcode")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("applock.switch-method")
+            }
+            if !lock.isSlideOnly {
                 Button {
                     lock.haptic(.selection)
                     confirmsForgot = true
@@ -462,14 +461,10 @@ struct AppLockView: View {
                     Text("Forgot?")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .modulaGlass(in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Forgot passcode? Sign out")
                 .accessibilityIdentifier("applock.forgot")
-                }
             }
         }
     }
@@ -497,9 +492,19 @@ struct AppLockView: View {
         digits = ""
         hint = nil
         unlockedIcon = true
+        // A shortcut tapped on the lock screen is honoured once the lock opens.
+        let shortcut = pendingShortcutRoute
+        pendingShortcutRoute = nil
         withAnimation(.easeOut(duration: effects ? 0.28 : 0.15)) {
             unlocking = true
             app.refreshLaunchState()
+        }
+        if let shortcut {
+            // Let the lock fade away first, then open the destination on the live app.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                app.navigation.open(shortcut)
+            }
         }
         #if DEBUG
         let elapsed = ContinuousClock.now - started
@@ -610,9 +615,19 @@ struct PasscodeKeypad: View {
     @Binding var value: String
     var disabled: Bool = false
     var keySize: CGFloat = 72
+    /// When set, the bottom row is [Face ID] [0] [delete] (the standard iOS passcode layout)
+    /// instead of [empty] [0] [delete]. Nil = the old empty slot (e.g. passcode setup).
+    var biometricSystemImage: String? = nil
+    var biometricLabel: String = "Unlock with biometrics"
+    var onBiometrics: (() -> Void)? = nil
     var onComplete: (String) -> Void
 
-    private let rows: [[String]] = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["", "0", "delete"]]
+    /// The bottom row hosts the biometric key when one is provided, so the Face ID button
+    /// never sits below the keypad as a separate control.
+    private var rows: [[String]] {
+        [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"],
+         [onBiometrics == nil ? "" : "biometrics", "0", "delete"]]
+    }
     private let letters = ["2": "ABC", "3": "DEF", "4": "GHI", "5": "JKL", "6": "MNO", "7": "PQRS", "8": "TUV", "9": "WXYZ"]
 
     var body: some View {
@@ -635,6 +650,21 @@ struct PasscodeKeypad: View {
     private func keyButton(_ key: String) -> some View {
         if key.isEmpty {
             Color.clear.frame(width: keySize, height: keySize)
+        } else if key == "biometrics", let image = biometricSystemImage {
+            Button {
+                HapticEngine.shared.play(.lightImpact)
+                onBiometrics?()
+            } label: {
+                Image(systemName: image)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: keySize, height: keySize)
+                    .modifier(LockKeyGlass())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(GlassKeyStyle())
+            .accessibilityLabel(biometricLabel)
+            .accessibilityIdentifier("applock.keypad.biometrics")
         } else if key == "delete" {
             Button {
                 guard !value.isEmpty else { return }

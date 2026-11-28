@@ -180,6 +180,29 @@ enum PatternLock {
     }
 }
 
+/// Lock-screen clock style. Stored in AppLockSettings so the choice survives relaunches.
+enum AppLockClockStyle: String, CaseIterable, Codable, Hashable, Sendable {
+    case large
+    case compact
+    case seconds
+
+    var title: String {
+        switch self {
+        case .large: "Large"
+        case .compact: "Compact"
+        case .seconds: "With Seconds"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .large: "Big clock with the date underneath"
+        case .compact: "Smaller clock, more room for the keypad"
+        case .seconds: "Big clock with live seconds"
+        }
+    }
+}
+
 struct AppLockSettings: Codable, Equatable, Sendable {
     var enabled: Bool
     var interval: AppLockInterval
@@ -192,6 +215,8 @@ struct AppLockSettings: Codable, Equatable, Sendable {
     var hapticsEnabled: Bool = true
     /// App Lock on with no passcode/pattern/Orbit: Slide to unlock privacy screen.
     var slideOnlyAllowed: Bool = false
+    /// Lock-screen clock style (large / compact / with seconds).
+    var clockStyle: AppLockClockStyle = .large
 
     static let `default` = AppLockSettings(
         enabled: false,
@@ -220,6 +245,7 @@ struct AppLockSettings: Codable, Equatable, Sendable {
         hidesPatternTrail = try c.decodeIfPresent(Bool.self, forKey: .hidesPatternTrail) ?? false
         hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
         slideOnlyAllowed = try c.decodeIfPresent(Bool.self, forKey: .slideOnlyAllowed) ?? false
+        clockStyle = ((try? c.decodeIfPresent(AppLockClockStyle.self, forKey: .clockStyle)) ?? nil) ?? .large
     }
 }
 

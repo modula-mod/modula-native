@@ -93,12 +93,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .accessibilityHidden(true)
                 }
 
-                if app.navigation.spatialEnabled, spatial.isDockOpen || spatial.liveDockDrag < 0 {
-                    SpatialModulesDock(containerHeight: geometry.size.height + insets.top + insets.bottom,
-                                       bottomInset: insets.bottom)
-                        .ignoresSafeArea()
-                        .zIndex(1)
-                }
+                // Modules Dock is rendered exactly once, below, by SpatialDockLayer.
+                // (A second rendering lived here — SpatialModulesDock — and stacked a
+                // second Modules sheet on top of the full InstalledModulesPanel every
+                // time the dock opened. Do not re-add it: one dock, one coordinator.)
 
                 if visible, let target = shownTarget ?? spatial.profileTarget ?? (openDrag != 0 ? .me : nil) {
                     scrim(progress: progress, width: width)
@@ -330,13 +328,17 @@ private struct SpatialDockLayer: View {
         let open = state != .collapsed
         let base = SpatialNavigationCoordinator.dockHeight(for: open ? state : .collapsed, container: containerHeight)
         let maxHeight = SpatialNavigationCoordinator.dockHeight(for: .expanded, container: containerHeight)
-        let height = min(max(base - drag, 0), maxHeight)
+        // Follow the finger while swiping up from the bottom bar: the removed
+        // SpatialModulesDock owned this; without it the dock would only appear
+        // on release. liveDockDrag is negative while dragging up (0 otherwise).
+        let live = state == .collapsed ? -spatial.liveDockDrag : 0
+        let height = min(max(base + live - drag, 0), maxHeight)
         let progress = maxHeight > 0 ? min(height / SpatialNavigationCoordinator.dockHeight(for: .half, container: containerHeight), 1) : 0
         let shape = UnevenRoundedRectangle(topLeadingRadius: SpatialSheetMetrics.cornerRadius,
                                            bottomLeadingRadius: 0, bottomTrailingRadius: 0,
                                            topTrailingRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
         ZStack(alignment: .bottom) {
-            if open || drag != 0 {
+            if open || drag != 0 || live > 0 {
                 Color.black
                     .opacity((reduceTransparency ? 0.5 : (scheme == .dark ? 0.4 : 0.24)) * progress)
                     .ignoresSafeArea()

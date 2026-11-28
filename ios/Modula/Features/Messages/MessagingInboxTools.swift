@@ -332,7 +332,9 @@ struct ConversationSearchBar: View {
             ModulaSegmentedControl(segments: MessageThreadSearchScope.allCases.map { .init(id: $0, title: $0.title) },
                                    selection: $scope, compact: true, accessibilityLabel: "Search in",
                                    identifier: { "messages.thread-search.scope.\($0.title)" })
-            Text("Search covers the messages loaded on this device.")
+            Text(app.messaging.capabilities.historySearch
+                 ? "Also searching your full history on the server."
+                 : "Search covers the messages loaded on this device.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

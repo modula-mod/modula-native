@@ -17,24 +17,12 @@ struct InMailInboxView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MessagesScopePicker(selection: .inMail)
             search
             content
         }
         .modulaSoftScrollEdge()
         .navigationTitle("In-Mail")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    app.navigation.push(.messages(.inMail(.compose)))
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                }
-                .accessibilityLabel("New In-Mail")
-            }
-        }
         .task { await app.inMail.loadIfNeeded() }
         .refreshable { await app.inMail.refresh() }
         .accessibilityIdentifier("inmail.inbox")
@@ -85,6 +73,7 @@ struct InMailInboxView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modulaSoftScrollEdge()
+            .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
         }
     }
 }

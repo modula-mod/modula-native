@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVKit
 import AudioToolbox
 import Contacts
 import Photos
@@ -23,11 +24,26 @@ struct CallOverlayHost: ViewModifier {
                 }
             }
             .overlay(alignment: .top) {
-                if let session = calls.session, calls.isMinimized {
-                    CallReturnPill(session: session)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                        .zIndex(11)
+                // While system PiP is up, the system window IS the call surface —
+                // the app shows neither the pill nor its own floating window.
+                if let session = calls.session, calls.isMinimized, !CallPiPController.shared.isSystemPiPActive {
+                    if session.record.mediaKind == .video, calls.media?.remoteVideoTrack != nil,
+                       calls.media?.isVoiceOnly != true,
+                       session.phase == .active || session.phase == .reconnecting {
+                        CallFloatingVideoWindow(session: session)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .zIndex(11)
+                    } else {
+                        CallReturnPill(session: session)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .zIndex(11)
+                    }
                 }
+            }
+            .onChange(of: calls.media?.remoteVideoTrack) { _, track in
+                // The remote track can be replaced mid-call (renegotiation); system
+                // PiP must follow the new track or its video freezes.
+                CallPiPController.shared.remoteTrackDidChange(track)
             }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.28), value: calls.session?.record.id)
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.24), value: calls.isMinimized)
@@ -45,35 +61,73 @@ struct CallOverlayHost: ViewModifier {
 struct CallScreen: View {
     let session: CallManager.Session
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Which corner the self-view box is snapped to. The corner — not an absolute
+    /// point — is the source of truth, so rotation and size changes keep the box
+    /// in the same corner.
+    @State private var selfViewCorner: CallSelfViewCorner = .topTrailing
+    /// Live drag translation while the self-view is being dragged; reset on release.
+    @State private var selfViewDrag: CGSize = .zero
+    /// Tap-to-hide: the top bar and controls fade out, leaving just the video.
+    @State private var controlsHidden = false
+    /// In-call keypad / audio panels replace the control rows (Phone-style).
+    @State private var showKeypad = false
+    @State private var showAudioPanel = false
+    /// DTMF tones sent during this call, shown in the keypad for feedback.
+    @State private var dialedTones = ""
     private var calls: CallManager { CallManager.shared }
     private var media: CallMediaEngine? { calls.media }
     private var record: CallRecord { session.record }
     private var showsRemoteVideo: Bool {
-        record.mediaKind == .video && media?.remoteVideoTrack != nil && (session.phase == .active || session.phase == .reconnecting)
+        record.mediaKind == .video && media?.remoteVideoTrack != nil && media?.isVoiceOnly != true
+            && (session.phase == .active || session.phase == .reconnecting)
+    }
+
+    /// The answer/decline buttons must never be hidden, and the ended screen
+    /// dismisses itself after ~1.2s, so the hide gesture only applies while the
+    /// call is live (ringing, connecting, active, reconnecting).
+    private var canHideControls: Bool {
+        switch session.phase {
+        case .outgoingRinging, .connecting, .active, .reconnecting: true
+        case .incomingRinging, .ended: false
+        }
+    }
+
+    private var hideAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.12) : .easeInOut(duration: 0.25)
     }
 
     var body: some View {
         ZStack {
-            backdrop.ignoresSafeArea()
+            backdrop
+                .ignoresSafeArea()
+                .onTapGesture {
+                    guard canHideControls else { return }
+                    controlsHidden.toggle()
+                }
             VStack(spacing: 0) {
                 topBar
+                    .opacity(controlsHidden ? 0 : 1)
+                    .allowsHitTesting(!controlsHidden)
                 if !showsRemoteVideo { identity.padding(.top, 48) }
                 Spacer(minLength: 24)
-                controls.padding(.bottom, 28)
+                controls
+                    .padding(.bottom, 28)
+                    .opacity(controlsHidden ? 0 : 1)
+                    .allowsHitTesting(!controlsHidden)
             }
             .padding(.horizontal, 24)
-            if record.mediaKind == .video, let local = media?.localVideoTrack, media?.isCameraOn == true {
-                CallVideoView(track: local, mirrored: media?.isFrontCamera ?? true)
-                    .frame(width: 104, height: 152)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18)))
-                    .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(.top, 64)
-                    .padding(.trailing, 16)
-                    .transition(.opacity)
-                    .accessibilityLabel("Your camera")
+            if controlsHidden, showsRemoteVideo {
+                hiddenStatusPill
             }
+            if record.mediaKind == .video, let local = media?.localVideoTrack, media?.isCameraOn == true {
+                selfView(track: local)
+            }
+        }
+        .animation(hideAnimation, value: controlsHidden)
+        .onChange(of: session.phase) { _, newPhase in
+            // Never hide the answer buttons, and never hide on the ended screen.
+            if newPhase == .incomingRinging { controlsHidden = false }
+            if case .ended = newPhase { controlsHidden = false }
         }
         // Dark for this subtree only; `preferredColorScheme` would flip the whole window.
         .environment(\.colorScheme, .dark)
@@ -105,6 +159,82 @@ struct CallScreen: View {
         }
     }
 
+    /// The local camera box. Draggable: it follows the finger, then snaps to the
+    /// nearest corner (always clear of the top bar and the call controls). The box
+    /// is positioned by centre inside a full-screen GeometryReader, so the corner
+    /// survives rotation and size changes. Tapping it does nothing on its own —
+    /// a tap on the video (including the box) toggles the controls, same as
+    /// tapping the remote video.
+    @ViewBuilder
+    private func selfView(track: RTCVideoTrack) -> some View {
+        GeometryReader { proxy in
+            CallVideoView(track: track, mirrored: media?.isFrontCamera ?? true)
+                .frame(width: CallSelfViewCorner.width, height: CallSelfViewCorner.height)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18)))
+                .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+                .position(selfViewCenter(in: proxy))
+                .gesture(selfViewDragGesture(in: proxy))
+                .transition(.opacity)
+                .accessibilityLabel("Your camera")
+                .accessibilityHint("Drag to move your video")
+        }
+    }
+
+    private func selfViewCenter(in proxy: GeometryProxy) -> CGPoint {
+        let size = proxy.size
+        let safe = proxy.safeAreaInsets
+        let base = selfViewCorner.centre(in: size, safe: safe)
+        // While dragging the box follows the finger, clamped so it cannot leave
+        // the screen. On release it snaps back to a corner (see the gesture).
+        let x = min(max(base.x + selfViewDrag.width, CallSelfViewCorner.halfWidth),
+                    size.width - CallSelfViewCorner.halfWidth)
+        let y = min(max(base.y + selfViewDrag.height, CallSelfViewCorner.halfHeight),
+                    size.height - CallSelfViewCorner.halfHeight)
+        return CGPoint(x: x, y: y)
+    }
+
+    private func selfViewDragGesture(in proxy: GeometryProxy) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                selfViewDrag = value.translation
+            }
+            .onEnded { value in
+                let size = proxy.size
+                let safe = proxy.safeAreaInsets
+                let base = selfViewCorner.centre(in: size, safe: safe)
+                let dropped = CGPoint(x: base.x + value.translation.width,
+                                      y: base.y + value.translation.height)
+                let nearest = CallSelfViewCorner.nearest(to: dropped, in: size, safe: safe)
+                let snap = {
+                    selfViewCorner = nearest
+                    selfViewDrag = .zero
+                }
+                if reduceMotion {
+                    snap()
+                } else {
+                    withAnimation(.smooth(duration: 0.25)) { snap() }
+                }
+            }
+    }
+
+    /// Name + status/duration while the controls are hidden on a video call, so
+    /// the screen never looks dead and the user can still see the call is live.
+    /// Tapping anywhere (including the pill) brings the controls back.
+    private var hiddenStatusPill: some View {
+        VStack(alignment: .center, spacing: 2) {
+            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            CallStatusText(session: session).font(.caption)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: Capsule())
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 12)
+        .transition(.opacity)
+    }
+
     private var topBar: some View {
         HStack {
             if session.phase != .incomingRinging, !isEnded {
@@ -134,10 +264,18 @@ struct CallScreen: View {
     private var identity: some View {
         VStack(spacing: 14) {
             CallAvatar(party: record.other, size: 112)
-            Text(record.other.name)
-                .font(.title2.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            VStack(spacing: 4) {
+                Text(record.other.name)
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if !record.other.handle.isEmpty {
+                    Text("@\(record.other.handle)")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1)
+                }
+            }
             CallStatusText(session: session)
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.75))
@@ -164,23 +302,154 @@ struct CallScreen: View {
                 .opacity(0.5)
         } else {
             VStack(spacing: 28) {
-                HStack(spacing: 22) {
-                    CallControlButton(symbol: media?.isMuted == true ? "mic.slash.fill" : "mic.fill", title: "Mute",
-                                      style: .toggle(media?.isMuted == true)) { calls.toggleMute() }
-                    CallControlButton(symbol: "speaker.wave.2.fill", title: "Speaker",
-                                      style: .toggle(media?.isSpeakerOn == true)) { calls.toggleSpeaker() }
-                    if record.mediaKind == .video {
-                        CallControlButton(symbol: media?.isCameraOn == false ? "video.slash.fill" : "video.fill", title: "Camera",
-                                          style: .toggle(media?.isCameraOn == false)) { calls.toggleCamera() }
-                        CallControlButton(symbol: "arrow.triangle.2.circlepath.camera.fill", title: "Flip", style: .toggle(false)) { calls.flipCamera() }
-                            .disabled(media?.isCameraOn != true)
+                if showKeypad {
+                    inCallKeypad
+                } else if showAudioPanel {
+                    audioPanel
+                } else {
+                    VStack(spacing: 28) {
+                        HStack(spacing: 22) {
+                            CallControlButton(symbol: media?.isMuted == true ? "mic.slash.fill" : "mic.fill", title: "Mute",
+                                              style: .toggle(media?.isMuted == true)) { calls.toggleMute() }
+                            CallControlButton(symbol: "speaker.wave.2.fill", title: "Speaker",
+                                              style: .toggle(media?.isSpeakerOn == true)) { calls.toggleSpeaker() }
+                            CallControlButton(symbol: "circle.grid.3x3.fill", title: "Keypad",
+                                              style: .toggle(false)) { showKeypad = true }
+                                .disabled(media?.canSendDTMF != true)
+                            CallControlButton(symbol: "hifispeaker.fill", title: "Audio",
+                                              style: .toggle(false)) { showAudioPanel = true }
+                        }
+                        if record.mediaKind == .video {
+                            HStack(spacing: 22) {
+                                CallControlButton(symbol: media?.isCameraOn == false ? "video.slash.fill" : "video.fill", title: "Camera",
+                                                  style: .toggle(media?.isCameraOn == false)) { calls.toggleCamera() }
+                                CallControlButton(symbol: "arrow.triangle.2.circlepath.camera.fill", title: "Flip", style: .toggle(false)) { calls.flipCamera() }
+                                    .disabled(media?.isCameraOn != true)
+                                if media?.isVoiceOnly == true {
+                                    CallControlButton(symbol: "video.fill", title: "Video",
+                                                      style: .toggle(true)) { calls.switchToVideo() }
+                                } else {
+                                    CallControlButton(symbol: "video.slash.fill", title: "Voice",
+                                                      style: .toggle(false)) { calls.switchToVoiceOnly() }
+                                }
+                                CallControlButton(symbol: "pip.enter", title: "Pop out", style: .toggle(false)) {
+                                    CallPiPController.shared.startSystemPiP()
+                                }
+                                .disabled(!CallPiPController.shared.canStartSystemPiP)
+                            }
+                        }
                     }
+                    // Media controls wait for the engine; End is always available.
+                    .disabled(media == nil)
                 }
-                // Media controls wait for the engine; End is always available.
-                .disabled(media == nil)
                 CallControlButton(symbol: "phone.down.fill", title: "End", style: .destructive) { calls.hangUp() }
             }
         }
+    }
+
+    /// In-call DTMF keypad (Phone-style). Tapping a key plays the local tone and
+    /// sends the tone to the far end over WebRTC, so it works with IVR menus and
+    /// conference codes. The tones sent are shown for feedback.
+    private var inCallKeypad: some View {
+        VStack(spacing: 14) {
+            Text(dialedTones.isEmpty ? "Keypad" : dialedTones)
+                .font(.title3.monospacedDigit())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(height: 30)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(80), spacing: 12), count: 3), spacing: 12) {
+                ForEach([("1", ""), ("2", "ABC"), ("3", "DEF"),
+                         ("4", "GHI"), ("5", "JKL"), ("6", "MNO"),
+                         ("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ"),
+                         ("*", ""), ("0", "+"), ("#", "")], id: \.0) { key in
+                    CallsKeypadKey(digit: key.0, letters: key.1) {
+                        calls.sendDTMF(key.0)
+                        if dialedTones.count < 24 { dialedTones.append(key.0) }
+                    }
+                }
+            }
+            Button("Hide keypad") {
+                showKeypad = false
+                dialedTones = ""
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.top, 2)
+        }
+    }
+
+    /// Audio output: current route, speaker shortcut, and the system route picker
+    /// (Bluetooth, AirPlay, earpiece) — the system owns the list, so it can never
+    /// show a route that isn't really there.
+    private var audioPanel: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Audio output")
+                        .font(.subheadline.weight(.semibold))
+                    Text(CallMediaEngine.currentAudioRouteName())
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                Spacer()
+                CallAudioRoutePicker()
+            }
+            .padding(.horizontal, 6)
+            HStack(spacing: 22) {
+                CallControlButton(symbol: "speaker.wave.2.fill", title: "Speaker",
+                                  style: .toggle(media?.isSpeakerOn == true)) { calls.toggleSpeaker() }
+                CallControlButton(symbol: media?.isMuted == true ? "mic.slash.fill" : "mic.fill", title: "Mute",
+                                  style: .toggle(media?.isMuted == true)) { calls.toggleMute() }
+            }
+            .disabled(media == nil)
+            Button("Done") { showAudioPanel = false }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.85))
+        }
+    }
+}
+
+/// The four corners the self-view box snaps to. The bottom corners sit above the
+/// call controls so the box never covers End; the top corners sit below the top
+/// bar. The corner — not an absolute point — is the source of truth, so rotation
+/// and size changes keep the box in the same corner.
+private enum CallSelfViewCorner: Equatable {
+    case topLeading, topTrailing, bottomLeading, bottomTrailing
+
+    static let width: CGFloat = 104
+    static let height: CGFloat = 152
+    static let halfWidth: CGFloat = width / 2
+    static let halfHeight: CGFloat = height / 2
+    /// Gap between the box and the screen edge.
+    static let margin: CGFloat = 16
+    /// The top bar is 52pt high; the box starts just below it.
+    static let topClearance: CGFloat = 56
+    /// The control cluster (two button rows + spacing + bottom padding) is
+    /// ~234pt tall; the box sits 14pt above it so it never covers End.
+    static let bottomClearance: CGFloat = 248
+
+    /// Centre of the box for this corner, inside `size` with `safe` area insets.
+    func centre(in size: CGSize, safe: EdgeInsets) -> CGPoint {
+        let topY = safe.top + Self.topClearance + Self.halfHeight
+        let bottomY = size.height - safe.bottom - Self.bottomClearance - Self.halfHeight
+        let leadingX = safe.leading + Self.margin + Self.halfWidth
+        let trailingX = size.width - safe.trailing - Self.margin - Self.halfWidth
+        // On short screens (e.g. landscape) the bottom row has no room above the
+        // controls, so it collapses onto the top row rather than going off-screen.
+        let y = self == .topLeading || self == .topTrailing ? topY : max(bottomY, topY)
+        let x = self == .topLeading || self == .bottomLeading ? leadingX : trailingX
+        return CGPoint(x: x, y: y)
+    }
+
+    static func nearest(to point: CGPoint, in size: CGSize, safe: EdgeInsets) -> CallSelfViewCorner {
+        let corners: [CallSelfViewCorner] = [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing]
+        return corners.min(by: { a, b in
+            let ca = a.centre(in: size, safe: safe)
+            let cb = b.centre(in: size, safe: safe)
+            let da = (point.x - ca.x) * (point.x - ca.x) + (point.y - ca.y) * (point.y - ca.y)
+            let db = (point.x - cb.x) * (point.x - cb.x) + (point.y - cb.y) * (point.y - cb.y)
+            return da < db
+        }) ?? .topTrailing
     }
 }
 
@@ -190,7 +459,12 @@ struct CallStatusText: View {
     var body: some View {
         switch session.phase {
         case .outgoingRinging:
-            Text("Ringing…")
+            // Live ring time, counted from when the call was placed — same
+            // TimelineView pattern as the active-call duration below.
+            TimelineView(.periodic(from: session.record.createdAt, by: 1)) { context in
+                Text("Ringing… \(CallCopy.duration(ms: Int(context.date.timeIntervalSince(session.record.createdAt) * 1000)))")
+                    .monospacedDigit()
+            }
         case .incomingRinging:
             Text(session.record.mediaKind == .video ? "Incoming video call" : "Incoming voice call")
         case .connecting:
@@ -327,6 +601,168 @@ struct CallReturnPill: View {
         .padding(.top, 4)
         .accessibilityLabel("Return to call with \(session.record.other.name)")
     }
+}
+
+// MARK: - In-app Picture in Picture
+
+/// The minimised video call as a small floating window, so the user can keep
+/// browsing Modula while the call continues. Drag to move it, tap it to go back
+/// to the full call. The buttons mute, pop the video out to system Picture in
+/// Picture, or end the call. Voice calls keep the pill instead.
+struct CallFloatingVideoWindow: View {
+    let session: CallManager.Session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Centre of the window; persisted on the PiP controller so it survives
+    /// minimise / expand cycles. Nil until first placed (bottom-trailing).
+    @State private var center: CGPoint?
+    @State private var dragOffset: CGSize = .zero
+    private var calls: CallManager { CallManager.shared }
+    private var media: CallMediaEngine? { calls.media }
+    private var record: CallRecord { session.record }
+
+    static let size = CGSize(width: 180, height: 240)
+    /// The tab bar is ~76pt; the window sits 20pt above it.
+    static let bottomClearance: CGFloat = 96
+    static let margin: CGFloat = 14
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                if let remote = media?.remoteVideoTrack {
+                    CallVideoView(track: remote, mirrored: false)
+                } else {
+                    Color.black
+                }
+                // Drag / tap area. The video view itself takes no touches, so a
+                // clear layer carries the gesture; the buttons sit above it and
+                // take their own taps.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(dragGesture(in: proxy))
+                if record.mediaKind == .video, let local = media?.localVideoTrack, media?.isCameraOn == true {
+                    CallVideoView(track: local, mirrored: media?.isFrontCamera ?? true)
+                        .frame(width: 56, height: 76)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.25)))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(8)
+                }
+                VStack(spacing: 6) {
+                    Spacer()
+                    Text(record.other.name)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                    CallStatusText(session: session)
+                        .font(.caption2)
+                    HStack(spacing: 16) {
+                        windowButton(symbol: media?.isMuted == true ? "mic.slash.fill" : "mic.fill",
+                                     label: media?.isMuted == true ? "Unmute" : "Mute") {
+                            calls.toggleMute()
+                        }
+                        windowButton(symbol: "pip.enter", label: "Pop out to Picture in Picture") {
+                            CallPiPController.shared.startSystemPiP()
+                        }
+                        .disabled(!CallPiPController.shared.canStartSystemPiP)
+                        windowButton(symbol: "phone.down.fill", label: "End call", destructive: true) {
+                            calls.hangUp()
+                        }
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(10)
+                .background {
+                    LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .frame(width: Self.size.width, height: Self.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.2)))
+            .shadow(color: .black.opacity(0.4), radius: 16, y: 8)
+            .position(windowCenter(in: proxy))
+        }
+        .onAppear {
+            if center == nil { center = CallPiPController.shared.floatingWindowCenter }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Video call with \(record.other.name), minimised. Tap to return to the call.")
+    }
+
+    private func windowButton(symbol: String, label: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+        }
+        .buttonStyle(CallPressStyle())
+        .accessibilityLabel(label)
+    }
+
+    private func defaultCenter(in proxy: GeometryProxy) -> CGPoint {
+        let size = proxy.size
+        let safe = proxy.safeAreaInsets
+        return CGPoint(
+            x: size.width - safe.trailing - Self.margin - Self.size.width / 2,
+            y: size.height - safe.bottom - Self.bottomClearance - Self.size.height / 2
+        )
+    }
+
+    private func clamped(_ point: CGPoint, in proxy: GeometryProxy) -> CGPoint {
+        let size = proxy.size
+        let safe = proxy.safeAreaInsets
+        let halfW = Self.size.width / 2
+        let halfH = Self.size.height / 2
+        let x = min(max(point.x, safe.leading + Self.margin + halfW),
+                    size.width - safe.trailing - Self.margin - halfW)
+        let y = min(max(point.y, safe.top + Self.margin + halfH),
+                    size.height - safe.bottom - Self.margin - halfH)
+        return CGPoint(x: x, y: y)
+    }
+
+    private func windowCenter(in proxy: GeometryProxy) -> CGPoint {
+        let base = center ?? defaultCenter(in: proxy)
+        let moved = CGPoint(x: base.x + dragOffset.width, y: base.y + dragOffset.height)
+        return clamped(moved, in: proxy)
+    }
+
+    /// A drag moves the window; a tap (no real movement) returns to the full call.
+    private func dragGesture(in proxy: GeometryProxy) -> some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in dragOffset = value.translation }
+            .onEnded { value in
+                let tapped = abs(value.translation.width) < 8 && abs(value.translation.height) < 8
+                if tapped {
+                    dragOffset = .zero
+                    calls.isMinimized = false
+                    return
+                }
+                let base = center ?? defaultCenter(in: proxy)
+                let next = clamped(CGPoint(x: base.x + value.translation.width,
+                                           y: base.y + value.translation.height), in: proxy)
+                let apply = {
+                    center = next
+                    dragOffset = .zero
+                    CallPiPController.shared.floatingWindowCenter = next
+                }
+                if reduceMotion { apply() } else { withAnimation(.smooth(duration: 0.22)) { apply() } }
+            }
+    }
+}
+
+/// The system audio-route picker (speaker, earpiece, Bluetooth, AirPlay) as a
+/// SwiftUI view. The system owns the list, so it can never show a route that
+/// isn't really there.
+struct CallAudioRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let view = AVRoutePickerView()
+        view.prioritizesVideoDevices = false
+        view.activeTintColor = .white
+        view.tintColor = .white
+        return view
+    }
+
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
 }
 
 // MARK: - Video
@@ -493,7 +929,6 @@ struct CallsHomeView: View {
             // Keypad is full-screen like Phone: no section picker, no title (back stays in the bar).
             // Keypad and Contacts are full-height like Phone: no section bar (back stays in the bar).
             if tab == .favourites || tab == .recents {
-                MessagesScopePicker(selection: .calls)
                 if !app.calls.capabilities.canCall {
                     CallsComingSoonCard().padding(.horizontal, ModulaLayout.contentInset).padding(.bottom, 6)
                     if tab == .favourites {
@@ -515,7 +950,6 @@ struct CallsHomeView: View {
             .contentMargins(.bottom, Self.barClearance, for: .scrollContent)
         }
         // t232u: the glass pill floats straight over content: no band, no blur behind it.
-        .overlay(alignment: .bottom) { tabBar }
         .modifier(CallsScrollEdges())
         .navigationTitle(tab == .keypad ? "" : tab.title)
         .navigationBarTitleDisplayMode(tab == .contacts ? .large : .inline)
@@ -531,34 +965,6 @@ struct CallsHomeView: View {
     /// Room the floating switcher takes above the home indicator (pill + its bottom padding).
     static let barClearance: CGFloat = 76
 
-    /// Apple Phone-style bottom switcher, in glass.
-    private var tabBar: some View {
-        HStack(spacing: 2) {
-            ForEach(Tab.allCases) { item in
-                let on = item == tab
-                Button {
-                    tabRaw = item.rawValue
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: item.symbol).font(.system(size: 19, weight: .semibold))
-                        Text(item.title).font(.caption2.weight(.semibold)).lineLimit(1).fixedSize()
-                    }
-                    .foregroundStyle(on ? Color.primary : Color.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background { if on { Capsule().fill(Color.primary.opacity(0.1)) } }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("calls.tab.\(item.rawValue)")
-            }
-        }
-        .padding(5)
-        .modulaGlass(in: Capsule(), interactive: false)
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, 6)
-    }
 }
 
 struct CallsComingSoonCard: View {

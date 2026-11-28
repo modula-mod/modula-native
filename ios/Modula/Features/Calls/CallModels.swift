@@ -350,7 +350,7 @@ enum CallIdempotency {
 enum CallCopy {
     static func errorMessage(_ error: Error) -> String {
         switch error {
-        case APIError.rejected(_, "FORBIDDEN"): "You can’t call this person right now."
+        case APIError.rejected(_, "FORBIDDEN"): "You can’t call this person right now. They may not have accepted this chat yet, or calls are turned off for them."
         case APIError.rejected(_, "CONFLICT"): "They’re on another call, or this call already ended."
         case APIError.rejected(_, "REVISION_CONFLICT"): "This call changed. Try again."
         case APIError.rejected(_, "CAPABILITY_UNAVAILABLE"): "Calls aren’t available right now."

@@ -8,6 +8,10 @@ struct ModulaInlineCamera: View {
     enum Mode: String, CaseIterable { case photo = "Photo", video = "Video", boomerang = "Boomerang", handsFree = "Hands-free" }
 
     var modes: [Mode] = [.photo]
+    /// Mode the camera starts in. Defaults to photo; callers opening straight into
+    /// video pass `.video`. Falls back to the first available mode when the requested
+    /// one isn't in `modes`.
+    var initialMode: Mode = .photo
     var idPrefix = "camera"
     var height: CGFloat = 228
     var maxVideoSeconds: Double = 15
@@ -115,7 +119,7 @@ struct ModulaInlineCamera: View {
         .animation(.snappy, value: camera.isRecording)
         .accessibilityIdentifier(idPrefix)
         .onAppear {
-            mode = modes.first ?? .photo
+            mode = modes.contains(initialMode) ? initialMode : (modes.first ?? .photo)
             camera.start(withAudio: modes.contains(where: { $0 != .photo }))
         }
         .onDisappear { countdownTask?.cancel(); countdown = nil; camera.stop() }

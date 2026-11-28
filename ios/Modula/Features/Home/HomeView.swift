@@ -149,7 +149,9 @@ struct HomeView: View {
         }
         .background { HomeAmbientLayer(model: ambient, update: updateAmbient) }
         .modulaCanvas()
-        .modulaSoftScrollEdge()
+        // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
+        // second application on the whole page re-anchors the bottom fade away from the
+        // scroll view's bottom edge (the blur "jumping up" over content). One anchor only.
         .navigationTitle("Modula")
         .navigationBarTitleDisplayMode(.inline)
         .modulaSidebarTrigger()

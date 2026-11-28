@@ -1016,6 +1016,19 @@ struct PrivacySafetySettingsPage: View {
                     SettingsTileToggle(title: "Time & Greeting", symbol: "clock.fill", isOn: Binding(
                         get: { lock.settings.showsGreeting }, set: { lock.setShowsGreeting($0) }))
                     SettingsDivider()
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "clock.badge.checkmark")
+                        Text("Clock Style")
+                        Spacer()
+                        Picker("Clock Style", selection: Binding(get: { lock.settings.clockStyle }, set: { lock.setClockStyle($0) })) {
+                            ForEach(AppLockClockStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .disabled(!lock.settings.showsGreeting)
+                    }
+                    .frame(minHeight: 52)
+                    SettingsDivider()
                     SettingsTileToggle(title: "Hide Pattern Trail", symbol: "eye.slash", isOn: Binding(
                         get: { lock.settings.hidesPatternTrail }, set: { lock.setHidesPatternTrail($0) }))
                     SettingsDivider()

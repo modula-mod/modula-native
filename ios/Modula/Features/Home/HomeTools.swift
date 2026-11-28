@@ -374,6 +374,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case quickActions, modules, nowPlaying, photos, countdown, stopwatch, callsFavourites, connectNumber
     case focus, decide, quote, breathe, water, yearProgress
     case habit, calculator, converter, photoFrame
+    case molibooCare, drafts
     var id: Self { self }
 
     var title: String {
@@ -406,6 +407,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .calculator: "Calculator"
         case .converter: "Converter"
         case .photoFrame: "Photo Frame"
+        case .molibooCare: "Moliboo Care"
+        case .drafts: "Drafts"
         }
     }
 
@@ -439,6 +442,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .calculator: "plus.forwardslash.minus"
         case .converter: "arrow.left.arrow.right"
         case .photoFrame: "photo.fill"
+        case .molibooCare: "heart.fill"
+        case .drafts: "doc.text.fill"
         }
     }
 
@@ -472,6 +477,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .calculator: "A quick calculator"
         case .converter: "Length, weight, temperature, volume"
         case .photoFrame: "A photo from your library"
+        case .molibooCare: "Streak, coins and your next achievement"
+        case .drafts: "Unfinished posts — pick up where you left off"
         }
     }
 
@@ -493,6 +500,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .calculator: [.large, .tall]
         case .converter: [.medium, .large]
         case .photoFrame: [.small, .medium, .large, .tall, .circle]
+        case .molibooCare: [.small, .medium]
+        case .drafts: [.medium]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -919,6 +928,8 @@ struct BoardWidgetView: View {
             case .calculator: BoardCalculatorFace(size: size)
             case .converter: BoardConverterFace(size: size, category: widget.setting("category", "length"))
             case .photoFrame: BoardPhotoFrameFace(size: size, widgetID: widget.id)
+            case .molibooCare: BoardMolibooCareFace(size: size)
+            case .drafts: BoardDraftsFace(size: size)
             case .weather, .nowPlaying, .photos: BoardGatedFace(kind: shownKind, size: size)
             }
         }
@@ -2025,7 +2036,13 @@ struct BoardView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
             }
             .overlay(alignment: .bottom) {
-                if layout.pages.count > 1 { pageDots(count: layout.pages.count).padding(.bottom, 10) }
+                if layout.pages.count > 1 {
+                    ZStack(alignment: .bottom) {
+                        BoardHeaderBlur(edge: .bottom)
+                            .frame(height: 96)
+                        pageDots(count: layout.pages.count).padding(.bottom, 10)
+                    }
+                }
             }
         }
         .environment(\.colorScheme, layout.wallpaper == "none" ? systemScheme : .dark)
@@ -2188,6 +2205,7 @@ struct BoardView: View {
                 Color.clear.frame(height: bottomClearance)
             }
             .scrollIndicators(.hidden)
+            .modulaSoftScrollEdge()
             .scrollDismissesKeyboard(.interactively)
             .scrollDisabled(dragID != nil)
             .contentShape(Rectangle())
@@ -2278,8 +2296,32 @@ struct BoardView: View {
         case .modules: app.navigation.push(.productHub(.collection(.installed)))
         case .connectNumber: app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
         case .moliboo: app.navigation.push(.settings(.moliboo))
+        case .molibooCare: app.navigation.push(.settings(.moliboo))
+        case .drafts: resumeLatestDraft()
         case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter: break
         default: configuringID = BoardConfigTarget(id: widget.id)
+        }
+    }
+
+    /// Drafts widget tap: resume the latest draft in its composer (mirrors
+    /// DraftsView.continueDraft). No drafts yet -> open the drafts library.
+    private func resumeLatestDraft() {
+        guard let latest = app.drafts.allPreviews.first else {
+            app.navigation.push(.drafts(.root))
+            return
+        }
+        app.drafts.pendingResumeID = latest.id
+        switch latest.kind {
+        case .post:
+            app.navigation.presented = .composer(.post)
+        case .inMail:
+            app.navigation.open(.messages(.inMail(.compose)))
+        case .story:
+            if app.stories.capabilities.create {
+                app.navigation.open(.stories(.create))
+            } else {
+                app.navigation.push(.drafts(.root))
+            }
         }
     }
 }
@@ -2411,7 +2453,7 @@ struct BoardTileMenu: ViewModifier {
     }
 }
 
-/// Home Screen jiggle: a steady ±1.3° rock (≈0.14 s per swing) with a tiny drift, a per-widget
+/// Home Screen jiggle: a steady ±1.0° rock (≈0.14 s per swing) with a tiny drift, a per-widget
 /// phase so neighbours don't move in lockstep, and a short fade in/out. Driven by the frame
 /// clock rather than a repeat-forever animation, so it can't leak into other animations
 /// (that leak was the "jiggling a lot"). Larger widgets rock less so their corners don't swing.
@@ -2426,11 +2468,11 @@ struct BoardJiggle: ViewModifier {
     }
     private var amplitude: Double {
         switch size {
-        case .small, .circle: 1.4
-        case .medium, .pill: 0.9
-        case .tall: 0.8
-        case .large: 0.6
-        case .extraLarge: 0.45
+        case .small, .circle: 1.0
+        case .medium, .pill: 0.7
+        case .tall: 0.6
+        case .large: 0.45
+        case .extraLarge: 0.35
         }
     }
 
@@ -2458,6 +2500,23 @@ struct BoardWallpaper: View {
         } else {
             Color(uiColor: .systemBackground)
         }
+    }
+}
+
+/// Progressive blur for the Board shell — content fades instead of being cut
+/// off under a floating element. A thin rename of the existing
+/// `MolibooProgressiveHeaderBlur` (same module, same masked-material stack,
+/// same Reduce Transparency fallback) — same visuals, Board-appropriate name,
+/// zero duplication. The Board's top edge is a system navigation bar, so only
+/// the bottom fade is applied (behind the page dots); the top fade comes from
+/// `.modulaSoftScrollEdge()` on the page ScrollView.
+struct BoardHeaderBlur: View {
+    /// `.top` for a pinned header, `.bottom` for the page dots / floating
+    /// home button (gradients flip, same as the Moliboo original).
+    var edge: VerticalEdge = .top
+
+    var body: some View {
+        MolibooProgressiveHeaderBlur(edge: edge)
     }
 }
 
@@ -3955,10 +4014,10 @@ extension BoardWidgetKind {
     var category: BoardWidgetCategory {
         switch self {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
-        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery: .productivity
+        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts: .productivity
         case .activity, .streak, .breathe, .water, .habit: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
-        case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather: .fun
+        case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
         }
     }
 }
