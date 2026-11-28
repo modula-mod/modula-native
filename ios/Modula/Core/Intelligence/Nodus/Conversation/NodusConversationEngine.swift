@@ -66,6 +66,28 @@ actor NodusConversationEngine {
             return NodusConversationEngineResult(conversation: updated, message: message)
         }
 
+        // Content-free openers ("Hi", "Good morning", "Thanks") carry no
+        // question, so they never reach the model: the full-history prompt
+        // would let a small local model echo the previous reply instead of
+        // greeting the user. Answered locally, the same way the search-off
+        // abstain path above answers without inference.
+        if let greeting = Self.greetingReply(for: clean) {
+            let answer = Self.routingAnswer(
+                greeting, taskMode: taskMode, freshness: requestFreshness,
+                reason: "Greeting — answered locally without inference"
+            )
+            let details = NodusResponseDetails(
+                reasoningMode: conversation.reasoningMode, searchEnabled: conversation.searchEnabled, searchedWeb: false,
+                knowledgeChunkCount: 0, memoryItemIDs: [], searchResultCount: 0,
+                generationDuration: 0, retrievalDuration: 0, searchDuration: nil, inferencePasses: 0
+            )
+            let message = NodusMessage(role: .nodus, text: answer.answer, answer: answer, details: details)
+            guard let updated = try await conversations.append(message, to: conversationID) else {
+                throw IntelligenceError.providerFailure(providerID: NodusIntelligenceProvider.providerID, detail: "CONVERSATION_PERSIST_FAILED")
+            }
+            return NodusConversationEngineResult(conversation: updated, message: message)
+        }
+
         let retrievalStart = ContinuousClock.now
         await progress(.checkingMemory)
         let memories = conversation.memoryEnabled
@@ -101,34 +123,76 @@ actor NodusConversationEngine {
             projectBrief: projectBrief
         )
         let generationStart = ContinuousClock.now
+        // Hoisted so the echo guard below can retry with the same call.
+        let generateAnswer: @Sendable (String, Int) async throws -> (NodusAnswer, UUID) = { [intelligence] generationPrompt, maxTokens in
+            let request = IntelligenceRequest(
+                capability: .generate,
+                input: .object([
+                    "text": .string(generationPrompt),
+                    "taskMode": .string(taskMode.rawValue),
+                    "maxOutputTokens": .integer(maxTokens),
+                    "reasoningMode": .string(reasoningMode.rawValue),
+                    "freshness": .string(requestFreshness.rawValue),
+                ]),
+                privacy: .localOnly,
+                source: .developerDiagnostics
+            )
+            let response = try await intelligence.executeDiagnostic(
+                request, usingProviderID: NodusIntelligenceProvider.providerID
+            )
+            guard let answer = NodusAnswer.parse(response.output) else {
+                throw IntelligenceError.providerFailure(
+                    providerID: NodusIntelligenceProvider.providerID,
+                    detail: "INVALID_NODUS_ENVELOPE"
+                )
+            }
+            return (answer, response.requestID)
+        }
         let generated = try await deepCoordinator.run(
             prompt: prompt, taskMode: taskMode, budget: budget,
-            generate: { [intelligence] generationPrompt, maxTokens in
-                let request = IntelligenceRequest(
-                    capability: .generate,
-                    input: .object([
-                        "text": .string(generationPrompt),
-                        "taskMode": .string(taskMode.rawValue),
-                        "maxOutputTokens": .integer(maxTokens),
-                        "reasoningMode": .string(reasoningMode.rawValue),
-                        "freshness": .string(requestFreshness.rawValue),
-                    ]),
-                    privacy: .localOnly,
-                    source: .developerDiagnostics
-                )
-                let response = try await intelligence.executeDiagnostic(
-                    request, usingProviderID: NodusIntelligenceProvider.providerID
-                )
-                guard let answer = NodusAnswer.parse(response.output) else {
-                    throw IntelligenceError.providerFailure(
-                        providerID: NodusIntelligenceProvider.providerID,
-                        detail: "INVALID_NODUS_ENVELOPE"
-                    )
-                }
-                return (answer, response.requestID)
-            },
+            generate: generateAnswer,
             progress: progress
         )
+
+        // Echo guard: a history-dominated turn can make the model repeat the
+        // previous reply word for word (seen when "Hi" followed a rewrite
+        // request — the prompt's history was the only substantive content and
+        // the near-greedy deep passes preserved the echo). Never ship a
+        // duplicate of the previous Nodus reply for a different question.
+        // A repeated question is not an echo: asking the same thing twice
+        // correctly gets the same answer.
+        var finalAnswer = generated.answer
+        var finalRequestID = generated.requestID
+        var finalPasses = generated.passes
+        if let previousReply = conversation.messages.last(where: { $0.role == .nodus }),
+           Self.isEcho(finalAnswer.answer, of: previousReply.text),
+           !Self.isSameQuestion(clean, as: conversation.messages.last(where: { $0.role == .user })?.text) {
+            do {
+                try Task.checkCancellation()
+                var historyFree = conversation
+                historyFree.messages = []
+                let retryPrompt = NodusContextBuilder.build(
+                    question: clean, conversation: historyFree, memory: memories,
+                    knowledge: knowledgeMatches, search: web, budget: budget,
+                    projectBrief: projectBrief
+                )
+                let retried = try await generateAnswer(retryPrompt, budget.maximumOutputTokens)
+                finalPasses += 1
+                if !Self.isEcho(retried.0.answer, of: previousReply.text) {
+                    finalAnswer = retried.0
+                    finalRequestID = retried.1
+                } else {
+                    finalAnswer = Self.clarificationAnswer(taskMode: taskMode, freshness: requestFreshness)
+                }
+            } catch is CancellationError {
+                throw IntelligenceError.requestCancelled
+            } catch {
+                // A failed retry must not fail the turn: ask for more detail
+                // instead of shipping the duplicate.
+                finalAnswer = Self.clarificationAnswer(taskMode: taskMode, freshness: requestFreshness)
+            }
+        }
+
         let generationDuration = Self.seconds(since: generationStart)
         let citations = Self.citations(knowledge: knowledgeMatches, search: web)
         let details = NodusResponseDetails(
@@ -141,11 +205,11 @@ actor NodusConversationEngine {
             generationDuration: generationDuration,
             retrievalDuration: retrievalDuration,
             searchDuration: searchDuration,
-            inferencePasses: generated.passes
+            inferencePasses: finalPasses
         )
         let message = NodusMessage(
-            role: .nodus, text: generated.answer.answer, answer: generated.answer,
-            requestID: generated.requestID, citations: citations, details: details
+            role: .nodus, text: finalAnswer.answer, answer: finalAnswer,
+            requestID: finalRequestID, citations: citations, details: details
         )
         guard let updated = try await conversations.append(message, to: conversationID) else {
             throw IntelligenceError.providerFailure(providerID: NodusIntelligenceProvider.providerID, detail: "CONVERSATION_PERSIST_FAILED")
@@ -183,5 +247,97 @@ actor NodusConversationEngine {
     private static func seconds(since start: ContinuousClock.Instant) -> Double {
         let components = (ContinuousClock.now - start).components
         return Double(components.seconds) + Double(components.attoseconds) / 1e18
+    }
+
+    /// A deterministic local reply for a routing decision (greeting,
+    /// repeated-reply clarification). Mirrors the search-off abstain path:
+    /// no model call, no evidence consulted, labelled as routing policy.
+    private static func routingAnswer(
+        _ text: String,
+        taskMode: NodusTaskMode,
+        freshness: NodusFreshness,
+        reason: String
+    ) -> NodusAnswer {
+        NodusAnswer(
+            answer: text,
+            confidence: NodusConfidence(answer: 1, evidence: 0, freshness: 0, band: .high),
+            freshness: freshness, evidenceState: .noReliableEvidence,
+            verificationRecommended: false, abstained: false,
+            reasons: [reason], modelVersion: "Nodus routing policy",
+            latencySeconds: 0, tokensPerSecond: nil, taskMode: taskMode
+        )
+    }
+
+    /// The reply used when the model would otherwise repeat its previous
+    /// answer: a brief local clarification instead of a duplicate.
+    private static func clarificationAnswer(taskMode: NodusTaskMode, freshness: NodusFreshness) -> NodusAnswer {
+        routingAnswer(
+            "Could you say a bit more about what you'd like? I don't want to repeat my last answer.",
+            taskMode: taskMode, freshness: freshness,
+            reason: "Repeated reply suppressed — asked for more detail"
+        )
+    }
+
+    /// Returns a greeting reply for a content-free opener, or nil when the
+    /// message carries real content and must go to the model. Deliberately
+    /// narrow: the whole message must be the greeting (optionally addressed
+    /// to Nodus, optionally punctuated). "Hi, rewrite this…" is not a
+    /// greeting — it has content after the opener.
+    private static func greetingReply(for clean: String) -> String? {
+        var text = clean.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        text = Self.strippingTrailingPunctuation(text)
+        if text.hasSuffix("nodus") {
+            text = Self.strippingTrailingPunctuation(
+                String(text.dropLast("nodus".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+        text = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        switch text {
+        case "hi", "hello", "hey", "hey there", "hi there", "hello there", "yo", "hiya":
+            return "Hi — how can I help?"
+        case "good morning":
+            return "Good morning — how can I help?"
+        case "good afternoon":
+            return "Good afternoon — how can I help?"
+        case "good evening":
+            return "Good evening — how can I help?"
+        case "thanks", "thank you", "thanks a lot", "thank you so much":
+            return "You're welcome — anything else I can help with?"
+        case "bye", "goodbye", "good night", "goodnight", "see you later":
+            return "Goodbye — I'll be here when you need me."
+        default:
+            return nil
+        }
+    }
+
+    private static func strippingTrailingPunctuation(_ value: String) -> String {
+        var text = value
+        while let last = text.last, ".!?,;:".contains(last) { text.removeLast() }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// True when the generated text is (near-)identical to the previous
+    /// reply. Normalised so casing, punctuation and whitespace cannot hide
+    /// a repeat; a long shared span also counts, so the model adding or
+    /// dropping a word or two does not slip past the guard.
+    private static func isEcho(_ answer: String, of previous: String) -> Bool {
+        let a = Self.normalizedForComparison(answer)
+        let b = Self.normalizedForComparison(previous)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        if a == b { return true }
+        let shorter = a.count <= b.count ? a : b
+        let longer = a.count <= b.count ? b : a
+        return shorter.count >= 40 && longer.contains(shorter)
+    }
+
+    private static func isSameQuestion(_ current: String, as previous: String?) -> Bool {
+        guard let previous else { return false }
+        return normalizedForComparison(current) == normalizedForComparison(previous)
+    }
+
+    private static func normalizedForComparison(_ value: String) -> String {
+        value.lowercased()
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .joined(separator: " ")
     }
 }

@@ -65,6 +65,10 @@ struct NodusChatView: View {
     @StateObject private var dictation = NodusDictation()
     let presentation: NodusChatPresentation
 
+    /// Scroll target for the mascot clearance spacer at the end of the
+    /// message list (see `conversation`).
+    private static let bottomClearanceID = "nodus.chat.bottom-clearance"
+
     init(presentation: NodusChatPresentation = .developerWorkspace) {
         self.presentation = presentation
     }
@@ -355,13 +359,24 @@ struct NodusChatView: View {
                                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
                         }
                         newChatHandle
+                        // Scrollable clearance for the perched composer
+                        // mascot: the mascot stands on the composer's top
+                        // edge and rises above it, so without this the last
+                        // message's bottom rows (rating chips, Details)
+                        // slide underneath it. This is scrollable space, not
+                        // permanent dead space — the list scrolls to it (see
+                        // the onChange below), so the last message rests
+                        // clear of the mascot instead of under it.
+                        Color.clear
+                            .frame(height: 120)
+                            .id(Self.bottomClearanceID)
                     }
                     .padding()
                     .animation(motion(.morph), value: model.messages.map(\.id))
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: model.messages.count) { _, _ in
-                    if let last = model.messages.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    if !model.messages.isEmpty { proxy.scrollTo(Self.bottomClearanceID, anchor: .bottom) }
                 }
             }
         }
@@ -1141,22 +1156,25 @@ struct NodusChatView: View {
     }
 
     private func evaluationControls(for message: NodusMessage) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(NodusDeveloperRating.allCases, id: \.self) { rating in
-                    Button(rating.displayName) {
-                        if rating.needsCorrection {
-                            correctionRating = rating
-                            correctionText = ""
-                            correctionTarget = message
-                        } else {
-                            Task { await model.rate(rating, message: message, store: app.nodusEvaluationStore) }
-                        }
+        // Wrapping flow layout (not a horizontal scroll): all five ratings
+        // must stay visible and tappable. A scroll row hid the last chip
+        // half off the card edge with no scroll affordance, and the perched
+        // composer mascot could cover it. ModulaFlowLayout is the shared
+        // design-system wrapper; button styling is unchanged.
+        ModulaFlowLayout(spacing: 6) {
+            ForEach(NodusDeveloperRating.allCases, id: \.self) { rating in
+                Button(rating.displayName) {
+                    if rating.needsCorrection {
+                        correctionRating = rating
+                        correctionText = ""
+                        correctionTarget = message
+                    } else {
+                        Task { await model.rate(rating, message: message, store: app.nodusEvaluationStore) }
                     }
-                    .buttonStyle(.bordered).controlSize(.mini)
-                    .tint(model.ratings[message.id] == rating ? accent : nil)
-                    .accessibilityIdentifier("nodus.chat.rating.\(rating.rawValue)")
                 }
+                .buttonStyle(.bordered).controlSize(.mini)
+                .tint(model.ratings[message.id] == rating ? accent : nil)
+                .accessibilityIdentifier("nodus.chat.rating.\(rating.rawValue)")
             }
         }
     }
