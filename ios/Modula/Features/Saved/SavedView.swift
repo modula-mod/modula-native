@@ -276,7 +276,7 @@ private struct SavedPostRow: View {
                             .foregroundStyle(.primary)
                             .accessibilityHidden(true)
                     }
-                    Text(excerpt)
+                    Text(ModulaRichText.attributed(excerpt, revealSpoilers: false))
                         .font(.subheadline)
                         .foregroundStyle(.primary)
                         .lineLimit(3)

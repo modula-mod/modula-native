@@ -189,7 +189,7 @@ struct ProfilePostTile: View {
     private var accessibilityText: String {
         var parts: [String] = []
         if isVideo { parts.append("Video post") } else if media != nil { parts.append("Photo post") } else { parts.append("Post") }
-        if let text = post.text, !text.isEmpty { parts.append(text) }
+        if let text = post.text, !text.isEmpty { parts.append(ModulaRichText.plainText(text)) }
         if post.likeCount > 0 { parts.append(String(localized: "\(post.likeCount) likes")) }  // plural variant in Localizable.xcstrings
         return parts.joined(separator: ", ")
     }
@@ -241,7 +241,7 @@ struct ProfilePostPeek: View {
             .frame(width: 320, height: 320)
             .clipped()
             if let text = post.text, !text.isEmpty {
-                Text(text)
+                Text(ModulaRichText.attributed(text, revealSpoilers: false))
                     .font(.subheadline)
                     .lineLimit(3)
                     .padding(.horizontal, 14)

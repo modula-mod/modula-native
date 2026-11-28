@@ -1475,7 +1475,7 @@ private struct HomeCatchUpSection: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                             if let text = post.text, !text.isEmpty {
-                                Text(text)
+                                Text(ModulaRichText.attributed(text, revealSpoilers: false))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(3)

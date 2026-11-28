@@ -890,7 +890,7 @@ struct ModulaInAppBrowserView: View {
             }
             if !(drawerCollapsed && p > 0.9) {
             if let text = post.text, !text.isEmpty {
-                Text(text).font(.subheadline).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                Text(ModulaRichText.attributed(text, revealSpoilers: false)).font(.subheadline).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
             }
             // The link card folds away as the post turns into the compact sheet.
             ModulaRichLinkCard(url: initialURL)

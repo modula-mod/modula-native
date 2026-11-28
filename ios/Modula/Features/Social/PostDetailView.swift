@@ -369,7 +369,7 @@ struct PostShareSheet: View {
                             .font(.headline.weight(.semibold))
                     }
                     if let text = post.text, !text.isEmpty {
-                        Text(text)
+                        Text(ModulaRichText.attributed(text, revealSpoilers: false))
                             .font(.body)
                             .lineLimit(4)
                     }

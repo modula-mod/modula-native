@@ -614,7 +614,7 @@ struct ImmersivePostCard: View {
                             withAnimation(calm ? nil : .snappy) { captionExpanded = true }
                         }
                     }
-                    .accessibilityLabel(text)
+                    .accessibilityLabel(ModulaRichText.plainText(text))
                     .accessibilityHint("Opens the full post")
                     .accessibilityIdentifier("post.open.\(post.id)")
             }

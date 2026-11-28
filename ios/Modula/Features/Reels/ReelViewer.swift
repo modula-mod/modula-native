@@ -703,7 +703,7 @@ struct ReelPageView: View {
         ZStack {
             Color(hex: reel.posterColor ?? "#111111")
             if let caption = reel.caption {
-                Text(caption)
+                Text(ModulaRichText.attributed(caption, revealSpoilers: false))
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(28)
@@ -715,7 +715,7 @@ struct ReelPageView: View {
 
     private var accessibilityLabel: String {
         var parts = [reel.creator.displayName]
-        if let caption = reel.caption { parts.append(caption) }
+        if let caption = reel.caption { parts.append(ModulaRichText.plainText(caption)) }
         if let duration = reel.durationLabel { parts.append(duration) }
         parts.append(String(localized: "\(resolved.likeCount) likes"))
         parts.append(String(localized: "\(resolved.replyCount) comments"))
@@ -810,7 +810,7 @@ struct ReelOverlay: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
-                Text(caption)
+                Text(ModulaRichText.attributed(caption, revealSpoilers: false))
                     .font(.subheadline)
                     .foregroundStyle(.white)
                     .lineLimit(captionExpanded ? 10 : 2)
@@ -907,7 +907,7 @@ struct DiscoverReelsShelf: View {
                                     Text(reel.creator.displayName)
                                         .font(.caption.weight(.semibold))
                                     if let caption = reel.caption {
-                                        Text(caption).font(.caption2).lineLimit(2)
+                                        Text(ModulaRichText.attributed(caption, revealSpoilers: false)).font(.caption2).lineLimit(2)
                                     }
                                 }
                                 .foregroundStyle(.white)

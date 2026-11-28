@@ -355,7 +355,7 @@ struct PostBody: View {
                     .lineSpacing(captionSize.lineSpacing)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityLabel(text)
+                    .accessibilityLabel(ModulaRichText.plainText(text))
                     .tint(.primary)
                     .environment(\.openURL, OpenURLAction { url in
                         if let route = PostTextLinks.route(for: url) {

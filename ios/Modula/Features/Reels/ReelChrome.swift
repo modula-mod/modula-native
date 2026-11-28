@@ -527,6 +527,7 @@ enum ReelCaptionStyle {
     }
     static func styled(_ caption: String) -> AttributedString {
         if let hit = cache[caption] { return hit }
+        let caption = ModulaRichText.plainText(caption)
         var out = AttributedString()
         var first = true
         for token in caption.split(separator: " ", omittingEmptySubsequences: false) {

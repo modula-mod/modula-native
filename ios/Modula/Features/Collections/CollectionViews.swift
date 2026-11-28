@@ -256,7 +256,7 @@ struct CollectionDetailView: View {
                                 .foregroundStyle(.secondary)
                         }
                         if let text = resolved.text, !text.isEmpty {
-                            Text(text)
+                            Text(ModulaRichText.attributed(text, revealSpoilers: false))
                                 .font(.subheadline)
                                 .foregroundStyle(.primary)
                                 .lineLimit(3)

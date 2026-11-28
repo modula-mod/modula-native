@@ -71,7 +71,7 @@ enum SharePayload: Hashable, Sendable {
         case .profile(_, let name, let handle, _):
             return name ?? handle.map { "@\($0)" } ?? "Profile"
         case .post(_, let author, let excerpt, _):
-            if let excerpt, !excerpt.isEmpty { return excerpt }
+            if let excerpt, !excerpt.isEmpty { return ModulaRichText.plainText(excerpt) }
             return author.map { "Post by \($0)" } ?? "Post"
         case .module(_, let name, _):
             return name ?? "Module"

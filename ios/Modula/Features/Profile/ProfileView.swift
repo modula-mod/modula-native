@@ -2104,7 +2104,7 @@ struct ProfilePinnedRail: View {
                             HapticEngine.shared.play(.navigation)
                         } label: { card(post) }
                         .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
-                        .accessibilityLabel("Pinned post: \(post.text ?? "media")")
+                        .accessibilityLabel("Pinned post: \(post.text.map(ModulaRichText.plainText) ?? "media")")
                     }
                 }
             }

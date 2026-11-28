@@ -234,5 +234,12 @@ enum ModulaRichText {
         ModulaMarkup.render(text, revealSpoilers: revealSpoilers)
     }
 
+    /// Visible text with every markup marker removed and no styling.
+    /// Use for titles, share text, accessibility labels and other String-only
+    /// surfaces that cannot render attributed text.
+    static func plainText(_ text: String) -> String {
+        String(attributed(text, revealSpoilers: false).characters)
+    }
+
     static func hasSpoiler(_ text: String) -> Bool { ModulaMarkup.hasHiddenContent(text) }
 }
