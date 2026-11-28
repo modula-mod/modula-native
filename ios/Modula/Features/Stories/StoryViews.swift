@@ -2594,6 +2594,7 @@ struct StoryCreateView: View {
     @State private var filterToast: String?
     @State private var refilterTask: Task<Void, Never>?
     @State private var showsDrafts = false
+    @State private var showsDraftsMenu = false
     @State private var dragBase: [String: CGPoint] = [:]
     @State private var scaleBase: [String: CGFloat] = [:]
     @State private var rotationBase: [String: Double] = [:]
@@ -2980,16 +2981,21 @@ struct StoryCreateView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("story.create.retake")
-            Menu {
-                Button("New story", systemImage: "plus") { startNewDraft() }
-                Button("Drafts (\(app.drafts.stories.count))", systemImage: "square.stack") { showsDrafts = true }
+            Button {
+                showsDraftsMenu = true
+                HapticEngine.shared.play(.selection)
             } label: {
                 Image(systemName: "square.stack")
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .modulaGlass(in: Circle(), interactive: true)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Drafts")
+            .popover(isPresented: $showsDraftsMenu, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+                draftsMenuContent
+            }
+            .presentationCompactAdaptation(.popover)
             if bgScale != 1 || bgOffset != .zero {
                 Button {
                     withAnimation(spring) { bgScale = 1; bgOffset = .zero }
@@ -3042,6 +3048,37 @@ struct StoryCreateView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Close")
         }
+    }
+
+    /// Drafts menu shown as a popover anchored below the top bar (not a
+    /// native Menu, whose sheet-style presentation covered undo/redo).
+    private var draftsMenuContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                showsDraftsMenu = false
+                startNewDraft()
+            } label: {
+                Label("New story", systemImage: "plus")
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+            Divider()
+            Button {
+                showsDraftsMenu = false
+                showsDrafts = true
+            } label: {
+                Label("Drafts (\(app.drafts.stories.count))", systemImage: "square.stack")
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: 220)
     }
 
     /// Four primary tools, the rest behind "More" so the canvas isn't crowded.
