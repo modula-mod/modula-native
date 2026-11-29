@@ -65,4 +65,33 @@ final class Round8Tests: XCTestCase {
         XCTAssertEqual(next.roll, -0.18, accuracy: 0.0001)
         XCTAssertEqual(ModulaGlassEdgeShimmer<Capsule>.angle(t: 10), 0, accuracy: 0.0001)
     }
+
+    func testWallpaperHelpers() {
+        XCTAssertEqual(BoardWallpaper.meshPalette("mesh.nebula"), .nebula)
+        XCTAssertNil(BoardWallpaper.meshPalette("aurora"))
+        XCTAssertNil(BoardWallpaper.meshPalette("mesh.bogus"))
+        XCTAssertEqual(MessagesWallpaperTheme.lava.meshPalette, .lava)
+        XCTAssertNil(MessagesWallpaperTheme.aurora.meshPalette)
+        XCTAssertEqual(MessagesWallpaperTheme.meshMotion.map(\.title), ModulaMeshPalette.allCases.map(\.title))
+        XCTAssertEqual(ChatWallpaperPreferences.darkDim(enabled: true, dark: true), ChatWallpaperPreferences.darkDimOpacity)
+        XCTAssertEqual(ChatWallpaperPreferences.darkDim(enabled: true, dark: false), 0)
+        XCTAssertEqual(ChatWallpaperPreferences.darkDim(enabled: false, dark: true), 0)
+        XCTAssertNotEqual(ChatWallpaperImageCache.key("a", revision: 1, pixels: 700), ChatWallpaperImageCache.key("a", revision: 2, pixels: 700))
+        XCTAssertEqual(Set(StoryGradientBG.catalog.map(\.id)).count, StoryGradientBG.catalog.count, "story background ids are unique")
+        XCTAssertTrue(ModulaEffectsIntensity.storageKey.hasPrefix("display."), "covered by device settings backup")
+    }
+
+    func testMessageEffectsOnlyForFreshMessagesAndDedupeOptimisticSend() {
+        let now = Date()
+        func msg(_ id: String, client: String?, ago: TimeInterval) -> Message {
+            var m = Message(id: id, conversationID: "c", sender: MessagingFixtures.sophia, body: .text("Congrats!"),
+                            sentAt: now.addingTimeInterval(-ago), delivery: .sent, isOwn: true, localDraft: nil)
+            m.clientMessageId = client
+            return m
+        }
+        XCTAssertEqual(ChatMessageEffects.key(msg("local-1", client: "c1", ago: 0)), ChatMessageEffects.key(msg("srv-9", client: "c1", ago: 0)))
+        XCTAssertEqual(ChatMessageEffects.key(msg("srv-9", client: nil, ago: 0)), "srv-9")
+        XCTAssertTrue(ChatMessageEffects.isFresh(msg("a", client: nil, ago: 5), now: now))
+        XCTAssertFalse(ChatMessageEffects.isFresh(msg("a", client: nil, ago: 600), now: now))
+    }
 }

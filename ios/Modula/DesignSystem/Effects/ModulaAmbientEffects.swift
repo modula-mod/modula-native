@@ -15,7 +15,8 @@ import Observation
 enum ModulaEffectsIntensity: String, CaseIterable, Identifiable, Sendable {
     case off, subtle, full
 
-    static let storageKey = "effects.intensity.v1"
+    /// Under "display." so Settings › Device backup carries it (allow-listed prefix).
+    static let storageKey = "display.effectsIntensity.v1"
     static let fallback: ModulaEffectsIntensity = .subtle
 
     var id: String { rawValue }
