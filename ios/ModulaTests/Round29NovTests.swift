@@ -315,4 +315,122 @@ final class Round29NovTests: XCTestCase {
         pool.releasePrepared()
         XCTAssertEqual(pool.preparedCount, 0)
     }
+
+    // MARK: Round 3 · video attachment tiles
+
+    func testVideoTileDurationLabelAndSize() {
+        XCTAssertNil(MessageInlineVideoTile.durationLabel(ms: nil))
+        XCTAssertNil(MessageInlineVideoTile.durationLabel(ms: 0))
+        XCTAssertEqual(MessageInlineVideoTile.durationLabel(ms: 42_400), "0:42")
+        XCTAssertEqual(MessageInlineVideoTile.durationLabel(ms: 725_000), "12:05")
+        XCTAssertEqual(MessageInlineVideoTile.durationLabel(ms: 3_723_000), "1:02:03")
+        XCTAssertEqual(MessageInlineVideoTile.tileSize(aspect: nil), CGSize(width: 220, height: 150))
+        XCTAssertEqual(MessageInlineVideoTile.tileSize(aspect: 9.0 / 16.0), CGSize(width: 150, height: 240))
+        XCTAssertEqual(MessageInlineVideoTile.tileSize(aspect: 2), CGSize(width: 220, height: 110))
+    }
+
+    func testAttachmentTilesSkipVoiceNotesAndMissingURLs() {
+        let url = URL(string: "https://cdn.example.com/v.mp4")
+        func a(_ id: String, _ kind: MessageAttachmentKind, _ url: URL?, w: Int? = nil, h: Int? = nil) -> MessageAttachment {
+            MessageAttachment(id: id, kind: kind, mimeType: "", byteSize: 0, durationMs: nil, waveform: [], width: w, height: h, url: url)
+        }
+        let items = [a("1", .audio, url), a("2", .video, url, w: 1080, h: 1920), a("3", .image, nil), a("4", .image, url)]
+        XCTAssertEqual(MessageAttachmentTiles.visible(items).map(\.id), ["2", "4"])
+        XCTAssertEqual(MessageAttachmentTiles.aspect(items[1])!, 0.5625, accuracy: 1e-6)
+        XCTAssertNil(MessageAttachmentTiles.aspect(items[3]))
+    }
+
+    // MARK: Round 3 · call quality
+
+    func testCallLinkQualityThresholds() {
+        XCTAssertNil(CallLinkQuality.from(rttMs: nil, lossFraction: nil))
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 80, lossFraction: 0.01), .good)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 320, lossFraction: nil), .fair)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 90, lossFraction: 0.05), .fair)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 700, lossFraction: 0), .poor)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: nil, lossFraction: 0.2), .poor)
+        XCTAssertTrue(CallLinkQuality.poor < .good)
+    }
+
+    func testCallStatsSampleReadsNominatedPairAndAudioCounters() {
+        let sample = CallStatsSample([
+            (type: "candidate-pair", values: ["state": "failed" as NSString, "currentRoundTripTime": NSNumber(value: 2.0)]),
+            (type: "candidate-pair", values: ["state": "succeeded" as NSString, "nominated": NSNumber(value: true),
+                                              "currentRoundTripTime": NSNumber(value: 0.12)]),
+            (type: "inbound-rtp", values: ["kind": "video" as NSString, "packetsLost": NSNumber(value: 99)]),
+            (type: "inbound-rtp", values: ["kind": "audio" as NSString, "packetsLost": NSNumber(value: 3),
+                                           "packetsReceived": NSNumber(value: 297)]),
+        ])
+        XCTAssertEqual(sample.rttMs ?? 0, 120, accuracy: 0.001)
+        XCTAssertEqual(sample.audioLost, 3)
+        XCTAssertEqual(sample.audioReceived, 297)
+    }
+
+    // MARK: Round 3 · call history summary
+
+    func testCallHistorySummary() {
+        let party = CallParty(id: "p", handle: "sophia", displayName: "Sophia", avatarURL: nil)
+        func call(_ id: String, _ state: CallState, _ direction: CallDirection, ms: Int?) -> CallRecord {
+            CallRecord(id: id, conversationID: "c", mediaKind: .audio, state: state, revision: 1, initiatorActorID: "a",
+                       recipientActorID: "b", direction: direction, other: party, ringDeadlineAt: nil, durationMs: ms,
+                       createdAt: Date(timeIntervalSince1970: 0))
+        }
+        XCTAssertEqual(CallCopy.historySummary([]), "")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .missed, .incoming, ms: nil)]), "1 call · 1 missed")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .ended, .outgoing, ms: 30_000)]), "1 call · 1 min talked")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .ended, .outgoing, ms: 10_000)]), "1 call · under a minute talked")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .ended, .outgoing, ms: 3_600_000), call("2", .ended, .incoming, ms: 300_000),
+                                                call("3", .missed, .incoming, ms: nil)]), "3 calls · 1 h 5 min talked · 1 missed")
+    }
+
+    // MARK: Round 3 · video mute memory and quality
+
+    func testVideoMutePreferenceFollowsLastChoice() {
+        let defaults = UserDefaults(suiteName: "round29.mute.\(UUID().uuidString)")!
+        XCTAssertEqual(ModulaVideoPlaybackController.mutePreference(defaults), ModulaPreferences.videoStartsMuted)
+        defaults.set(false, forKey: "modula.video.lastMuted")
+        XCTAssertFalse(ModulaVideoPlaybackController.mutePreference(defaults))
+        defaults.set(true, forKey: "modula.video.lastMuted")
+        XCTAssertTrue(ModulaVideoPlaybackController.mutePreference(defaults))
+    }
+
+    func testStreamPeakBitRateFollowsPlaybackQuality() {
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .high, expensiveNetwork: true, dataSaver: false), 0)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .auto, expensiveNetwork: false, dataSaver: false), 0)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .auto, expensiveNetwork: true, dataSaver: false), 2_500_000)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .saver, expensiveNetwork: false, dataSaver: false), 800_000)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .high, expensiveNetwork: false, dataSaver: true), 800_000)
+    }
+
+    // MARK: Round 3 · jumbo emoji
+
+    func testJumboEmojiSizing() {
+        XCTAssertEqual(MessageJumboEmoji.pointSize(for: "👍"), 48)
+        XCTAssertEqual(MessageJumboEmoji.pointSize(for: " ❤️🔥 "), 40)
+        XCTAssertEqual(MessageJumboEmoji.pointSize(for: "👍🏽 🎉 👨‍👩‍👧"), 34)
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "🎉🎉🎉🎉"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "ok 👍"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "1"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "#"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: ""))
+    }
+
+    // MARK: Round 3 · longest call toast
+
+    func testLongestCallNeedsAMinuteAndTwoEarlierCalls() {
+        let sophia = CallParty(id: "s", handle: "sophia", displayName: "Sophia", avatarURL: nil)
+        let marcus = CallParty(id: "m", handle: "marcus", displayName: "Marcus", avatarURL: nil)
+        func call(_ id: String, _ who: CallParty, ms: Int?) -> CallRecord {
+            CallRecord(id: id, conversationID: "c", mediaKind: .audio, state: .ended, revision: 1, initiatorActorID: "a",
+                       recipientActorID: "b", direction: .outgoing, other: who, ringDeadlineAt: nil, durationMs: ms,
+                       createdAt: Date(timeIntervalSince1970: 0))
+        }
+        let history = [call("1", sophia, ms: 120_000), call("2", sophia, ms: 300_000), call("3", marcus, ms: 9_000_000), call("4", sophia, ms: nil)]
+        XCTAssertTrue(CallCopy.isLongestCall(durationMs: 301_000, with: "s", excluding: "new", in: history))
+        XCTAssertFalse(CallCopy.isLongestCall(durationMs: 299_000, with: "s", excluding: "new", in: history))
+        XCTAssertFalse(CallCopy.isLongestCall(durationMs: 59_000, with: "s", excluding: "new", in: [call("1", sophia, ms: 1_000), call("2", sophia, ms: 2_000)]))
+        XCTAssertFalse(CallCopy.isLongestCall(durationMs: 600_000, with: "m", excluding: "new", in: history), "only one earlier call with Marcus")
+        // The finished call itself is excluded even if it's already in the list.
+        XCTAssertTrue(CallCopy.isLongestCall(durationMs: 400_000, with: "s", excluding: "5", in: history + [call("5", sophia, ms: 400_000)]))
+    }
 }

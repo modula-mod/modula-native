@@ -108,7 +108,7 @@ struct CallScreen: View {
                 topBar
                     .opacity(controlsHidden ? 0 : 1)
                     .allowsHitTesting(!controlsHidden)
-                if !showsRemoteVideo { identity.padding(.top, 48) }
+                if !showsRemoteVideo { identity.padding(.top, 48).transition(.opacity) }
                 Spacer(minLength: 24)
                 controls
                     .padding(.bottom, 28)
@@ -124,6 +124,10 @@ struct CallScreen: View {
             }
         }
         .animation(hideAnimation, value: controlsHidden)
+        // Polish: ringing → connecting → active morphs (answer buttons give way to the control rows,
+        // the remote video fades up) instead of snapping between layouts.
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: session.phase)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: showsRemoteVideo)
         .onChange(of: session.phase) { _, newPhase in
             // Never hide the answer buttons, and never hide on the ended screen.
             if newPhase == .incomingRinging { controlsHidden = false }
@@ -255,7 +259,12 @@ struct CallScreen: View {
             if showsRemoteVideo {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    CallStatusText(session: session).font(.caption)
+                    HStack(spacing: 6) {
+                        if session.phase == .active, let quality = media?.linkQuality {
+                            CallQualityBadge(quality: quality, compact: true)
+                        }
+                        CallStatusText(session: session).font(.caption)
+                    }
                 }
             }
         }
@@ -285,8 +294,13 @@ struct CallScreen: View {
             CallStatusText(session: session)
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.75))
+            if session.phase == .active, let quality = media?.linkQuality {
+                CallQualityBadge(quality: quality)
+                    .transition(.opacity)
+            }
         }
         .foregroundStyle(.white)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: media?.linkQuality)
         .accessibilityElement(children: .combine)
     }
 
@@ -302,6 +316,7 @@ struct CallScreen: View {
                 CallControlButton(symbol: "phone.down.fill", title: "Decline", style: .destructive) { calls.hangUp() }
                 CallControlButton(symbol: record.mediaKind == .video ? "video.fill" : "phone.fill", title: "Accept", style: .accept) { calls.answer() }
             }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
         } else if isEnded {
             CallControlButton(symbol: "phone.down.fill", title: "Ended", style: .destructive) {}
                 .disabled(true)
@@ -465,6 +480,32 @@ private enum CallSelfViewCorner: Equatable {
             let db = (point.x - cb.x) * (point.x - cb.x) + (point.y - cb.y) * (point.y - cb.y)
             return da < db
         }) ?? .topTrailing
+    }
+}
+
+/// Signal bars for the live link quality. The full badge spells out the state only when it isn't good, so a
+/// healthy call stays quiet; `compact` is just the bars (video top bar).
+struct CallQualityBadge: View {
+    let quality: CallLinkQuality
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "cellularbars", variableValue: quality.bars)
+                .font(compact ? .caption : .footnote)
+                .symbolRenderingMode(.hierarchical)
+            if !compact, quality != .good {
+                Text(quality.label).font(.footnote.weight(.semibold))
+            }
+        }
+        .foregroundStyle(.white.opacity(quality == .poor ? 1 : 0.8))
+        .padding(.horizontal, compact || quality == .good ? 0 : 10)
+        .padding(.vertical, compact || quality == .good ? 0 : 5)
+        .background {
+            if !compact, quality != .good { Capsule().fill(.ultraThinMaterial) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(quality.label)
     }
 }
 
@@ -2039,7 +2080,9 @@ struct CallsContactCard: View {
     let contact: CallsContact
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmBlock = false
+    @State private var showsAllCalls = false
 
     private var recents: [CallRecord] {
         app.calls.recents.filter { $0.conversationID == contact.conversationID || $0.other.id == contact.personID }
@@ -2049,12 +2092,14 @@ struct CallsContactCard: View {
     }
 
     var body: some View {
+        // Speed: filter the history once per render (it was filtered twice).
+        let history = recents
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     identity
                     actions
-                    if !recents.isEmpty { recentCalls }
+                    if !history.isEmpty { recentCalls(history) }
                     if !groups.isEmpty { sharedGroups }
                     CallsContactExtrasSection(contact: contact)
                     manage
@@ -2097,17 +2142,39 @@ struct CallsContactCard: View {
         }
     }
 
-    private var recentCalls: some View {
+    private func recentCalls(_ history: [CallRecord]) -> some View {
         section("Recent calls") {
-            ForEach(recents.prefix(6)) { record in
+            Text(CallCopy.historySummary(history))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(showsAllCalls ? Array(history) : Array(history.prefix(6))) { record in
                 HStack(spacing: 10) {
                     Image(systemName: record.mediaKind == .video ? "video" : (CallCopy.isMissed(record) ? "phone.down" : "phone"))
                         .frame(width: 22).foregroundStyle(.secondary)
-                    Text(CallCopy.historyTitle(record)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(CallCopy.historyTitle(record)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        if let note = CallNotesStore.shared.note(for: record.id) {
+                            Label(note, systemImage: "note.text")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Spacer(minLength: 8)
                     Text(record.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 36)
+                .transition(.opacity)
+            }
+            if history.count > 6 {
+                Button(showsAllCalls ? "Show fewer" : "Show all \(history.count)") {
+                    withAnimation(reduceMotion ? nil : .snappy) { showsAllCalls.toggle() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             }
         }
     }

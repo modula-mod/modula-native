@@ -3036,6 +3036,8 @@ struct CallScreenPreview: View {
     @State private var camera = true
     @State private var pulse = false
     @State private var started = Date()
+    /// Tap the bars in an active state to cycle good → fair → weak (the real screen reads WebRTC stats).
+    @State private var demoQuality: CallLinkQuality = .good
 
     private let party = CallParty(id: "preview", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil)
 
@@ -3142,15 +3144,9 @@ struct CallScreenPreview: View {
     private var identity: some View {
         VStack(spacing: 14) {
             ZStack {
-                if isRinging && !reduceMotion {
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle().stroke(.white.opacity(0.25), lineWidth: 1.5)
-                            .frame(width: 112, height: 112)
-                            .scaleEffect(pulse ? 1.9 : 1)
-                            .opacity(pulse ? 0 : 0.8)
-                            .animation(reduceMotion ? nil : .easeOut(duration: 2.2).repeatForever(autoreverses: false).delay(Double(i) * 0.7), value: pulse)
-                    }
-                }
+                // Same ripple component as the real call screen (one component per type).
+                CallRingingPulse(active: isRinging, diameter: 112)
+                    .frame(width: 112, height: 112)
                 CallAvatar(party: party, size: 112)
                     .overlay(alignment: .bottomTrailing) {
                         if state == .onHold {
@@ -3161,6 +3157,17 @@ struct CallScreenPreview: View {
             }
             Text(party.name).font(.title2.weight(.semibold))
             status.font(.callout).foregroundStyle(.white.opacity(0.75))
+            if state == .activeVoice {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                        demoQuality = demoQuality == .good ? .fair : (demoQuality == .fair ? .poor : .good)
+                    }
+                } label: {
+                    CallQualityBadge(quality: demoQuality)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Cycles the preview connection quality")
+            }
         }
         .foregroundStyle(.white)
     }

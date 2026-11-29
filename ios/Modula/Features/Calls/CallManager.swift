@@ -853,6 +853,11 @@ final class CallManager {
         session = current
         if final.revision > 0 { remember(final) }
         HapticEngine.shared.play(final.state == .failed ? .failure : .confirmation)
+        // Delight: a personal best with this person gets a little trophy toast.
+        let talkedMs = final.durationMs ?? 0
+        if final.state == .ended, CallCopy.isLongestCall(durationMs: talkedMs, with: final.other.id, excluding: final.id, in: recents) {
+            ModulaToastCenter.shared.show("Your longest call with \(final.other.name) yet · \(CallCopy.duration(ms: talkedMs))", symbol: "trophy.fill")
+        }
         let id = final.id
         Task {
             try? await Task.sleep(for: .milliseconds(1200))

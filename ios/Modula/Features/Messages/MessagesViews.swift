@@ -2012,6 +2012,9 @@ struct ConversationView: View {
                                         .transition(.opacity)
                                 }
                             }
+                            // …and gives a small nudge so the eye lands on it (still under Reduce Motion).
+                            .scaleEffect(highlightedID == message.id && !reduceMotion ? 1.03 : 1,
+                                         anchor: message.isOwn ? .trailing : .leading)
                             // Tight spacing inside a run of messages, roomier between senders.
                             .padding(.top, index == 0 ? 0 : (position.startsGroup ? 8 : 2))
                             .id(message.id)
@@ -2322,9 +2325,22 @@ struct ConversationView: View {
 
     /// Roadmap #09: scroll to (and briefly highlight) the message a reply quotes, when it is in
     /// the loaded history. Otherwise say so plainly rather than reconstructing it.
-    private func jumpToOriginal(_ id: MessageID, deleted: Bool) {
+    private func jumpToOriginal(_ id: MessageID, deleted: Bool, pagesLoaded: Int = 0) {
         let items = app.messaging.messages(for: conversationID)
         guard let original = items.first(where: { $0.id == id }) else {
+            // Fix: a quote of an older message used to dead-end at "isn’t loaded". Page back through history
+            // (up to 6 pages) until the original turns up, then jump to it.
+            if !deleted, pagesLoaded < 6, app.messaging.threadHasMore[conversationID] == true {
+                if pagesLoaded == 0 { app.navigation.flash("Finding the original…", symbol: "arrow.up.message") }
+                Task { @MainActor in
+                    if await app.messaging.loadOlderMessages(conversationID) {
+                        jumpToOriginal(id, deleted: deleted, pagesLoaded: pagesLoaded + 1)
+                    } else {
+                        app.navigation.flash("The original message isn’t loaded", symbol: "text.bubble")
+                    }
+                }
+                return
+            }
             app.navigation.flash(deleted ? "The original message was unsent" : "The original message isn’t loaded", symbol: "text.bubble")
             return
         }
@@ -2818,6 +2834,41 @@ enum MessageGroupPosition: Sendable {
 }
 
 
+/// Emoji-only messages (1–3 emoji, nothing else) render large and bubble-free, iMessage style.
+enum MessageJumboEmoji {
+    /// 48 / 40 / 34 pt for one / two / three emoji; nil for anything else.
+    static func pointSize(for text: String) -> CGFloat? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 12 else { return nil }
+        let glyphs = trimmed.filter { !$0.isWhitespace }
+        guard (1...3).contains(glyphs.count), glyphs.allSatisfy(isEmoji) else { return nil }
+        switch glyphs.count {
+        case 1: return 48
+        case 2: return 40
+        default: return 34
+        }
+    }
+
+    /// A character that shows as an emoji: emoji presentation by default, or an emoji scalar with a modifier /
+    /// variation selector / ZWJ sequence (so "1" or "#" alone don't count, but "❤️" and "👍🏽" do).
+    static func isEmoji(_ character: Character) -> Bool {
+        guard let first = character.unicodeScalars.first, first.properties.isEmoji else { return false }
+        return first.properties.isEmojiPresentation || character.unicodeScalars.count > 1
+    }
+}
+
+/// Which message attachments draw as tiles in the bubble.
+enum MessageAttachmentTiles {
+    static func visible(_ attachments: [MessageAttachment]) -> [MessageAttachment] {
+        attachments.filter { $0.kind != .audio && $0.url != nil }
+    }
+
+    static func aspect(_ attachment: MessageAttachment) -> CGFloat? {
+        guard let w = attachment.width, let h = attachment.height, w > 0, h > 0 else { return nil }
+        return CGFloat(w) / CGFloat(h)
+    }
+}
+
 struct IdentifiedMessageID: Identifiable {
     let id: MessageID
 }
@@ -3191,7 +3242,14 @@ struct MessageBubble: View {
                         .background { bubbleBackground }
                 }
                 let parsed = ModulaLocalSticker.extract(split.body)
-                if !parsed.text.isEmpty && message.kind != .voice {
+                if message.kind != .voice, !message.isDeleted, let jumbo = MessageJumboEmoji.pointSize(for: parsed.text) {
+                    // Delight: one to three emoji on their own are drawn big, without a bubble.
+                    Text(parsed.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.system(size: jumbo))
+                        .fixedSize()
+                        .padding(.horizontal, 4)
+                        .accessibilityIdentifier("messages.bubble.jumboEmoji")
+                } else if !parsed.text.isEmpty && message.kind != .voice {
                     // Very long messages fold to 14 lines with Read more / Show less.
                     let long = !isPreview && parsed.text.count > 700
                     VStack(alignment: .leading, spacing: 6) {
@@ -3220,6 +3278,19 @@ struct MessageBubble: View {
                 }
                 if let attachment = MessageInlineContent.detect(in: message.body.text) {
                     MessageInlineContentView(content: attachment)
+                }
+                // Photo and video attachments (voice notes have their own player above): videos get the poster
+                // tile with a duration badge and play full screen; photos use the inline image pipeline.
+                if !message.isDeleted {
+                    ForEach(MessageAttachmentTiles.visible(message.attachments)) { item in
+                        if let url = item.url {
+                            if item.kind == .video {
+                                MessageInlineVideoTile(url: url, durationMs: item.durationMs, aspect: MessageAttachmentTiles.aspect(item))
+                            } else {
+                                MessageInlineContentView(content: .image(url))
+                            }
+                        }
+                    }
                 }
                 if !message.reactions.isEmpty {
                     MessageReactionsRow(

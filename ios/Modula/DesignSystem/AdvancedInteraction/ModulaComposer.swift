@@ -675,8 +675,10 @@ struct ModulaComposer: View {
                 .buttonStyle(ModulaPressScaleStyle())
                 .accessibilityLabel("Send voice note")
                 .accessibilityIdentifier("composer.voice.send")
+                .transition(swapTransition)
             } else if (showsMic || recorder.isRecording), onVoiceNote != nil {
                 voiceMicButton
+                    .transition(swapTransition)
             } else if showsMic {
                 Button {
                     if let onDictate { onDictate() } else {
@@ -694,6 +696,7 @@ struct ModulaComposer: View {
                 .disabled(!enabled)
                 .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
                 .accessibilityIdentifier("composer.mic")
+                .transition(swapTransition)
             } else {
                 Button(action: send) {
                     ZStack {
@@ -716,9 +719,17 @@ struct ModulaComposer: View {
                 .modifier(ComposerScheduleMenu(onSchedule: state.canSend && !sending ? onSchedule : nil))
                 .accessibilityLabel(sending ? "Sending" : "Send")
                 .accessibilityIdentifier("composer.send")
+                // Delight: on send the arrow lifts off upward as the mic comes back.
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .scale(scale: 0.7).combined(with: .opacity),
+                    removal: .offset(y: -22).combined(with: .scale(scale: 0.8)).combined(with: .opacity)
+                ))
             }
         }
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
+    }
+
+    private var swapTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity)
     }
 
     /// Tap = dictation, hold = voice note (slide left to cancel).
