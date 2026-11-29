@@ -380,7 +380,7 @@ struct ConversationListView: View {
 
     /// Scope, search and filters scroll with the list (like Messages), so the large title
     /// collapses normally instead of starting half-faded under a tall pinned bar.
-    private func header(matches: Int) -> some View {
+    private func header(matches: Int, visible: [Conversation], drafts: Set<ConversationID>) -> some View {
         VStack(spacing: 8) {
             inboxTitleMenu
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -392,7 +392,7 @@ struct ConversationListView: View {
             MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation")
                 .padding(.horizontal, ModulaLayout.contentInset)
             searchScopeCaption(matches: matches)
-            if showFilterChips || serverFolderID != nil { filterRow }
+            if showFilterChips || serverFolderID != nil { filterRow(all: visible, drafts: drafts) }
             if !app.messaging.conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchKindRow
             }
@@ -605,14 +605,14 @@ struct ConversationListView: View {
 
     /// Inbox filters + synced chat folders in ONE shared segmented control (scrolls past 5, keeps the
     /// selection in view). Picking a folder resets the filter to All and vice versa.
-    private var filterRow: some View {
-        let all = app.messaging.visibleConversations
-        let unread = all.filter(\.isUnread).count
-        let needsReply = all.filter { InboxFilter.needsReply.matches($0, viewerID: app.auth.account?.accountId) }.count
+    private func filterRow(all: [Conversation], drafts: Set<ConversationID>) -> some View {
+        let viewerID = app.auth.account?.accountId
+        let unread = all.reduce(0) { $0 + ($1.isUnread ? 1 : 0) }
+        let needsReply = all.reduce(0) { $0 + (InboxFilter.needsReply.matches($1, viewerID: viewerID) ? 1 : 0) }
         // Groups chip only when the server offers groups (or the user is already on it).
         var filters: [InboxFilter] = InboxFilter.allCases.filter { $0 != .groups || app.messaging.capabilities.groups || filter == .groups }
         if needsReply > 0 || filter == .needsReply { filters.append(.needsReply) }
-        let draftCount = draftIDs.count
+        let draftCount = drafts.count
         if draftCount > 0 || filter == .drafts { filters.append(.drafts) }
         let folders = app.messaging.capabilities.features4.chatFolders ? app.messaging.serverFolders : []
         var segments: [ModulaSegmentedControl<String>.Segment] = filters.map { item in
@@ -666,7 +666,9 @@ struct ConversationListView: View {
         let folderMembers = self.folderMembers
         let pinned = Set(app.messaging.pinnedIDs)
         let drafts = draftIDs
-        let items = app.messaging.visibleConversations.filter { conversation in
+        // Speed: the sorted/pinned inbox is built once per render (the filter chips used to rebuild it).
+        let visible = app.messaging.visibleConversations
+        let items = visible.filter { conversation in
             filter.matches(conversation, viewerID: viewerID, pinned: pinned, drafts: drafts)
             && (folderMembers.map { $0.contains(conversation.id) } ?? true)
             && (searchKind == .all || searchKind.matches(conversation, query: app.messaging.conversationQuery, starredIDs: app.messaging.starredIDs, messages: app.messaging.messages(for: conversation.id)))
@@ -679,14 +681,14 @@ struct ConversationListView: View {
             }())
         if items.isEmpty && !showHistoryBlock {
             VStack(spacing: 0) {
-                header(matches: items.count)
+                header(matches: items.count, visible: visible, drafts: drafts)
                 emptyState(searching: searching)
                     .frame(maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity, alignment: .top)
         } else {
             List {
-                header(matches: items.count)
+                header(matches: items.count, visible: visible, drafts: drafts)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -1008,7 +1010,7 @@ struct ConversationListView: View {
                         .tint(.primary)
                         if app.messaging.capabilities.archive {
                             Button {
-                                Task { await app.messaging.archive(conversation.id) }
+                                archiveWithUndo(conversation)
                             } label: { Label("Archive", systemImage: "archivebox.fill") }
                             .tint(.indigo)
                         }
@@ -1048,21 +1050,46 @@ struct ConversationListView: View {
             }
             .tint(.gray)
         case .archive where app.messaging.capabilities.archive:
-            Button { Task { await app.messaging.archive(conversation.id) } } label: { Label("Archive", systemImage: "archivebox.fill") }
+            Button { archiveWithUndo(conversation) } label: { Label("Archive", systemImage: "archivebox.fill") }
                 .tint(.indigo)
         default:
-                    if conversation.isUnread, app.messaging.capabilities.markRead {
-                        Button {
-                            Task { await app.messaging.markConversationRead(conversation.id) }
-                        } label: { Label("Read", systemImage: "checkmark.message.fill") }
-                        .tint(.primary)
-                    } else if !conversation.isUnread, app.messaging.capabilities.markUnread {
-                        Button {
-                            Task { await app.messaging.markConversationUnread(conversation.id) }
-                        } label: { Label("Unread", systemImage: "message.badge.filled.fill") }
-                        .tint(.blue)
-                    }
-                
+            // Fix: the swipe ignored the on-device "marked unread" flag (the row showed a dot but the swipe
+            // offered "Unread" again), and offered nothing when the server can't mark unread. It now
+            // mirrors the context menu: read clears the local mark too; unread falls back to the local mark.
+            switch MessageInboxReadSwipe.choice(serverUnread: conversation.isUnread,
+                                                locallyMarkedUnread: MessagingExtras.shared.isMarkedUnread(conversation.id),
+                                                canMarkRead: app.messaging.capabilities.markRead,
+                                                canMarkUnreadOnServer: app.messaging.capabilities.markUnread) {
+            case .markRead(let server):
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    MessagingExtras.shared.clearUnreadMark(conversation.id)
+                    if server { Task { await app.messaging.markConversationRead(conversation.id) } }
+                } label: { Label("Read", systemImage: "checkmark.message.fill") }
+                .tint(.primary)
+            case .markUnread(let server):
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    if server { Task { await app.messaging.markConversationUnread(conversation.id) } }
+                    else { MessagingExtras.shared.markUnread(conversation.id) }
+                } label: { Label("Unread", systemImage: "message.badge.filled.fill") }
+                .tint(.blue)
+            case .none:
+                EmptyView()
+            }
+        }
+    }
+
+    /// Archive from a swipe, then offer Undo in a toast (only when the archive actually took).
+    private func archiveWithUndo(_ conversation: Conversation) {
+        let id = conversation.id
+        let title = app.messaging.title(for: conversation)
+        Task {
+            await app.messaging.archive(id)
+            guard app.messaging.isArchived(id) else { return }
+            ModulaToastCenter.shared.show("Archived \(title)", symbol: "archivebox", actionTitle: "Undo") {
+                Task { await app.messaging.unarchive(id) }
+            }
         }
     }
 
@@ -1085,9 +1112,12 @@ struct ConversationListView: View {
 
     @ViewBuilder
     private var inboxLibraryRows: some View {
-        if !app.messaging.archivedConversations.isEmpty {
+        // Speed: each of these rebuilds and sorts a list, so read them once.
+        let archivedCount = app.messaging.archivedConversations.count
+        let hiddenCount = app.messaging.hiddenConversations.count
+        if archivedCount > 0 {
             Button { inboxDestination = .archived } label: {
-                libraryRow(title: "Archived", symbol: "archivebox", count: app.messaging.archivedConversations.count)
+                libraryRow(title: "Archived", symbol: "archivebox", count: archivedCount)
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: 4, leading: ModulaLayout.contentInset, bottom: 4, trailing: ModulaLayout.contentInset))
@@ -1095,9 +1125,9 @@ struct ConversationListView: View {
             .listRowSeparator(.hidden)
             .accessibilityIdentifier("messages.inbox.archived")
         }
-        if !app.messaging.hiddenConversations.isEmpty {
+        if hiddenCount > 0 {
             Button { Task { await openHidden() } } label: {
-                libraryRow(title: "Hidden", symbol: "eye.slash", count: app.messaging.hiddenConversations.count)
+                libraryRow(title: "Hidden", symbol: "eye.slash", count: hiddenCount)
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: 4, leading: ModulaLayout.contentInset, bottom: 4, trailing: ModulaLayout.contentInset))
@@ -1314,7 +1344,11 @@ struct ConversationRow: View {
                             .accessibilityHidden(true)
                     }
                     if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
-                    Text(Self.relative(conversation.updatedAt))
+                    // Fix: "now"/"5m" froze while the inbox sat open (rows only redraw on data changes);
+                    // the stamp now ticks once a minute on its own, without redrawing the row.
+                    TimelineView(.everyMinute) { _ in
+                        Text(Self.relative(conversation.updatedAt))
+                    }
                         .font(.caption.weight(unread ? .semibold : .regular))
                         .foregroundStyle(unread ? accent : Color.secondary)
                         .monospacedDigit()
@@ -1948,10 +1982,13 @@ struct ConversationView: View {
                         let calls = callSlots
                         // Speed: one Set for search highlighting instead of a linear scan per bubble.
                         let matchIDs: Set<MessageID> = searching ? Set(searchMatches.map(\.id)) : []
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, message in
-                            let position = MessageGroupPosition.resolve(index: index, in: items)
+                        // Speed: grouping + separators come from a memoised one-pass layout (see MessageThreadLayout).
+                        ForEach(MessageThreadLayout.cached(items, for: conversationID).rows) { row in
+                            let index = row.index
+                            let message = row.message
+                            let position = row.position
                             ForEach(calls.before[message.id] ?? []) { record in callRow(record) }
-                            if let label = MessageTimeline.separator(at: index, in: items) {
+                            if let label = row.separator {
                                 MessageTimeSeparator(label: label)
                                     .padding(.top, index == 0 ? 0 : 12)
                                     .padding(.bottom, 8)
@@ -6886,6 +6923,20 @@ struct SavedMessagesView: View {
 
 
 /// Inputs that change a conversation row's rendering (nicknames / search query are observed inside).
+/// What the Read/Unread swipe offers for a chat.
+enum MessageInboxReadSwipe: Equatable {
+    /// `server`: also tell the server (otherwise only the on-device mark changes).
+    case markRead(server: Bool)
+    case markUnread(server: Bool)
+    case none
+
+    static func choice(serverUnread: Bool, locallyMarkedUnread: Bool, canMarkRead: Bool, canMarkUnreadOnServer: Bool) -> Self {
+        if serverUnread { return canMarkRead ? .markRead(server: true) : (locallyMarkedUnread ? .markRead(server: false) : .none) }
+        if locallyMarkedUnread { return .markRead(server: false) }
+        return .markUnread(server: canMarkUnreadOnServer)
+    }
+}
+
 struct InboxRowKey: Equatable, Sendable {
     let conversation: Conversation
     let viewerID: String?

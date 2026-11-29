@@ -73,6 +73,27 @@ final class SavedStore {
         }
     }
 
+    /// Undo for an unsave: saves the post again and puts it back where it was. Returns false (and leaves
+    /// the list alone) when the server refuses or saving isn't available.
+    @discardableResult
+    func restore(_ post: SocialPost, at index: Int, postActions: PostActionController) async -> Bool {
+        guard postActions.capabilities.save else { return false }
+        postActions.ingest(post)
+        if !postActions.resolved(post).saved {
+            await postActions.toggleSave(post)
+        }
+        guard postActions.lastError == nil, postActions.resolved(post).saved else {
+            error = postActions.lastError ?? "Couldn’t save that post again."
+            return false
+        }
+        if !posts.contains(where: { $0.id == post.id }) {
+            posts.insert(postActions.resolved(post), at: Self.restoreIndex(index, count: posts.count))
+        }
+        return true
+    }
+
+    nonisolated static func restoreIndex(_ index: Int, count: Int) -> Int { min(max(0, index), count) }
+
     func unsave(postID: SocialPostID, postActions: PostActionController) async {
         let previous = posts
         guard let post = posts.first(where: { $0.id == postID }) else { return }
