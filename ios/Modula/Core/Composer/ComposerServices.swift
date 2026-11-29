@@ -95,14 +95,37 @@ final class ModulaLinkPreviewStore {
 }
 
 enum ModulaLinkDetector {
+    /// Speed: post cards and comment rows call this from `body`, and each call used to build a new
+    /// NSDataDetector (the expensive part) and scan the text again on every re-render. One shared,
+    /// thread-safe detector plus a bounded memo of results (misses included) makes repeat renders a lookup.
+    nonisolated(unsafe) static let shared = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    private final class Box: @unchecked Sendable {
+        let url: URL?
+        init(_ url: URL?) { self.url = url }
+    }
+
+    nonisolated(unsafe) private static let memo: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 600
+        return cache
+    }()
+
     /// First web link in free text (posts and comments).
     static func firstWebURL(in text: String) -> URL? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
-        let range = NSRange(text.startIndex..., in: text)
-        for match in detector.matches(in: text, range: range) {
-            if let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { return url }
+        // No dot, no link: skips the detector for most short texts.
+        guard text.contains(".") || text.contains(":") else { return nil }
+        let key = text as NSString
+        if let hit = memo.object(forKey: key) { return hit.url }
+        var found: URL?
+        if let detector = shared {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in detector.matches(in: text, range: range) {
+                if let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") { found = url; break }
+            }
         }
-        return nil
+        memo.setObject(Box(found), forKey: key)
+        return found
     }
 }
 

@@ -143,4 +143,17 @@ final class Round29NovTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: key)
         XCTAssertNil(ChatScreenEffect.incoming(text: "Happy birthday!", isOwn: false, isDeleted: false, sentAt: now, now: now))
     }
+
+    // MARK: Shared link detection
+
+    func testSharedLinkDetectorFindsWebLinksAndMemoisesMisses() {
+        XCTAssertEqual(ModulaLinkDetector.firstWebURL(in: "Read this https://modula.digital/notes today")?.host, "modula.digital")
+        // Repeat render: same answer from the memo.
+        XCTAssertEqual(ModulaLinkDetector.firstWebURL(in: "Read this https://modula.digital/notes today")?.host, "modula.digital")
+        XCTAssertNil(ModulaLinkDetector.firstWebURL(in: "no links here"))
+        XCTAssertNil(ModulaLinkDetector.firstWebURL(in: "no links here"))
+        XCTAssertNil(ModulaLinkDetector.firstWebURL(in: "mail me at someone@example.com"))
+        XCTAssertNil(ModulaLinkDetector.firstWebURL(in: ""))
+        XCTAssertEqual(ComposerLinkDetector.firstURL(in: "see example.com")?.host, "example.com")
+    }
 }
