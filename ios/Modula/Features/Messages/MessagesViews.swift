@@ -380,7 +380,7 @@ struct ConversationListView: View {
 
     /// Scope, search and filters scroll with the list (like Messages), so the large title
     /// collapses normally instead of starting half-faded under a tall pinned bar.
-    private func header(matches: Int) -> some View {
+    private func header(matches: Int, visible: [Conversation], drafts: Set<ConversationID>) -> some View {
         VStack(spacing: 8) {
             inboxTitleMenu
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -392,7 +392,7 @@ struct ConversationListView: View {
             MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation")
                 .padding(.horizontal, ModulaLayout.contentInset)
             searchScopeCaption(matches: matches)
-            if showFilterChips || serverFolderID != nil { filterRow }
+            if showFilterChips || serverFolderID != nil { filterRow(all: visible, drafts: drafts) }
             if !app.messaging.conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchKindRow
             }
@@ -605,14 +605,14 @@ struct ConversationListView: View {
 
     /// Inbox filters + synced chat folders in ONE shared segmented control (scrolls past 5, keeps the
     /// selection in view). Picking a folder resets the filter to All and vice versa.
-    private var filterRow: some View {
-        let all = app.messaging.visibleConversations
-        let unread = all.filter(\.isUnread).count
-        let needsReply = all.filter { InboxFilter.needsReply.matches($0, viewerID: app.auth.account?.accountId) }.count
+    private func filterRow(all: [Conversation], drafts: Set<ConversationID>) -> some View {
+        let viewerID = app.auth.account?.accountId
+        let unread = all.reduce(0) { $0 + ($1.isUnread ? 1 : 0) }
+        let needsReply = all.reduce(0) { $0 + (InboxFilter.needsReply.matches($1, viewerID: viewerID) ? 1 : 0) }
         // Groups chip only when the server offers groups (or the user is already on it).
         var filters: [InboxFilter] = InboxFilter.allCases.filter { $0 != .groups || app.messaging.capabilities.groups || filter == .groups }
         if needsReply > 0 || filter == .needsReply { filters.append(.needsReply) }
-        let draftCount = draftIDs.count
+        let draftCount = drafts.count
         if draftCount > 0 || filter == .drafts { filters.append(.drafts) }
         let folders = app.messaging.capabilities.features4.chatFolders ? app.messaging.serverFolders : []
         var segments: [ModulaSegmentedControl<String>.Segment] = filters.map { item in
@@ -666,7 +666,9 @@ struct ConversationListView: View {
         let folderMembers = self.folderMembers
         let pinned = Set(app.messaging.pinnedIDs)
         let drafts = draftIDs
-        let items = app.messaging.visibleConversations.filter { conversation in
+        // Speed: the sorted/pinned inbox is built once per render (the filter chips used to rebuild it).
+        let visible = app.messaging.visibleConversations
+        let items = visible.filter { conversation in
             filter.matches(conversation, viewerID: viewerID, pinned: pinned, drafts: drafts)
             && (folderMembers.map { $0.contains(conversation.id) } ?? true)
             && (searchKind == .all || searchKind.matches(conversation, query: app.messaging.conversationQuery, starredIDs: app.messaging.starredIDs, messages: app.messaging.messages(for: conversation.id)))
@@ -679,14 +681,14 @@ struct ConversationListView: View {
             }())
         if items.isEmpty && !showHistoryBlock {
             VStack(spacing: 0) {
-                header(matches: items.count)
+                header(matches: items.count, visible: visible, drafts: drafts)
                 emptyState(searching: searching)
                     .frame(maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity, alignment: .top)
         } else {
             List {
-                header(matches: items.count)
+                header(matches: items.count, visible: visible, drafts: drafts)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
