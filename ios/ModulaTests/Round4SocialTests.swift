@@ -112,4 +112,15 @@ final class Round4SocialTests: XCTestCase {
         XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "missing", in: ids, hasMore: true))
         XCTAssertTrue(DiscoverAutoPaging.shouldLoadMore(at: "p0", in: ["p0"], hasMore: true), "a one-row page still pages")
     }
+
+    // MARK: Profile shelves
+
+    func testProfileShelvesHidePlaceholderTabsUntilTheAPISupportsThem() {
+        XCTAssertEqual(ProfileShelfTab.visible(isOwnProfile: false), [.posts, .media, .reels, .modules])
+        XCTAssertEqual(ProfileShelfTab.visible(isOwnProfile: true), [.posts, .media, .reels, .modules, .saved])
+        XCTAssertEqual(
+            ProfileShelfTab.visible(isOwnProfile: true, repliesAvailable: true, publicLikesAvailable: true),
+            [.posts, .replies, .media, .reels, .modules, .liked, .saved]
+        )
+    }
 }

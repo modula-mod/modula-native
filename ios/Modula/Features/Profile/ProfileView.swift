@@ -832,7 +832,7 @@ struct ProfileView: View {
     // MARK: - Sticky shelf (Posts / Media / Modules / Saved·Liked)
 
     private var shelfTabs: [ProfileShelfTab] {
-        isOwnProfile ? [.posts, .replies, .media, .reels, .modules, .liked, .saved] : [.posts, .replies, .media, .reels, .modules, .liked]
+        ProfileShelfTab.visible(isOwnProfile: isOwnProfile)
     }
 
     @State private var shelfPinned = false
@@ -2001,11 +2001,22 @@ private struct ProfileActivityShareView: UIViewControllerRepresentable {
 }
 
 /// Sticky profile shelf tabs. Posts / Media / Modules are real data; Saved (own) opens
-/// the Saved library; Liked (others) is a stub until likes are public.
-private enum ProfileShelfTab: String, Hashable, Identifiable {
+/// the Saved library. Replies and Likes need API support that doesn't exist yet.
+enum ProfileShelfTab: String, Hashable, Identifiable {
     case posts, replies, media, reels, modules, saved, liked
 
     var id: String { rawValue }
+
+    /// Capability-gated: Replies and Likes were always-empty placeholder tabs (profile posts
+    /// carry no parent field and likes aren't public). They come back when the API says so.
+    static func visible(isOwnProfile: Bool, repliesAvailable: Bool = false, publicLikesAvailable: Bool = false) -> [ProfileShelfTab] {
+        var tabs: [ProfileShelfTab] = [.posts]
+        if repliesAvailable { tabs.append(.replies) }
+        tabs += [.media, .reels, .modules]
+        if publicLikesAvailable { tabs.append(.liked) }
+        if isOwnProfile { tabs.append(.saved) }
+        return tabs
+    }
 
     var title: String {
         switch self {
