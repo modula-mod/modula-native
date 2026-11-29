@@ -82,13 +82,25 @@ struct ActivityCluster: Identifiable, Hashable {
         case 0: return String(localized: "Someone")
         case 1: return n[0]
         case 2: return "\(n[0]) and \(n[1])"
-        default: return "\(n[0]) and \(n.count - 1) others"
+        default: return "\(n[0]) and \(Self.others(n.count - 1))"
         }
     }
     var isStack: Bool { events.count > 1 }
+    /// Round 11: what the group did. Several people commenting reads "commented on your post"
+    /// (quoting one person's comment under everyone's names would misattribute it).
+    var descriptionText: String {
+        if isStack, lead.kind == .comment, actors.count > 1 {
+            return String(localized: "commented on your post")
+        }
+        return lead.descriptionText
+    }
     var voiceOver: String {
         let extra = actors.count <= 1 && events.count > 1 ? ", \(events.count) updates" : ""
-        return "\(who) \(lead.descriptionText)\(extra). \(ActivityRelativeTime.string(from: lead.createdAt)). \(isRead ? "Read" : "Unread")."
+        return "\(who) \(descriptionText)\(extra). \(ActivityRelativeTime.string(from: lead.createdAt)). \(isRead ? "Read" : "Unread")."
+    }
+    /// "and 1 other" / "and 4 others".
+    static func others(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 other") : String(localized: "\(count) others")
     }
     /// A grouped follow cluster opens inline into the individual followers.
     var expandsInline: Bool { isStack && [.follow, .followAccepted].contains(lead.kind) }
@@ -99,6 +111,8 @@ struct ActivityCluster: Identifiable, Hashable {
         case .like, .reaction: return "like|\(s)"
         case .repost: return "repost|\(s)"
         case .share: return "share|\(s)"
+        // Round 11: "Alex and 3 others commented on your post".
+        case .comment: return "comment|\(s)"
         case .follow, .followAccepted: return "follow"
         default: return nil
         }
@@ -437,7 +451,7 @@ struct ActivityClusterCard: View {
     private var headline: Text {
         let time = Text(" · \(ActivityRelativeTime.string(from: lead.createdAt))").foregroundStyle(.tertiary)
         let names = cluster.actors
-        let desc = Text(lead.descriptionText).foregroundStyle(Color.primary.opacity(0.85))
+        let desc = Text(cluster.descriptionText).foregroundStyle(Color.primary.opacity(0.85))
         let bold = { (s: String) in Text(s).fontWeight(.semibold) }
         switch names.count {
         case 0:
@@ -448,7 +462,7 @@ struct ActivityClusterCard: View {
         case 2:
             return Text("\(bold(names[0].displayName)) and \(bold(names[1].displayName)) \(desc)\(time)")
         default:
-            return Text("\(bold(names[0].displayName)), \(bold(names[1].displayName)) and \(bold("\(names.count - 2) others")) \(desc)\(time)")
+            return Text("\(bold(names[0].displayName)), \(bold(names[1].displayName)) and \(bold(ActivityCluster.others(names.count - 2))) \(desc)\(time)")
         }
     }
 

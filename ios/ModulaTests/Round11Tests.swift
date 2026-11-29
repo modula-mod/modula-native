@@ -123,4 +123,33 @@ final class Round11Tests: XCTestCase {
         XCTAssertTrue(item.isVideo)
         XCTAssertEqual(item.url?.lastPathComponent, "v.mp4")
     }
+
+    // MARK: Notifications grouping
+
+    private func event(_ id: String, kind: ActivityEventKind, actor: String, post: String = "p1", text: String = "commented: nice") -> ActivityEvent {
+        ActivityEvent(
+            id: id, kind: kind,
+            actor: ActivityActor(id: actor, handle: actor, displayName: actor.capitalized, avatarURL: nil),
+            actors: [], createdAt: Date(), isRead: false, subject: nil, preview: nil,
+            destination: .post(post), descriptionText: text, groupHint: nil, requestID: nil
+        )
+    }
+
+    func testCommentsOnOnePostGroupWithNeutralWording() {
+        let clusters = ActivityCluster.build([
+            event("1", kind: .comment, actor: "alex"),
+            event("2", kind: .comment, actor: "sam"),
+            event("3", kind: .comment, actor: "kai"),
+            event("4", kind: .comment, actor: "ola", post: "p2")
+        ])
+        XCTAssertEqual(clusters.count, 2)
+        XCTAssertEqual(clusters[0].who, "Alex and 2 others")
+        XCTAssertEqual(clusters[0].descriptionText, "commented on your post")
+        XCTAssertEqual(clusters[1].descriptionText, "commented: nice")
+    }
+
+    func testOthersIsSingularForOne() {
+        XCTAssertEqual(ActivityCluster.others(1), "1 other")
+        XCTAssertEqual(ActivityCluster.others(3), "3 others")
+    }
 }
