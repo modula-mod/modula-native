@@ -1766,23 +1766,29 @@ enum MessageThreadSearchScope: String, CaseIterable, Identifiable, Sendable {
     }
 
     func matches(_ message: Message, query: String, starredIDs: Set<MessageID>, senderNeedle: String?) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let text = message.body.text.lowercased()
-        // Sticker tokens read as "{{sticker:mascot:pip}}"; match their human labels too ("Pip").
-        let stickerHit = !q.isEmpty && ModulaLocalSticker.extract(message.body.text).stickers.contains { $0.label.lowercased().contains(q) }
-        let hasText = q.isEmpty || text.contains(q) || stickerHit || message.sender.displayName.lowercased().contains(q) || message.sender.handle.lowercased().contains(q)
+        // Speed: compare in place (no lower-cased copies of every body and name per keystroke).
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stickerHit = !q.isEmpty && ModulaLocalSticker.extract(message.body.text).stickers.contains {
+            MessagingOrdering.contains($0.label, q)
+        }
+        let hasText = q.isEmpty
+            || MessagingOrdering.contains(message.body.text, q)
+            || stickerHit
+            || MessagingOrdering.contains(message.sender.displayName, q)
+            || MessagingOrdering.contains(message.sender.handle, q)
         let url = MessageInlineContent.firstURL(in: message.body.text)
         switch self {
         case .all: return hasText
         case .from:
-            let needle = (senderNeedle ?? query).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let needle = (senderNeedle ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !needle.isEmpty else { return false }
-            return message.sender.displayName.lowercased().contains(needle) || message.sender.handle.lowercased().contains(needle)
+            return MessagingOrdering.contains(message.sender.displayName, needle)
+                || MessagingOrdering.contains(message.sender.handle, needle)
         case .links:
-            return url != nil && (q.isEmpty || text.contains(q) || (url?.absoluteString.lowercased().contains(q) ?? false))
+            return url != nil && (q.isEmpty || hasText || MessagingOrdering.contains(url?.absoluteString, q))
         case .images:
             guard let url, case .image = MessageInlineContent.classify(url) else { return false }
-            return q.isEmpty || text.contains(q)
+            return q.isEmpty || hasText
         case .voice:
             return message.kind == .voice && !message.isDeleted && (q.isEmpty || hasText)
         case .starred:

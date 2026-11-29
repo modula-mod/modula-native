@@ -303,6 +303,7 @@ struct MessageFocusOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var shown = false
+    @State private var showingMore = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -361,17 +362,17 @@ struct MessageFocusOverlay: View {
     }
 
     private var reactionBar: some View {
-        HStack(spacing: ModulaSpacing.hairline) {
+        HStack(spacing: 0) {
             ForEach(Self.quickReactions, id: \.self) { emoji in
                 Button {
                     select(.init(id: "react:\(emoji)", title: emoji))
                 } label: {
-                    Text(emoji)
-                        .font(.system(size: 28))
-                        .frame(width: 42, height: 42)
+                    MessageEmojiLabel(emoji: emoji, fontSize: 28)
+                        .frame(width: 44, height: 44)
                         .background {
-                            if currentReaction == emoji { Circle().fill(Color.primary.opacity(0.16)) }
+                            if currentReaction == emoji { Circle().fill(Color.primary.opacity(0.14)) }
                         }
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.85, haptic: .selection))
                 .accessibilityLabel(currentReaction == emoji ? "Remove \(emoji) reaction" : "React \(emoji)")
@@ -382,8 +383,9 @@ struct MessageFocusOverlay: View {
                 Image(systemName: "plus")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
                     .background(Circle().fill(Color.primary.opacity(0.08)))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("More reactions")
@@ -394,11 +396,42 @@ struct MessageFocusOverlay: View {
         .accessibilityIdentifier("messages.focus.reactions")
     }
 
+    private var visibleMenuActions: [ModulaContextAction] {
+        if showingMore, let more = request.actions.first(where: { $0.id == MessageThreadMenu.Result.moreID }) {
+            return more.children
+        }
+        return request.actions
+    }
+
     private var actionMenu: some View {
         VStack(spacing: 0) {
-            ForEach(Array(request.actions.enumerated()), id: \.element.id) { index, action in
+            if showingMore {
                 Button {
-                    select(action)
+                    showingMore = false
+                } label: {
+                    HStack {
+                        Image(systemName: "chevron.left")
+                        Text("Back")
+                        Spacer(minLength: 16)
+                    }
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to message actions")
+                .accessibilityIdentifier("messages.focus.action.more.back")
+                Divider().padding(.leading, 16)
+            }
+            ForEach(Array(visibleMenuActions.enumerated()), id: \.element.id) { index, action in
+                Button {
+                    if action.id == MessageThreadMenu.Result.moreID, !action.children.isEmpty {
+                        showingMore = true
+                    } else {
+                        select(action)
+                    }
                 } label: {
                     HStack {
                         Text(action.title)
@@ -408,12 +441,13 @@ struct MessageFocusOverlay: View {
                     .font(.body)
                     .foregroundStyle(action.role == .destructive ? Color.red : Color.primary)
                     .padding(.horizontal, ModulaSpacing.md)
+                    .frame(minHeight: 44)
                     .frame(height: MessageFocusLayout.rowHeight)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("messages.focus.action.\(action.id)")
-                if index < request.actions.count - 1 { Divider().padding(.leading, ModulaSpacing.md) }
+                if index < visibleMenuActions.count - 1 { Divider().padding(.leading, ModulaSpacing.md) }
             }
         }
         .frame(width: 240)

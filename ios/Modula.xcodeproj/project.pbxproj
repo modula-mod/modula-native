@@ -277,6 +277,7 @@
 		CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 122C4F626DFC4E29DFAA887A /* Round5Tests.swift */; };
 		89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1877A26A89ADFD9EF44A709D /* Round7Tests.swift */; };
 		F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3427042EF308FB884AB67F5B /* Round8Tests.swift */; };
+		C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */; };
 		B7E4A91C2D6F4A18B0C3E504 /* SproutIllustrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */; };
 		A50100000000000000000006 /* FirstRunModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000006 /* FirstRunModels.swift */; };
 		A50100000000000000000007 /* FirstRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000007 /* FirstRunView.swift */; };
@@ -483,6 +484,8 @@
 		585B2E4D926047CFA431287C /* CommunicationModeSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD778D375C2486593BB6522 /* CommunicationModeSwitcher.swift */; };
 		811E834CDBA041DE9D98E822 /* CommunicationDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09F37CC7AD2F4597AB0E2D51 /* CommunicationDock.swift */; };
 		B6F77BE887D5C37304F573AE /* MessagingInboxTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0833E5188AC56FFDAE7AED43 /* MessagingInboxTools.swift */; };
+		A7597CB1E81CA721962D1498 /* MessageAnimatedEmoji.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28CD0728A7597CB1E81CA721 /* MessageAnimatedEmoji.swift */; };
+		298C0FC58C0B16AACF5110DB /* MessageThreadMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89E76424298C0FC58C0B16AA /* MessageThreadMenu.swift */; };
 		86AE9CE3D8D48FA20E66AA9A /* MessagingExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E1CF86DFEFFA5065D46300A /* MessagingExtrasViews.swift */; };
 		E631A3A3426EFE9607694B52 /* MessagingExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D369D2D195241ABABFDED8 /* MessagingExtras.swift */; };
 		C0MSGV3100000000000011 /* MessagingRealtime.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MSGV3100000000000001 /* MessagingRealtime.swift */; };
@@ -828,6 +831,7 @@
 		122C4F626DFC4E29DFAA887A /* Round5Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round5Tests.swift; sourceTree = "<group>"; };
 		1877A26A89ADFD9EF44A709D /* Round7Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round7Tests.swift; path = Round7Tests.swift; sourceTree = "<group>"; };
 		3427042EF308FB884AB67F5B /* Round8Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round8Tests.swift; sourceTree = "<group>"; };
+		C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round9Tests.swift; sourceTree = "<group>"; };
 		B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SproutIllustrationTests.swift; sourceTree = "<group>"; };
 		A40100000000000000000006 /* FirstRunModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FirstRunModels.swift; path = Features/FirstRun/FirstRunModels.swift; sourceTree = "<group>"; };
 		A40100000000000000000007 /* FirstRunView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FirstRunView.swift; path = Features/FirstRun/FirstRunView.swift; sourceTree = "<group>"; };
@@ -1057,6 +1061,8 @@
 		FCD778D375C2486593BB6522 /* CommunicationModeSwitcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunicationModeSwitcher.swift; path = Features/Communication/CommunicationModeSwitcher.swift; sourceTree = "<group>"; };
 		09F37CC7AD2F4597AB0E2D51 /* CommunicationDock.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunicationDock.swift; path = Features/Communication/CommunicationDock.swift; sourceTree = "<group>"; };
 		0833E5188AC56FFDAE7AED43 /* MessagingInboxTools.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingInboxTools.swift; path = Features/Messages/MessagingInboxTools.swift; sourceTree = "<group>"; };
+		28CD0728A7597CB1E81CA721 /* MessageAnimatedEmoji.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageAnimatedEmoji.swift; path = Features/Messages/MessageAnimatedEmoji.swift; sourceTree = "<group>"; };
+		89E76424298C0FC58C0B16AA /* MessageThreadMenu.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageThreadMenu.swift; path = Features/Messages/MessageThreadMenu.swift; sourceTree = "<group>"; };
 		1E1CF86DFEFFA5065D46300A /* MessagingExtrasViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingExtrasViews.swift; path = Features/Messages/MessagingExtrasViews.swift; sourceTree = "<group>"; };
 		D7D369D2D195241ABABFDED8 /* MessagingExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingExtras.swift; path = Features/Messages/MessagingExtras.swift; sourceTree = "<group>"; };
 		C0MSGV3100000000000001 /* MessagingRealtime.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingRealtime.swift; path = Features/Messages/MessagingRealtime.swift; sourceTree = "<group>"; };
@@ -1197,6 +1203,7 @@
 				122C4F626DFC4E29DFAA887A /* Round5Tests.swift */,
 				1877A26A89ADFD9EF44A709D /* Round7Tests.swift */,
 				3427042EF308FB884AB67F5B /* Round8Tests.swift */,
+				C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */,
 				D91AB23E4F5C6D7E8091A013 /* SproutStickerPackTests.swift */,
 				F70100000000000000000004 /* EffectKitTests.swift */,
 				C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */,
@@ -1371,6 +1378,8 @@
 				FCD778D375C2486593BB6522 /* CommunicationModeSwitcher.swift */,
 				09F37CC7AD2F4597AB0E2D51 /* CommunicationDock.swift */,
 				0833E5188AC56FFDAE7AED43 /* MessagingInboxTools.swift */,
+				28CD0728A7597CB1E81CA721 /* MessageAnimatedEmoji.swift */,
+				89E76424298C0FC58C0B16AA /* MessageThreadMenu.swift */,
 				1E1CF86DFEFFA5065D46300A /* MessagingExtrasViews.swift */,
 				D7D369D2D195241ABABFDED8 /* MessagingExtras.swift */,
 				C0MSGV3100000000000001 /* MessagingRealtime.swift */,
@@ -2094,6 +2103,7 @@
 				CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */,
 				89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */,
 				F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */,
+				C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */,
 				D91AB23E4F5C6D7E8091A014 /* SproutStickerPackTests.swift in Sources */,
 				F70200000000000000000004 /* EffectKitTests.swift in Sources */,
 				C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */,
@@ -2242,6 +2252,8 @@
 				585B2E4D926047CFA431287C /* CommunicationModeSwitcher.swift in Sources */,
 				811E834CDBA041DE9D98E822 /* CommunicationDock.swift in Sources */,
 				B6F77BE887D5C37304F573AE /* MessagingInboxTools.swift in Sources */,
+				A7597CB1E81CA721962D1498 /* MessageAnimatedEmoji.swift in Sources */,
+				298C0FC58C0B16AACF5110DB /* MessageThreadMenu.swift in Sources */,
 				86AE9CE3D8D48FA20E66AA9A /* MessagingExtrasViews.swift in Sources */,
 				E631A3A3426EFE9607694B52 /* MessagingExtras.swift in Sources */,
 				C0MSGV3100000000000011 /* MessagingRealtime.swift in Sources */,
