@@ -1150,13 +1150,13 @@ struct ImmersivePostCard: View {
                 }
                 translationBlock
                     .padding(.horizontal, 4)
+                    .padding(.bottom, showsTranslation ? 8 : 0)
                 if post.text?.isEmpty ?? true {
                     // Text-less poll / quote posts (PostBody shows them when there is text).
                     PostExtras(post: post)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 10)
                 }
-                    .padding(.bottom, showsTranslation ? 8 : 0)
 
                 Group {
                     if case .audio(let value)? = canonical.content.first {
