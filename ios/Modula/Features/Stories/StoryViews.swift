@@ -138,9 +138,13 @@ struct StoryTray: View {
     }
 
     var body: some View {
+        // Speed: the de-duplicated row is built once per render. It used to be rebuilt three
+        // times (ForEach, composer check, suggestions), and the suggestions walked every Home feed.
+        let displayGroups = self.displayGroups
+        let suggestions: [SocialAuthor] = compact ? [] : self.suggestedAuthors(excluding: displayGroups)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: compact ? 8 : 10) {
-                if showsComposer {
+                if showsComposer(displayGroups) {
                     Button(action: onCreate ?? {}) {
                         trayCell(
                             avatar: StoryAvatar(
@@ -209,7 +213,7 @@ struct StoryTray: View {
                 // Nobody you follow has a story up: show people from your feed as dashed
                 // "suggested" rings (tap → profile) so the row isn't just "Your story".
                 if !compact {
-                    ForEach(suggestedAuthors) { author in
+                    ForEach(suggestions) { author in
                         Button {
                             app.navigation.push(.profile(author.id, .overview))
                             HapticEngine.shared.play(.navigation)
@@ -269,7 +273,7 @@ struct StoryTray: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(secondary ? Color.secondary : Color.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.9)
+                .minimumScaleFactor(0.65)
                 .frame(width: labelWidth)
         }
         .frame(minWidth: 44, minHeight: 44)
@@ -284,7 +288,7 @@ struct StoryTray: View {
 
     /// People from your feeds shown after real stories while the row is short. Never you,
     /// never someone already in the row, never a test fixture, one entry per person.
-    private var suggestedAuthors: [SocialAuthor] {
+    private func suggestedAuthors(excluding displayGroups: [StoryGroup]) -> [SocialAuthor] {
         let shown = displayGroups.filter { !$0.isOwn }
         let room = max(0, 6 - shown.count)
         guard room > 0 else { return [] }
@@ -308,7 +312,7 @@ struct StoryTray: View {
             .map { $0 }
     }
 
-    private var showsComposer: Bool {
+    private func showsComposer(_ displayGroups: [StoryGroup]) -> Bool {
         onCreate != nil && !displayGroups.contains(where: \.isOwn)
     }
 }
