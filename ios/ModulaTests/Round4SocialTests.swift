@@ -48,4 +48,35 @@ final class Round4SocialTests: XCTestCase {
         XCTAssertEqual(person("x").initials, "PX")
         XCTAssertEqual(person("x").firstName, "Person")
     }
+
+    // MARK: Home "New posts" pill
+
+    private func post(_ id: String, author: String) -> SocialPost {
+        SocialPost(
+            id: id, author: SocialAuthor(id: author, handle: author, displayName: author.uppercased(), avatarURL: nil),
+            createdAt: Date(), editedAt: nil, feed: "forYou", text: "Hi", kind: .text,
+            visibility: .public, audience: nil, media: [], link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0
+            )
+        )
+    }
+
+    func testNewerSummaryCountsPostsAboveTheOldTopAndDedupesAuthors() {
+        let fresh = [post("n1", author: "a"), post("n2", author: "b"), post("n3", author: "a"), post("old", author: "c"), post("o2", author: "d")]
+        let summary = HomeNewerSummary.make(previousFirstID: "old", fresh: fresh)
+        XCTAssertEqual(summary.count, 3)
+        XCTAssertEqual(summary.authors.map(\.id), ["a", "b"], "authors of new posts only, once each")
+        XCTAssertEqual(summary.title, "3 new posts")
+    }
+
+    func testNewerSummaryWithoutTheOldTopHasNoCount() {
+        let fresh = [post("n1", author: "a"), post("n2", author: "b"), post("n3", author: "c"), post("n4", author: "d")]
+        let summary = HomeNewerSummary.make(previousFirstID: "gone", fresh: fresh)
+        XCTAssertNil(summary.count)
+        XCTAssertEqual(summary.authors.count, 3, "capped at three faces")
+        XCTAssertEqual(summary.title, "New posts")
+        XCTAssertEqual(HomeNewerSummary(count: 1, authors: []).title, "1 new post")
+    }
 }

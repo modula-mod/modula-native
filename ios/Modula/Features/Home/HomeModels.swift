@@ -24,9 +24,31 @@ struct HomeModeState: Equatable {
     var rankingVersion: String?
     var scrollAnchor: String?
     var newerAvailable = false
+    /// What the "New posts" pill shows: how many posts arrived above the old top (nil when the
+    /// old top post is no longer on the first page) and up to three of their authors.
+    var newer: HomeNewerSummary?
     /// Set when the next page failed. The list end stays visible so the user can retry —
     /// the row `onAppear` that normally pages won't fire again for rows already on screen.
     var loadMoreError: String?
+}
+
+struct HomeNewerSummary: Equatable, Sendable {
+    var count: Int?
+    var authors: [SocialAuthor]
+
+    /// "3 new posts", "1 new post", or "New posts" when the count isn't known.
+    var title: String {
+        guard let count, count > 0 else { return "New posts" }
+        return count == 1 ? "1 new post" : "\(count) new posts"
+    }
+
+    static func make(previousFirstID: String, fresh: [SocialPost], maxAuthors: Int = 3) -> HomeNewerSummary {
+        let index = fresh.firstIndex(where: { $0.id == previousFirstID })
+        let newPosts = index.map { Array(fresh[..<$0]) } ?? fresh
+        var seen = Set<String>()
+        let authors = newPosts.compactMap(\.author).filter { seen.insert($0.id).inserted }
+        return HomeNewerSummary(count: index, authors: Array(authors.prefix(maxAuthors)))
+    }
 }
 
 extension HomeMode {

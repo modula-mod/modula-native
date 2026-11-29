@@ -144,6 +144,7 @@ final class HomeStore {
         state.lastError = nil
         state.loadMoreError = nil
         state.newerAvailable = false
+        state.newer = nil
         modes[mode] = state
         do {
             let page = try await repository.refresh(mode: mode)
@@ -151,6 +152,7 @@ final class HomeStore {
             postActions.ingest(page.items)
             if hasContent, let previousFirstID, let freshFirst = page.items.first?.id, freshFirst != previousFirstID {
                 state.newerAvailable = true
+                state.newer = HomeNewerSummary.make(previousFirstID: previousFirstID, fresh: page.items)
             }
             state.items = page.items.map(posts.resolved)
             state.nextCursor = page.nextCursor
@@ -257,6 +259,7 @@ final class HomeStore {
 
     func acknowledgeNewer(_ mode: HomeMode) {
         modes[mode]?.newerAvailable = false
+        modes[mode]?.newer = nil
     }
 
     func toggleLike(_ post: SocialPost, mode: HomeMode) async {
