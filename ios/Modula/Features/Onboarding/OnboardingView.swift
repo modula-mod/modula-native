@@ -127,8 +127,7 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text(step.body)
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .modulaType(.body, color: .secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -162,7 +161,7 @@ struct OnboardingView: View {
                         answers.save()
                     }
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    Text("Your age").font(.headline)
+                    Text("Your age").modulaType(.headline, shrinks: true)
                     OnboardingChipFlow(spacing: ModulaSpacing.xs) {
                         ForEach(OnboardingAnswers.ageRanges, id: \.self) { range in
                             OnboardingChip(title: range, symbol: nil, selected: answers.ageRange == range) {
