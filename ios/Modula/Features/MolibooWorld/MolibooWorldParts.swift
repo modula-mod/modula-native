@@ -816,12 +816,14 @@ struct MolibooTreatCatchGame: View {
     @State private var started = Date()
     @State private var running = true
     @State private var round = 0
+    /// Set when the round beats the stored best (a tie with the old best is not "New best!").
+    @State private var newBest = false
     private static let length: Double = 20
     private static let symbols = ["carrot.fill", "birthday.cake.fill", "leaf.fill", "star.fill", "heart.fill"]
 
     var body: some View {
         MolibooGameChrome(game: .treats, status: "\(score) caught", finished: !running,
-                          resultLine: score > 0 && score >= best ? "New best! \(score) treats" : "\(score) treats · best \(best)",
+                          resultLine: newBest ? "New best! \(score) treats" : "\(score) treats · best \(best)",
                           finish: { finish(score) }, restart: restart) {
             GeometryReader { g in
                 TimelineView(.animation(paused: !running)) { ctx in
@@ -862,7 +864,7 @@ struct MolibooTreatCatchGame: View {
     private func catchTreat(_ t: FallingTreat) {
         guard running, let i = treats.firstIndex(where: { $0.id == t.id }) else { return }
         treats.remove(at: i)
-        withAnimation(.snappy) { score += 1 }
+        withAnimation(reduceMotion ? nil : .snappy) { score += 1 }
     }
 
     private func spawnLoop() async {
@@ -870,7 +872,8 @@ struct MolibooTreatCatchGame: View {
             let elapsed = Date().timeIntervalSince(started)
             if elapsed >= Self.length {
                 running = false; treats.removeAll()
-                if score > best { best = score }
+                newBest = score > best
+                if newBest { best = score }
                 return
             }
             let now = Date()
@@ -883,7 +886,7 @@ struct MolibooTreatCatchGame: View {
     }
 
     private func restart() {
-        treats = []; score = 0; started = Date(); running = true; round += 1
+        treats = []; score = 0; started = Date(); running = true; newBest = false; round += 1
     }
 }
 
@@ -897,6 +900,9 @@ struct MolibooMemoryGame: View {
     @State private var matched: Set<Int> = []
     @State private var moves = 0
     @State private var busy = false
+    @State private var newBest = false
+    /// Bumped on restart so a pending flip-back from the previous deal can't touch the new one.
+    @State private var dealID = 0
     private static let symbols = ["carrot.fill", "heart.fill", "star.fill", "moon.fill", "leaf.fill", "music.note"]
     private static func deal() -> [String] { (symbols + symbols).shuffled() }
     private var done: Bool { matched.count == cards.count }
@@ -905,7 +911,7 @@ struct MolibooMemoryGame: View {
 
     var body: some View {
         MolibooGameChrome(game: .match, status: "\(moves) moves", finished: done,
-                          resultLine: bestMoves == moves ? "New best! \(moves) moves" : "\(moves) moves · best \(bestMoves)",
+                          resultLine: newBest ? "New best! \(moves) moves" : "\(moves) moves · best \(bestMoves)",
                           finish: { finish(score) }, restart: restart) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 ForEach(cards.indices, id: \.self) { i in
@@ -941,17 +947,19 @@ struct MolibooMemoryGame: View {
         let pair = Array(faceUp)
         if cards[pair[0]] == cards[pair[1]] {
             matched.formUnion(pair); faceUp.removeAll()
-            if done, bestMoves == 0 || moves < bestMoves { bestMoves = moves }
+            if done, bestMoves == 0 || moves < bestMoves { newBest = true; bestMoves = moves }
         } else {
             busy = true
+            let current = dealID
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(750))
+                guard current == dealID else { return }
                 faceUp.removeAll(); busy = false
             }
         }
     }
 
     private func restart() {
-        cards = Self.deal(); faceUp = []; matched = []; moves = 0; busy = false
+        cards = Self.deal(); faceUp = []; matched = []; moves = 0; busy = false; newBest = false; dealID += 1
     }
 }
