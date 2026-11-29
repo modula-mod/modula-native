@@ -229,7 +229,7 @@ struct ModulaPostImage: View {
 
     private var attachmentFailure: some View {
         attachmentPlaceholder.overlay {
-            VStack(spacing: 8) {
+            VStack(spacing: ModulaSpacing.xs) {
                 Label("Couldn’t load photo", systemImage: "photo.badge.exclamationmark")
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Button("Retry", systemImage: "arrow.clockwise") { retryID += 1 }
@@ -295,7 +295,7 @@ struct ModulaPostImageGallery: View {
                     }
                 }
             }
-            .padding(.horizontal, 8).padding(.vertical, 5)
+            .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, 5)
             .background(.black.opacity(0.32), in: Capsule())
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .padding(.bottom, 10)
@@ -359,7 +359,7 @@ struct ModulaVideoSurface: View {
 
             switch download.state {
             case .failed:
-                VStack(spacing: 8) {
+                VStack(spacing: ModulaSpacing.xs) {
                     Label("Video couldn’t be prepared", systemImage: "video.badge.exclamationmark")
                     Button("Retry", systemImage: "arrow.clockwise") {
                         download.retry(attachment, manager: app.attachmentDownloads)
@@ -367,7 +367,7 @@ struct ModulaVideoSurface: View {
                     .buttonStyle(.modulaSecondary)
                 }
                 .font(.caption.weight(.semibold))
-                .padding(12)
+                .padding(ModulaSpacing.sm)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.small))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .downloading:
@@ -701,7 +701,7 @@ struct ModulaLinkPreview: View {
                     .frame(width: 76, height: 76).clipped()
                     .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.small))
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(content.domain ?? content.destination?.host ?? "Link").font(.caption2.weight(.bold)).foregroundStyle(app.appearance.liveAccent)
                     if let title = content.title { Text(title).font(.subheadline.weight(.semibold)).lineLimit(2) }
                     if let description = content.description { Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(2) }

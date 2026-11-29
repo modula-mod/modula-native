@@ -58,7 +58,7 @@ struct SettingsSecurityCenter: View {
                     }
                     ForEach(passkeys.filter { $0.revokedAt == nil }) { key in
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(key.label ?? "Passkey").font(.body)
                                 Text("Added \(Self.day(key.createdAt))" + (key.lastUsedAt.map { " · last used \(Self.day($0))" } ?? ""))
                                     .font(.caption).foregroundStyle(.secondary)
@@ -128,7 +128,7 @@ struct SettingsSecurityCenter: View {
             Section {
                 LabeledContent("Status", value: recoverySummary)
                 if !regenerated.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         ForEach(regenerated, id: \.self) { Text($0).font(.body.monospaced()) }
                     }
                     .textSelection(.enabled)
@@ -349,7 +349,7 @@ struct SettingsSecurityCenter: View {
     // MARK: Helpers
 
     private func statusRow(_ title: String, value: String, symbol: String, good: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)

@@ -44,7 +44,7 @@ struct PostReactionPicker: View {
             Text("React")
                 .font(.caption2.weight(.bold))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, ModulaSpacing.xxs)
             ModulaGlassGroup(spacing: 8) {
                 HStack(spacing: 6) {
                     ModulaReactionBar(
@@ -82,10 +82,10 @@ struct PostReactionPicker: View {
                 Text("Emoji reactions stay on this device")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, ModulaSpacing.xxs)
             }
         }
-        .padding(8)
+        .padding(ModulaSpacing.xs)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
         .overlay { PickerReactionBurst(glyph: burst, trigger: burstTrigger).allowsHitTesting(false) }
@@ -94,7 +94,7 @@ struct PostReactionPicker: View {
                 showsEmojiPanel = false
                 setCustom(emoji)
             }
-            .padding(.top, 12)
+            .padding(.top, ModulaSpacing.sm)
             .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }

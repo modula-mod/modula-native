@@ -73,7 +73,7 @@ struct CreatorInsightsView: View {
         let values = insights.series.map(metric.value)
         let trend = CreatorInsightsResponse.trend(values)
         return SettingsGroup(title: metric.rawValue, subtitle: trend.map { Self.trendLabel($0) } ?? "Daily, \(window) days") {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Picker("Metric", selection: $metric) {
                     ForEach(Metric.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -121,16 +121,16 @@ struct CreatorInsightsView: View {
                         Button {
                             app.navigation.open(.post(post.postId, .root))
                         } label: {
-                            HStack(alignment: .top, spacing: 12) {
+                            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
                                 Text("\(index + 1)").font(.headline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 20)
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                     Text(post.excerpt.isEmpty ? "Media post" : post.excerpt).font(.subheadline).lineLimit(2).foregroundStyle(.primary)
                                     Text("\(post.interactions) interactions · \(post.likes + post.reactions) likes · \(post.replies) replies")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                             }
-                            .padding(.vertical, 8)
+                            .padding(.vertical, ModulaSpacing.xs)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -191,7 +191,7 @@ struct PayoutsLedgerView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(ledger.entries) { entry in
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                         Text(entry.description).font(.subheadline)
                                         Text(SettingsISODate.parse(entry.occurredAt)?.formatted(date: .abbreviated, time: .omitted) ?? "")
                                             .font(.caption).foregroundStyle(.secondary)
@@ -201,7 +201,7 @@ struct PayoutsLedgerView: View {
                                         .font(.subheadline.monospacedDigit())
                                         .foregroundStyle(entry.amountMinor < 0 ? Color.secondary : Color.primary)
                                 }
-                                .padding(.vertical, 8)
+                                .padding(.vertical, ModulaSpacing.xs)
                                 .accessibilityElement(children: .combine)
                             }
                         }
@@ -247,13 +247,13 @@ struct InvoicesListView: View {
                 } else {
                     ForEach(invoices.items) { invoice in
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(invoice.description).font(.subheadline.weight(.medium))
                                 Text("\(invoice.number) · \(SettingsISODate.parse(invoice.issuedAt)?.formatted(date: .abbreviated, time: .omitted) ?? "")")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
+                            VStack(alignment: .trailing, spacing: ModulaSpacing.hairline) {
                                 Text(SettingsMoney.format(minor: invoice.totalMinor, currency: invoice.currency)).font(.subheadline.monospacedDigit())
                                 Text(invoice.state.capitalized).font(.caption2).foregroundStyle(.secondary)
                             }

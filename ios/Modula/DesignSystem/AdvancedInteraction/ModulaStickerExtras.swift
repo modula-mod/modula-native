@@ -84,7 +84,7 @@ struct ModulaLocalStickerView: View {
 struct ModulaLocalStickerRow: View {
     let stickers: [ModulaLocalSticker]
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             ForEach(Array(stickers.prefix(4).enumerated()), id: \.offset) { _, sticker in
                 ModulaLocalStickerView(sticker: sticker, size: 96)
                     .accessibilityLabel("\(sticker.label) sticker")
@@ -234,16 +234,16 @@ struct ModulaKaomojiGrid: View {
                 if !recents.isEmpty { section("Recent", recents) }
                 ForEach(ModulaKaomoji.sections, id: \.0) { title, faces in section(title, faces) }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 24)
+            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.bottom, ModulaSpacing.lg)
         }
         .scrollIndicators(.hidden)
         .accessibilityIdentifier("composer.panel.kaomoji")
     }
 
     private func section(_ title: String, _ faces: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 2)
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, ModulaSpacing.hairline)
             // Equal-size cells in a fixed 3-column grid; no glass per chip, so nothing stays highlighted.
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                 ForEach(faces, id: \.self) { face in
@@ -352,7 +352,7 @@ struct ModulaCustomPackEditor: View {
                     .modulaGlass(in: Capsule(), interactive: false, specular: true)
                 TextField("Type or paste emoji for this pack", text: $emojiText, axis: .vertical)
                     .lineLimit(2...4)
-                    .padding(12)
+                    .padding(ModulaSpacing.sm)
                     .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
                 if !emoji.isEmpty {
                     ScrollView {

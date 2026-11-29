@@ -37,7 +37,7 @@ struct CommunicationDock: View {
     static let callsTabKey = "calls.tab"
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: ModulaSpacing.hairline) {
             CommunicationModeSwitcher(dockState: dockState)
             ForEach(CommunicationDockItem.items(for: dockState.mode)) { item in
                 dockItem(item)
@@ -226,7 +226,7 @@ struct CommunicationMailSentView: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: ModulaSpacing.md) {
             ModulaEmptyState(
                 title: "Sent mail is coming soon",
                 message: "Mail you send lives in your mailbox, and the Sent folder isn't wired into Modula yet. Your In-Mail inbox works today.",

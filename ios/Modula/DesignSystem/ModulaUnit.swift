@@ -234,7 +234,7 @@ struct ModulaUnitGalleryView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                ModulaUnitMark(style: .solid()).frame(width: 180, height: 180).padding(.top, 24)
+                ModulaUnitMark(style: .solid()).frame(width: 180, height: 180).padding(.top, ModulaSpacing.lg)
                 Text("MODULA UNIT").font(.caption.weight(.semibold)).tracking(3).foregroundStyle(.secondary)
                 Grid(horizontalSpacing: 18, verticalSpacing: 18) {
                     GridRow {
@@ -248,13 +248,13 @@ struct ModulaUnitGalleryView: View {
                         cell("Glass tint") { ModulaUnitMark(style: .glass(ModulaUnitPalette.tealTop)) }
                     }
                 }
-                HStack(spacing: 16) {
+                HStack(spacing: ModulaSpacing.md) {
                     ModulaUnitTile(variant: .light).frame(width: 72, height: 72).shadow(color: .black.opacity(0.12), radius: 8, y: 4)
                     ModulaUnitTile(variant: .charcoal).frame(width: 72, height: 72)
                     ModulaUnitTile(variant: .teal).frame(width: 72, height: 72)
                 }
             }
-            .padding(24)
+            .padding(ModulaSpacing.lg)
             .frame(maxWidth: .infinity)
         }
         .background {
@@ -264,7 +264,7 @@ struct ModulaUnitGalleryView: View {
     }
 
     private func cell<V: View>(_ title: String, @ViewBuilder _ mark: () -> V) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             mark().frame(width: 84, height: 84)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }

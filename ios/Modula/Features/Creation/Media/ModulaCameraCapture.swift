@@ -32,20 +32,20 @@ struct ModulaCameraCaptureView: View {
                     Spacer()
                     Text(ModulaPreferences.cameraPrefersHEIC && camera.supportsHEIC ? "HEIC" : "JPEG")
                         .font(.caption2.weight(.bold).monospaced())
-                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), interactive: false)
                         .accessibilityLabel("Format \(ModulaPreferences.cameraPrefersHEIC && camera.supportsHEIC ? "HEIC" : "JPEG")")
                     Spacer()
                     control("arrow.triangle.2.circlepath.camera", label: "Flip camera") { camera.flip() }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 Spacer()
                 if let saveNotice {
                     Text(saveNotice)
                         .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 7)
                         .modulaGlass(in: Capsule(), interactive: false)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, ModulaSpacing.xs)
                 }
                 Button(action: shoot) {
                     Circle()
@@ -99,7 +99,7 @@ struct ModulaCameraCaptureView: View {
     }
 
     private func notice(_ text: String, symbol: String, openSettings: Bool) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: ModulaSpacing.sm) {
             Image(systemName: symbol).font(.largeTitle)
             Text(text).font(.callout).multilineTextAlignment(.center)
             if openSettings, let url = URL(string: UIApplication.openSettingsURLString) {
@@ -108,7 +108,7 @@ struct ModulaCameraCaptureView: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(32)
+        .padding(ModulaSpacing.xl)
     }
 
     private func control(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {

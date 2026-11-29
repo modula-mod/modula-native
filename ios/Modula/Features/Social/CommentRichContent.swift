@@ -11,7 +11,7 @@ struct CommentMediaContent: View {
 
     var body: some View {
         let visual = media.filter(\.isVisualMedia)
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             if !visual.isEmpty { CommentMediaGrid(media: visual) }
             ForEach(media.filter { !$0.isVisualMedia }) { item in
                 switch item.kind {
@@ -46,7 +46,7 @@ struct CommentPollView: View {
     private var showsResults: Bool { poll.viewerVote != nil || poll.closed }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Label(poll.question, systemImage: "chart.bar.xaxis").font(.subheadline.weight(.semibold))
             ForEach(Array(poll.options.enumerated()), id: \.offset) { index, option in
                 let count = poll.counts.indices.contains(index) ? poll.counts[index] : 0
@@ -62,7 +62,7 @@ struct CommentPollView: View {
                         Spacer()
                         if showsResults { Text("\(Int((fraction * 100).rounded()))%").font(.caption.monospacedDigit().weight(.semibold)) }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, ModulaSpacing.sm)
                     .frame(minHeight: 40)
                     .background(alignment: .leading) {
                         GeometryReader { proxy in
@@ -81,7 +81,7 @@ struct CommentPollView: View {
             }
             Text(footer).font(.caption).foregroundStyle(.secondary)
         }
-        .padding(12)
+        .padding(ModulaSpacing.sm)
         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("comment.poll")
@@ -238,7 +238,7 @@ struct CommentVoicePlayer: View {
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .padding(8)
+        .padding(ModulaSpacing.xs)
         .frame(maxWidth: 280)
         .modulaGlass(in: Capsule(), interactive: false)
         .accessibilityElement(children: .contain)
@@ -271,7 +271,7 @@ struct CommentFileRow: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: symbol).font(.title2).foregroundStyle(Color.accentColor).frame(width: 36)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
                     if let byteSize { Text(ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)).font(.caption).foregroundStyle(.secondary) }
                 }
@@ -389,7 +389,7 @@ struct CommentReactionChips: View {
                         onToggle(reaction.type)
                         HapticEngine.shared.play(.selection)
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: ModulaSpacing.xxs) {
                             Text(reaction.emoji)
                             Text("\(reaction.count)").font(.caption.monospacedDigit().weight(.semibold))
                                 .contentTransition(.numericText())
@@ -436,7 +436,7 @@ struct CommentActionOverlay<Actions: View>: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Close menu")
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 // Shared glass emoji strip (same component as posts and Reels), server reaction set.
                 ModulaEmojiReactionStrip(
                     options: CommentReactionCount.allTypes.map {
@@ -455,8 +455,8 @@ struct CommentActionOverlay<Actions: View>: View {
 
                 // One preview card: avatar + name + time on one line, then the content (text,
                 // or the sticker itself; never a name-only card).
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         ModulaAvatar(initials: comment.author?.initials ?? "?", url: comment.author?.avatarURL, size: 24)
                         Text(comment.author?.displayName ?? "Comment")
                             .font(.subheadline.weight(.semibold))
@@ -472,7 +472,7 @@ struct CommentActionOverlay<Actions: View>: View {
                             .lineLimit(8)
                             .fixedSize(horizontal: false, vertical: true)
                     } else if !local.stickers.isEmpty {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             ForEach(Array(local.stickers.prefix(3).enumerated()), id: \.offset) { _, sticker in
                                 ModulaLocalStickerView(sticker: sticker, size: 64)
                             }
@@ -512,12 +512,12 @@ struct CommentActionOverlay<Actions: View>: View {
 
 private struct CommentMenuLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             configuration.title.font(.body)
             Spacer()
             configuration.icon.font(.body).frame(width: 22)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }

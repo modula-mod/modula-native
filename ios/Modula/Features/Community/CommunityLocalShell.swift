@@ -28,7 +28,7 @@ struct CommunityLocalHubView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             ModulaWordmark(height: 22)
             Text(CommunityLocalCopy.title)
                 .font(.largeTitle.bold())
@@ -42,12 +42,12 @@ struct CommunityLocalHubView: View {
         }
         .task { await app.discover.loadIfNeeded(.trending) }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+        .padding(.top, ModulaSpacing.xxs)
     }
 
     private var search: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                 TextField(CommunityLocalCopy.searchPrompt, text: $query)
@@ -73,7 +73,7 @@ struct CommunityLocalHubView: View {
     private var scopes: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             ModulaGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(CommunityHubScope.allCases) { item in
                         let selected = item == scope
                         Button {
@@ -84,7 +84,7 @@ struct CommunityLocalHubView: View {
                             Label(item.title, systemImage: item.symbol)
                                 .font(.subheadline.weight(.semibold))
                                 .labelStyle(.titleAndIcon)
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, ModulaSpacing.sm)
                                 .frame(minHeight: 44)
                                 .foregroundStyle(selected ? Color.white : Color.primary)
                         }
@@ -145,9 +145,9 @@ struct CommunityLocalHubView: View {
             app.navigation.push(.community(.modulaBuilders))
         } label: {
             CommunityLocalPanel {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     CommunityLocalMark()
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(CommunityLocalCopy.buildersTitle)
                             .font(.headline)
                         Text(CommunityLocalCopy.buildersStatus)
@@ -171,12 +171,12 @@ struct CommunityLocalHubView: View {
             app.navigation.push(.community(.event))
         } label: {
             CommunityLocalPanel {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     Image(systemName: "calendar")
                         .font(.title2)
                         .foregroundStyle(accent)
                         .frame(width: 44, height: 44)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text("Community events")
                             .font(.headline)
                         Text(CommunityLocalCopy.comingSoon)
@@ -199,12 +199,12 @@ struct CommunityLocalHubView: View {
             app.navigation.push(.community(.poll))
         } label: {
             CommunityLocalPanel {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     Image(systemName: "chart.bar")
                         .font(.title2)
                         .foregroundStyle(accent)
                         .frame(width: 44, height: 44)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text("Polls")
                             .font(.headline)
                         Text("Look up a comment poll on a post.")
@@ -261,7 +261,7 @@ struct CommunityLocalBuildersView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 hero
                 identity
                 VStack(spacing: 0) {
@@ -312,9 +312,9 @@ struct CommunityLocalBuildersView: View {
     }
 
     private var identity: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             CommunityLocalMark()
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(settings.shownName)
                     .font(.title3.bold())
                 Text(CommunityLocalCopy.buildersStatus)
@@ -328,7 +328,7 @@ struct CommunityLocalBuildersView: View {
     private var tabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             ModulaGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(CommunityBuildersTab.allCases) { item in
                         let selected = item == tab
                         Button {
@@ -337,7 +337,7 @@ struct CommunityLocalBuildersView: View {
                         } label: {
                             Label(item.title, systemImage: item.symbol)
                                 .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, ModulaSpacing.sm)
                                 .frame(minHeight: 44)
                                 .foregroundStyle(selected ? Color.white : Color.primary)
                         }
@@ -356,7 +356,7 @@ struct CommunityLocalBuildersView: View {
         switch tab {
         case .feed:
             CommunityLocalPanel {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text(CommunityLocalCopy.postsEmpty)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -392,7 +392,7 @@ struct CommunityLocalBuildersView: View {
             }
         case .about:
             CommunityLocalPanel {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text(CommunityLocalCopy.buildersTitle)
                         .font(.headline)
                     Text("A place for people building on Modula, once communities exist on the server.")
@@ -411,7 +411,7 @@ struct CommunityLocalBuildersView: View {
     @ToolbarContentBuilder
     private var buildersToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Button {
                     app.navigation.push(.community(.poll))
                 } label: {
@@ -447,7 +447,7 @@ struct CommunityLocalPanel<Content: View>: View {
 
     var body: some View {
         content()
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
     }
@@ -486,7 +486,7 @@ struct CommunityLocalScenicCard: View {
         ZStack(alignment: .bottomLeading) {
             Image(scene).resizable().scaledToFill().accessibilityHidden(true)
             LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text(eyebrow)
                     .font(.caption2.weight(.bold))
                     .padding(.horizontal, 10).frame(height: 24)
@@ -499,11 +499,11 @@ struct CommunityLocalScenicCard: View {
                 } label: {
                     HStack(spacing: 6) { Text(cta); Image(systemName: "arrow.right") }
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16).frame(height: 44)
+                        .padding(.horizontal, ModulaSpacing.md).frame(height: 44)
                         .modulaPrimaryCTA()
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 4)
+                .padding(.top, ModulaSpacing.xxs)
             }
             .foregroundStyle(.white)
             .padding(18)
@@ -547,7 +547,7 @@ struct CommunityLocalSettingsView: View {
                         Text("Community type").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         ModulaSegmentedControl("Community type", selection: $settings.isPrivate, segments: [(false, "Public"), (true, "Private")])
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, ModulaSpacing.hairline)
                     Toggle("Join approval", isOn: $settings.joinApproval)
                     Toggle("Invite links", isOn: $settings.inviteLinks)
                 }
@@ -556,7 +556,7 @@ struct CommunityLocalSettingsView: View {
                         Text("Who can post").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                         ModulaSegmentedControl("Who can post", selection: $settings.adminsOnlyPosting, segments: [(false, "Everyone"), (true, "Admins")])
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, ModulaSpacing.hairline)
                     Toggle("Allow file attachments", isOn: $settings.allowAttachments)
                     Toggle("Reactions", isOn: $settings.reactions)
                     Toggle("Featured posts", isOn: $settings.featuredPosts)
@@ -588,16 +588,16 @@ struct CommunityLocalSettingsView: View {
                 .accessibilityIdentifier("community.settings.save")
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
     }
 
     private var identity: some View {
         CommunityLocalPanel {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 CommunityLocalMark()
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(settings.shownName)
                         .font(.headline)
                     Text(CommunityLocalCopy.buildersStatus)
@@ -609,24 +609,24 @@ struct CommunityLocalSettingsView: View {
     }
 
     private func section<Content: View>(_ title: String, footnote: String, @ViewBuilder content: @escaping () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             ModulaSectionHeader(title: title, subtitle: footnote)
             CommunityLocalPanel { content() }
         }
     }
 
     private func field(_ title: String, prompt: String, text: Binding<String>, axis: Axis = .horizontal) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             Text(title)
                 .font(.subheadline.weight(.semibold))
             TextField(prompt, text: text, axis: axis)
                 .textFieldStyle(.roundedBorder)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, ModulaSpacing.xxs)
     }
 
     private func analytic(_ title: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             Text("—")
                 .font(.title3.weight(.semibold))
                 .accessibilityLabel("Not available")
@@ -643,7 +643,7 @@ struct CommunityLocalSettingsView: View {
         Button {
             app.navigation.flash(CommunityLocalCopy.comingSoon, symbol: "clock")
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Image(systemName: symbol)
                     .frame(width: 28)
                     .foregroundStyle(accent)
@@ -676,9 +676,9 @@ struct CommunityLocalPollView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 CommunityLocalPanel {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                         Text("Community poll")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.secondary)
@@ -689,7 +689,7 @@ struct CommunityLocalPollView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     TextField("Post id", text: $postID)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -733,7 +733,7 @@ struct CommunityLocalPollView: View {
                 }
                 ForEach(rows) { row in
                     CommunityLocalPanel {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             if !row.comment.text.isEmpty {
                                 Text(row.comment.text)
                                     .font(.subheadline)
@@ -746,7 +746,7 @@ struct CommunityLocalPollView: View {
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
     }
@@ -799,7 +799,7 @@ struct CommunityLocalEventView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 ZStack(alignment: .bottomLeading) {
                     Image("SceneMoonLake")
                         .resizable()
@@ -824,8 +824,8 @@ struct CommunityLocalEventView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
                 .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(spacing: 2) {
+                HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                    VStack(spacing: ModulaSpacing.hairline) {
                         Text("—")
                             .font(.title2.bold())
                         Text("Date")
@@ -835,7 +835,7 @@ struct CommunityLocalEventView: View {
                     .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Not scheduled")
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text("Not scheduled")
                             .font(.title3.bold())
                         Text(CommunityLocalCopy.eventFootnote)
@@ -876,7 +876,7 @@ struct CommunityLocalEventView: View {
                     CommunityLocalInfoRow(symbol: "person.2", tint: .purple, title: settings.interestedOnDevice ? "You’re interested on this device" : "Headcount isn’t available", subtitle: "No attendee route yet")
                 }
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     ModulaSectionHeader(title: "About this event")
                     Text("Workshops and calls need a community events endpoint. Until then this page stays empty of dates, hosts and headcounts.")
                         .font(.subheadline)
@@ -888,7 +888,7 @@ struct CommunityLocalEventView: View {
                     }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
         .accessibilityIdentifier("community.event.screen")
@@ -903,19 +903,19 @@ struct CommunityLocalInfoRow: View {
     let title: String
     let subtitle: String
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 40, height: 40)
                 .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .frame(minHeight: 64)
         .accessibilityElement(children: .combine)
     }

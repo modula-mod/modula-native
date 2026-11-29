@@ -77,7 +77,7 @@ struct NotificationCategoriesView: View {
                             Task { await model.set([row.key: .bool(value)], client: app.client) }
                         }
                     )) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(row.title)
                             Text(row.detail).font(.caption).foregroundStyle(.secondary)
                         }
@@ -237,14 +237,14 @@ struct MyReportsView: View {
                         Text("You haven’t reported anything.").foregroundStyle(.secondary)
                     }
                     ForEach(reports) { report in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                             HStack {
                                 Text("\(Self.targetLabel(report.targetType)) · \(report.category.replacingOccurrences(of: "_", with: " ").capitalized)")
                                     .font(.subheadline.weight(.medium))
                                 Spacer()
                                 Text(Self.statusLabel(report.status))
                                     .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 8).padding(.vertical, 3)
+                                    .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, 3)
                                     .modulaGlass(in: Capsule(), interactive: false)
                             }
                             if let details = report.details, !details.isEmpty {

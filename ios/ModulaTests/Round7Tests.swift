@@ -53,7 +53,7 @@ final class Round7Tests: XCTestCase {
     func testIconRowSeparatorStartsUnderTheTitle() {
         XCTAssertEqual(ModulaLayout.iconRowTextInset, ModulaLayout.iconTile + ModulaLayout.iconRowSpacing)
         XCTAssertEqual(ModulaLayout.iconRowTextInset, 42)
-        XCTAssertGreaterThanOrEqual(ModulaLayout.iconRowHeight, ModulaLayout.minimumTouch)
+        XCTAssertGreaterThanOrEqual(ModulaLayout.iconRowHeight, CGFloat(ModulaLayout.minimumTouch))
     }
 
     func testLayoutPreferenceKeysAreNamespacedAndDistinct() {

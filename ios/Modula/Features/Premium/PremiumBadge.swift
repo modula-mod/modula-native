@@ -195,9 +195,9 @@ struct PremiumBadgeSettingsView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Marks by tier").font(.headline)
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(PremiumBadgeAsset.tierMarks) { asset in
                         VStack(spacing: 6) {
                             PremiumBadgeImage(asset: asset, size: 56)
@@ -220,7 +220,7 @@ struct PremiumBadgeSettingsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Artwork").font(.headline)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                     ForEach(PremiumBadgeAsset.gallery) { asset in

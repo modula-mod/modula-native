@@ -131,7 +131,7 @@ struct ReactionsCatalogPage: View {
                     onSelect: { selection = $0 },
                     onOverflow: { selection = .surprise }
                 )
-                    .padding(.vertical, 12)
+                    .padding(.vertical, ModulaSpacing.sm)
                 Text("Drag horizontally across reactions, then release to commit. VoiceOver users can select each reaction as a button.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -177,12 +177,12 @@ struct OverlaysCatalogPage: View {
     }
 
     private func overlayCard(_ title: String, binding: Binding<Bool>) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: ModulaSpacing.sm) {
             Image(systemName: "square.stack.3d.up").font(.largeTitle)
             Text(title).font(.headline)
             Button("Close") { binding.wrappedValue = false }
         }
-        .padding(24)
+        .padding(ModulaSpacing.lg)
         .frame(maxWidth: 300)
         .modulaMaterial(.floating, in: RoundedRectangle(cornerRadius: ModulaRadius.large), depth: .overlay)
     }
@@ -217,7 +217,7 @@ struct SheetsCatalogPage: View {
         } source: {
             Label("Morph", systemImage: "sparkles")
                 .font(.headline)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 .frame(minHeight: ModulaLayout.minimumTouch)
                 .background(.tint, in: Capsule())
                 .foregroundStyle(.white)

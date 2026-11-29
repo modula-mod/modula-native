@@ -807,7 +807,7 @@ struct ModulaMascotPicker: View {
 
     var body: some View {
         let focus = hovered ?? selected
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             hero(focus)
             familyChips
             ScrollViewReader { proxy in
@@ -817,7 +817,7 @@ struct ModulaMascotPicker: View {
                             tileView(kind, index: index).id(kind)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, ModulaSpacing.hairline)
                 }
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
@@ -883,7 +883,7 @@ struct ModulaMascotPicker: View {
                                 .font(.system(size: 13, weight: .heavy, design: .rounded))
                                 .lineLimit(1).fixedSize()
                                 .foregroundStyle(on ? Color.white : ink.opacity(0.8))
-                                .padding(.horizontal, 12).frame(height: 30)
+                                .padding(.horizontal, ModulaSpacing.sm).frame(height: 30)
                                 .background(Capsule().fill(on ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.primary.opacity(ambience.isDark ? 0.16 : 0.07))))
                                 .contentShape(Capsule())
                         }
@@ -1014,7 +1014,7 @@ struct MascotPremiumBadge: View {
                     Image(systemName: locked ? "lock.fill" : "crown.fill").font(.system(size: 8, weight: .bold))
                     Text("Premium").font(.system(size: 10, weight: .bold)).lineLimit(1)
                 }
-                .padding(.horizontal, 6).padding(.vertical, 2)
+                .padding(.horizontal, 6).padding(.vertical, ModulaSpacing.hairline)
                 .background(Capsule().fill(Color.modulaPrimaryFill))
                 .fixedSize()
             }
@@ -1034,7 +1034,7 @@ struct MascotPremiumSheet: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, 8)
+            Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, ModulaSpacing.xs)
             ModulaLiveMascot(kind: kind, size: 84, brain: brain)
                 .frame(height: 170)
                 .onAppear { brain.react(.happy) }
@@ -1051,7 +1051,7 @@ struct MascotPremiumSheet: View {
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
             Button {
                 tapped = true
@@ -1141,7 +1141,7 @@ struct MascotChatView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ModulaLiveMascot(kind: kind, size: 26, busy: replying, brain: faceBrain, showsShadow: false, bubble: false)
                     .frame(width: 44, height: 40)
                 VStack(alignment: .leading, spacing: 0) {
@@ -1184,7 +1184,7 @@ struct MascotChatView: View {
                     .focused($focused)
                     .submitLabel(.send)
                     .onSubmit { send(draft) }
-                    .padding(.horizontal, 12).frame(height: 38)
+                    .padding(.horizontal, ModulaSpacing.sm).frame(height: 38)
                     .modulaGlass(in: Capsule(), interactive: false, specular: true)
                 ModulaGlassSendButton(ready: !draft.trimmingCharacters(in: .whitespaces).isEmpty && !replying, busy: replying, size: 38, tint: .accentColor) { send(draft) }
             }
@@ -1216,13 +1216,13 @@ struct MascotChatView: View {
     private var typingBubble: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { t in
             let now = t.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 4) {
+            HStack(spacing: ModulaSpacing.xxs) {
                 ForEach(0..<3, id: \.self) { i in
                     Circle().fill(Color.secondary).frame(width: 6, height: 6)
                         .offset(y: -3 * max(0, sin(now * 7 - Double(i) * 0.9)))
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 10)
             .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(kind.palette.mid.opacity(0.3)))
         }
     }
@@ -1324,7 +1324,7 @@ struct ComposerMascotSettingsSection: View {
     }
 
     private var previewCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack(spacing: 6) {
                 Text(kind?.name ?? "Moliboo off").font(.headline)
                 if let kind, kind.isPremium { MascotPremiumBadge(locked: !MascotEntitlements.isPremium) }
@@ -1337,7 +1337,7 @@ struct ComposerMascotSettingsSection: View {
             }
             Text(kind?.personality ?? "Pick a Moliboo below to bring the composer to life.")
                 .font(.subheadline).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 TextField("Chat with your Moliboo…", text: $previewText)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 14)
@@ -1357,7 +1357,7 @@ struct ComposerMascotSettingsSection: View {
                 }
             }
         }
-        .padding(16)
+        .padding(ModulaSpacing.md)
         .background(
             RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                 .fill(LinearGradient(colors: [(kind?.palette.light ?? .gray).opacity(0.4), Color.primary.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -1379,14 +1379,14 @@ struct ComposerMascotSettingsSection: View {
             MascotSound.shared.play(.pick)
             HapticEngine.shared.play(.selection)
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 ModulaLiveMascot(kind: k, size: 40, brain: tileBrains[k] ?? MascotBrain(), animated: selected, bubble: false)
                     .frame(height: 66)
                 Text(k.name).font(.subheadline.weight(.semibold))
                 Text(k.personality).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2)
                     .frame(minHeight: 26, alignment: .top)
             }
-            .padding(.vertical, 8).padding(.horizontal, 4)
+            .padding(.vertical, ModulaSpacing.xs).padding(.horizontal, ModulaSpacing.xxs)
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
             .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
@@ -1410,12 +1410,12 @@ struct ComposerMascotSettingsSection: View {
             withAnimation(.snappy) { kindRaw = ModulaMascotSettings.off }
             HapticEngine.shared.play(.selection)
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 Image(systemName: "eye.slash").font(.system(size: 26)).foregroundStyle(.secondary).frame(height: 66)
                 Text("Off").font(.subheadline.weight(.semibold))
                 Text("No Moliboo").font(.caption2).foregroundStyle(.secondary).frame(minHeight: 26, alignment: .top)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, ModulaSpacing.xs)
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
             .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
@@ -1806,11 +1806,11 @@ private struct CelebrationMoment: View {
                 .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: .selection))
                 .accessibilityIdentifier("celebration.dismiss")
             }
-            .padding(24)
+            .padding(ModulaSpacing.lg)
             .frame(maxWidth: 340)
             .modulaGlass(in: RoundedRectangle(cornerRadius: 32, style: .continuous), interactive: false, specular: true)
             .shadow(color: accent.opacity(0.35), radius: 30, y: 12)
-            .padding(24)
+            .padding(ModulaSpacing.lg)
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)

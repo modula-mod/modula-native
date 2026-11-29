@@ -199,7 +199,7 @@ struct ProfilePostTile: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 if let module = post.module {
                     Label(module.name ?? "Module", systemImage: "shippingbox.fill")
                         .font(.caption2.weight(.bold))

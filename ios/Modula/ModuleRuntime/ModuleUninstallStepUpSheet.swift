@@ -100,7 +100,7 @@ struct ModuleUninstallStepUpSheet: View {
                 Spacer(minLength: 0)
 
                 if mode == .signInAgain {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Button("Cancel") { cancel() }
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                             .accessibilityIdentifier("module.uninstall.stepup.cancel")
@@ -115,7 +115,7 @@ struct ModuleUninstallStepUpSheet: View {
                         .accessibilityIdentifier("module.uninstall.stepup.signInAgain")
                     }
                 } else {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Button("Cancel") { cancel() }
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                             .accessibilityIdentifier("module.uninstall.stepup.cancel")
@@ -183,7 +183,7 @@ struct ModuleUninstallStepUpSheet: View {
     }
 
     private var emailRow: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             Text("Email")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -194,8 +194,8 @@ struct ModuleUninstallStepUpSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("module.uninstall.stepup.email")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, ModulaSpacing.sm)
         .background(emailRowBackground)
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .accessibilityElement(children: .combine)

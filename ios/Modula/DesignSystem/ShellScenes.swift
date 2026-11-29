@@ -104,7 +104,7 @@ struct ShellSceneCoverPicker: View {
                         .accessibilityIdentifier("profile.cover.scene.\(scene.rawValue)")
                     }
                 }
-                .padding(16)
+                .padding(ModulaSpacing.md)
             }
             .navigationTitle("Modula scenes")
             .navigationBarTitleDisplayMode(.inline)

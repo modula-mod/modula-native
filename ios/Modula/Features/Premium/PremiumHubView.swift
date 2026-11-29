@@ -92,7 +92,7 @@ struct PremiumHubView: View {
                         }
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, ModulaSpacing.sm)
             }
             .modulaHorizontalRail()
             .scrollClipDisabled()
@@ -176,7 +176,7 @@ struct PremiumHubView: View {
     }
 
     private var faq: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Questions").font(.headline)
             TelegramSettingsCard {
                 ForEach(Array(PremiumCatalog.faq.enumerated()), id: \.element.id) { index, item in
@@ -186,7 +186,7 @@ struct PremiumHubView: View {
                         }
                     }
                     if index < PremiumCatalog.faq.count - 1 {
-                        Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / UIScreen.main.scale).padding(.leading, 16)
+                        Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / UIScreen.main.scale).padding(.leading, ModulaSpacing.md)
                     }
                 }
             }
@@ -273,7 +273,7 @@ struct PremiumPlanCard: View {
                         Text("Placeholder")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .padding(.horizontal, 6).padding(.vertical, ModulaSpacing.hairline)
                             .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2])))
                     }
                     if billing == .annual, PremiumPricing.annualMonthsIncluded(plan) > 0 {
@@ -315,7 +315,7 @@ struct PremiumPill: View {
         Text(text)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(tint == .secondary ? Color.secondary : tint)
-            .padding(.horizontal, 7).padding(.vertical, 2)
+            .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.hairline)
             .background((tint == .secondary ? Color.secondary : tint).opacity(0.16), in: Capsule())
             .lineLimit(1)
     }
@@ -372,7 +372,7 @@ struct PremiumComparisonRowView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
     }
@@ -402,8 +402,8 @@ struct PremiumFAQRow: View {
                         .multilineTextAlignment(.leading)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, ModulaSpacing.md)
+            .padding(.vertical, ModulaSpacing.sm)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }
@@ -422,7 +422,7 @@ struct PremiumDeveloperCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Developer").font(.headline)
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Toggle("Premium surface", isOn: $enabled)
                     .onChange(of: enabled) { _, value in store.setPremiumEnabled(value) }
                 HStack {
@@ -441,7 +441,7 @@ struct PremiumDeveloperCard: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .accessibilityIdentifier("premium.developer")
@@ -454,7 +454,7 @@ struct PremiumDeveloperCard: View {
 struct PremiumPromiseMasthead: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .center, spacing: ModulaSpacing.xs) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("MODULA PREMIUM")
                     .font(.caption2.weight(.bold))
@@ -481,7 +481,7 @@ struct PremiumPromiseMasthead: View {
             .frame(width: 130, height: 140)
             .accessibilityHidden(true)
         }
-        .padding(.top, 8)
+        .padding(.top, ModulaSpacing.xs)
     }
 }
 
@@ -512,7 +512,7 @@ struct PremiumPlanColumn: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .center, spacing: ModulaSpacing.xs) {
                 Group {
                     if let mark = PremiumBadgeAsset.profileMark(for: plan) {
                         Image(mark.rawValue).resizable().scaledToFit()
@@ -542,7 +542,7 @@ struct PremiumPlanColumn: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
+                .padding(.top, ModulaSpacing.xxs)
                 Spacer(minLength: 6)
                 Text(current ? "Current plan" : (selected ? "Selected" : "Choose"))
                     .font(.footnote.weight(.semibold))
@@ -550,7 +550,7 @@ struct PremiumPlanColumn: View {
                     .modulaPrimaryCTA()
                     .disabled(current || !selected)
             }
-            .padding(12)
+            .padding(ModulaSpacing.sm)
             .frame(width: 150, height: 330)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         }
@@ -566,7 +566,7 @@ struct PremiumPlanColumn: View {
                 Text("Recommended")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 8).frame(height: 20)
+                    .padding(.horizontal, ModulaSpacing.xs).frame(height: 20)
                     .background(app.appearance.liveAccent, in: Capsule())
                     .offset(y: -10)
             }
@@ -591,15 +591,15 @@ struct PremiumWhatYouGetGrid: View {
         ("Moliboos", "Premium companions", .gift)
     ]
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack {
                 Text("What you get").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(action: onSeeAll) {
-                    HStack(spacing: 4) { Text("See all features"); Image(systemName: "chevron.right") }
+                    HStack(spacing: ModulaSpacing.xxs) { Text("See all features"); Image(systemName: "chevron.right") }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 12).frame(height: 30)
+                        .padding(.horizontal, ModulaSpacing.sm).frame(height: 30)
                         .overlay(Capsule().strokeBorder(app.appearance.liveAccent.opacity(0.4)))
                         .frame(minHeight: 44)
                         .contentShape(Capsule())
@@ -632,8 +632,8 @@ struct PremiumStickyCTA: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: ModulaSpacing.sm) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(currentPlan == plan ? "You’re on \(plan.shortTitle)" : "Get \(plan.title)")
                         .font(.headline)
                     Text("\(PremiumPricing.priceLine(plan, billing: billing)) · Cancel anytime")
@@ -646,7 +646,7 @@ struct PremiumStickyCTA: View {
                     .frame(width: 44, height: 44)
                     .background(.white.opacity(0.22), in: Circle())
             }
-            .padding(.leading, 20).padding(.trailing, 8)
+            .padding(.leading, 20).padding(.trailing, ModulaSpacing.xs)
             .frame(maxWidth: .infinity, minHeight: 62)
             .contentShape(Capsule())
         }
@@ -654,7 +654,7 @@ struct PremiumStickyCTA: View {
         .modulaPrimaryCTA()
         .disabled(currentPlan == plan)
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
         .accessibilityIdentifier("premium.continue")
     }
 }

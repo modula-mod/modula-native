@@ -23,7 +23,7 @@ struct PublisherView: View {
                             Text(String(publisherName.prefix(1)).uppercased())
                                 .font(.title.bold())
                         }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(publisherName).font(.largeTitle.bold())
                         Text("Product publisher")
                             .foregroundStyle(.secondary)

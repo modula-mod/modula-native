@@ -183,7 +183,7 @@ struct CreationStudioView: View {
 
     private func header(_ store: CreationStudioStore) -> some View {
         let accent = app.appearance.liveAccent
-        return HStack(spacing: 12) {
+        return HStack(spacing: ModulaSpacing.sm) {
             Button {
                 if store.draft.isPublishing {
                     publishTask?.cancel()
@@ -195,7 +195,7 @@ struct CreationStudioView: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(store.draft.isPublishing ? Color.red : Color.primary)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, ModulaSpacing.xs)
                     .modulaGlass(in: Capsule(), interactive: true, specular: true)
             }
             .buttonStyle(.plain)
@@ -225,7 +225,7 @@ struct CreationStudioView: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(store.canPublish ? Color.white : Color.primary.opacity(0.78))
                     .padding(.horizontal, store.canPublish ? 20 : 16)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, ModulaSpacing.xs)
                     .background {
                         // Disabled: a solid neutral fill keeps the label readable on any backdrop.
                         if !store.canPublish { Capsule().fill(Color(uiColor: .tertiarySystemFill)) }
@@ -255,7 +255,7 @@ struct CreationStudioView: View {
                 if enabled { HapticEngine.shared.play(.lightImpact) }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .padding(.top, 6)
         .padding(.bottom, 10)
     }
@@ -323,7 +323,7 @@ struct CreationStudioView: View {
                             .disabled(localLinkURL.trimmingCharacters(in: .whitespacesAndNewlines).count < 8)
                         }
                         .fontDesign(.default)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, ModulaSpacing.xxs)
                     }
 
                     if store.showsLocalPollEditor {
@@ -355,7 +355,7 @@ struct CreationStudioView: View {
                     }
 
                     if let tip = store.composerTip {
-                        HStack(alignment: .top, spacing: 8) {
+                        HStack(alignment: .top, spacing: ModulaSpacing.xs) {
                             Image(systemName: "lightbulb.fill")
                                 .foregroundStyle(.primary)
                             Text(tip)
@@ -371,7 +371,7 @@ struct CreationStudioView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        .padding(12)
+                        .padding(ModulaSpacing.sm)
                         .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .transition(.opacity)
                     }
@@ -390,7 +390,7 @@ struct CreationStudioView: View {
                         state: store.draft.state
                     )
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 .padding(.bottom, 28)
                 .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.38, dampingFraction: 0.86), value: mediaStage)
                 .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.34, dampingFraction: 0.84), value: store.draft.media.count)
@@ -417,9 +417,9 @@ struct CreationStudioView: View {
                         .minimumScaleFactor(0.85)
                 }
                 .fontDesign(.default)
-                .padding(.horizontal, 18)
-                .padding(.top, 4)
-                .padding(.bottom, 2)
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.top, ModulaSpacing.xxs)
+                .padding(.bottom, ModulaSpacing.hairline)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
             }
@@ -449,7 +449,7 @@ struct CreationStudioView: View {
                 .accessibilityIdentifier("compose.formatting")
             }
             if recorder.isRecording {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ModulaGlassIconButton(title: "Discard voice note", systemImage: "trash", size: ModulaLayout.minimumTouch, tint: .red) {
                         recorder.cancel()
                         HapticEngine.shared.play(.failure)
@@ -614,13 +614,13 @@ struct CreationStudioView: View {
 
     /// Thread-style row: avatar on the left, name + auto-growing text inline beside it.
     private func threadRow(_ store: CreationStudioStore) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
             ModulaAvatar(
                 initials: String((app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "M").prefix(2)).uppercased(),
                 size: 40,
                 name: app.auth.account?.displayName
             )
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You")
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
@@ -637,7 +637,7 @@ struct CreationStudioView: View {
         let accent = app.appearance.liveAccent
         let caps = store.capabilities
         return ModulaGlassGroup(spacing: 6) {
-            HStack(spacing: 4) {
+            HStack(spacing: ModulaSpacing.xxs) {
                 if mascotShown {
                     // Moliboo's own reserved slot — it lives here and never covers a control.
                     Color.clear
@@ -725,7 +725,7 @@ struct CreationStudioView: View {
                 .controlSize(.small)
                 .accessibilitySortPriority(90)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, ModulaSpacing.xs)
             .padding(.vertical, 6)
             .modulaGlass(in: Capsule(), interactive: false, specular: true)
             // Emoji suggestions for the word you just typed float above the bar (layout-neutral overlay).
@@ -735,12 +735,12 @@ struct CreationStudioView: View {
                     store.handlePaste(t + ((t.last?.isWhitespace ?? true) ? "" : " ") + emoji + " ")
                 }
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
-                .padding(.leading, 8)
+                .padding(.leading, ModulaSpacing.xs)
             }
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 6)
-        .padding(.top, 4)
+        .padding(.top, ModulaSpacing.xxs)
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: mediaStage)
     }
 
@@ -1036,7 +1036,7 @@ private struct ComposerBarIconLabel: View {
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(active ? accent : Color.primary.opacity(0.8))
             .frame(width: 44, height: 44)
-            .background(Circle().fill(accent.opacity(active ? 0.16 : 0)).padding(2))
+            .background(Circle().fill(accent.opacity(active ? 0.16 : 0)).padding(ModulaSpacing.hairline))
             .contentShape(Circle())
     }
 }
@@ -1070,12 +1070,12 @@ struct ComposerLinkPreviewCard: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 96)
             } else if !failed {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ProgressView()
                     Text(url.host() ?? url.absoluteString).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
             }
         }
@@ -1122,7 +1122,7 @@ struct ComposerReadingChip: View {
                 // Count rolls as you type instead of snapping.
                 .contentTransition(.numericText(value: Double(words)))
                 .animation(.snappy(duration: 0.2), value: words)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, ModulaSpacing.xs)
                 .frame(height: 24)
                 .modulaGlass(in: Capsule(), interactive: false)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
@@ -1162,7 +1162,7 @@ struct ComposerEmojiSuggestions: View {
 
     var body: some View {
         let list = suggestions
-        HStack(spacing: 4) {
+        HStack(spacing: ModulaSpacing.xxs) {
             ForEach(list, id: \.self) { e in
                 Button { insert(e); HapticEngine.shared.play(.selection) } label: {
                     Text(e).font(.system(size: 24)).frame(width: 40, height: 40)

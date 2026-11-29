@@ -354,7 +354,7 @@ struct SpatialModulesDock: View {
                             Image(systemName: "star.fill")
                                 .font(.system(size: 9, weight: .bold))
                                 .foregroundStyle(.white)
-                                .padding(4)
+                                .padding(ModulaSpacing.xxs)
                                 .background(app.appearance.liveAccent, in: Circle())
                                 .offset(x: 4, y: -4)
                                 .accessibilityHidden(true)

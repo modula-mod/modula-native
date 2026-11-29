@@ -13,12 +13,12 @@ struct SettingsLiveAppearanceCard: View {
     var body: some View {
         let appearance = app.appearance
         let calm = ModulaEffectGate.reduceMotion(systemReduceMotion)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             // Sample: what a post row and the primary button will look like.
             HStack(spacing: 10) {
                 MolibooEmptyArt(mood: .happy, size: 18, animated: false)
                     .frame(width: 44, height: 40)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.75)).frame(width: 110, height: 8)
                     RoundedRectangle(cornerRadius: 3).fill(Color.secondary.opacity(0.35)).frame(width: 160, height: 6)
                 }
@@ -56,7 +56,7 @@ struct SettingsLiveAppearanceCard: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ForEach(AppearanceStore.Theme.allCases) { theme in
                     let selected = appearance.theme == theme
                     Button {
@@ -135,7 +135,7 @@ struct SettingsPrivacyDashboard: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    HStack(spacing: 16) {
+                    HStack(spacing: ModulaSpacing.md) {
                         ZStack {
                             Circle().stroke(accent.opacity(0.18), lineWidth: 8)
                             Circle()
@@ -145,7 +145,7 @@ struct SettingsPrivacyDashboard: View {
                             Text("\(onCount)/\(checks.count)").font(.headline.monospacedDigit())
                         }
                         .frame(width: 72, height: 72)
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                             Text("Device protections").font(.title3.weight(.semibold))
                             Text("Switches on this iPhone that keep Modula private. Account visibility and blocks live on Greenfield.")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -169,7 +169,7 @@ struct SettingsPrivacyDashboard: View {
                         row("Privacy Policy", "What Modula keeps", "doc.text.fill", on: nil) { open(.about(.privacy)) }
                     }
                 }
-                .padding(16)
+                .padding(ModulaSpacing.md)
             }
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("Privacy Dashboard")
@@ -178,7 +178,7 @@ struct SettingsPrivacyDashboard: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, ModulaSpacing.sm)
                         .modulaPrimaryCTA()
                 }
             }
@@ -193,8 +193,8 @@ struct SettingsPrivacyDashboard: View {
     }
 
     private func group(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, ModulaSpacing.xxs)
             VStack(spacing: 0) { content() }
                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
         }
@@ -205,7 +205,7 @@ struct SettingsPrivacyDashboard: View {
             HapticEngine.shared.play(.selection)
             action()
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Image(systemName: symbol)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)

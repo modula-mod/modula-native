@@ -74,12 +74,12 @@ struct ModulaPullActionsChooser: View {
     var body: some View {
         let opaque = reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
         let frost = reduceMotion ? 0 : (1 - settle) * 12
-        HStack(spacing: 2) {
+        HStack(spacing: ModulaSpacing.hairline) {
             ForEach(ModulaPullDestination.allCases, id: \.self) { item in
                 slot(item)
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, ModulaSpacing.xxs)
         .padding(.vertical, 3)
         .background {
             if !opaque {
@@ -108,7 +108,7 @@ struct ModulaPullActionsChooser: View {
         let selected = destination == item
         let accent = app.appearance.liveAccent
         let appear = slotAppear(item)
-        return VStack(spacing: 2) {
+        return VStack(spacing: ModulaSpacing.hairline) {
             if refreshing, item == .refresh {
                 ProgressView()
                     .controlSize(.regular)

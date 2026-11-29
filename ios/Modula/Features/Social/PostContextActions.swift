@@ -474,7 +474,7 @@ private struct PostMenuOverlay: View {
             quickTiles
                 .padding(.horizontal, 10)
                 .padding(.top, 10)
-                .padding(.bottom, 2)
+                .padding(.bottom, ModulaSpacing.hairline)
                 .zIndex(1)
             // Soft top fade under the tile row (X progressive-blur feel).
             ZStack(alignment: .top) {
@@ -538,12 +538,12 @@ private struct PostMenuOverlay: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to post actions")
-            Divider().overlay(.white.opacity(0.14)).padding(.horizontal, 18)
+            Divider().overlay(.white.opacity(0.14)).padding(.horizontal, ModulaLayout.contentInset)
             row("follow-author", "Follow", "person.badge.plus", panel: "user")
             if caps.muteAuthor { row("mute-author", "Mute", "speaker.slash", panel: "user") }
             row("block-author", "Block", "nosign", destructive: true, panel: "user")
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Actions for @\(handle ?? "author")")
     }
@@ -556,7 +556,7 @@ private struct PostMenuOverlay: View {
             }
             row("cancel", "Cancel", nil, emphasized: true)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private var blockConfirm: some View {
@@ -565,7 +565,7 @@ private struct PostMenuOverlay: View {
             row("block-confirmed", "Block", "nosign", destructive: true)
             row("cancel", "Cancel", nil, emphasized: true)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private var deleteConfirm: some View {
@@ -574,7 +574,7 @@ private struct PostMenuOverlay: View {
             row("delete-confirmed", "Delete", "trash", destructive: true)
             row("cancel", "Cancel", nil, emphasized: true)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private func confirmHeader(symbol: String, title: String, message: String) -> some View {
@@ -587,8 +587,8 @@ private struct PostMenuOverlay: View {
             Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 8)
+        .padding(.top, ModulaLayout.contentInset)
+        .padding(.bottom, ModulaSpacing.xs)
         .accessibilityElement(children: .combine)
     }
 
@@ -630,7 +630,7 @@ private struct PostMenuOverlay: View {
                 if lit {
                     RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                         .fill(.white.opacity(0.14))
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, ModulaSpacing.xs)
                         .matchedGeometryEffect(id: "highlight", in: highlightSpace)
                 }
             }
@@ -819,7 +819,7 @@ private struct PostMenuRowStyle: ButtonStyle {
             .background(
                 RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, ModulaSpacing.xs)
             )
     }
 }
@@ -1123,7 +1123,7 @@ struct PostLivePreview: View {
                             .foregroundStyle(.white)
                             .padding(7)
                             .background(.ultraThinMaterial, in: Circle())
-                            .padding(8)
+                            .padding(ModulaSpacing.xs)
                     }
                 }
             }
@@ -1137,7 +1137,7 @@ struct PostLivePreview: View {
             .font(.caption.weight(.semibold).monospacedDigit())
             .foregroundStyle(.secondary)
         }
-        .padding(16)
+        .padding(ModulaSpacing.md)
         .frame(width: 330)
         .background {
             ZStack {

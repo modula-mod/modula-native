@@ -18,7 +18,7 @@ struct OnboardingMolibooPicker: View {
 
     var body: some View {
         let calm = ModulaEffectGate.reduceMotion(systemReduceMotion)
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(Self.starters) { kind in
                     let selected = kind.rawValue == kindRaw
@@ -26,7 +26,7 @@ struct OnboardingMolibooPicker: View {
                         HapticEngine.shared.play(.selection)
                         withAnimation(ModulaSurfaceMotion.animation(reduce: calm)) { kindRaw = kind.rawValue }
                     } label: {
-                        VStack(spacing: 4) {
+                        VStack(spacing: ModulaSpacing.xxs) {
                             MolibooEmptyArt(kind: kind, mood: selected ? .happy : .idle, size: 30, animated: selected)
                                 .frame(height: 66)
                             Text(kind.name)

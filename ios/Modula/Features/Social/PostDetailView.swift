@@ -205,7 +205,7 @@ struct PostDetailView: View {
                 app.navigation.open(.post(postID, reactions > 0 ? .likes : .shares))
                 HapticEngine.shared.play(.navigation)
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: ModulaSpacing.xxs) {
                     Text(reactions > 0 ? "See who liked this" : "See who reposted this")
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold))
                 }
@@ -214,7 +214,7 @@ struct PostDetailView: View {
                 .frame(minHeight: 32)
             }
             .buttonStyle(.plain)
-            .padding(.top, 2)
+            .padding(.top, ModulaSpacing.hairline)
             .accessibilityLabel(post.voiceOverSummary)
         }
     }
@@ -232,7 +232,7 @@ struct PostDetailView: View {
     }
 
     private var skeleton: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack(spacing: 10) {
                 Circle().fill(Color.primary.opacity(0.08)).frame(width: 36, height: 36)
                 VStack(alignment: .leading, spacing: 6) {
@@ -249,7 +249,7 @@ struct PostDetailView: View {
             }
         }
         .redacted(reason: .placeholder)
-        .padding(.top, 12)
+        .padding(.top, ModulaSpacing.sm)
         .accessibilityIdentifier("post.skeleton")
     }
 
@@ -364,7 +364,7 @@ struct PostShareSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     if let author = post.author {
                         Text(author.displayName)
                             .font(.headline.weight(.semibold))

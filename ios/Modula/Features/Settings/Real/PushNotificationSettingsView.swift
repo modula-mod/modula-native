@@ -116,7 +116,7 @@ struct PushNotificationSettingsView: View {
                         .foregroundStyle(.primary)
                         .symbolEffect(.bounce, value: reduceMotion ? 0 : statusSymbol.hashValue)
                         .frame(width: 32)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(statusTitle).font(.body.weight(.semibold))
                         Text(statusDetail).font(.caption).foregroundStyle(.secondary)
                     }
@@ -277,7 +277,7 @@ struct PushNotificationSettingsView: View {
             Image(systemName: symbol)
                 .foregroundStyle(.primary)
                 .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(title)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
@@ -354,7 +354,7 @@ struct PushPrePromptSheet: View {
                         Image(systemName: symbol)
                             .foregroundStyle(.primary)
                             .frame(width: 28)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(title).font(.body.weight(.semibold))
                             Text(detail).font(.caption).foregroundStyle(.secondary)
                         }

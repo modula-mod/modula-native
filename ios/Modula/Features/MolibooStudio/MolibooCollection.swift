@@ -204,7 +204,7 @@ struct MolibooCollectionView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
         }
         .contentMargins(.bottom, 96, for: .scrollContent)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
@@ -217,7 +217,7 @@ struct MolibooCollectionView: View {
 
     private var headerCard: some View {
         HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text("The Originals")
                     .font(.system(.title3, design: .rounded).weight(.heavy))
                 Text("\(MolibooRegistry.available3D.count) of \(MolibooCosmetics.originals.count) Originals are ready to play")
@@ -228,7 +228,7 @@ struct MolibooCollectionView: View {
             Text("\(MolibooRegistry.available3D.count)/\(MolibooCosmetics.originals.count)")
                 .font(.subheadline.weight(.heavy).monospaced())
                 .foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 6)
                 .background(teal.gradient, in: Capsule())
         }
         .padding(14)
@@ -253,7 +253,7 @@ struct MolibooCollectionView: View {
             if kind != nil && unlocked { kindRaw = id }
             if has3D { studioFor = id }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 ZStack(alignment: .topTrailing) {
                     RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .fill(has3D
@@ -286,7 +286,7 @@ struct MolibooCollectionView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    HStack(spacing: 4) {
+                    HStack(spacing: ModulaSpacing.xxs) {
                         if selected {
                             // Selection mark: black/white, readable on any family colour in light and dark.
                             Image(systemName: "checkmark")
@@ -298,7 +298,7 @@ struct MolibooCollectionView: View {
                         }
                         statusBadge(has3D: has3D, kind: kind, unlocked: unlocked)
                     }
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
                 }
                 .frame(height: 128)
 
@@ -320,7 +320,7 @@ struct MolibooCollectionView: View {
                         .multilineTextAlignment(.leading)
                         .frame(minHeight: 30, alignment: .topLeading)
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, ModulaSpacing.xxs)
             }
             .padding(10)
             .background(
@@ -342,19 +342,19 @@ struct MolibooCollectionView: View {
         if has3D {
             Text("Studio")
                 .font(.caption2.weight(.heavy))
-                .padding(.horizontal, 8).padding(.vertical, 4)
+                .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                 .background(teal, in: Capsule())
                 .foregroundStyle(.white)
         } else if let kind, kind.isPremium && !unlocked {
             Label("Locked", systemImage: "lock.fill")
                 .font(.caption2.weight(.bold))
-                .padding(.horizontal, 7).padding(.vertical, 4)
+                .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.xxs)
                 .background(Color.orange.opacity(0.2), in: Capsule())
                 .foregroundStyle(.orange)
         } else {
             Text("Coming later")
                 .font(.caption2.weight(.bold))
-                .padding(.horizontal, 7).padding(.vertical, 4)
+                .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.xxs)
                 .background(Color.secondary.opacity(0.2), in: Capsule())
                 .foregroundStyle(.secondary)
         }

@@ -17,9 +17,9 @@ struct MessageReactorsSheet: View {
                     ForEach(rows) { row in
                         Section {
                             ForEach(row.actors) { person in
-                                HStack(spacing: 12) {
+                                HStack(spacing: ModulaSpacing.sm) {
                                     ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 36)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                         Text(person.displayName).font(.body.weight(.medium))
                                         if !person.handle.isEmpty { Text("@\(person.handle)").font(.caption).foregroundStyle(.secondary) }
                                     }
@@ -325,7 +325,7 @@ struct MessageVoicePlayer: View {
     var body: some View {
         let duration = attachment.durationMs ?? 0
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Button {
                     guard let url = attachment.url else { return }
                     Task { await player.toggle(url: url, client: app.client) }
@@ -391,7 +391,7 @@ struct MessageVoicePlayer: View {
             transcriptArea
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .padding(.vertical, ModulaSpacing.xxs)
         .accessibilityIdentifier("messages.voice")
     }
 
@@ -427,7 +427,7 @@ struct MessageVoicePlayer: View {
             .foregroundStyle(accent.opacity(0.9))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 240, alignment: .leading)
-            .padding(.bottom, 4)
+            .padding(.bottom, ModulaSpacing.xxs)
             .transition(.opacity)
         }
     }
@@ -606,9 +606,9 @@ struct GroupInfoView: View {
                 }
                 Section("Members · \(group.members.filter { $0.state == "active" }.count)") {
                     ForEach(group.members.filter { $0.state == "active" }) { member in
-                        HStack(alignment: .center, spacing: 12) {
+                        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
                             ModulaAvatar(initials: member.participant.initials, url: member.participant.avatarURL, size: 36)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(member.isMe ? "You" : member.participant.displayName)
                                 Text(member.role.title).font(.caption).foregroundStyle(.secondary)
                             }
@@ -698,7 +698,7 @@ struct MessageReadAvatarStack: View {
                             Text("+\(readers.count - 3)")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .padding(.leading, 8)
+                                .padding(.leading, ModulaSpacing.xs)
                                 .fixedSize()
                         }
                     }

@@ -60,7 +60,7 @@ struct ProfileEditView: View {
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: true)
-                    .padding(.top, 8)
+                    .padding(.top, ModulaSpacing.xs)
                     .confirmationDialog("Log out of Modula?", isPresented: $confirmsLogOut, titleVisibility: .visible) {
                         Button("Log Out", role: .destructive) {
                             Task {
@@ -72,7 +72,7 @@ struct ProfileEditView: View {
                     }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.top, 18)
+                .padding(.top, ModulaLayout.contentInset)
                 .padding(.bottom, 40)
             }
         }
@@ -195,7 +195,7 @@ struct ProfileEditView: View {
                         .offset(x: ModulaLayout.contentInset + avatarSize - 30, y: -4)
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(previewName)
                     .font(.title2.weight(.bold))
                     .foregroundStyle(draft?.displayName.isEmpty == false ? Color.primary : Color.secondary)
@@ -214,7 +214,7 @@ struct ProfileEditView: View {
                         .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
-                        .padding(.top, 2)
+                        .padding(.top, ModulaSpacing.hairline)
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
@@ -248,15 +248,15 @@ struct ProfileEditView: View {
     // MARK: Sections
 
     private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(title.uppercased())
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 16)
+                .padding(.leading, ModulaSpacing.md)
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
@@ -264,7 +264,7 @@ struct ProfileEditView: View {
     }
 
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.sm) {
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -288,7 +288,7 @@ struct ProfileEditView: View {
         }
         if let handle = liveProfile?.handle {
             Divider()
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 row("Username") {
                     HStack(spacing: 6) {
                         Text("@\(handle)")
@@ -303,7 +303,7 @@ struct ProfileEditView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 104)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, ModulaSpacing.xs)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Username @\(handle), read only. Change it in Account settings.")
@@ -322,7 +322,7 @@ struct ProfileEditView: View {
 
     @ViewBuilder
     private var aboutRows: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .trailing, spacing: ModulaSpacing.xxs) {
             TextField("Write a short bio", text: bioBinding, axis: .vertical)
                 .lineLimit(3...8)
                 .focused($focus, equals: .bio)
@@ -337,7 +337,7 @@ struct ProfileEditView: View {
         }
         .padding(.vertical, 10)
         Divider()
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text("Who can see your profile")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -353,9 +353,9 @@ struct ProfileEditView: View {
             showsAvatarOverlays = true
             HapticEngine.shared.play(.selection)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 framePreview
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("Avatar frames & badges")
                         .font(.body)
                         .foregroundStyle(.primary)
@@ -376,7 +376,7 @@ struct ProfileEditView: View {
         .accessibilityIdentifier("profile.edit.avatarOverlays")
         if customization.accentWritable || draft?.accent != nil {
             Divider()
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Accent")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -431,7 +431,7 @@ struct ProfileEditView: View {
             Label(editing.error ?? "Couldn’t save your profile. Try again.", systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.red)
-                .padding(12)
+                .padding(ModulaSpacing.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))

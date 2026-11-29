@@ -278,8 +278,8 @@ struct ModulaPDFInlineCarousel: View {
                 coverThumb
                 coverMeta
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 16)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, ModulaSpacing.md)
         }
         .clipped()
         .contentShape(Rectangle())
@@ -312,7 +312,7 @@ struct ModulaPDFInlineCarousel: View {
 
     private var coverMeta: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Label(docKind.rawValue, systemImage: docKind.symbol)
                     .font(.caption.weight(.bold))
                 Spacer(minLength: 0)
@@ -450,11 +450,11 @@ struct ModulaPDFInlineCarousel: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Label(docKind == .document ? "PDF" : "PDF · \(docKind.rawValue)", systemImage: "doc.richtext.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(accent)
-                .padding(.horizontal, 8).padding(.vertical, 4)
+                .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                 .background(accent.opacity(0.14), in: Capsule())
                 .accessibilityIdentifier("pdf.inline.badge")
             if let readingMinutes {

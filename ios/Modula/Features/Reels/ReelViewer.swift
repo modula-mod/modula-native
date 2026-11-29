@@ -88,7 +88,7 @@ struct ReelFeedView: View {
                 ProgressView()
                     .tint(.white)
                     .controlSize(.small)
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
                     .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.3))
                     .padding(.top, topBarBottom + 6)
                     .ignoresSafeArea()
@@ -99,7 +99,7 @@ struct ReelFeedView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.reels.loadState == .refreshing)
         .safeAreaInset(edge: .top) {
             // Floating glass chrome over a soft scrim instead of a solid band.
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 ModulaGlassIconButton(title: "Back", systemImage: "chevron.left", foreground: .white) {
                     app.navigation.close()
                 }
@@ -130,7 +130,7 @@ struct ReelFeedView: View {
                 .accessibilityIdentifier("reels.create")
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, ModulaSpacing.sm)
             .padding(.top, 6)
             .padding(.bottom, 6)
             .background {
@@ -421,7 +421,7 @@ struct ReelPageView: View {
                         .monospacedDigit()
                         .foregroundStyle(.white)
                         .frame(minWidth: 36, minHeight: 36)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), tint: .black.opacity(0.25))
                 }
                 .buttonStyle(.plain)
@@ -434,7 +434,7 @@ struct ReelPageView: View {
                 Text("2×")
                     .font(.title2.weight(.bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 14).padding(.vertical, ModulaSpacing.xs)
                     .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.35))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, controlsTopInset + 12)
@@ -740,7 +740,7 @@ struct ReelOverlay: View {
                 }
                 commentPill
             }
-            .padding(.leading, 16)
+            .padding(.leading, ModulaSpacing.md)
             .padding(.bottom, 28)
             Spacer(minLength: 8)
             PostActionRail(
@@ -767,7 +767,7 @@ struct ReelOverlay: View {
         } label: {
             HStack(spacing: 10) {
                 ModulaAvatar(initials: reel.author?.initials ?? "?", url: reel.author?.avatarURL, size: 38)
-                    .padding(2)
+                    .padding(ModulaSpacing.hairline)
                     .background(
                         Circle().stroke(
                             AngularGradient(colors: [app.appearance.liveAccent, .white.opacity(0.9), app.appearance.liveAccent], center: .center),
@@ -775,7 +775,7 @@ struct ReelOverlay: View {
                         )
                     )
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: ModulaSpacing.xxs) {
                         Text(reel.author?.displayName ?? "Creator")
                             .font(.headline)
                             .lineLimit(1)
@@ -796,8 +796,8 @@ struct ReelOverlay: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
             }
-            .padding(.trailing, 12)
-            .padding(4)
+            .padding(.trailing, ModulaSpacing.sm)
+            .padding(ModulaSpacing.xxs)
             .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.18))
         }
         .buttonStyle(.modulaPress)
@@ -809,7 +809,7 @@ struct ReelOverlay: View {
                 captionExpanded.toggle()
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(ModulaRichText.attributed(caption, revealSpoilers: false))
                     .font(.subheadline)
                     .foregroundStyle(.white)
@@ -834,7 +834,7 @@ struct ReelOverlay: View {
     /// Slim "Add a comment…" strip, matching media post cards.
     private var commentPill: some View {
         Button(action: onComment) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: "bubble.left")
                     .font(.system(size: 12, weight: .semibold))
                 Text(reel.replyCount > 0 ? "View \(ModulaCountFormat.compact(reel.replyCount) ?? "\(reel.replyCount)") comments" : "Add a comment…")
@@ -842,7 +842,7 @@ struct ReelOverlay: View {
                     .lineLimit(1)
             }
             .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, ModulaSpacing.sm)
             .frame(height: 32)
             .background(.white.opacity(0.12), in: Capsule())
         }
@@ -874,11 +874,11 @@ struct DiscoverReelsShelf: View {
     @Environment(\.modulaHeroScope) private var heroScope
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Reels")
                 .font(.headline)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: ModulaSpacing.sm) {
                     ForEach(reels) { reel in
                         Button {
                             ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "reel", key: reel.id), for: .reels(.reel(reel.id)))
@@ -898,12 +898,12 @@ struct DiscoverReelsShelf: View {
                                 }
                                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
                                     .frame(width: 132, height: 196)
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                     Image(systemName: "play.fill")
                                         .font(.title3)
                                         .frame(width: 38, height: 38)
                                         .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.15))
-                                        .padding(.bottom, 8)
+                                        .padding(.bottom, ModulaSpacing.xs)
                                     Text(reel.creator.displayName)
                                         .font(.caption.weight(.semibold))
                                     if let caption = reel.caption {
@@ -994,7 +994,7 @@ struct ReelsInstallModuleCard: View {
         .padding(28)
         .frame(maxWidth: 360)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), interactive: false)
-        .padding(24)
+        .padding(ModulaSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reels.install-module")

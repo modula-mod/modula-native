@@ -22,7 +22,7 @@ struct MolibooStyleSheet: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     Text("Scene").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(MolibooEnvironment.allCases) { e in
@@ -75,7 +75,7 @@ struct MolibooStyleSheet: View {
                     positionControls(controller)
                 }
             }
-            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 36)
+            .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.xs).padding(.bottom, 36)
         }
     }
 
@@ -85,7 +85,7 @@ struct MolibooStyleSheet: View {
     }
 
     private func positionControls(_ controller: MolibooSceneController) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack {
                 Text("Position").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
@@ -123,7 +123,7 @@ struct MolibooPhotoControls: View {
             .accessibilityIdentifier("studio.photo.capture")
             .accessibilityLabel("Take photo of \(characterName)")
             Text("Tap to say hi · hold to pet").font(.caption.weight(.semibold))
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, ModulaSpacing.xs)
                 .modulaGlass(in: Capsule(), interactive: false, specular: false)
                 .padding(.top, 10)
         }

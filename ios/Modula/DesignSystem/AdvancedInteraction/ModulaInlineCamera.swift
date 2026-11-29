@@ -52,7 +52,7 @@ struct ModulaInlineCamera: View {
                     .accessibilityLabel("Capturing in \(countdown)")
             }
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     control("xmark", label: "Close camera", id: "\(idPrefix).close", action: onClose)
                     Spacer()
                     if camera.isRecording {
@@ -91,7 +91,7 @@ struct ModulaInlineCamera: View {
                                            identifier: { "inline.camera.mode.\($0.rawValue)" })
                         .environment(\.colorScheme, .dark)
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, ModulaSpacing.xs)
                 }
                 HStack {
                     if modes.count == 2 {
@@ -109,7 +109,7 @@ struct ModulaInlineCamera: View {
                     Spacer()
                     Color.clear.frame(width: 120, height: 1)
                 }
-                .padding(.bottom, 4)
+                .padding(.bottom, ModulaSpacing.xxs)
             }
             .padding(10)
         }
@@ -220,7 +220,7 @@ struct ModulaInlineCamera: View {
     }
 
     private func notice(_ title: String, symbol: String, settings: Bool) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             Image(systemName: symbol).font(.title2)
             Text(title).font(.footnote).multilineTextAlignment(.center)
             if settings {

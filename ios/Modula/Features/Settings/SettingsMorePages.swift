@@ -296,7 +296,7 @@ struct WidgetsSettingsHost: View {
     }
 
     private func widgetPreview(_ title: String, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Image(systemName: symbol)
                 .font(.title2)
                 .foregroundStyle(.tint)

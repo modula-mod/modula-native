@@ -94,7 +94,7 @@ struct GubicProductHubEntry: View {
             } label: {
                 HStack(spacing: ModulaSpacing.md) {
                     GubicMark(size: 60)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text("GUBIC").font(.headline)
                         Text("Discover, play and create games without leaving Modula.")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -179,7 +179,7 @@ struct GubicHubView: View {
     private var header: some View {
         HStack(spacing: ModulaSpacing.md) {
             GubicMark(size: 64)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text("GUBIC").font(.title2.bold())
                 Text("Play, create and share games. Your games and achievements become part of your Modula identity.")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -325,7 +325,7 @@ struct GubicGameRow: View {
     var body: some View {
         HStack(spacing: ModulaSpacing.md) {
             GubicGameArt(url: game.iconURL, size: 56)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(game.title).font(.headline).lineLimit(1)
                 Text([game.genre, game.publisher].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -361,7 +361,7 @@ struct GubicLibrarySection: View {
                     } label: {
                         HStack(spacing: ModulaSpacing.md) {
                             GubicGameArt(url: item.game?.iconURL, size: 56)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(item.game?.title ?? item.gameId).font(.headline).lineLimit(1)
                                 Text(stats(item)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                             }

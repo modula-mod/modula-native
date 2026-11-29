@@ -293,7 +293,7 @@ private struct ModuleOpeningOverlay: View {
     let reduceMotion: Bool
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: ModulaSpacing.sm) {
             if reduceMotion {
                 Image(systemName: "square.stack.3d.up").font(.title2).foregroundStyle(accent)
             } else {
@@ -301,7 +301,7 @@ private struct ModuleOpeningOverlay: View {
             }
             Text("Opening \(name)…").font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
         }
-        .padding(.horizontal, 24)
+        .padding(.horizontal, ModulaSpacing.lg)
         .padding(.vertical, 20)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         .frame(maxWidth: .infinity, maxHeight: .infinity)

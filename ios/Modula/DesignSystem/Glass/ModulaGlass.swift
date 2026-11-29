@@ -199,7 +199,7 @@ struct ModulaGlassSearchField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
@@ -275,7 +275,7 @@ private struct ModulaPrimaryLabel: View {
     var body: some View {
         configuration.label
             .font(.body.weight(.semibold))
-            .padding(.horizontal, 18)
+            .padding(.horizontal, ModulaLayout.contentInset)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 44)
             .modulaPrimaryCTA(in: shape.shape)
             // iPad pointer / trackpad: lift on hover.

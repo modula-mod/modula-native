@@ -63,7 +63,7 @@ struct ComposeMediaAttachEntry: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             entryChip(
                 mode: .library,
                 title: "Photo",
@@ -154,11 +154,11 @@ struct ComposeMediaAttachStage: View {
     var body: some View {
         Group {
             if let mode = stage.mode {
-                VStack(spacing: 12) {
+                VStack(spacing: ModulaSpacing.sm) {
                     header(mode)
                     content(mode)
                 }
-                .padding(12)
+                .padding(ModulaSpacing.sm)
                 .frame(maxWidth: .infinity)
                 .background {
                     RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
@@ -186,7 +186,7 @@ struct ComposeMediaAttachStage: View {
             if let photoLibrary {
                 NavigationStack {
                     gridView(photoLibrary, expandable: false)
-                        .padding(.horizontal, 2)
+                        .padding(.horizontal, ModulaSpacing.hairline)
                         .navigationTitle("Library")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -222,8 +222,8 @@ struct ComposeMediaAttachStage: View {
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(mode == item ? Color.white : Color.primary.opacity(0.78))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.vertical, ModulaSpacing.xs)
                     .background {
                         if mode == item {
                             Capsule().fill(accent)
@@ -322,7 +322,7 @@ struct ComposeMediaAttachStage: View {
     }
 
     private var legacyLibrarySurface: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Pick photos or videos. Modula only sees what you choose.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -360,7 +360,7 @@ private struct ComposeMediaLibraryPickerLabel: View {
         HStack(spacing: 10) {
             Image(systemName: "photo.stack.fill")
                 .font(.title3.weight(.semibold))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text("Choose from Library")
                     .font(.body.weight(.semibold))
                 Text(maxSelectionCount > 1 ? "Up to \(maxSelectionCount) items" : "One item")

@@ -92,14 +92,14 @@ struct MolibooStickerBrowser: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text("Sticker sets").font(.title2.weight(.bold))
                 Text("\(ModulaMascotKind.allCases.count) Moliboos × \(MolibooStickerExpression.all.count) stickers. Tap one to copy it, then paste it in any chat.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(MolibooFamily.allCases) { f in
                         let c = f.kinds.first?.palette.mid ?? .pink
                         Button { family = f; if let first = f.kinds.first { kind = first } } label: {
@@ -107,7 +107,7 @@ struct MolibooStickerBrowser: View {
                                 Circle().fill(c).frame(width: 10, height: 10)
                                 Text(f.label).font(.subheadline.weight(.semibold))
                             }
-                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xs)
                             // Selected = solid black/white, readable in light and dark.
                             .foregroundStyle(family == f ? Color(uiColor: .systemBackground) : Color.primary)
                             .background(family == f ? AnyShapeStyle(Color.primary) : AnyShapeStyle(c.opacity(0.12)), in: Capsule())
@@ -119,18 +119,18 @@ struct MolibooStickerBrowser: View {
                         .accessibilityIdentifier("moliboo.stickers.family.\(f.rawValue)")
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
             }
             .modulaHorizontalRail()
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 8) {
+                LazyHStack(spacing: ModulaSpacing.xs) {
                     ForEach(family.kinds) { k in
                         Button { kind = k } label: {
-                            VStack(spacing: 2) {
+                            VStack(spacing: ModulaSpacing.hairline) {
                                 ModulaMascotFigure(kind: k, pose: .still(), size: 24).frame(width: 52, height: 46)
                                 Text(k.name).font(.caption2).lineLimit(1).frame(width: 60)
                             }
-                            .padding(4)
+                            .padding(ModulaSpacing.xxs)
                             .background((kind == k ? k.palette.mid.opacity(0.3) : Color.primary.opacity(0.04)), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).stroke(Color.primary.opacity(kind == k ? 0.55 : 0), lineWidth: 1.5))
                             .animation(.snappy(duration: 0.2), value: kind == k)
@@ -141,7 +141,7 @@ struct MolibooStickerBrowser: View {
                         .accessibilityIdentifier("moliboo.stickers.kind.\(k.rawValue)")
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
             }
             .modulaHorizontalRail()
             .frame(height: 76)
@@ -151,7 +151,7 @@ struct MolibooStickerBrowser: View {
                 Spacer()
                 Text("#\(kind.catalogueNumber)").font(.caption.monospaced()).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                 ForEach(MolibooStickerExpression.all) { e in
                     Button {
@@ -160,7 +160,7 @@ struct MolibooStickerBrowser: View {
                         notify(copied ? "\(kind.name) · \(e.label) copied" : "Couldn't make that sticker")
                     } label: {
                         MolibooStickerArt(kind: kind, expression: e, size: 98)
-                            .padding(4)
+                            .padding(ModulaSpacing.xxs)
                             .background(kind.palette.mid.opacity(0.1), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                     }
                     .buttonStyle(MolibooSpringPressStyle())
@@ -169,7 +169,7 @@ struct MolibooStickerBrowser: View {
                     .accessibilityIdentifier("moliboo.stickers.\(kind.rawValue).\(e.id)")
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             .id(kind)
             .animation(.smooth(duration: 0.22), value: kind)
         }

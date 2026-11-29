@@ -149,7 +149,7 @@ struct ModulaWaveformView: View {
         GeometryReader { proxy in
             let count = max(levels.count, 1)
             let barWidth = max(2, proxy.size.width / CGFloat(count) - 2)
-            HStack(alignment: .center, spacing: 2) {
+            HStack(alignment: .center, spacing: ModulaSpacing.hairline) {
                 ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
                     Capsule()
                         .fill(tint.opacity(progress.map { CGFloat(index) / CGFloat(count) <= $0 ? 1 : 0.35 } ?? 0.9))
@@ -203,7 +203,7 @@ struct ModulaFormattingBar: View {
     var onTranslate: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: ModulaSpacing.xxs) {
             ForEach(ModulaTextFormat.allCases) { format in
                 Button { onFormat(format); HapticEngine.shared.play(.selection) } label: {
                     Image(systemName: format.systemImage).font(.subheadline.weight(.semibold)).frame(width: 40, height: 34)

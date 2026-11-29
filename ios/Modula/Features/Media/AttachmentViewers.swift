@@ -155,7 +155,7 @@ struct ModulaVideoViewer: View {
                             Button("Retry", systemImage: "arrow.clockwise") {
                                 download.retry(attachment, manager: app.attachmentDownloads)
                             }
-                            .buttonStyle(.modulaPrimary).padding(.bottom, 32)
+                            .buttonStyle(.modulaPrimary).padding(.bottom, ModulaSpacing.xl)
                         }
                 } else {
                     // Polish: while the video downloads, show its poster (the chat thumbnail is usually already
@@ -175,7 +175,7 @@ struct ModulaVideoViewer: View {
                     ProgressView("Preparing video…")
                         .tint(.white)
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
+                        .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.vertical, 14)
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                 }
@@ -512,7 +512,7 @@ struct ModulaFullscreenVideoControls: View {
     @AppStorage("video.viewer.loop") private var loops = false
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             HStack(spacing: 10) {
                 Text(clock((scrubbing ?? controller.progress) * controller.duration))
                     .font(.caption.monospacedDigit().weight(.semibold))
@@ -575,9 +575,9 @@ struct ModulaFullscreenVideoControls: View {
             .buttonStyle(.plain)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, ModulaSpacing.md).padding(.vertical, 10)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, tint: .black.opacity(0.3))
-        .padding(.horizontal, 12).padding(.bottom, 12)
+        .padding(.horizontal, ModulaSpacing.sm).padding(.bottom, ModulaSpacing.sm)
         .transition(.opacity)
     }
 

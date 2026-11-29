@@ -65,7 +65,7 @@ struct ProfileShowcaseShelf: View {
     @ViewBuilder private func slot(_ kind: ModulaMascotKind?) -> some View {
         let shape = RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
         Button { editing = true } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 if let kind {
                     MolibooEmptyArt(kind: kind, mood: kind.rawValue == companionRaw ? .happy : .idle, size: 24, animated: false)
                         .frame(height: 52)
@@ -103,7 +103,7 @@ struct ProfileShowcasePicker: View {
                         cell(kind)
                     }
                 }
-                .padding(16)
+                .padding(ModulaSpacing.md)
             }
             .modulaCanvas()
             .navigationTitle("Showcase \(selection.count)/\(ProfileShowcaseStore.slots)")
@@ -112,7 +112,7 @@ struct ProfileShowcasePicker: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                         .fontWeight(.semibold)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, ModulaSpacing.sm)
                         .modulaPrimaryCTA()
                 }
             }
@@ -124,14 +124,14 @@ struct ProfileShowcasePicker: View {
         let index = selection.firstIndex(of: kind)
         let shape = RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
         return Button { toggle(kind) } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 MolibooEmptyArt(kind: usable ? kind : nil, mood: index != nil ? .happy : .idle, size: 22, animated: false)
                     .frame(height: 48)
                     .opacity(usable ? 1 : 0.35)
                 Text(kind.name).font(.caption.weight(.semibold)).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, ModulaSpacing.xs)
             .modulaGlass(in: shape, interactive: usable, tint: index != nil ? app.appearance.liveAccent.opacity(0.22) : nil)
             .overlay(alignment: .topTrailing) {
                 if let index {
@@ -141,7 +141,7 @@ struct ProfileShowcasePicker: View {
                         .background(Circle().fill(app.appearance.liveAccent))
                         .padding(6)
                 } else if !usable {
-                    Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary).padding(8)
+                    Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary).padding(ModulaSpacing.xs)
                 }
             }
         }
@@ -205,7 +205,7 @@ struct ProfileProgressionCard: View {
             .accessibilityElement()
             .accessibilityLabel("Level \(progression.level), \(Int(progression.progress * 100)) percent to next level")
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(progression.badges) { badge in
                         Label(badge.title, systemImage: badge.symbol)
                             .font(.caption.weight(.semibold))
@@ -218,7 +218,7 @@ struct ProfileProgressionCard: View {
             .modulaHorizontalRail()
             .spatialGesturePriority()
         }
-        .padding(12)
+        .padding(ModulaSpacing.sm)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
         .onAppear { withAnimation(calm ? nil : .spring(response: 0.8, dampingFraction: 0.9)) { shown = true } }
     }

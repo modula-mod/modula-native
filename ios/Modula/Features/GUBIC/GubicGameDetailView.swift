@@ -65,7 +65,7 @@ struct GubicGameDetailView: View {
     private func hero(_ game: GubicGame) -> some View {
         HStack(alignment: .top, spacing: ModulaSpacing.md) {
             GubicGameArt(url: game.iconURL, size: 96)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(game.title).font(.title2.bold())
                 if !game.publisher.isEmpty {
                     Label(game.publisher, systemImage: game.publisherVerified ? "checkmark.seal" : "person")

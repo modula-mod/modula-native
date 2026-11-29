@@ -84,7 +84,7 @@ struct ModulaProgressiveHeader<Trailing: View>: View {
                     .accessibilityHidden(clamped < 0.15)
             }
 
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: ModulaSpacing.sm) {
                 if reduceMotion {
                     Text(clamped > 0.5 ? " " : largeTitle)
                         .font(.largeTitle.bold())
@@ -103,7 +103,7 @@ struct ModulaProgressiveHeader<Trailing: View>: View {
             }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
         .padding(.top, immersive ? 0 : 4)
         .frame(height: ModulaLayout.minimumTouch)
     }
