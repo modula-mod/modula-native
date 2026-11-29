@@ -120,8 +120,11 @@ struct MolibooMarketplaceView: View {
         }
         .accessibilityIdentifier("moliboo.marketplace")
         .task {
+            // Speed audit #12: refreshCatalog() now no-ops once loaded and
+            // refreshIfNeeded() once ownership was confirmed online, so
+            // re-opening the Marketplace no longer re-fetches both.
             await MolibooPackageManager.shared.refreshCatalog()
-            if app.auth.isSignedIn { await app.molibooOwnership.refresh() }
+            if app.auth.isSignedIn { await app.molibooOwnership.refreshIfNeeded() }
         }
     }
 
@@ -685,7 +688,7 @@ struct MolibooMarketplaceDetail: View {
         .accessibilityIdentifier("moliboo.marketplace.detail.\(character.key)")
         .task {
             await manager.refreshCatalog()
-            if app.auth.isSignedIn { await app.molibooOwnership.refresh() }
+            if app.auth.isSignedIn { await app.molibooOwnership.refreshIfNeeded() }
         }
     }
 
@@ -721,7 +724,7 @@ struct MolibooMarketplaceDetail: View {
             operationMessage = app.molibooOwnership.error ?? "This account does not own \(character.name)."
             return
         }
-        if latest == nil { await manager.refreshCatalog() }
+        if latest == nil { await manager.refreshCatalog(force: true) }
         guard let descriptor = manager.latestByPackage[character.packageId] else {
             operationMessage = manager.lastError ?? "No approved signed pack is available."
             return
