@@ -468,6 +468,62 @@ enum AuthFieldSurface {
 
 // MARK: - Register
 
+/// "Did you mean …@gmail.com?" for common email-domain typos. Suggests only; never rewrites the
+/// address by itself. Pure, so it is unit-tested.
+enum EmailTypoSuggester {
+    /// Well-known domains, and the misspellings people actually type for them.
+    static let corrections: [String: String] = [
+        "gmial.com": "gmail.com", "gmai.com": "gmail.com", "gmal.com": "gmail.com", "gmali.com": "gmail.com",
+        "gamil.com": "gmail.com", "gnail.com": "gmail.com", "gmail.co": "gmail.com", "gmail.cm": "gmail.com",
+        "gmail.con": "gmail.com", "gmail.om": "gmail.com", "gmaill.com": "gmail.com", "googlemail.co": "googlemail.com",
+        "hotmial.com": "hotmail.com", "hotmal.com": "hotmail.com", "hotmai.com": "hotmail.com", "hotmail.co": "hotmail.com",
+        "hotmail.con": "hotmail.com", "hotmil.com": "hotmail.com", "homail.com": "hotmail.com",
+        "outlok.com": "outlook.com", "outllok.com": "outlook.com", "outlook.co": "outlook.com", "outlook.con": "outlook.com",
+        "yaho.com": "yahoo.com", "yahooo.com": "yahoo.com", "yahoo.co": "yahoo.com", "yahoo.con": "yahoo.com", "yhoo.com": "yahoo.com",
+        "iclod.com": "icloud.com", "icoud.com": "icloud.com", "icloud.co": "icloud.com", "icloud.con": "icloud.com", "iclould.com": "icloud.com",
+        "protonmail.co": "protonmail.com", "protonmial.com": "protonmail.com", "proton.me.com": "proton.me",
+        "live.co": "live.com", "msn.co": "msn.com", "aol.co": "aol.com",
+    ]
+
+    static func suggestion(for raw: String) -> String? {
+        let email = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let at = email.lastIndex(of: "@") else { return nil }
+        let local = email[..<at]
+        let domain = email[email.index(after: at)...].lowercased()
+        guard !local.isEmpty, !domain.isEmpty, let fixed = corrections[domain] else { return nil }
+        return String(local) + "@" + fixed
+    }
+}
+
+/// The one inline suggestion row under an email field. Tap to use the corrected address.
+struct AuthEmailSuggestion: View {
+    @Binding var email: String
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if let suggestion = EmailTypoSuggester.suggestion(for: email) {
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(reduceMotion ? nil : .snappy) { email = suggestion }
+                } label: {
+                    Text("Did you mean \(Text(suggestion).bold())?")
+                        .font(.footnote)
+                        .foregroundStyle(app.appearance.liveAccent)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Did you mean \(suggestion)? Double-tap to use it.")
+                .accessibilityIdentifier("auth.email.suggestion")
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: EmailTypoSuggester.suggestion(for: email))
+    }
+}
+
 struct RegisterView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -496,6 +552,7 @@ struct RegisterView: View {
                     .autocorrectionDisabled()
                     .submitLabel(.next)
                     .onSubmit { focus = .handle }
+                AuthEmailSuggestion(email: $email)
                 AuthGlassField(title: "Username", symbol: "at", text: $handle, message: handleMessage,
                                focus: $focus, focusValue: Field.handle, identifier: "auth.register.handle")
                     .textContentType(.username)

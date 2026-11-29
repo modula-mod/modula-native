@@ -152,4 +152,16 @@ final class Round5Tests: XCTestCase {
         XCTAssertEqual(S.arrange(all, slot: nil, ownedOnly: false, query: "sky", sort: .name).map(\.id), ["Aurora Halo"])
         XCTAssertEqual(S.arrange(all, slot: nil, ownedOnly: false, query: "  boots ", sort: .name).map(\.id), ["Moss Boots"])
     }
+
+    // MARK: Auth — email typo suggestion
+
+    func testEmailTypoSuggesterFixesCommonDomainsOnly() {
+        XCTAssertEqual(EmailTypoSuggester.suggestion(for: "andy@gmial.com"), "andy@gmail.com")
+        XCTAssertEqual(EmailTypoSuggester.suggestion(for: " Andy.Smith@HOTMIAL.COM "), "Andy.Smith@hotmail.com")
+        XCTAssertEqual(EmailTypoSuggester.suggestion(for: "a@icloud.co"), "a@icloud.com")
+        XCTAssertNil(EmailTypoSuggester.suggestion(for: "andy@gmail.com"))
+        XCTAssertNil(EmailTypoSuggester.suggestion(for: "andy@modula.digital"))
+        XCTAssertNil(EmailTypoSuggester.suggestion(for: "@gmial.com"))
+        XCTAssertNil(EmailTypoSuggester.suggestion(for: "gmial.com"))
+    }
 }
