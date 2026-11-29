@@ -424,7 +424,7 @@ struct OnboardingLockScreenPreview: View {
                     Spacer()
                     Text("now").font(.caption).foregroundStyle(.secondary)
                 }
-                Text(sample.body).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(sample.body).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
             }
         }
         .padding(ModulaSpacing.sm)

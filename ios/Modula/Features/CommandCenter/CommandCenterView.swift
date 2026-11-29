@@ -339,7 +339,7 @@ struct CommandCenterView: View {
             HStack(spacing: 12) {
                 icon.frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium)).lineLimit(1)
+                    Text(title).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
                     if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 0)

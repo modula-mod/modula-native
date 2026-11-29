@@ -296,7 +296,7 @@ struct MolibooInventoryView: View {
     private func cell(_ e: MolibooInventoryEntry) -> some View {
         VStack(spacing: 4) {
             MolibooItemIcon(iconKey: e.item.iconKey, size: 72, locked: !e.usable)
-            HStack(spacing: 4) { MolibooRarityDot(rarity: e.item.rarity); Text(e.item.name).font(.caption2.weight(.semibold)).lineLimit(1) }
+            HStack(spacing: 4) { MolibooRarityDot(rarity: e.item.rarity); Text(e.item.name).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75) }
             Text(statusLine(e)).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(8)

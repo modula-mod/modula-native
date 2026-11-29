@@ -893,7 +893,7 @@ struct SettingsCompactIdentity: View {
                 .matchedGeometryEffect(id: "settings.identity.avatar", in: namespace, isSource: true)
             Text(displayName)
                 .font(.headline.weight(.semibold))
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.75)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(displayName)
@@ -1210,7 +1210,7 @@ struct AppearanceSettingsView: View {
                     Text(store.tabBar.map(\.title).joined(separator: " · "))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")

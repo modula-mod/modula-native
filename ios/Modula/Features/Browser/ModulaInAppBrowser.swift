@@ -865,7 +865,7 @@ struct ModulaInAppBrowserView: View {
             HStack(spacing: 10) {
                 ModulaAvatar(initials: post.author?.initials ?? "?", url: post.author?.avatarURL, size: 38)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(post.author?.displayName ?? "Post").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(post.author?.displayName ?? "Post").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                     if let handle = post.author?.handle {
                         Text("@\(handle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -1005,7 +1005,7 @@ struct ModulaInAppBrowserView: View {
                         Text(title)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -1183,7 +1183,7 @@ struct ModulaInAppBrowserView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(chat.senderName.map { "Shared by \($0)" } ?? "Shared in a chat")
                         .font(.footnote.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                     if let title = chat.chatTitle, !title.isEmpty, title != chat.senderName {
                         Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -1526,7 +1526,7 @@ private struct ModulaReaderView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 if let byline = article.byline, !byline.isEmpty {
-                    Text(byline).lineLimit(1)
+                    Text(byline).lineLimit(1).minimumScaleFactor(0.75)
                     Text("·")
                 }
                 Text("\(readingMinutes) min read")
@@ -1803,7 +1803,7 @@ struct ModulaRichLinkCard: View {
                         Text(title)
                             .font(.caption)
                             .foregroundStyle(.white)
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -1828,7 +1828,7 @@ struct ModulaRichLinkCard: View {
             Text("From \(preview.domain)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.75)
                 .padding(.leading, 12)
         }
         .contentShape(Rectangle())

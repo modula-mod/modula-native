@@ -697,7 +697,7 @@ struct SettingsTileRow: View {
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: symbol)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).foregroundStyle(.primary).lineLimit(1)
+                    Text(title).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -761,7 +761,7 @@ struct SettingsProfileHeaderRow: View {
             HStack(spacing: 14) {
                 ModulaAvatar(initials: initials, url: avatarURL, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    Text(name).font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                     Text(handle.map { "\($0) · Edit profile" } ?? "Sign in").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -1259,7 +1259,7 @@ struct TelegramRow: View {
                     .accessibilityHidden(true)
                 Text(title)
                     .foregroundStyle(titleColor ?? .primary)
-                    .lineLimit(1)
+                    .lineLimit(1).minimumScaleFactor(0.75)
                 Spacer(minLength: 8)
                 if let badge, badge > 0 {
                     Text(badge > 99 ? "99+" : "\(badge)")
@@ -1270,7 +1270,7 @@ struct TelegramRow: View {
                         .background(Color.red, in: Capsule())
                 }
                 if let value, !value.isEmpty {
-                    Text(value).foregroundStyle(.secondary).lineLimit(1)
+                    Text(value).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
                 }
                 if titleColor == nil {
                     Image(systemName: "chevron.right")

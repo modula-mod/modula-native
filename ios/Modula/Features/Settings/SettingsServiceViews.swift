@@ -377,7 +377,7 @@ struct HelpContactView: View {
                             Image(systemName: SupportCategory(rawValue: item.category)?.symbol ?? "bubble.left")
                                 .frame(width: 28).foregroundStyle(.tint)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.subject).font(.body.weight(.medium)).lineLimit(1)
+                                Text(item.subject).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
                                 Text([item.reference, item.createdDate?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
