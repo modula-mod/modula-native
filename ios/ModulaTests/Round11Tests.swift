@@ -203,4 +203,14 @@ final class Round11Tests: XCTestCase {
         XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: true, expensive: true, lowPower: false), 0)
         XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: true, expensive: false, lowPower: false), 6)
     }
+
+    // MARK: Board
+
+    func testTrendingBoardWidgetIsRegistered() {
+        XCTAssertTrue(BoardWidgetKind.allCases.contains(.trending))
+        XCTAssertEqual(BoardWidgetKind.trending.title, "Trending")
+        XCTAssertEqual(BoardWidgetKind.trending.sizes, [.medium, .large])
+        XCTAssertEqual(BoardWidgetKind.trending.category, .people)
+        XCTAssertEqual(BoardWidgetKind(rawValue: "trending"), .trending)
+    }
 }

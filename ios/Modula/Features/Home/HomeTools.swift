@@ -375,6 +375,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case focus, decide, quote, breathe, water, yearProgress
     case habit, calculator, converter, photoFrame
     case molibooCare, drafts
+    case trending
     var id: Self { self }
 
     var title: String {
@@ -409,6 +410,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: "Photo Frame"
         case .molibooCare: "Moliboo Care"
         case .drafts: "Drafts"
+        case .trending: "Trending"
         }
     }
 
@@ -444,6 +446,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: "photo.fill"
         case .molibooCare: "heart.fill"
         case .drafts: "doc.text.fill"
+        case .trending: "number"
         }
     }
 
@@ -479,6 +482,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: "A photo from your library"
         case .molibooCare: "Streak, coins and your next achievement"
         case .drafts: "Unfinished posts — pick up where you left off"
+        case .trending: "Top tags people are posting right now"
         }
     }
 
@@ -502,6 +506,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: [.small, .medium, .large, .tall, .circle]
         case .molibooCare: [.small, .medium]
         case .drafts: [.medium]
+        case .trending: [.medium, .large]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -994,6 +999,7 @@ struct BoardWidgetView: View {
             case .photoFrame: BoardPhotoFrameFace(size: size, widgetID: widget.id)
             case .molibooCare: BoardMolibooCareFace(size: size)
             case .drafts: BoardDraftsFace(size: size)
+            case .trending: BoardTrendingFace(size: size)
             case .weather, .nowPlaying, .photos: BoardGatedFace(kind: shownKind, size: size)
             }
         }
@@ -2401,6 +2407,7 @@ struct BoardView: View {
         case .moliboo: app.navigation.push(.settings(.moliboo))
         case .molibooCare: app.navigation.push(.settings(.moliboo))
         case .drafts: resumeLatestDraft()
+        case .trending: app.navigation.push(.discover(.topics))
         case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
@@ -4153,6 +4160,7 @@ extension BoardWidgetKind {
         case .activity, .streak, .breathe, .water, .habit: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
         case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
+        case .trending: .people
         }
     }
 }
