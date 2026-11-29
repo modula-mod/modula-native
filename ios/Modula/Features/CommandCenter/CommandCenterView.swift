@@ -282,6 +282,10 @@ struct CommandCenterView: View {
             }
             quickActionButton(title: "Search", symbol: "magnifyingglass") { openSearch() }
             quickActionButton(title: "AI Mode", symbol: "pencil.and.scribble") { openIntelligence() }
+            // Only when App Lock is on: lock Modula straight from the palette.
+            if app.appLock.enabled {
+                quickActionButton(title: "Lock", symbol: "lock.fill") { lockNow() }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -292,6 +296,8 @@ struct CommandCenterView: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
                 .modulaGlass(in: Capsule(), interactive: true)
@@ -321,6 +327,15 @@ struct CommandCenterView: View {
             }
         default:
             break
+        }
+    }
+
+    private func lockNow() {
+        dismiss()
+        // Let the sheet start closing so the lock fades in over the shell, not under the sheet.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            app.lockNow()
         }
     }
 

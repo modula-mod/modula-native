@@ -102,6 +102,17 @@ final class AppLockStore {
         autoPromptArmed = true
     }
 
+    /// "Lock Now": locks immediately without leaving the app. Only when App Lock is on and there
+    /// is something to unlock with (a passcode, or the user's explicit slide-only choice).
+    @discardableResult
+    func lockNow() -> Bool {
+        guard settings.enabled, !isLocked, hasPasscode || settings.slideOnlyAllowed else { return false }
+        isLocked = true
+        // Face ID prompts straight away, as after a background relock.
+        autoPromptArmed = true
+        return true
+    }
+
     func recordBackground() {
         guard !isAuthenticating else { return }
         backgroundedAt = ContinuousClock.now

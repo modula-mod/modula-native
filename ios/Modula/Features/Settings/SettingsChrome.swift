@@ -985,6 +985,13 @@ struct PrivacySafetySettingsPage: View {
                     get: { lock.settings.hideInAppSwitcher },
                     set: { lock.setHideInAppSwitcher($0) }
                 ))
+                if lock.enabled {
+                    SettingsDivider()
+                    SettingsTileRow(title: "Lock Now", subtitle: "Lock Modula without leaving the app", symbol: "lock.fill", showsChevron: false) {
+                        app.lockNow()
+                    }
+                    .accessibilityIdentifier("settings.applock.lock-now")
+                }
             }
             if lock.enabled {
                 SettingsGroup(title: "Unlock Method", subtitle: "Your passcode always works as a backup, so you can’t get locked out.") {

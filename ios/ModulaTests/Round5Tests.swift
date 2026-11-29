@@ -99,4 +99,30 @@ final class Round5Tests: XCTestCase {
         try store.disableAndClearPasscode()
         XCTAssertFalse(store.hasPasscode)
     }
+
+    // MARK: App Lock — Lock Now
+
+    @MainActor
+    func testLockNowOnlyLocksWhenAppLockCanBeUnlocked() throws {
+        let suite = "round5.applock.locknow"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = AppLockStore(credentials: InMemoryAppLockCredentialStore(), biometrics: UnavailableBiometricAuthService(),
+                                 defaults: defaults, startsLockedIfEnabled: false)
+        // Off: nothing happens.
+        XCTAssertFalse(store.lockNow())
+        XCTAssertFalse(store.requiresUnlock)
+
+        try store.setPasscode("135790")
+        try store.setEnabled(true)
+        XCTAssertTrue(store.unlock(withPasscode: "135790"))
+        XCTAssertFalse(store.requiresUnlock)
+
+        XCTAssertTrue(store.lockNow())
+        XCTAssertTrue(store.requiresUnlock)
+        // Already locked: no-op.
+        XCTAssertFalse(store.lockNow())
+        XCTAssertTrue(store.unlock(withPasscode: "135790"))
+        XCTAssertFalse(store.requiresUnlock)
+    }
 }
