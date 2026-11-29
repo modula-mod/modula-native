@@ -76,7 +76,26 @@ final class ProductHubStore {
     /// Modules the account has installed (any non-removed state).
     var installedIDs: Set<String> { Set(installations.values.filter(\.isPresent).map(\.moduleId)) }
 
+    /// In-flight catalogue load. Launch fires `load()` from bootstrap,
+    /// `onAccountChange`, RootView and the dock; concurrent callers await the
+    /// same load instead of returning immediately with empty data (the old
+    /// `loading` bool) or re-running the full sequential load.
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+
     func load() async {
+        if let inFlight = loadTask { await inFlight.value; return }
+        // Created on @MainActor, so the task runs on the main actor; no
+        // suspension point sits between the check above and this assignment.
+        // `defer` clears the handle on every exit so a later refresh can never
+        // find a stale completed task and silently no-op.
+        let task = Task { [weak self] in await self?.runLoad() }
+        loadTask = task
+        defer { loadTask = nil }
+        await task.value
+    }
+
+    /// The actual load; see `load()` for the in-flight dedup.
+    private func runLoad() async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
