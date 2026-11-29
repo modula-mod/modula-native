@@ -9,6 +9,8 @@ struct SearchScreen: View {
     @State private var dismissedError: String?
     @State private var allCounts: [ChromeScope: Int] = [:]
     @AppStorage("search.saved.v1") private var savedRaw = ""
+    /// People you opened from Search, newest first (on this iPhone only).
+    @State private var recentPeople: [SearchRecentPerson] = SearchRecentPeople.load()
     @Namespace private var scopeNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -69,10 +71,13 @@ struct SearchScreen: View {
                     molibooResults(limit: nil)
                 } else if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chromeScope != .topics {
                     if !savedSearches.isEmpty { savedRow }
+                    if !recentPeople.isEmpty { recentPeopleRow }
                     DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 })
                 } else {
-                    if chromeScope == .all, !molibooMatches.isEmpty {
-                        molibooResults(limit: 3)
+                    // One local Moliboo match pass per render (was two: the check, then the list).
+                    if chromeScope == .all {
+                        let matches = molibooMatches
+                        if !matches.isEmpty { molibooResults(limit: 3, matches: matches) }
                     }
                     results
                 }
@@ -109,14 +114,19 @@ struct SearchScreen: View {
                 }
             }
         }
-        .onChange(of: query) { _, _ in scheduleSearch() }
+        .onChange(of: query) { _, _ in
+            // Bug fix: per-scope chip counts belonged to the previous query until an All search
+            // happened to return a different number of hits.
+            if chromeScope != .all { allCounts = [:] }
+            scheduleSearch()
+        }
         .onChange(of: chromeScope) { _, _ in
             // Scope is local state: replacing the route here re-created (popped + pushed) the
             // whole screen, which flashed the bar, dropped the tabs and looked like Search reopening.
             guard chromeScope != .moliboos else { return }
             Task { await app.discover.performSearch(query: query, section: chromeScope.section) }
         }
-        .onChange(of: app.discover.search.results.count) { _, _ in
+        .onChange(of: app.discover.search.results.map(\.id)) { _, _ in
             if chromeScope == .all { allCounts = Self.counts(app.discover.search.results) }
         }
         .task {
@@ -220,8 +230,9 @@ struct SearchScreen: View {
             }
     }
 
-    @ViewBuilder private func molibooResults(limit: Int?) -> some View {
-        let matches = limit.map { Array(molibooMatches.prefix($0)) } ?? molibooMatches
+    @ViewBuilder private func molibooResults(limit: Int?, matches all: [ModulaMascotKind]? = nil) -> some View {
+        let source = all ?? molibooMatches
+        let matches = limit.map { Array(source.prefix($0)) } ?? source
         if matches.isEmpty {
             ModulaEmptyState(title: "No Moliboos match “\(query)”", message: "Try a name like Pip or a trait like sleepy.", symbol: "pawprint")
         } else {
@@ -313,6 +324,9 @@ struct SearchScreen: View {
 
     private func open(_ hit: SearchHit) {
         DiscoverSearchRecents.record(query)
+        if hit.entityType == "profile", let person = hit.person {
+            recentPeople = SearchRecentPeople.record(SearchRecentPerson(person))
+        }
         if let destination = hit.destination {
             app.navigation.push(destination)
             HapticEngine.shared.play(.navigation)
@@ -389,7 +403,7 @@ struct SearchScreen: View {
         var list = savedSearches.filter { $0.caseInsensitiveCompare(t) != .orderedSame }
         let adding = list.count == savedSearches.count
         if adding { list.insert(t, at: 0) }
-        withAnimation(.snappy) { savedRaw = list.prefix(20).joined(separator: "\n") }
+        withAnimation(reduceMotion ? nil : .snappy) { savedRaw = list.prefix(20).joined(separator: "\n") }
         HapticEngine.shared.play(adding ? .success : .selection)
         app.navigation.flash(adding ? "Search saved" : "Removed from saved", symbol: adding ? "bookmark.fill" : "bookmark.slash")
     }
@@ -436,6 +450,62 @@ struct SearchScreen: View {
         }
         .modulaAppear()
         .accessibilityIdentifier("search.saved")
+    }
+
+    /// New: people you opened from Search, so a profile you just looked up is one tap away.
+    private var recentPeopleRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Recently viewed").font(.headline)
+                Spacer(minLength: 8)
+                Button("Clear") {
+                    SearchRecentPeople.clear()
+                    withAnimation(reduceMotion ? nil : .snappy) { recentPeople = [] }
+                    HapticEngine.shared.play(.selection)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("search.recent-people.clear")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(recentPeople) { person in
+                        Button {
+                            recentPeople = SearchRecentPeople.record(person)
+                            app.navigation.push(.profile(person.routeID, .overview))
+                            HapticEngine.shared.play(.navigation)
+                        } label: {
+                            VStack(spacing: 6) {
+                                ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 56, name: person.displayName)
+                                Text(person.firstName)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.65)
+                                    .frame(width: 64)
+                            }
+                            .frame(minWidth: 64, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .contextMenu {
+                            Button("Remove", systemImage: "xmark.circle", role: .destructive) {
+                                withAnimation(reduceMotion ? nil : .snappy) {
+                                    recentPeople = SearchRecentPeople.remove(id: person.id)
+                                }
+                            }
+                        }
+                        .accessibilityLabel("\(person.displayName), @\(person.handle)")
+                        .accessibilityHint("Opens their profile")
+                        .accessibilityIdentifier("search.recent-person.\(person.id)")
+                    }
+                }
+            }
+            .modulaHorizontalRail()
+            .scrollClipDisabled()
+        }
+        .modulaAppear()
+        .accessibilityIdentifier("search.recent-people")
     }
 
     private func typeaheadRow(_ items: [String]) -> some View {
@@ -495,5 +565,74 @@ private struct SearchMolibooRow: View {
         .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("search.moliboo.\(kind.rawValue)")
+    }
+}
+
+
+/// A person opened from Search, kept on this iPhone for the "Recently viewed" row.
+struct SearchRecentPerson: Codable, Hashable, Identifiable, Sendable {
+    let id: String
+    let routeID: String
+    let displayName: String
+    let handle: String
+    let avatarURL: URL?
+
+    init(id: String, routeID: String, displayName: String, handle: String, avatarURL: URL?) {
+        self.id = id
+        self.routeID = routeID
+        self.displayName = displayName
+        self.handle = handle
+        self.avatarURL = avatarURL
+    }
+
+    init(_ person: DiscoverPerson) {
+        self.init(id: person.id, routeID: person.routeID, displayName: person.displayName, handle: person.handle, avatarURL: person.avatarURL)
+    }
+
+    var initials: String {
+        let parts = displayName.split(separator: " ")
+        if parts.count >= 2 { return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased() }
+        return String(displayName.prefix(2)).uppercased()
+    }
+
+    var firstName: String {
+        displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? displayName
+    }
+}
+
+enum SearchRecentPeople {
+    static let key = "search.recentPeople.v1"
+    static let limit = 10
+
+    static func load(defaults: UserDefaults = .standard) -> [SearchRecentPerson] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([SearchRecentPerson].self, from: data)) ?? []
+    }
+
+    /// Newest first, one entry per person, capped at `limit`.
+    static func merged(_ list: [SearchRecentPerson], adding person: SearchRecentPerson) -> [SearchRecentPerson] {
+        Array(([person] + list.filter { $0.id != person.id }).prefix(limit))
+    }
+
+    @discardableResult
+    static func record(_ person: SearchRecentPerson, defaults: UserDefaults = .standard) -> [SearchRecentPerson] {
+        let list = merged(load(defaults: defaults), adding: person)
+        save(list, defaults: defaults)
+        return list
+    }
+
+    @discardableResult
+    static func remove(id: String, defaults: UserDefaults = .standard) -> [SearchRecentPerson] {
+        let list = load(defaults: defaults).filter { $0.id != id }
+        save(list, defaults: defaults)
+        return list
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+    }
+
+    private static func save(_ list: [SearchRecentPerson], defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: key) }
     }
 }
