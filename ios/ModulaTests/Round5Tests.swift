@@ -164,4 +164,13 @@ final class Round5Tests: XCTestCase {
         XCTAssertNil(EmailTypoSuggester.suggestion(for: "@gmial.com"))
         XCTAssertNil(EmailTypoSuggester.suggestion(for: "gmial.com"))
     }
+
+    // MARK: Browser — tracker rule cache key
+
+    func testTrackerRuleIdentifierIsStableAndContentAddressed() {
+        let a = ModulaBrowserWarmup.trackerRuleIdentifier(for: "[{\"a\":1}]")
+        XCTAssertEqual(a, ModulaBrowserWarmup.trackerRuleIdentifier(for: "[{\"a\":1}]"))
+        XCTAssertNotEqual(a, ModulaBrowserWarmup.trackerRuleIdentifier(for: "[{\"a\":2}]"))
+        XCTAssertTrue(a.hasPrefix("modula.trackers.v2."))
+    }
 }

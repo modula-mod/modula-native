@@ -1976,6 +1976,13 @@ enum ModulaBrowserWarmup {
         }
     }
 
+    /// Stable across launches (unlike `hashValue`): changes only when the rule JSON changes.
+    nonisolated static func trackerRuleIdentifier(for json: String) -> String {
+        var hash: UInt64 = 5381
+        for byte in json.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
+        return "modula.trackers.v2." + String(hash, radix: 36)
+    }
+
     /// A small, cheap block list of well-known ad/tracker hosts (third-party loads only).
     private static func compileTrackerRules() {
         let hosts = [
@@ -1989,9 +1996,21 @@ enum ModulaBrowserWarmup {
             ["trigger": ["url-filter": "^https?://([a-z0-9-]+\\.)*\(NSRegularExpression.escapedPattern(for: host))", "load-type": ["third-party"]],
              "action": ["type": "block"]]
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: rules), let json = String(data: data, encoding: .utf8) else { return }
-        WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "modula.trackers.v1", encodedContentRuleList: json) { list, _ in
-            Task { @MainActor in trackerRules = list }
+        guard let data = try? JSONSerialization.data(withJSONObject: rules), let json = String(data: data, encoding: .utf8),
+              let store = WKContentRuleListStore.default() else { return }
+        // Speed: the compiled list is cached on disk by WebKit. Look it up first (a cheap read) and
+        // only compile when this exact rule set has never been compiled. Before, every launch
+        // recompiled it on first browser open, and that first page loaded without tracker rules.
+        let identifier = trackerRuleIdentifier(for: json)
+        store.lookUpContentRuleList(forIdentifier: identifier) { cached, _ in
+            if let cached {
+                Task { @MainActor in trackerRules = cached }
+                return
+            }
+            // Re-fetch the store here rather than capture it (it isn't Sendable).
+            WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, _ in
+                Task { @MainActor in trackerRules = list }
+            }
         }
     }
 }
