@@ -47,9 +47,9 @@ struct StoryRing: View {
     private var plusBadge: some View {
         Image(systemName: "plus")
             .font(.system(size: 11, weight: .heavy))
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.modulaOnPrimary)
             .frame(width: 20, height: 20)
-            .background(accent, in: Circle())
+            .background(Color.modulaPrimaryFill, in: Circle())
             .overlay(Circle().stroke(ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas, lineWidth: 2.5))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .accessibilityHidden(true)
@@ -488,11 +488,12 @@ struct StoryCenteredCarousel: View {
                     Text(own?.hasStories == true ? "Add to story" : "Add story")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
+                    // Action buttons are black/white, never the accent.
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.modulaOnPrimary)
                         .frame(width: 32, height: 32)
-                        .background(app.appearance.liveAccent, in: Circle())
+                        .background(Color.modulaPrimaryFill, in: Circle())
                 }
                 .padding(.leading, 16)
                 .padding(.trailing, 6)
