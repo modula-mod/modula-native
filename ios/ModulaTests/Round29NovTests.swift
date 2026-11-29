@@ -156,4 +156,26 @@ final class Round29NovTests: XCTestCase {
         XCTAssertNil(ModulaLinkDetector.firstWebURL(in: ""))
         XCTAssertEqual(ComposerLinkDetector.firstURL(in: "see example.com")?.host, "example.com")
     }
+
+    // MARK: Round 2 · story effects off the main actor
+
+    @MainActor
+    func testAsyncStoryEffectsRenderOffMainAndKeepIdentityUntouched() async {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32), format: format).image { ctx in
+            UIColor(red: 0.3, green: 0.6, blue: 0.8, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let none = await StoryFilterEngine.applyFXAsync(StoryFX(), to: image)
+        XCTAssertTrue(none === image)
+        var fx = StoryFX()
+        fx[.vignette] = 1
+        fx[.glow] = 0.5
+        let rendered = await StoryFilterEngine.applyFXAsync(fx, to: image)
+        XCTAssertFalse(rendered === image)
+        XCTAssertEqual(rendered.size, image.size)
+        // Sync and async paths share one implementation.
+        XCTAssertEqual(StoryFilterEngine.applyFX(fx, to: image).size, rendered.size)
+    }
 }

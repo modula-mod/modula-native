@@ -1774,31 +1774,62 @@ extension StoryFilterEngine {
     nonisolated(unsafe) private static let fxContext = CIContext(options: [.useSoftwareRenderer: false])
 
     /// Person mask for "Blur back", computed once per photo (segmentation is the slow step).
-    @MainActor private static var maskCache: (image: UIImage, mask: CIImage)?
+    @MainActor private static var maskCache: (image: UIImage, mask: UIImage)?
 
-    @MainActor
-    private static func personMask(for source: UIImage?, fallback: CIImage) -> CIImage? {
-        if let source, let cached = maskCache, cached.image === source { return cached.mask }
-        let input = source?.cgImage.map { CIImage(cgImage: $0) } ?? fallback
+    /// Vision person segmentation (the slowest step of "Blur back"); safe on any executor.
+    nonisolated static func segmentPerson(_ image: UIImage) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
         let seg = CIFilter.personSegmentation()
-        seg.inputImage = input
+        seg.inputImage = CIImage(cgImage: cg)
         seg.qualityLevel = 1
         guard let raw = seg.outputImage,
-              let cg = fxContext.createCGImage(raw, from: raw.extent) else { return nil }
-        let mask = CIImage(cgImage: cg)
+              let mask = fxContext.createCGImage(raw, from: raw.extent) else { return nil }
+        return UIImage(cgImage: mask)
+    }
+
+    @MainActor
+    private static func personMask(for source: UIImage?, fallback: UIImage) -> UIImage? {
+        if let source, let cached = maskCache, cached.image === source { return cached.mask }
+        guard let mask = segmentPerson(source ?? fallback) else { return nil }
+        if let source { maskCache = (source, mask) }
+        return mask
+    }
+
+    /// Same mask, but a cache miss segments on a background executor.
+    @MainActor
+    static func personMaskAsync(for source: UIImage?, fallback: UIImage) async -> UIImage? {
+        if let source, let cached = maskCache, cached.image === source { return cached.mask }
+        let input = source ?? fallback
+        guard let mask = await Task.detached(priority: .userInitiated, operation: { segmentPerson(input) }).value else { return nil }
         if let source { maskCache = (source, mask) }
         return mask
     }
 
     @MainActor
     static func applyFX(_ fx: StoryFX, to image: UIImage, maskSource: UIImage? = nil) -> UIImage {
+        guard !fx.isIdentity else { return image }
+        let mask = fx[.blur] > 0.01 ? personMask(for: maskSource, fallback: image) : nil
+        return applyFXSync(fx, to: image, mask: mask)
+    }
+
+    /// Speed: effects (blur back, glow, grain…) render on a background executor; only the mask cache lookup
+    /// touches the main actor. Finishes the round-1 move of the filter render off main.
+    @MainActor
+    static func applyFXAsync(_ fx: StoryFX, to image: UIImage, maskSource: UIImage? = nil) async -> UIImage {
+        guard !fx.isIdentity else { return image }
+        let mask = fx[.blur] > 0.01 ? await personMaskAsync(for: maskSource, fallback: image) : nil
+        return await Task.detached(priority: .userInitiated) { applyFXSync(fx, to: image, mask: mask) }.value
+    }
+
+    nonisolated static func applyFXSync(_ fx: StoryFX, to image: UIImage, mask maskImage: UIImage?) -> UIImage {
         guard !fx.isIdentity, let cg = image.cgImage else { return image }
         let source = CIImage(cgImage: cg)
         let extent = source.extent
         var out = source
 
         if fx[.blur] > 0.01 {
-            if let mask = personMask(for: maskSource, fallback: out) {
+            if let maskCG = maskImage?.cgImage {
+                let mask = CIImage(cgImage: maskCG)
                 let scaled = mask.transformed(by: CGAffineTransform(scaleX: extent.width / mask.extent.width, y: extent.height / mask.extent.height))
                 let blurred = out.clampedToExtent().applyingGaussianBlur(sigma: 4 + 22 * fx[.blur]).cropped(to: extent)
                 let blend = CIFilter.blendWithMask()
@@ -4339,7 +4370,9 @@ struct StoryCreateView: View {
             guard !Task.isCancelled, let sourceImage else { return }
             let filtered = await StoryFilterEngine.applyAsync(filter.id, to: sourceImage, intensity: filterIntensity)
             guard !Task.isCancelled, sourceImage === self.sourceImage else { return }
-            filteredPreview = fx.isIdentity ? filtered : StoryFilterEngine.applyFX(fx, to: filtered, maskSource: sourceImage)
+            let finished = fx.isIdentity ? filtered : await StoryFilterEngine.applyFXAsync(fx, to: filtered, maskSource: sourceImage)
+            guard !Task.isCancelled, sourceImage === self.sourceImage else { return }
+            filteredPreview = finished
             scheduleBake(delay: 0)
         }
     }
