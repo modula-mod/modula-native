@@ -203,8 +203,35 @@ final class ActivityStore {
     func clearActionError() { actionError = nil }
 
     func dismiss(_ events: [ActivityEvent], mode: ActivityMode) {
-        for event in events { removeLocally(event.id, mode: mode) }
-        dismissedIDs.formUnion(events.map(\.id))
+        // Speed: one pass over the list for the whole batch (was one pass per removed event).
+        let ids = Set(events.map(\.id))
+        if var state = modes[mode] {
+            state.events.removeAll { ids.contains($0.id) }
+            modes[mode] = state
+        }
+        dismissedIDs.formUnion(ids)
+        persistDismissed()
+    }
+
+    /// Undo for `dismiss`: the events come back in time order and stop being hidden.
+    func restore(_ events: [ActivityEvent], mode: ActivityMode) {
+        let ids = Set(events.map(\.id))
+        dismissedIDs.subtract(ids)
+        persistDismissed()
+        guard var state = modes[mode] else { return }
+        state.events = Self.merging(events, into: state.events)
+        modes[mode] = state
+    }
+
+    /// Puts `restored` back into `events` (newest first), skipping any already there.
+    nonisolated static func merging(_ restored: [ActivityEvent], into events: [ActivityEvent]) -> [ActivityEvent] {
+        let present = Set(events.map(\.id))
+        let missing = restored.filter { !present.contains($0.id) }
+        guard !missing.isEmpty else { return events }
+        return (events + missing).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    private func persistDismissed() {
         UserDefaults.standard.set(Array(dismissedIDs.prefix(800)), forKey: "activity.dismissed.v1")
     }
 

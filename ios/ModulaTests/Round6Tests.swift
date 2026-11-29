@@ -59,4 +59,16 @@ final class Round6Tests: XCTestCase {
         XCTAssertEqual(SavedStore.restoreIndex(12, count: 4), 4)
         XCTAssertEqual(SavedStore.restoreIndex(-1, count: 4), 0)
     }
+
+    func testActivityRestoreMergesBackInTimeOrder() {
+        let now = Date()
+        func ev(_ id: String, _ minutesAgo: Double) -> ActivityEvent {
+            ActivityEvent(id: id, kind: .like, actor: nil, actors: [], createdAt: now.addingTimeInterval(-minutesAgo * 60), isRead: true,
+                          subject: nil, preview: nil, destination: .none, descriptionText: "liked your post", groupHint: nil, requestID: nil)
+        }
+        let list = [ev("a", 1), ev("c", 30)]
+        let merged = ActivityStore.merging([ev("b", 10), ev("a", 1)], into: list)
+        XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(ActivityStore.merging([], into: list).map(\.id), ["a", "c"])
+    }
 }
