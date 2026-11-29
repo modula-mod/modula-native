@@ -934,6 +934,7 @@ struct VerifyEmailView: View {
 // MARK: - Reset
 
 struct ResetPasswordView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @State private var token = ""
     @State private var password = ""
@@ -1003,7 +1004,7 @@ struct ResetPasswordView: View {
             try await app.client.resetPassword(token: token, newPassword: password)
             password = ""
             confirm = ""
-            withAnimation(.snappy) { done = true }
+            withAnimation(reduceMotion ? nil : .snappy) { done = true }
         } catch let api as APIError {
             error = api.userFacingMessage
             shake += 1
