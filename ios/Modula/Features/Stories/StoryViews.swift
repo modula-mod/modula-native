@@ -927,10 +927,11 @@ struct StoryViewer: View {
             let current = currentItem?.id ?? initialID
             engine.resize(count: ids.count, keepingIndex: ids.firstIndex(of: current))
         }
-        .onChange(of: engine.index) { _, _ in
+        .onChange(of: engine.index) { _, index in
             replyDraft = ""
             reactedLocally = currentItem?.viewerReaction != nil
             replyFocused = false
+            prefetchUpcoming(from: index)
         }
         .onChange(of: replyFocused) { _, focused in
             if focused {
@@ -939,7 +940,10 @@ struct StoryViewer: View {
                 engine.resume()
             }
         }
-        .onAppear { engine.autoAdvance = storyAutoAdvance }
+        .onAppear {
+            engine.autoAdvance = storyAutoAdvance
+            prefetchUpcoming(from: engine.index)
+        }
         .onChange(of: scenePhase) { _, phase in
             engine.isAppActive = phase == .active
             if phase != .active { engine.pause() } else if !holding, !replyFocused { engine.resume() }
@@ -1003,6 +1007,21 @@ struct StoryViewer: View {
         app.stories.capabilities.reply && app.messaging.capabilities.send
     }
 
+    /// Speed: the next photo stories are fetched and decoded while the current one plays,
+    /// so a tap forward shows the image straight away instead of "Loading story…".
+    /// Same cache key and pixel size as `content(_:)`, so the viewer reuses the decode.
+    private func prefetchUpcoming(from index: Int) {
+        guard !ModulaPreferences.dataSaver, ModulaPreferences.preloadMedia else { return }
+        for item in StoryPrefetchPlan.upcomingImages(in: group.items, after: index) {
+            ModulaImagePrefetcher.prefetch(
+                url: item.media?.url,
+                cacheKey: "story:\(item.id)",
+                maximumPixelSize: ModulaFeedImage.maxPixels,
+                client: app.client
+            )
+        }
+    }
+
     private func advanceProgress(by delta: TimeInterval) {
         guard progressActive else { return }
         // Clamp so a long frame gap (e.g. after unpausing) never skips a story.
@@ -1030,7 +1049,7 @@ struct StoryViewer: View {
             switch item.kind {
             case .image:
                 if let url = item.media?.url {
-                    ModulaRemoteImage(url: url, cacheKey: "story:\(item.id)", retryID: retryID) { phase in
+                    ModulaRemoteImage(url: url, cacheKey: "story:\(item.id)", maximumPixelSize: ModulaFeedImage.maxPixels, retryID: retryID) { phase in
                         switch phase {
                         case .success(let image):
                             Image(uiImage: image)
@@ -1133,6 +1152,7 @@ struct StoryViewer: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                         HStack(spacing: 6) {
                             if group.items.count > 1 {
                                 Text("\(engine.index + 1) of \(group.items.count)")
@@ -1176,7 +1196,7 @@ struct StoryViewer: View {
                 Text(caption)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white)
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background {
@@ -1193,7 +1213,7 @@ struct StoryViewer: View {
 
             if replyFocused, let item, !item.isOwn {
                 quickReactions(item)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
             if let sentReceipt {
@@ -1281,6 +1301,8 @@ struct StoryViewer: View {
                     HapticEngine.shared.play(.success)
                     Task {
                         try? await Task.sleep(for: .seconds(1.1))
+                        // Bug fix: a second quick reaction inside 1.1 s was cut short by the first one's timer.
+                        guard burstEmoji == emoji else { return }
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { burstEmoji = nil }
                     }
                 } label: {
@@ -1421,10 +1443,10 @@ struct StoryViewer: View {
 
     private func showSentReceipt(_ text: String) {
         HapticEngine.shared.play(.success)
-        withAnimation(.easeOut(duration: 0.2)) { sentReceipt = text }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { sentReceipt = text }
         Task {
             try? await Task.sleep(for: .seconds(2))
-            if sentReceipt == text { withAnimation(.easeOut(duration: 0.25)) { sentReceipt = nil } }
+            if sentReceipt == text { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { sentReceipt = nil } }
         }
     }
 
@@ -1479,6 +1501,14 @@ struct StoryViewer: View {
                 app.navigation.flash("Couldn’t send report", symbol: "exclamationmark.triangle")
             }
         }
+    }
+}
+
+enum StoryPrefetchPlan {
+    /// The next `limit` photo stories after `index` (text and video items need no decode).
+    static func upcomingImages(in items: [StoryItem], after index: Int, limit: Int = 2) -> [StoryItem] {
+        guard index + 1 < items.count else { return [] }
+        return Array(items[(index + 1)...].filter { $0.kind == .image && $0.media?.url != nil }.prefix(limit))
     }
 }
 
