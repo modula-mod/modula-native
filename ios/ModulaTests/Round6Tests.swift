@@ -71,4 +71,15 @@ final class Round6Tests: XCTestCase {
         XCTAssertEqual(merged.map(\.id), ["a", "b", "c"])
         XCTAssertEqual(ActivityStore.merging([], into: list).map(\.id), ["a", "c"])
     }
+
+    func testBoardMoveWidgetToAnotherPage() {
+        var layout = BoardLayout.default
+        let first = layout.pages[0], second = layout.pages[1]
+        let widgetID = first.widgets[1].id
+        XCTAssertTrue(layout.moveWidget(widgetID, toPage: second.id))
+        XCTAssertFalse(layout.pages[0].widgets.contains { $0.id == widgetID })
+        XCTAssertEqual(layout.pages[1].widgets.last?.id, widgetID)
+        XCTAssertFalse(layout.moveWidget(widgetID, toPage: second.id), "already there")
+        XCTAssertFalse(layout.moveWidget("missing", toPage: first.id))
+    }
 }

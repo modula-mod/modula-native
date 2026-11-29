@@ -531,6 +531,18 @@ struct BoardPage: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct BoardLayout: Codable, Equatable, Sendable {
+    /// Moves a widget to the end of another page. False when either is missing or it's already there.
+    @discardableResult
+    mutating func moveWidget(_ id: String, toPage pageID: String) -> Bool {
+        guard let to = pages.firstIndex(where: { $0.id == pageID }),
+              let from = pages.firstIndex(where: { page in page.widgets.contains { $0.id == id } }),
+              from != to,
+              let j = pages[from].widgets.firstIndex(where: { $0.id == id }) else { return false }
+        let moving = pages[from].widgets.remove(at: j)
+        pages[to].widgets.append(moving)
+        return true
+    }
+
     var pages: [BoardPage]
     /// "spectral" or a nature scene raw value; "none" for the plain canvas.
     var wallpaper = "spectral"
@@ -736,6 +748,9 @@ final class BoardStore {
     }
 
     func reset() { mutate { $0 = .default } }
+
+    /// Undo for Delete Page / Reset Board: puts a whole earlier layout back.
+    func restore(_ snapshot: BoardLayout) { mutate { $0 = snapshot } }
 
     // MARK: Stopwatches (model state, so edit mode / page swipes / relaunch don't reset them)
 
@@ -2222,8 +2237,12 @@ struct BoardView: View {
                     if store.layout.pages.count > 1 {
                         Button("Delete Page", systemImage: "trash", role: .destructive) {
                             let index = page
+                            let before = store.layout
+                            let name = before.pages.indices.contains(index) ? before.pages[index].name : "Page"
                             withAnimation(reduceMotion ? nil : .snappy) { page = max(0, index - 1) }
                             store.mutate { if $0.pages.indices.contains(index) { $0.pages.remove(at: index) } }
+                            // New: a deleted page (and every widget on it) can be brought back.
+                            offerLayoutUndo("“\(name)” deleted", symbol: "trash", snapshot: before, page: index)
                         }
                     }
                     Divider()
@@ -2238,9 +2257,12 @@ struct BoardView: View {
                     }
                     Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
                     Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
+                        let before = store.layout
+                        let previousPage = page
                         dragID = nil
                         page = 0
                         withAnimation(reduceMotion ? nil : .spring) { store.reset() }
+                        offerLayoutUndo("Board reset", symbol: "arrow.counterclockwise", snapshot: before, page: previousPage)
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.body.weight(.semibold))
@@ -2253,6 +2275,26 @@ struct BoardView: View {
             Button { showsGallery = true } label: { Image(systemName: "plus") }
                 .accessibilityLabel("Add widget")
                 .accessibilityIdentifier("board.add")
+        }
+    }
+
+    /// Toast with Undo that restores `snapshot` and returns to `page`.
+    private func offerLayoutUndo(_ message: String, symbol: String, snapshot: BoardLayout, page target: Int) {
+        ModulaToastCenter.shared.show(message, symbol: symbol, actionTitle: "Undo") {
+            HapticEngine.shared.play(.success)
+            withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8)) {
+                store.restore(snapshot)
+                page = min(max(0, target), max(0, snapshot.pages.count - 1))
+            }
+        }
+    }
+
+    private func moveToPage(_ widget: BoardWidget, pageID: String) {
+        guard let target = store.layout.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        HapticEngine.shared.play(.success)
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8)) {
+            store.mutate { _ = $0.moveWidget(widget.id, toPage: pageID) }
+            page = target
         }
     }
 
@@ -2291,7 +2333,9 @@ struct BoardView: View {
                                             onRemove: { remove(widget.id) },
                                             onLongPress: { startEditing() },
                                             onDuplicate: { duplicate(widget, page: boardPage.id) },
-                                            onEditBoard: { startEditing() })
+                                            onEditBoard: { startEditing() },
+                                            moveTargets: store.layout.pages.filter { $0.id != boardPage.id }.map { BoardPageTarget(id: $0.id, name: $0.name) },
+                                            onMoveToPage: { moveToPage(widget, pageID: $0) })
                                 .frame(width: frame.width, height: frame.height)
                                 .offset(x: origin.x, y: origin.y)
                                 .zIndex(isDragged ? 10 : 0)
@@ -2429,6 +2473,9 @@ struct BoardView: View {
     }
 }
 
+/// Another Board page, as offered by "Move to Page".
+struct BoardPageTarget: Identifiable, Hashable, Sendable { let id: String; let name: String }
+
 /// Sheet item that carries only the id, so the sheet re-reads the live widget (or closes if it's gone).
 struct BoardConfigTarget: Identifiable, Hashable { let id: String }
 
@@ -2447,6 +2494,9 @@ struct BoardWidgetTile: View {
     @Environment(\.scenePhase) private var tileScenePhase
     var onDuplicate: (() -> Void)? = nil
     var onEditBoard: (() -> Void)? = nil
+    /// Other pages this widget can move to ("Move to Page" in the long-press menu).
+    var moveTargets: [BoardPageTarget] = []
+    var onMoveToPage: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 6) {
@@ -2523,7 +2573,8 @@ struct BoardWidgetTile: View {
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
         .modifier(BoardTileMenu(enabled: !editing, onEdit: onTap, onEditBoard: onEditBoard ?? onLongPress,
-                                onDuplicate: onDuplicate, onRemove: onRemove))
+                                onDuplicate: onDuplicate, onRemove: onRemove,
+                                moveTargets: moveTargets, onMoveToPage: onMoveToPage))
         .modifier(BoardJiggle(active: editing && !lifted && !reduceMotion, seed: widget.id, size: widget.size))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(widget.kind.title)
@@ -2541,6 +2592,8 @@ struct BoardTileMenu: ViewModifier {
     let onEditBoard: () -> Void
     let onDuplicate: (() -> Void)?
     let onRemove: () -> Void
+    var moveTargets: [BoardPageTarget] = []
+    var onMoveToPage: ((String) -> Void)? = nil
 
     func body(content: Content) -> some View {
         if enabled {
@@ -2548,6 +2601,13 @@ struct BoardTileMenu: ViewModifier {
                 Button("Edit Widget", systemImage: "info.circle") { onEdit() }
                 Button("Edit Board", systemImage: "square.grid.2x2") { onEditBoard() }
                 if let onDuplicate { Button("Duplicate", systemImage: "plus.square.on.square") { onDuplicate() } }
+                if let onMoveToPage, !moveTargets.isEmpty {
+                    Menu("Move to Page", systemImage: "rectangle.portrait.and.arrow.right") {
+                        ForEach(moveTargets) { target in
+                            Button(target.name) { onMoveToPage(target.id) }
+                        }
+                    }
+                }
                 Divider()
                 Button("Remove Widget", systemImage: "minus.circle", role: .destructive) { onRemove() }
             }
@@ -2581,7 +2641,8 @@ struct BoardJiggle: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: !active)) { ctx in
+        // Speed: 30 fps is plenty for a ±1° rock and halves the per-tile redraws while editing a full Board.
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !active)) { ctx in
             let t = ctx.date.timeIntervalSince(since)
             let envelope = active ? min(1, t / 0.18) : 0
             let swing = sin(t * 2 * .pi / 0.28 + phase)
