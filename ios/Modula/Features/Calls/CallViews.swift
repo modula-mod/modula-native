@@ -148,9 +148,11 @@ struct CallScreen: View {
             ZStack {
                 Color.black
                 if let url = record.other.avatarURL {
-                    AsyncImage(url: url) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: { Color.clear }
+                    // Speed: the shared avatar cache, downsampled (it's blurred 60 pt anyway) instead of an
+                    // uncached full-size AsyncImage download every time the call screen appears.
+                    ModulaRemoteImage(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 240) { phase in
+                        if case .success(let image) = phase { Image(uiImage: image).resizable().scaledToFill() } else { Color.clear }
+                    }
                     .blur(radius: 60)
                     .opacity(0.55)
                 }
@@ -264,6 +266,10 @@ struct CallScreen: View {
     private var identity: some View {
         VStack(spacing: 14) {
             CallAvatar(party: record.other, size: 112)
+                // Background, so the ripple never changes the screen's layout.
+                .background {
+                    CallRingingPulse(active: session.phase == .incomingRinging || session.phase == .outgoingRinging, diameter: 112)
+                }
             VStack(spacing: 4) {
                 Text(record.other.name)
                     .font(.title2.weight(.semibold))
@@ -453,6 +459,47 @@ private enum CallSelfViewCorner: Equatable {
     }
 }
 
+/// Soft rings that ripple out from the avatar while a call rings (incoming or outgoing). Phase-driven at 30 fps and
+/// paused when not ringing; under Reduce Motion a single still ring marks the ringing state instead.
+struct CallRingingPulse: View {
+    let active: Bool
+    let diameter: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if !active {
+                Color.clear
+            } else if reduceMotion {
+                Circle().stroke(.white.opacity(0.28), lineWidth: 1.5).frame(width: diameter * 1.25, height: diameter * 1.25)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { i in
+                            let p = Self.phase(t, ring: i)
+                            Circle()
+                                .stroke(.white.opacity(0.32 * (1 - p)), lineWidth: 1.5)
+                                .frame(width: diameter, height: diameter)
+                                .scaleEffect(1 + 0.75 * p)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: diameter * 1.8, height: diameter * 1.8)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// 0…1 progress of ring `ring` (three rings, evenly staggered over a 2.4 s cycle).
+    nonisolated static func phase(_ t: TimeInterval, ring: Int) -> Double {
+        let cycle = 2.4
+        let shifted = t / cycle + Double(ring) / 3
+        return shifted - shifted.rounded(.down)
+    }
+}
+
 struct CallStatusText: View {
     let session: CallManager.Session
 
@@ -495,10 +542,13 @@ struct CallAvatar: View {
         ZStack {
             Circle().fill(.white.opacity(0.12))
             if let url = party.avatarURL {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Text(party.initials).font(.system(size: size * 0.36, weight: .semibold))
+                // Same cache key as ModulaAvatar, so a face already seen in chats shows instantly on the call screen.
+                ModulaRemoteImage(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: max(160, size * 3)) { phase in
+                    if case .success(let image) = phase {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else {
+                        Text(party.initials).font(.system(size: size * 0.36, weight: .semibold))
+                    }
                 }
             } else {
                 Text(party.initials).font(.system(size: size * 0.36, weight: .semibold))

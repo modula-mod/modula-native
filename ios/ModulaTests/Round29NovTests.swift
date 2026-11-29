@@ -264,4 +264,14 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(MessageGroupPosition.resolve(index: 0, in: sameDay), .first)
         XCTAssertEqual(MessageGroupPosition.resolve(index: 1, in: sameDay), .last)
     }
+
+    // MARK: Round 2 · call ringing pulse
+
+    func testRingingPulseRingsAreStaggeredAndWrap() {
+        let t = 100.0
+        let phases = (0..<3).map { CallRingingPulse.phase(t, ring: $0) }
+        for p in phases { XCTAssertTrue((0..<1).contains(p)) }
+        XCTAssertEqual(Set(phases.map { ($0 * 1000).rounded() }).count, 3)
+        XCTAssertEqual(CallRingingPulse.phase(t, ring: 0), CallRingingPulse.phase(t + 2.4, ring: 0), accuracy: 1e-9)
+    }
 }
