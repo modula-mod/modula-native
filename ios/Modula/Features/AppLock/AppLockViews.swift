@@ -1306,7 +1306,8 @@ struct SlideToUnlockTrack: View {
         if reduceMotion {
             text.foregroundStyle(grey)
         } else {
-            TimelineView(.animation) { ctx in
+            // Speed: a soft shimmer reads the same at 30 fps; no need to redraw text at 120 Hz on ProMotion.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { ctx in
                 let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
                 let x = -0.25 + 1.5 * t
                 text
