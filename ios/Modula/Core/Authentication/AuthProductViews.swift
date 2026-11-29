@@ -379,8 +379,6 @@ struct AuthErrorBanner: View {
 struct AuthNoticeBanner<Accessory: View>: View {
     let message: String
     @ViewBuilder var accessory: Accessory
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(message: String, @ViewBuilder accessory: () -> Accessory) {
         self.message = message
@@ -390,34 +388,16 @@ struct AuthNoticeBanner<Accessory: View>: View {
     static func isSessionNotice(_ message: String) -> Bool { message.hasPrefix("Your session ended") }
 
     private var informational: Bool { Self.isSessionNotice(message) }
-    private var tint: Color { informational ? Color.orange : Color.red }
 
     var body: some View {
-        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
-            Image(systemName: informational ? "clock.arrow.circlepath" : "exclamationmark.circle.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: 20)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                accessory
-            }
-            Spacer(minLength: 0)
+        ModulaNotice(
+            tone: informational ? .warning : .error,
+            message: message,
+            symbol: informational ? "clock.arrow.circlepath" : "exclamationmark.circle.fill"
+        ) {
+            accessory
         }
-        .padding(.horizontal, ModulaSpacing.md)
-        .padding(.vertical, ModulaSpacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AuthFieldSurface.frost(scheme), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(tint.opacity(scheme == .dark ? 0.35 : 0.25), lineWidth: 0.75)
-        )
         .accessibilityElement(children: .combine)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
     }
 }
 

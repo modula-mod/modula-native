@@ -160,7 +160,7 @@ struct GubicLobbyRoomView: View {
         }
         .navigationTitle(lobby.title)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await refresh() }
+        .modulaRefreshable { await refresh() }
         .task { await connect() }
         .onDisappear { socket?.cancel(with: .goingAway, reason: nil) }
     }

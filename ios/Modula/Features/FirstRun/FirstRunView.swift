@@ -1,9 +1,11 @@
 import SwiftUI
+import UIKit
 import UserNotifications
 
 struct FirstRunView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step: FirstRunStep = .profile
     @State private var displayName = ""
     @State private var handle = ""
@@ -20,23 +22,29 @@ struct FirstRunView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
                     Text(step.title)
-                        .font(.largeTitle.bold())
+                        .modulaType(.hero, shrinks: true)
+                        .accessibilityAddTraits(.isHeader)
                     Text(step.body)
-                        .foregroundStyle(.secondary)
+                        .modulaType(.body, color: .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     switch step {
                     case .profile: profileStep
                     case .modules: modulesStep
                     case .notifications: notificationsStep
                     }
                     if let errorMessage {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                            .accessibilityIdentifier("firstrun.error")
+                        ModulaNotice(
+                            tone: .error,
+                            message: errorMessage,
+                            actionTitle: "Try Again",
+                            action: { Task { await advance() } }
+                        )
+                        .accessibilityIdentifier("firstrun.error")
                     }
                     actions
                 }
                 .padding(ModulaSpacing.lg)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: step)
             }
             .modulaSoftScrollEdge()
             .modulaCanvas()
@@ -66,11 +74,11 @@ struct FirstRunView: View {
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .accessibilityIdentifier("firstrun.username")
             Text("Your username was set when you signed up and can’t be changed yet.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .modulaType(.footnote, color: .secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("You can add a profile photo from your profile after setup.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                .modulaType(.footnote, color: .secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -81,10 +89,11 @@ struct FirstRunView: View {
                 HStack(spacing: 14) {
                     ProductArtwork(product: vault, size: 56)
                     VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                        Text(vault.name).font(.headline)
-                        Text(vault.description).font(.footnote).foregroundStyle(.secondary)
+                        Text(vault.name).modulaType(.headline, shrinks: true)
+                        Text(vault.description).modulaType(.footnote, color: .secondary).fixedSize(horizontal: false, vertical: true)
                         Text(app.catalogue.installedIDs.contains(vault.id) || bundled(vault.id) ? "Ready to open" : "Available in Product Hub")
-                            .font(.caption.weight(.semibold))
+                            .modulaType(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -98,15 +107,40 @@ struct FirstRunView: View {
 
     private var notificationsStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(statusTitle, systemImage: "bell.badge")
-                .font(.headline)
+            Image(systemName: statusSymbol)
+                .font(.system(size: 36, weight: .semibold))
+                .symbolEffect(.bounce, value: reduceMotion ? 0 : notificationStatus.rawValue)
+                .accessibilityHidden(true)
+            Text(statusTitle)
+                .modulaType(.headline)
             Text("Reactions, follows and module updates can arrive as notifications. You can change this later in Settings.")
-                .foregroundStyle(.secondary)
+                .modulaType(.body, color: .secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if let notificationMessage {
-                Text(notificationMessage).font(.footnote).foregroundStyle(.secondary)
+                Text(notificationMessage)
+                    .modulaType(.footnote, color: .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if notificationStatus == .denied {
+                Button("Open iOS Settings") {
+                    HapticEngine.shared.play(.navigation)
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .buttonStyle(.modulaPrimary)
+                .accessibilityIdentifier("firstrun.notifications.settings")
             }
         }
         .accessibilityIdentifier("firstrun.notifications")
+    }
+
+    private var statusSymbol: String {
+        switch notificationStatus {
+        case .authorized, .provisional, .ephemeral: "bell.badge.fill"
+        case .denied: "bell.slash.fill"
+        default: "bell.badge"
+        }
     }
 
     @ViewBuilder

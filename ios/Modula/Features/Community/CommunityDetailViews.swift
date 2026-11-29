@@ -179,7 +179,7 @@ struct CommunityPollView: View {
             .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
-        .refreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
+        .modulaRefreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
         .task { await app.communities.loadBuildersIfNeeded(signedIn: app.auth.isSignedIn) }
     }
 
@@ -271,7 +271,7 @@ struct CommunityEventView: View {
             .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
-        .refreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
+        .modulaRefreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
         .task { await app.communities.loadBuildersIfNeeded(signedIn: app.auth.isSignedIn) }
         .accessibilityIdentifier("community.event.screen")
     }

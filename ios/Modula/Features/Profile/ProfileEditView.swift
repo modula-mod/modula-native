@@ -34,7 +34,11 @@ struct ProfileEditView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                previewHeader
+                if liveProfile == nil {
+                    ModulaSkeletonProfileHeader()
+                } else {
+                    previewHeader
+                }
 
                 VStack(alignment: .leading, spacing: 18) {
                     statusBanner
@@ -149,8 +153,7 @@ struct ProfileEditView: View {
         }
         .sheet(isPresented: $showsAvatarOverlays) {
             ProfileAvatarOverlayEditor()
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+                .modulaSheetPreset(.full)
         }
         .confirmationDialog("Unsaved changes", isPresented: $confirmsDiscard, titleVisibility: .visible) {
             Button("Save Changes") { save() }
@@ -197,23 +200,21 @@ struct ProfileEditView: View {
             }
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(previewName)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(draft?.displayName.isEmpty == false ? Color.primary : Color.secondary)
+                    .modulaType(.title, color: draft?.displayName.isEmpty == false ? Color.primary : Color.secondary, shrinks: true)
                     .contentTransition(.opacity)
                 if let handle = liveProfile?.handle {
                     Text("@\(handle)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .modulaType(.callout, color: .secondary, shrinks: true)
                 }
                 if let headline = draft?.headline, !headline.isEmpty, customization.headlineWritable {
                     Text(headline)
-                        .font(.subheadline.weight(.medium))
+                        .modulaType(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let bio = draft?.bio, !bio.isEmpty {
                     Text(bio)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
+                        .modulaType(.body, color: .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, ModulaSpacing.hairline)
                 }
             }
@@ -428,13 +429,13 @@ struct ProfileEditView: View {
     @ViewBuilder
     private var statusBanner: some View {
         if editing.status == .failed {
-            Label(editing.error ?? "Couldn’t save your profile. Try again.", systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.red)
-                .padding(ModulaSpacing.sm)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
-                .transition(.opacity.combined(with: .move(edge: .top)))
+            ModulaNotice(
+                tone: .error,
+                message: editing.error ?? "Couldn’t save your profile. Try again.",
+                actionTitle: "Try Again",
+                action: { save() }
+            )
+            .accessibilityIdentifier("profile.edit.error")
         }
     }
 

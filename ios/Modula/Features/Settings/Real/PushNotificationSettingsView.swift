@@ -71,10 +71,15 @@ struct PushNotificationSettingsView: View {
                     categoriesGroup(prefs)
                     quietHoursGroup(prefs)
                 } else if model.loading {
-                    ProgressView().frame(maxWidth: .infinity)
+                    ModulaSkeletonCards(cards: 3)
                 }
                 if let error = model.error {
-                    SettingsAPIFootnote(text: error)
+                    ModulaNotice(
+                        tone: .error,
+                        message: error,
+                        actionTitle: "Try Again",
+                        action: { Task { await reload() } }
+                    )
                 }
             } else {
                 SettingsAPIFootnote(text: "Push delivery is switched off in this build until the Modula push service is live. In-app Activity keeps working.")
@@ -92,7 +97,7 @@ struct PushNotificationSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.notifications.push")
         .task { await reload() }
-        .refreshable { await reload() }
+        .modulaRefreshable { await reload() }
         #if DEBUG
         .onChange(of: debugPushEnabled) { _, _ in Task { await reload() } }
         #endif
@@ -117,8 +122,8 @@ struct PushNotificationSettingsView: View {
                         .symbolEffect(.bounce, value: reduceMotion ? 0 : statusSymbol.hashValue)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                        Text(statusTitle).font(.body.weight(.semibold))
-                        Text(statusDetail).font(.caption).foregroundStyle(.secondary)
+                        Text(statusTitle).modulaType(.headline, shrinks: true)
+                        Text(statusDetail).modulaType(.caption, color: .secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }

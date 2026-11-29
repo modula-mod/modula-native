@@ -80,7 +80,16 @@ struct DraftsView: View {
                 }
             } else if items.isEmpty {
                 Section {
-                    ContentUnavailableView("No drafts", systemImage: "doc.text", description: Text("Unfinished posts, stories and letters appear here."))
+                    ModulaEmptyScene(
+                        title: "No drafts",
+                        message: "Unfinished posts, stories and letters appear here.",
+                        symbol: "doc.text",
+                        primaryTitle: "Start a post",
+                        primaryAction: { app.navigation.presented = .composer(.post) }
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             } else {
                 Section {
@@ -316,7 +325,7 @@ private extension View {
     @ViewBuilder
     func refreshableIf(_ enabled: Bool, action: @escaping @Sendable () async -> Void) -> some View {
         if enabled {
-            self.refreshable(action: action)
+            self.modulaRefreshable(action)
         } else {
             self
         }
