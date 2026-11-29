@@ -30,6 +30,18 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
     func cachedPosts() -> PostsPage? { postsCache }
     func cachedModules() -> ModulesPage? { modulesCache }
 
+    /// Sign-out / account switch: drop cached pages so the next account is never
+    /// served the previous account's dashboard or search results. Called from
+    /// `DiscoverStore.resetForAccountChange()`.
+    func clearCaches() {
+        dashboardCache = nil
+        peopleCache = nil
+        topicsCache = nil
+        postsCache = nil
+        modulesCache = nil
+        searchCache = [:]
+    }
+
     func dashboard() async throws -> DiscoverDashboard {
         let value = try await client.json("GET", path: "/v1/discover")
         let page = DiscoverPayloadDecoder.dashboard(from: value)
@@ -44,14 +56,18 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
     }
 
     func people(cursor _: String?) async throws -> PeoplePage {
-        let dash = try await dashboard()
+        // Stopgap (speed audit #4): serve from the already-fetched dashboard instead of
+        // re-fetching /v1/discover on every tab visit. Falls back to a fetch when
+        // nothing is cached yet (e.g. People opened before Trending).
+        let dash = dashboardCache ?? (try await dashboard())
         let page = PeoplePage(items: ranked(dash.people), nextCursor: nil)
         peopleCache = page
         return page
     }
 
     func topics(cursor _: String?) async throws -> TopicsPage {
-        let dash = try await dashboard()
+        // Stopgap (speed audit #4): same as people() — serve from the dashboard cache.
+        let dash = dashboardCache ?? (try await dashboard())
         let page = TopicsPage(items: dash.topics, nextCursor: nil)
         topicsCache = page
         return page
@@ -74,10 +90,29 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
 
         let dash = try await dashboard()
         let authors = ranked(dash.people).filter { ($0.postCount ?? 0) > 0 }
+        let batch = Array(authors.prefix(6))
+        // Stopgap (speed audit #4): fetch all per-author pages concurrently instead of
+        // awaiting GET /v1/profiles/:handle/posts one at a time (up to 6 sequential
+        // round trips to show 8 posts). Results merge back in ranked-author order, so
+        // the collected posts and the composed cursor match the old sequential order.
+        // The real fix is a single server endpoint for discover posts (see linked issue).
+        // Trade-off: every author in the batch is fetched even when the first author
+        // alone already supplies 8 posts — more requests, but all in parallel, so the
+        // wall-clock cost is ~1 round trip instead of up to 6 sequential ones.
+        let pages = try await withThrowingTaskGroup(of: (Int, PostsPage).self) { group in
+            for (index, author) in batch.enumerated() {
+                group.addTask { (index, try await self.profilePosts(handle: author.handle, cursor: nil)) }
+            }
+            var collected: [Int: PostsPage] = [:]
+            for try await (index, page) in group {
+                collected[index] = page
+            }
+            return collected
+        }
         var collected: [DiscoverPost] = []
         var next: String?
-        for (index, author) in authors.prefix(6).enumerated() {
-            let page = try await profilePosts(handle: author.handle, cursor: nil)
+        for (index, author) in batch.enumerated() {
+            guard let page = pages[index] else { continue }
             collected.append(contentsOf: page.items)
             if collected.count >= 8 {
                 if let more = page.nextCursor {
@@ -87,7 +122,7 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
                 }
                 break
             }
-            if index == authors.prefix(6).count - 1, index + 1 < authors.count {
+            if index == batch.count - 1, index + 1 < authors.count {
                 next = "\(authors[index + 1].handle)\u{1e}"
             }
         }
@@ -112,6 +147,12 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
     func search(query: String, entityType: String?, cursor: String?) async throws -> SearchPage {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return SearchPage(results: [], nextCursor: nil) }
+        // Speed audit #6: the cache was write-only — repeat queries (back-navigation,
+        // scope flip-flopping) re-fetched every time. Serve the cached first page.
+        // Only first pages are cached; paged (cursor) requests always hit the network.
+        if cursor == nil, let cached = searchCache[cacheKey(query: trimmed, entityType: entityType)] {
+            return cached
+        }
         var params = "q=\(Self.queryEscaped(trimmed) ?? trimmed)&limit=20"
         if let entityType, !entityType.isEmpty, let encoded = Self.queryEscaped(entityType) {
             params += "&entityType=\(encoded)"
@@ -227,3 +268,4 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
         )
     }
 }
+
