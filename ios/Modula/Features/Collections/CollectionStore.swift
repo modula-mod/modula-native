@@ -178,8 +178,23 @@ final class CollectionStore {
         await replayPending()
         do {
             var server = try await repository.allCollections()
-            for index in server.indices {
-                let items = try await repository.allItems(collectionID: server[index].id)
+            // Speed audit #12: was 1+N sequential awaits, unbounded — one
+            // items fetch per collection, back to back. Fetch them concurrently.
+            // (Collection detail already fetches its posts in parallel batches
+            // of 4 — CollectionViews.loadPosts — so that is left alone.)
+            let fetched: [(Int, [GreenfieldCollectionItem])] = try await withThrowingTaskGroup(
+                of: (Int, [GreenfieldCollectionItem]).self
+            ) { group in
+                for index in server.indices {
+                    let collectionID = server[index].id
+                    group.addTask { (index, try await repository.allItems(collectionID: collectionID)) }
+                }
+                var results: [(Int, [GreenfieldCollectionItem])] = []
+                results.reserveCapacity(server.count)
+                for try await result in group { results.append(result) }
+                return results
+            }
+            for (index, items) in fetched {
                 server[index].itemIDs = items.map(\.postID)
                 server[index].serverItemIDsByPostID = Dictionary(uniqueKeysWithValues: items.map { ($0.postID, $0.id) })
             }
