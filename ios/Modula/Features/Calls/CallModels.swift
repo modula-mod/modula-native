@@ -400,6 +400,20 @@ enum CallCopy {
         return records.reduce(0) { $0 + (isMissed($1) && $1.createdAt >= cutoff ? 1 : 0) }
     }
 
+    /// Contact card header for the history with one person: "6 calls · 42 min talked · 1 missed".
+    static func historySummary(_ records: [CallRecord]) -> String {
+        guard !records.isEmpty else { return "" }
+        var parts = [records.count == 1 ? "1 call" : "\(records.count) calls"]
+        let talkedMs = records.reduce(0) { $0 + max(0, $1.durationMs ?? 0) }
+        if talkedMs > 0 {
+            let minutes = Int((Double(talkedMs) / 60_000).rounded())
+            parts.append(minutes < 1 ? "under a minute talked" : (minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min talked" : "\(minutes) min talked"))
+        }
+        let missed = records.filter(isMissed).count
+        if missed > 0 { parts.append("\(missed) missed") }
+        return parts.joined(separator: " · ")
+    }
+
     /// "Missed" or "Missed · 3".
     static func missedSegmentTitle(count: Int) -> String {
         count > 0 ? "Missed · \(min(count, 99))" : "Missed"

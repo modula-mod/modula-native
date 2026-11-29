@@ -2075,7 +2075,9 @@ struct CallsContactCard: View {
     let contact: CallsContact
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmBlock = false
+    @State private var showsAllCalls = false
 
     private var recents: [CallRecord] {
         app.calls.recents.filter { $0.conversationID == contact.conversationID || $0.other.id == contact.personID }
@@ -2085,12 +2087,14 @@ struct CallsContactCard: View {
     }
 
     var body: some View {
+        // Speed: filter the history once per render (it was filtered twice).
+        let history = recents
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     identity
                     actions
-                    if !recents.isEmpty { recentCalls }
+                    if !history.isEmpty { recentCalls(history) }
                     if !groups.isEmpty { sharedGroups }
                     CallsContactExtrasSection(contact: contact)
                     manage
@@ -2133,17 +2137,39 @@ struct CallsContactCard: View {
         }
     }
 
-    private var recentCalls: some View {
+    private func recentCalls(_ history: [CallRecord]) -> some View {
         section("Recent calls") {
-            ForEach(recents.prefix(6)) { record in
+            Text(CallCopy.historySummary(history))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(showsAllCalls ? Array(history) : Array(history.prefix(6))) { record in
                 HStack(spacing: 10) {
                     Image(systemName: record.mediaKind == .video ? "video" : (CallCopy.isMissed(record) ? "phone.down" : "phone"))
                         .frame(width: 22).foregroundStyle(.secondary)
-                    Text(CallCopy.historyTitle(record)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(CallCopy.historyTitle(record)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        if let note = CallNotesStore.shared.note(for: record.id) {
+                            Label(note, systemImage: "note.text")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Spacer(minLength: 8)
                     Text(record.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 36)
+                .transition(.opacity)
+            }
+            if history.count > 6 {
+                Button(showsAllCalls ? "Show fewer" : "Show all \(history.count)") {
+                    withAnimation(reduceMotion ? nil : .snappy) { showsAllCalls.toggle() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             }
         }
     }

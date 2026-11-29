@@ -365,4 +365,21 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(sample.audioLost, 3)
         XCTAssertEqual(sample.audioReceived, 297)
     }
+
+    // MARK: Round 3 · call history summary
+
+    func testCallHistorySummary() {
+        let party = CallParty(id: "p", handle: "sophia", displayName: "Sophia", avatarURL: nil)
+        func call(_ id: String, _ state: CallState, _ direction: CallDirection, ms: Int?) -> CallRecord {
+            CallRecord(id: id, conversationID: "c", mediaKind: .audio, state: state, revision: 1, initiatorActorID: "a",
+                       recipientActorID: "b", direction: direction, other: party, ringDeadlineAt: nil, durationMs: ms,
+                       createdAt: Date(timeIntervalSince1970: 0))
+        }
+        XCTAssertEqual(CallCopy.historySummary([]), "")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .missed, .incoming, ms: nil)]), "1 call · 1 missed")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .ended, .outgoing, ms: 30_000)]), "1 call · 1 min talked")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .ended, .outgoing, ms: 10_000)]), "1 call · under a minute talked")
+        XCTAssertEqual(CallCopy.historySummary([call("1", .ended, .outgoing, ms: 3_600_000), call("2", .ended, .incoming, ms: 300_000),
+                                                call("3", .missed, .incoming, ms: nil)]), "3 calls · 1 h 5 min talked · 1 missed")
+    }
 }
