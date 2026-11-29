@@ -1849,7 +1849,7 @@ struct CommentMediaGrid: View {
 
     var body: some View {
         let columns = media.count == 1 ? 1 : 2
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
+        LazyVGrid(columns: ModulaGrid.columns(columns, spacing: ModulaSpacing.xxs), spacing: ModulaSpacing.xxs) {
             ForEach(media) { item in
                 ZStack {
                     ModulaAnimatedRemoteImage(url: item.kind == .gif ? (item.previewURL ?? item.url) : item.url)
@@ -1862,13 +1862,31 @@ struct CommentMediaGrid: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(6)
                     }
                 }
-                .frame(height: columns == 1 ? min(220, 220 / max(item.aspectRatio ?? 1, 0.6) * (item.aspectRatio ?? 1)) : 120)
-                .frame(maxWidth: columns == 1 ? 260 : .infinity, alignment: .leading)
+                // Several items: square tiles (was a fixed 120 pt height, so tiles stretched to
+                // wide strips on big phones and iPad). One item keeps its capped preview size.
+                .modifier(CommentMediaTileFrame(square: columns > 1, singleHeight: min(220, 220 / max(item.aspectRatio ?? 1, 0.6) * (item.aspectRatio ?? 1))))
                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .accessibilityLabel(item.kind == .gif ? "GIF" : (item.kind == .video ? "Video" : "Photo"))
             }
         }
         .frame(maxWidth: columns == 1 ? 260 : .infinity, alignment: .leading)
+    }
+}
+
+private struct CommentMediaTileFrame: ViewModifier {
+    let square: Bool
+    let singleHeight: CGFloat
+    func body(content: Content) -> some View {
+        if square {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay { content }
+                .clipped()
+        } else {
+            content
+                .frame(height: singleHeight)
+                .frame(maxWidth: 260, alignment: .leading)
+        }
     }
 }
 
