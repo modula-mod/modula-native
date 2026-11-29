@@ -611,8 +611,10 @@ final class MessagingStore {
         }
     }
 
-    /// Quiet near-real-time refresh while a chat is open. Greenfield has no websocket/SSE route for
-    /// messages, so this re-reads the newest page. Returns how many new incoming messages arrived.
+    /// Quiet near-real-time refresh while a chat is open. While the messaging socket is
+    /// live, `handleRealtime` calls this on message/typing/read events; the 4 s `pollLoop`
+    /// is only the no-socket fallback (30 s safety net while connected). Returns how many
+    /// new incoming messages arrived.
     func pollThread(_ id: ConversationID) async -> Int {
         guard capabilities.listMessages, threadState[id] == .loaded, !id.hasPrefix("pending-direct:"),
               sendingIDs.isEmpty else { return 0 }
