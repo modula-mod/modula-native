@@ -14,6 +14,19 @@ name: iOS unit tests
 # Xcode 26.6 / macos-26 pin could not compile this tree.
 # (Same runner/toolchain as cloud-ios-acceptance.yml.)
 #
+# Signing: the app and tests are built ad-hoc signed (CODE_SIGN_IDENTITY=-, no team
+# or provisioning profile), as #274 did for cloud-ios-acceptance.yml. Unsigned
+# simulator builds have no keychain entitlement, so every Keychain call fails
+# with errSecMissingEntitlement; on 28 Nov 2026 that alone caused ~45 of the 69
+# failures (secureStorage / pending sign-up / session recovery / module store).
+# Unsigned is only a fallback if the ad-hoc build hits a signing error.
+#
+# Time: a normal run is ~32 min (build ~11, tests ~18). Steps carry their own
+# timeouts and tests a per-test allowance, so a hang fails that step with logs
+# and the xcresult still uploads, instead of the whole job being killed at the
+# job limit (ae9a9eb7, 29 Nov 2026: test step ran 46 min, then the job was
+# cancelled at 1h30 with no artifacts and a log cut off after the build).
+#
 # MLX trust: the 23 Nov 2026 first run failed at
 #   Validate plug-in "CudaBuild" in package "mlx-swift"
 # We follow #270's narrow audited trust file, not -skipPackagePluginValidation
@@ -34,11 +47,15 @@ on:
         type: string
   pull_request:
     branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
   push:
     branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
 
+# One run per PR / dispatched ref / pushed branch: a newer push to main cancels the
+# older in-flight run instead of queueing a second 30-minute macOS job.
 concurrency:
-  group: ios-unit-tests-${{ github.event.pull_request.head.sha || inputs.ref || github.sha }}
+  group: ios-unit-tests-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -48,11 +65,14 @@ jobs:
   simulator-unit:
     name: Xcode 27.1 / iOS 27.0 / iPhone 18 Pro
     runs-on: xcode-27
-    timeout-minutes: 90
+    # Sum of the step timeouts below plus setup; normal runs take ~32 min.
+    timeout-minutes: 110
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       NODE_VERSION: "22.21.0"
       SWIFT_PACKAGE_DIR: ${{ github.workspace }}/artifacts/SourcePackages
+      SIM_DEVICE: iPhone 18 Pro
+      SIM_OS: "27.0"
     steps:
       - name: Check out the requested ref
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -84,7 +104,16 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
+      - name: Cache CocoaPods
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ios/Pods
+            ~/Library/Caches/CocoaPods
+          key: pods-${{ runner.os }}-xcode27.1-${{ hashFiles('ios/Podfile.lock', 'package-lock.json') }}
+
       - name: Install JavaScript and CocoaPods 1.16.2
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           test "$(node --version)" = "v${NODE_VERSION}"
@@ -100,7 +129,31 @@ jobs:
           # /$() breaks // so xcconfig does not treat the URL as a comment.
           printf '%s\n' 'MODULA_API_URL = http:/$()/127.0.0.1:9' > ios/Configuration/Debug.local.xcconfig
 
+      - name: Cache Swift package checkouts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: artifacts/SourcePackages
+          key: spm-${{ runner.os }}-xcode27.1-${{ hashFiles('ios/Modula.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'ios/Modula.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+
+      - name: Boot the simulator while the app builds
+        id: sim
+        run: |
+          set -uo pipefail
+          # Starts the boot in the background; the test step waits for it. The 28 Nov run spent
+          # ~6.5 min between "Test without building" and the first test, mostly simulator boot.
+          runtime_key="com.apple.CoreSimulator.SimRuntime.iOS-${SIM_OS//./-}"
+          udid="$(xcrun simctl list devices available -j \
+            | jq -r --arg rt "${runtime_key}" --arg name "${SIM_DEVICE}" '.devices[$rt][]? | select(.name == $name) | .udid' \
+            | head -1)"
+          if [[ -n "${udid}" ]]; then
+            echo "udid=${udid}" >> "${GITHUB_OUTPUT}"
+            xcrun simctl boot "${udid}" || true
+          else
+            echo "::warning::${SIM_DEVICE} (iOS ${SIM_OS}) not found for pre-boot; xcodebuild will boot it."
+          fi
+
       - name: Resolve Swift packages
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs "${SWIFT_PACKAGE_DIR}"
@@ -194,6 +247,7 @@ jobs:
 
       - name: Build for testing
         id: build
+        timeout-minutes: 35
         run: |
           set -euo pipefail
           mkdir -p artifacts/logs artifacts/DerivedData "${SWIFT_PACKAGE_DIR}"
@@ -214,28 +268,35 @@ jobs:
           # Match only real signing errors, never the echoed CODE_SIGNING_* command line
           # that caused a false ad-hoc retry on the 23 Nov 2026 first run.
           signing_error() {
-            grep -Eq 'requires a development team|Signing for|code signing is required|No signing certificate' "$1"
+            grep -Eq 'requires a development team|Signing for|code signing is required|No signing certificate|requires a provisioning profile|No profiles for|Command CodeSign failed' "$1"
           }
 
-          if run_build CODE_SIGNING_ALLOWED=NO 2>&1 | tee artifacts/logs/build-for-testing.log; then
-            echo "signing=unsigned" >> "${GITHUB_OUTPUT}"
+          # Ad-hoc first: the test host needs a keychain entitlement (see header).
+          if run_build CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- \
+              2>&1 | tee artifacts/logs/build-for-testing.log; then
+            echo "signing=adhoc" >> "${GITHUB_OUTPUT}"
           else
             if signing_error artifacts/logs/build-for-testing.log; then
-              echo "::warning::Unsigned build failed with a signing error; retrying with ad-hoc CODE_SIGN_IDENTITY=-."
+              echo "::warning::Ad-hoc build failed with a signing error; retrying unsigned. Keychain-backed tests will fail with secureStorage."
               rm -rf artifacts/build.xcresult
-              run_build CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- \
-                2>&1 | tee artifacts/logs/build-for-testing-adhoc.log
-              echo "signing=adhoc" >> "${GITHUB_OUTPUT}"
+              run_build CODE_SIGNING_ALLOWED=NO \
+                2>&1 | tee artifacts/logs/build-for-testing-unsigned.log
+              echo "signing=unsigned" >> "${GITHUB_OUTPUT}"
             else
-              echo "::error::Unsigned build-for-testing failed, and the log does not look like a signing issue. Not retrying with ad-hoc codesign."
-              if ! xcrun simctl list devices available | tee artifacts/logs/simulators.txt | grep -q 'iPhone 18 Pro'; then
-                echo "::error::iPhone 18 Pro was not in the available simulator list. Check artifacts/logs/simulators.txt."
+              echo "::error::Ad-hoc build-for-testing failed, and the log does not look like a signing issue. Not retrying unsigned."
+              if ! xcrun simctl list devices available | tee artifacts/logs/simulators.txt | grep -q "${SIM_DEVICE}"; then
+                echo "::error::${SIM_DEVICE} was not in the available simulator list. Check artifacts/logs/simulators.txt."
               fi
               exit 1
             fi
           fi
 
       - name: Test without building
+        timeout-minutes: 45
+        env:
+          # xcodebuild forwards TEST_RUNNER_* to the test host without the prefix; tests that
+          # measure hardware (frame-rate floors) skip on GPU-less hosted simulators.
+          TEST_RUNNER_MODULA_HOSTED_CI: "1"
         run: |
           set -euo pipefail
           signing="${{ steps.build.outputs.signing }}"
@@ -243,6 +304,12 @@ jobs:
           if [[ "${signing}" == "adhoc" ]]; then
             sign_args=(CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=-)
           fi
+          udid="${{ steps.sim.outputs.udid }}"
+          if [[ -n "${udid}" ]]; then
+            xcrun simctl bootstatus "${udid}" -b || echo "::warning::Simulator pre-boot did not finish; xcodebuild will retry."
+          fi
+          # Per-test allowance: the slowest test on 28 Nov took 75 s. A hung test now fails
+          # after 5 min (10 min hard cap) instead of eating the whole job.
           xcodebuild test-without-building \
             -workspace ios/Modula.xcworkspace \
             -scheme Modula \
@@ -255,11 +322,15 @@ jobs:
             -skip-testing:ModulaTests/GreenfieldAuthContractTests \
             -skip-testing:ModulaTests/GreenfieldBridgeIntegrationTests \
             -skip-testing:ModulaTests/DiscoverGreenfieldContractTests \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 300 \
+            -maximum-test-execution-time-allowance 600 \
             "${sign_args[@]}" \
             2>&1 | tee artifacts/logs/unit-tests.log
 
       - name: Upload xcresult
         if: always()
+        timeout-minutes: 10
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ios-unit-tests-${{ github.run_id }}
