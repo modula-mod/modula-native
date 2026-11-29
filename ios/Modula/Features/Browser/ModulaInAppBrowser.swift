@@ -157,6 +157,24 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     var barsHidden = false
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var lastOffsetY: CGFloat = 0
+    /// Set once torn down; teardown is idempotent (close + disappear both call it).
+    @ObservationIgnored private var tornDown = false
+
+    /// Speed: a dismissed browser used to keep its web content process, JS and
+    /// media running until the navigation stack discarded the view. Mirrors the
+    /// WebGameHost teardown (stop, suspend media, blank, nil delegates). Called
+    /// on disappear — not on close — so the dismiss animation can still snapshot
+    /// the live page for its warp transition.
+    func tearDown() {
+        guard !tornDown else { return }
+        tornDown = true
+        webView.stopLoading()
+        webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        webView.loadHTMLString("", baseURL: nil)
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        observations.removeAll()
+    }
 
     func adjustZoom(_ delta: CGFloat?) {
         zoom = delta.map { min(max(zoom + $0, 0.5), 2.0) } ?? 1
@@ -636,6 +654,7 @@ struct ModulaInAppBrowserView: View {
         }
         .accessibilityIdentifier("browser")
         .accessibilityAction(.escape) { close() }
+        .onDisappear { page.tearDown() }
     }
 
     // MARK: Layout & transition

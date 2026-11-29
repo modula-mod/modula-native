@@ -210,6 +210,11 @@ enum ModulaRemoteImagePhase {
 }
 
 enum ModulaRemoteImageDecoder {
+    /// Decodes frame 0 only, so animated GIFs render as a still image on this path.
+    /// That is the current behaviour for chat GIFs (see MessageInlineContent): the
+    /// animated rendering lives in `ModulaAnimatedRemoteImage` (ComposerServices).
+    /// Deliberately not changed here — swapping chat GIFs to the animated view is
+    /// a behaviour change for the chat surface, not a perf fix.
     nonisolated static func downsample(data: Data, maximumPixelSize: CGFloat) -> UIImage? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
@@ -382,6 +387,16 @@ private final class ModulaRemoteImageCache {
         return cache
     }()
 
+    /// Full-screen viewer decodes (`viewer:` keys): previously a single 4096 px
+    /// photo (~67 MB) sat in the shared tier and evicted the whole feed cache.
+    /// The viewer gets its own small tier so it can only evict itself.
+    private let viewer: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 12
+        cache.totalCostLimit = 48 * 1_024 * 1_024
+        return cache
+    }()
+
     /// Keys whose cached decode is the full original (the source was smaller than the request).
     private var complete = Set<String>()
 
@@ -390,7 +405,7 @@ private final class ModulaRemoteImageCache {
     /// image only satisfies requests it can render sharply; otherwise the caller re-decodes from the
     /// disk cache (no network) and replaces the entry.
     func image(for key: String, atLeast pixelSize: CGFloat = 0) -> UIImage? {
-        guard let image = small.object(forKey: key as NSString) ?? storage.object(forKey: key as NSString) else { return nil }
+        guard let image = viewer.object(forKey: key as NSString) ?? small.object(forKey: key as NSString) ?? storage.object(forKey: key as NSString) else { return nil }
         guard pixelSize > 0, !complete.contains(key) else { return image }
         let longest = max(image.size.width, image.size.height) * image.scale
         return longest >= pixelSize * 0.85 ? image : nil
@@ -402,10 +417,16 @@ private final class ModulaRemoteImageCache {
         if complete.count > 4_000 { complete.removeAll(keepingCapacity: true) }
         let cost = min(Int(width * height) * 4, Int.max)
         // One entry per key: a sharper re-decode must not be shadowed by the old one in the other tier.
-        if max(width, height) <= 480 {
+        if key.hasPrefix("viewer:") {
+            small.removeObject(forKey: key as NSString)
+            storage.removeObject(forKey: key as NSString)
+            viewer.setObject(image, forKey: key as NSString, cost: cost)
+        } else if max(width, height) <= 480 {
+            viewer.removeObject(forKey: key as NSString)
             storage.removeObject(forKey: key as NSString)
             small.setObject(image, forKey: key as NSString, cost: cost)
         } else {
+            viewer.removeObject(forKey: key as NSString)
             small.removeObject(forKey: key as NSString)
             storage.setObject(image, forKey: key as NSString, cost: cost)
         }

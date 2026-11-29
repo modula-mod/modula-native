@@ -529,8 +529,23 @@ struct MolibooMarketplaceDetail: View {
     @State private var manager = MolibooPackageManager.shared
     @State private var operationInFlight = false
     @State private var operationMessage: String?
+    /// Speed: the detail mascot used to animate at 30 fps indefinitely while the
+    /// page was just being read. It now settles to a still pose 8 s after it
+    /// appears (or after a tap cycles the expression), and wakes again on tap.
+    @State private var mascotLive = true
+    @State private var mascotSettleTask: Task<Void, Never>?
     private var installedVersion: String? {
         MolibooPackageManager.shared.runtime.store.index(character.packageId).active
+    }
+
+    private func armMascotSettle() {
+        mascotSettleTask?.cancel()
+        mascotLive = true
+        mascotSettleTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled else { return }
+            mascotLive = false
+        }
     }
 
     var body: some View {
@@ -542,12 +557,15 @@ struct MolibooMarketplaceDetail: View {
                         .fill(LinearGradient(colors: [c.opacity(0.35), c.opacity(0.1)], startPoint: .top, endPoint: .bottom))
                     if let kind = character.kind {
                         // Paused under Reduce Motion / in the background (saves battery); tap to cycle expressions.
-                        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || scenePhase != .active)) { ctx in
+                        // Settles to a still pose after 8 s of reading, so the page doesn't
+                        // cost 30 fps of figure redraws indefinitely.
+                        TimelineView(.animation(minimumInterval: 1 / 30, paused: !mascotLive || reduceMotion || scenePhase != .active)) { ctx in
                             ModulaMascotFigure(kind: kind, pose: MascotPose(t: ctx.date.timeIntervalSinceReferenceDate, mood: mood.mood, amp: reduceMotion ? 0 : 1), size: 120)
                         }
                         .frame(maxWidth: .infinity).frame(height: 240)
                         .contentShape(Rectangle())
                         .onTapGesture {
+                            armMascotSettle()
                             let all = MolibooStickerExpression.all
                             if let i = all.firstIndex(of: mood) { mood = all[(i + 1) % all.count] }
                             HapticEngine.shared.play(.lightImpact)
@@ -555,6 +573,8 @@ struct MolibooMarketplaceDetail: View {
                         .accessibilityLabel("\(character.name), \(mood.label)")
                         .accessibilityHint("Double-tap for the next expression")
                         .accessibilityAddTraits(.isButton)
+                        .onAppear { armMascotSettle() }
+                        .onDisappear { mascotSettleTask?.cancel() }
                     } else {
                         MolibooMarketplaceArtwork(character: character, tint: c).frame(height: 240).padding(12)
                     }

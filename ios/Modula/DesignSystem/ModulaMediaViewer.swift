@@ -219,12 +219,15 @@ struct ModulaMediaViewer: View {
     }
 
     /// Speed: the previous/next photo is fetched and decoded before the swipe lands on it.
+    /// Decoded at the viewer cap (screen × scale), not 4096 px: one 4096 px photo
+    /// (~67 MB) used to evict the whole shared image cache.
     private func prefetchNeighbours() {
         guard let client = app?.client else { return }
         let index = currentIndex
+        let cap = ceil(UIScreen.main.bounds.width * UIScreen.main.scale)
         for neighbour in [index + 1, index - 1] {
             guard let item = items[safe: neighbour], case .remote(let url) = item.source else { continue }
-            ModulaImagePrefetcher.prefetch(url: url, cacheKey: "viewer:\(item.id)", maximumPixelSize: 4_096, client: client)
+            ModulaImagePrefetcher.prefetch(url: url, cacheKey: "viewer:\(item.id)", maximumPixelSize: cap, client: client)
         }
     }
 }
@@ -244,6 +247,12 @@ struct ModulaMediaViewerPage: View {
     @State private var settledOffset: CGSize = .zero
     @State private var retryID = 0
     @State private var pageSize: CGSize = .zero
+    /// Speed: full-screen decode cap — screen width × display scale. The largest
+    /// iPhone needs ~1290 px; the old 4096 px decode cost ~67 MB per photo and
+    /// evicted the whole 160 MB shared image cache on the way back to the feed.
+    private var viewerMaxPixels: CGFloat {
+        ceil(UIScreen.main.bounds.width * UIScreen.main.scale)
+    }
     /// Snaps back without bounce when a pull is released short of closing.
     @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.26, bounce: 0)))
     private var gestureOffset: CGSize = .zero
@@ -276,7 +285,11 @@ struct ModulaMediaViewerPage: View {
     @ViewBuilder private var mediaContent: some View {
         switch item.source {
         case .remote(let url):
-            ModulaRemoteImage(url: url, cacheKey: "viewer:\(item.id)", maximumPixelSize: 4_096, retryID: retryID) { phase in
+            // Decode cap: screen width × scale (~1290 px on the largest iPhones).
+            // The old 4096 px decode cost ~67 MB per photo and evicted the feed cache.
+            // Zoomed past ~2×, re-decode sharper (4096 px) from the disk cache — the
+            // task id flips with the zoom tier, so the reload only happens on crossing.
+            ModulaRemoteImage(url: url, cacheKey: "viewer:\(item.id)", maximumPixelSize: settledScale > 2 ? 4_096 : viewerMaxPixels, retryID: retryID + (settledScale > 2 ? 10_000 : 0)) { phase in
                 switch phase {
                 case .success(let image): Image(uiImage: image).resizable().scaledToFit()
                 case .loading: ProgressView().tint(Color.modulaOnPrimary)

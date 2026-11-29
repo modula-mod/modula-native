@@ -78,8 +78,24 @@ struct MolibooManifest: Codable, Equatable, Sendable {
     let cosmetics: [MolibooCosmeticDescriptor]
     let characters: [MolibooCharacterDescriptor]
 
-    func character(id: String) -> MolibooCharacterDescriptor? { characters.first { $0.id == id } }
-    func cosmetic(forWardrobeItem id: String) -> MolibooCosmeticDescriptor? { cosmetics.first { $0.wardrobeItemID == id } }
+    func character(id: String) -> MolibooCharacterDescriptor? { indexByID[id] ?? characters.first { $0.id == id } }
+    func cosmetic(forWardrobeItem id: String) -> MolibooCosmeticDescriptor? { indexByWardrobeItemID[id] ?? cosmetics.first { $0.wardrobeItemID == id } }
+
+    /// Speed: lookups used to be linear scans, called per Studio open and per
+    /// collection row. Indexes are built once after decode; the linear scan
+    /// stays as a fallback for manifests built without decode().
+    private(set) var indexByID: [String: MolibooCharacterDescriptor] = [:]
+    private(set) var indexByWardrobeItemID: [String: MolibooCosmeticDescriptor] = [:]
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, cosmetics, characters
+    }
+
+    mutating func buildIndexes() {
+        // First wins on duplicates, matching the old `.first` behaviour.
+        indexByID = Dictionary(characters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        indexByWardrobeItemID = Dictionary(cosmetics.map { ($0.wardrobeItemID, $0) }, uniquingKeysWith: { first, _ in first })
+    }
 
     /// Single entry point for "can character X wear item Y in 3D?".
     func compatibility(item: String, character: String) -> MolibooCompatibility {
@@ -90,8 +106,9 @@ struct MolibooManifest: Codable, Equatable, Sendable {
     enum LoadError: Error { case missing, unsupportedSchema(Int) }
 
     static func decode(_ data: Data) throws -> MolibooManifest {
-        let m = try JSONDecoder().decode(MolibooManifest.self, from: data)
+        var m = try JSONDecoder().decode(MolibooManifest.self, from: data)
         guard m.schemaVersion == 2 else { throw LoadError.unsupportedSchema(m.schemaVersion) }
+        m.buildIndexes()
         return m
     }
 
