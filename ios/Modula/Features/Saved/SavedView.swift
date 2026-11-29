@@ -9,7 +9,11 @@ struct SavedView: View {
     @State private var newFolderName = ""
     @State private var renaming: String?
     @AppStorage("saved.sort.oldestFirst") private var oldestFirst = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var folders: SavedFolderStore { SavedFolderStore.shared }
+    /// Reduce Motion: every Saved animation goes through these.
+    private var snappy: Animation? { reduceMotion ? nil : .snappy }
+    private var chipSpring: Animation? { reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82) }
 
     var body: some View {
         Group {
@@ -73,7 +77,7 @@ struct SavedView: View {
             if showsPosts, app.saved.posts.count > 1 {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Picker("Order", selection: Binding(get: { oldestFirst }, set: { v in withAnimation(.snappy) { oldestFirst = v } })) {
+                        Picker("Order", selection: Binding(get: { oldestFirst }, set: { v in withAnimation(snappy) { oldestFirst = v } })) {
                             Label("Newest First", systemImage: "arrow.down").tag(false)
                             Label("Oldest First", systemImage: "arrow.up").tag(true)
                         }
@@ -94,7 +98,7 @@ struct SavedView: View {
             Button(renaming == nil ? "Create" : "Save") {
                 let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { return }
-                withAnimation(.snappy) {
+                withAnimation(snappy) {
                     if let old = renaming {
                         folders.rename(old, to: name)
                         if folder == old { folder = String(name.prefix(32)) }
@@ -117,13 +121,15 @@ struct SavedView: View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    // Speed: all folder counts in one pass over the saved posts (was one pass per folder).
+                    let counts = SavedFolderStore.counts(of: app.saved.posts.map(\.id), assignments: folders.assignments)
                     folderChip(nil, title: "All", count: app.saved.posts.count)
                     ForEach(folders.folders, id: \.self) { name in
-                        folderChip(name, title: name, count: folders.count(in: name, among: app.saved.posts.map(\.id)))
+                        folderChip(name, title: name, count: counts[name] ?? 0)
                             .contextMenu {
                                 Button("Rename", systemImage: "pencil") { newFolderName = name; renaming = name }
                                 Button("Delete Folder", systemImage: "trash", role: .destructive) {
-                                    withAnimation(.snappy) { folders.delete(name); if folder == name { folder = nil } }
+                                    withAnimation(snappy) { folders.delete(name); if folder == name { folder = nil } }
                                 }
                             }
                             .transition(.scale(scale: 0.8).combined(with: .opacity))
@@ -139,7 +145,7 @@ struct SavedView: View {
                     .accessibilityIdentifier("saved.folder.new")
                 }
                 .padding(.vertical, 2)
-                .animation(.spring(response: 0.38, dampingFraction: 0.82), value: folders.folders)
+                .animation(chipSpring, value: folders.folders)
             }
             .scrollClipDisabled()
             .listRowBackground(Color.clear)
@@ -150,7 +156,7 @@ struct SavedView: View {
     private func folderChip(_ name: String?, title: String, count: Int) -> some View {
         let on = folder == name
         return Button {
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { folder = name }
+            withAnimation(chipSpring) { folder = name }
             HapticEngine.shared.play(.selection)
         } label: {
             HStack(spacing: 6) {
@@ -196,15 +202,15 @@ struct SavedView: View {
                 }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, post in
                     SavedPostRow(post: app.posts.resolved(post), folder: folders.folder(of: post.id), folders: folders.folders, onMove: { target in
-                        withAnimation(.snappy) { folders.assign(post.id, to: target) }
+                        withAnimation(snappy) { folders.assign(post.id, to: target) }
                         HapticEngine.shared.play(.success)
                     }, onNewFolder: {
                         newFolderName = ""; newFolderFor = .some(post.id)
                     }) {
-                        Task { await app.saved.unsave(postID: post.id, postActions: app.postActions) }
+                        unsaveWithUndo(post)
                     }
-                    // Light stagger for the first screenful only.
-                    .modulaAppear(delay: Double(min(index, 8)) * 0.03)
+                    // Light stagger for the first screenful only (none under Reduce Motion).
+                    .modulaAppear(delay: reduceMotion ? 0 : Double(min(index, 8)) * 0.03)
                 }
                 if app.saved.hasMore, query.isEmpty {
                     ProgressView()
@@ -217,6 +223,23 @@ struct SavedView: View {
                 Text("Posts")
                 Spacer()
                 Text(app.saved.posts.isEmpty ? "None yet" : "\(app.saved.posts.count) \(app.saved.posts.count == 1 ? "item" : "items")")
+            }
+        }
+    }
+
+    /// Unsave, then offer Undo (puts the post back in the same spot, and in the same folder).
+    private func unsaveWithUndo(_ post: SocialPost) {
+        let index = app.saved.posts.firstIndex(where: { $0.id == post.id }) ?? 0
+        let snapshot = app.posts.resolved(post)
+        Task {
+            await app.saved.unsave(postID: post.id, postActions: app.postActions)
+            guard !app.saved.posts.contains(where: { $0.id == post.id }), app.postActions.capabilities.save else { return }
+            ModulaToastCenter.shared.show("Removed from Saved", symbol: "bookmark.slash", actionTitle: "Undo") {
+                Task {
+                    if await app.saved.restore(snapshot, at: index, postActions: app.postActions) {
+                        HapticEngine.shared.play(.success)
+                    }
+                }
             }
         }
     }
@@ -332,6 +355,13 @@ final class SavedFolderStore {
     }
 
     func folder(of postID: String) -> String? { assignments[postID] }
+
+    /// Posts per folder among `ids`, in one pass.
+    nonisolated static func counts(of ids: [String], assignments: [String: String]) -> [String: Int] {
+        var result: [String: Int] = [:]
+        for id in ids { if let folder = assignments[id] { result[folder, default: 0] += 1 } }
+        return result
+    }
     func count(in folder: String, among ids: [String]) -> Int { ids.reduce(0) { $0 + (assignments[$1] == folder ? 1 : 0) } }
 
     func create(_ name: String) {

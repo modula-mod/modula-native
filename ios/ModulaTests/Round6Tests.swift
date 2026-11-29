@@ -48,4 +48,15 @@ final class Round6Tests: XCTestCase {
         }
         XCTAssertTrue(MessageThreadLayout.build([]).rows.isEmpty)
     }
+
+    func testSavedFolderCountsInOnePass() {
+        let counts = SavedFolderStore.counts(of: ["a", "b", "c", "d"], assignments: ["a": "Recipes", "c": "Recipes", "d": "Trips", "z": "Trips"])
+        XCTAssertEqual(counts, ["Recipes": 2, "Trips": 1])
+    }
+
+    func testSavedRestoreIndexIsClamped() {
+        XCTAssertEqual(SavedStore.restoreIndex(3, count: 10), 3)
+        XCTAssertEqual(SavedStore.restoreIndex(12, count: 4), 4)
+        XCTAssertEqual(SavedStore.restoreIndex(-1, count: 4), 0)
+    }
 }
