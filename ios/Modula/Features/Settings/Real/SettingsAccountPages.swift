@@ -188,7 +188,7 @@ struct RelationshipListView: View {
         HStack(spacing: 12) {
             ModulaAvatar(initials: String(item.displayName.prefix(1)).uppercased(), url: item.avatarUrl.flatMap(URL.init(string:)), size: 40, name: item.displayName)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.displayName).font(.body.weight(.medium)).lineLimit(1)
+                Text(item.displayName).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
                 Text("@\(item.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)

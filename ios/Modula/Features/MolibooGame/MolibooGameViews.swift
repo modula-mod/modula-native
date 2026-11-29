@@ -238,11 +238,16 @@ struct MolibooInventoryView: View {
     @Bindable var store: MolibooGameStore
     @State private var slot: MolibooWearableSlot?
     @State private var ownedOnly = false
+    @State private var query = ""
+    @AppStorage("moliboo.inventory.sort") private var sortRaw = MolibooInventorySort.wearableFirst.rawValue
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let columns = [GridItem(.adaptive(minimum: 92), spacing: 10)]
 
+    private var sort: MolibooInventorySort { MolibooInventorySort(rawValue: sortRaw) ?? .wearableFirst }
+
     private var entries: [MolibooInventoryEntry] {
-        (store.inventory?.entries ?? []).filter { (slot == nil || $0.item.slot == slot) && (!ownedOnly || $0.usable) }
+        MolibooInventorySort.arrange(store.inventory?.entries ?? [], slot: slot, ownedOnly: ownedOnly, query: query, sort: sort)
     }
 
     var body: some View {
@@ -263,15 +268,45 @@ struct MolibooInventoryView: View {
                 }
                 .modulaHorizontalRail()
                 Toggle("Only what I can wear", isOn: $ownedOnly).font(.callout)
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(entries) { e in cell(e) }
+                let shown = entries
+                if shown.isEmpty, store.inventory != nil {
+                    ContentUnavailableView {
+                        Label(query.isEmpty ? "Nothing here yet" : "No matches", systemImage: "tshirt")
+                    } description: {
+                        Text(query.isEmpty ? "Nothing in this slot matches your filters." : "No items match “\(query)”.")
+                    } actions: {
+                        Button("Show everything") {
+                            withAnimation(reduceMotion ? nil : .snappy) { slot = nil; ownedOnly = false; query = "" }
+                        }
+                        .buttonStyle(.modulaPrimary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("moliboo.inventory.empty")
+                } else {
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        ForEach(shown) { e in cell(e) }
+                    }
+                    .animation(reduceMotion ? nil : .snappy, value: shown.map(\.id))
                 }
             }
             .padding(20)
         }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search items")
         .navigationTitle("Inventory")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Picker("Sort", selection: $sortRaw) {
+                        ForEach(MolibooInventorySort.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                }
+                .accessibilityIdentifier("moliboo.inventory.sort")
+            }
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
         .refreshable { await store.loadAll() }
     }
 
@@ -296,8 +331,8 @@ struct MolibooInventoryView: View {
     private func cell(_ e: MolibooInventoryEntry) -> some View {
         VStack(spacing: 4) {
             MolibooItemIcon(iconKey: e.item.iconKey, size: 72, locked: !e.usable)
-            HStack(spacing: 4) { MolibooRarityDot(rarity: e.item.rarity); Text(e.item.name).font(.caption2.weight(.semibold)).lineLimit(1) }
-            Text(statusLine(e)).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 4) { MolibooRarityDot(rarity: e.item.rarity); Text(e.item.name).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75) }
+            Text(statusLine(e)).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
         }
         .padding(8)
         .frame(maxWidth: .infinity)
@@ -312,6 +347,53 @@ struct MolibooInventoryView: View {
         case "free": "Free"
         case "earnable_locked": "Unlock via a quest"
         default: "Premium"
+        }
+    }
+}
+
+/// Inventory ordering and filtering (pure, so it is unit-tested).
+enum MolibooInventorySort: String, CaseIterable, Identifiable, Sendable {
+    case wearableFirst, rarity, name
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .wearableFirst: "Wearable first"
+        case .rarity: "Rarity"
+        case .name: "Name"
+        }
+    }
+
+    static func rarityRank(_ rarity: String) -> Int {
+        switch rarity {
+        case "legendary": 0
+        case "epic": 1
+        case "rare": 2
+        case "uncommon": 3
+        default: 4
+        }
+    }
+
+    static func arrange(_ all: [MolibooInventoryEntry], slot: MolibooWearableSlot?, ownedOnly: Bool, query: String, sort: MolibooInventorySort) -> [MolibooInventoryEntry] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = all.filter { e in
+            (slot == nil || e.item.slot == slot) && (!ownedOnly || e.usable)
+                && (needle.isEmpty || e.item.name.localizedCaseInsensitiveContains(needle)
+                    || (e.item.family?.localizedCaseInsensitiveContains(needle) ?? false))
+        }
+        let byName: (MolibooInventoryEntry, MolibooInventoryEntry) -> Bool = {
+            $0.item.name.localizedStandardCompare($1.item.name) == .orderedAscending
+        }
+        switch sort {
+        case .name:
+            return filtered.sorted(by: byName)
+        case .rarity:
+            return filtered.sorted { a, b in
+                let ra = rarityRank(a.item.rarity), rb = rarityRank(b.item.rarity)
+                return ra != rb ? ra < rb : byName(a, b)
+            }
+        case .wearableFirst:
+            // Stable: server order within each group.
+            return filtered.filter(\.usable) + filtered.filter { !$0.usable }
         }
     }
 }

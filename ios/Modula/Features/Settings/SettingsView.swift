@@ -893,7 +893,7 @@ struct SettingsCompactIdentity: View {
                 .matchedGeometryEffect(id: "settings.identity.avatar", in: namespace, isSource: true)
             Text(displayName)
                 .font(.headline.weight(.semibold))
-                .lineLimit(1)
+                .lineLimit(1).minimumScaleFactor(0.75)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(displayName)
@@ -1210,7 +1210,7 @@ struct AppearanceSettingsView: View {
                     Text(store.tabBar.map(\.title).joined(separator: " · "))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(1).minimumScaleFactor(0.75)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right")
@@ -2495,7 +2495,7 @@ struct CustomNavigationSettingsView: View {
         if custom.haptics { HapticEngine.shared.play(.warning) }
         noticeToken += 1
         let token = noticeToken
-        withAnimation(.snappy) { notice = message }
+        withAnimation(reduceMotion ? nil : .snappy) { notice = message }
         UIAccessibility.post(notification: .announcement, argument: message)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
@@ -2506,6 +2506,7 @@ struct CustomNavigationSettingsView: View {
 
 /// Per-tab icon + colour picker (Custom navigation → tap a tab).
 private struct TabAppearanceSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tab: AppTab
     @Environment(\.dismiss) private var dismiss
     private var custom: TabBarCustomization { TabBarCustomization.shared }
@@ -2534,7 +2535,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.iconIndex(for: tab) == index
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(.snappy) { custom.setIconIndex(index, for: tab) }
+                                withAnimation(reduceMotion ? nil : .snappy) { custom.setIconIndex(index, for: tab) }
                             } label: {
                                 Image(systemName: on ? choice.filled : choice.outline)
                                     .font(.system(size: 22, weight: .semibold))
@@ -2558,7 +2559,7 @@ private struct TabAppearanceSheet: View {
                             let on = custom.tint(for: tab) == option
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(.snappy) { custom.setTint(option, for: tab) }
+                                withAnimation(reduceMotion ? nil : .snappy) { custom.setTint(option, for: tab) }
                             } label: {
                                 VStack(spacing: 6) {
                                     swatch(option)
@@ -2610,6 +2611,7 @@ private struct CustomNavigationRowGlass: View {
 
 /// Live, non-interactive copy of the bottom bar for the Custom navigation page.
 private struct CustomNavigationPreviewBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tabs: [AppTab]
 
     var body: some View {
@@ -2687,6 +2689,7 @@ struct SettingsDrapeBackdrop: View {
 /// A small mock of where the accent shows (toggle, link, unread dot, progress, selected tab)
 /// so you can judge a colour before leaving Appearance.
 struct AccentLivePreview: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let accent: Color
     @State private var on = true
 
@@ -2716,7 +2719,7 @@ struct AccentLivePreview: View {
         }
         .padding(14)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .animation(.smooth(duration: 0.3), value: accent)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: accent)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Accent preview")
         .modulaAppear()
@@ -2741,6 +2744,7 @@ enum SettingsRecentSearches {
 
 /// Last five searches that led somewhere (saved when you open a result); tap to search again.
 struct SettingsRecentSearchesGroup: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let pick: (String) -> Void
     @State private var recents = SettingsRecentSearches.all
 
@@ -2754,7 +2758,7 @@ struct SettingsRecentSearchesGroup: View {
                     }
                     Button("Clear Recent Searches") {
                         UserDefaults.standard.removeObject(forKey: SettingsRecentSearches.key)
-                        withAnimation(.snappy) { recents = [] }
+                        withAnimation(reduceMotion ? nil : .snappy) { recents = [] }
                         HapticEngine.shared.play(.selection)
                     }
                     .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)

@@ -1615,7 +1615,7 @@ struct ProductRankedList: View {
                             .foregroundStyle(index < 3 ? app.appearance.liveAccent : .secondary).frame(width: 28)
                         ProductArtwork(product: product, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                            Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                             Text(product.publisherName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 6)

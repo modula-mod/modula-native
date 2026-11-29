@@ -13,6 +13,7 @@ struct ModuleVersionsSection: View {
     let onRetry: () -> Void
 
     @State private var showAll = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let collapsedCount = 4
 
     var body: some View {
@@ -50,7 +51,7 @@ struct ModuleVersionsSection: View {
                     if list.versions.count > collapsedCount {
                         Divider().padding(.vertical, 12)
                         Button(showAll ? "Show fewer versions" : "Show all \(list.versions.count) versions") {
-                            withAnimation(.snappy) { showAll.toggle() }
+                            withAnimation(reduceMotion ? nil : .snappy) { showAll.toggle() }
                         }
                         .font(.subheadline.weight(.semibold))
                         .accessibilityIdentifier("module.versions.toggle")
@@ -83,6 +84,7 @@ private struct ModuleVersionRow: View {
     let action: ModuleVersionAction
     let onSelect: () -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     var body: some View {
@@ -118,7 +120,7 @@ private struct ModuleVersionRow: View {
                     .lineLimit(expanded ? nil : 3)
                     .fixedSize(horizontal: false, vertical: true)
                 if notes.count > 160 {
-                    Button(expanded ? "less" : "more") { withAnimation(.snappy) { expanded.toggle() } }
+                    Button(expanded ? "less" : "more") { withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() } }
                         .font(.caption.weight(.semibold))
                         .accessibilityLabel(expanded ? "Show less release notes" : "Show more release notes")
                 }

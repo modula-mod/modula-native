@@ -99,6 +99,7 @@ enum ProductHubCatalogue {
 }
 
 struct ProductHubVariantView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let layout: ProductHubLayout
     let products: [CatalogueProduct]
     let installedIDs: Set<String>
@@ -181,7 +182,7 @@ struct ProductHubVariantView: View {
                 Spacer()
                 if recommended.count > 4 {
                     Button(recommendedExpanded ? "Show less" : "See all") {
-                        withAnimation(.snappy) { recommendedExpanded.toggle() }
+                        withAnimation(reduceMotion ? nil : .snappy) { recommendedExpanded.toggle() }
                         HapticEngine.shared.play(.selection)
                     }
                     .font(.subheadline.weight(.semibold))
@@ -488,7 +489,7 @@ struct ProductHubInstalledTile: View {
                     ProductArtwork(product: product, size: 48)
                     Spacer(minLength: 0)
                 }
-                Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                 Text(product.displayDescription).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 HStack {
                     Label("Installed", systemImage: "circle.fill")
@@ -518,7 +519,7 @@ struct ProductHubDiscoverCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
                 ProductArtwork(product: product, size: prominent ? 56 : 44)
-                Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                 Text(product.displayDescription).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 if installed {
                     Text("Installed").font(.caption2.weight(.semibold)).foregroundStyle(.green)
@@ -543,7 +544,7 @@ struct ProductHubVersionRow: View {
             HStack(spacing: 12) {
                 ProductArtwork(product: product, size: 52)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                    Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                     Text(product.displayDescription).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Text(versionLine).font(.caption2).foregroundStyle(.secondary)
                 }
@@ -716,7 +717,7 @@ struct ProductHubRecommendedCard: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .background(app.appearance.liveAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                     Text(product.productKind.replacingOccurrences(of: "-", with: " ").capitalized).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -790,7 +791,7 @@ struct ProductHubInstalledRow: View {
                 HStack(spacing: 12) {
                     ProductArtwork(product: product, size: 56)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(product.name).font(.headline).lineLimit(1)
+                        Text(product.name).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
                         Text(product.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         HStack(spacing: 4) {
                             Image(systemName: "checkmark.seal.fill").font(.caption2)
@@ -897,7 +898,7 @@ struct ProductHubContinueCard: View {
             HStack(spacing: 10) {
                 ProductArtwork(product: product, size: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                     Text("Resume").font(.caption).foregroundStyle(.secondary)
                 }
                 Image(systemName: "play.fill").font(.caption.weight(.bold))
@@ -936,7 +937,7 @@ struct ProductHubPreviewCard: View {
                 .modulaHorizontalRail()
                 HStack(spacing: 8) {
                     ProductArtwork(product: product, size: 32)
-                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                 }
             }
             .padding(10)

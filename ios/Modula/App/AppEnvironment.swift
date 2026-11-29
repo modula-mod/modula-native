@@ -389,6 +389,16 @@ final class AppEnvironment {
         }
     }
 
+    /// Locks Modula now (Settings → App Lock → Lock Now, Command Center). Closes any sheet first so
+    /// nothing presented over the shell stays above the lock screen.
+    func lockNow() {
+        guard appLock.enabled else { return }
+        navigation.presented = nil
+        guard appLock.lockNow() else { return }
+        HapticEngine.shared.play(.mediumImpact)
+        refreshLaunchState()
+    }
+
     func refreshLaunchState() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--uitest-skip-first-run"),
