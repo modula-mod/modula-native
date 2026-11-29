@@ -62,4 +62,41 @@ final class Round5Tests: XCTestCase {
         XCTAssertEqual(map[CommandID(rawValue: "b")], 1)
         XCTAssertEqual(map[CommandID(rawValue: "c")], 2)
     }
+
+    // MARK: App Lock — cached Keychain presence
+
+    private final class CountingCredentials: AppLockCredentialStoring, @unchecked Sendable {
+        let inner = InMemoryAppLockCredentialStore()
+        var presenceReads = 0
+        func hasPasscode() throws -> Bool { presenceReads += 1; return try inner.hasPasscode() }
+        func setPasscode(_ passcode: String) throws { try inner.setPasscode(passcode) }
+        func verifyPasscode(_ passcode: String) throws -> Bool { try inner.verifyPasscode(passcode) }
+        func clear() throws { try inner.clear() }
+        func hasSecret(_ kind: AppLockSecretKind) throws -> Bool { presenceReads += 1; return try inner.hasSecret(kind) }
+        func setSecret(_ value: String, kind: AppLockSecretKind) throws { try inner.setSecret(value, kind: kind) }
+        func verifySecret(_ value: String, kind: AppLockSecretKind) throws -> Bool { try inner.verifySecret(value, kind: kind) }
+        func clearSecret(_ kind: AppLockSecretKind) throws { try inner.clearSecret(kind) }
+    }
+
+    @MainActor
+    func testAppLockCachesSecretPresenceAndInvalidatesOnWrites() throws {
+        let credentials = CountingCredentials()
+        let suite = "round5.applock.cache"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        let store = AppLockStore(credentials: credentials, biometrics: UnavailableBiometricAuthService(),
+                                 defaults: defaults, startsLockedIfEnabled: false)
+        XCTAssertFalse(store.hasPasscode)
+        XCTAssertTrue(store.isSlideOnly)
+        let reads = credentials.presenceReads
+        for _ in 0..<20 { _ = store.isSlideOnly; _ = store.hasPasscode }
+        XCTAssertEqual(credentials.presenceReads, reads, "Repeated reads must come from the cache")
+
+        try store.setPasscode("135790")
+        XCTAssertTrue(store.hasPasscode)
+        XCTAssertFalse(store.isSlideOnly)
+
+        try store.disableAndClearPasscode()
+        XCTAssertFalse(store.hasPasscode)
+    }
 }
