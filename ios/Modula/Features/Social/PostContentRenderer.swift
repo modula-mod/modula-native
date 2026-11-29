@@ -327,14 +327,25 @@ struct ModulaVideoSurface: View {
     private var controller: ModulaVideoPlaybackController { externalController ?? ownController }
     @State private var download = AttachmentDownloadModel()
     @State private var decodedPoster: UIImage?
-    @State private var waitingForTap = false
+    /// Data-saver / expensive-network gate: when prefetch is off, nothing is fetched
+    /// until the user taps. Read from the policy up front (not only in `.task`) so
+    /// the player can never attach — and fetch — before the policy is known.
+    @State private var waitingForTap = !ModulaPreferences.prefetchesVideo()
     @Environment(AppEnvironment.self) private var app
 
     private var loadLabel: String {
         if let bytes = attachment.byteSize, bytes > 0 {
-            return "Load video · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+            return "Play video · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
         }
-        return "Load video"
+        return "Play video"
+    }
+
+    /// The single video the coordinator considers active — and, when prefetch is
+    /// off, only after the user tapped to play it, so data saver still means
+    /// "nothing fetched until asked" even though playback now streams.
+    private var isVideoActive: Bool {
+        allowsPlayback && !waitingForTap
+            && (coordinator?.activeVideoID == attachment.id || coordinator == nil)
     }
 
     var body: some View {
@@ -349,7 +360,7 @@ struct ModulaVideoSurface: View {
                     dimensions: attachment.dimensions.map { MediaDimensions(width: Int($0.width), height: Int($0.height)) },
                     duration: attachment.duration
                 ),
-                isActive: allowsPlayback && (coordinator?.activeVideoID == attachment.id || coordinator == nil),
+                isActive: isVideoActive,
                 controller: controller,
                 fallbackPoster: decodedPoster,
                 showsChrome: !immersive
@@ -357,42 +368,32 @@ struct ModulaVideoSurface: View {
             .frame(maxWidth: .infinity).frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
 
-            switch download.state {
-            case .failed:
-                VStack(spacing: 8) {
-                    Label("Video couldn’t be prepared", systemImage: "video.badge.exclamationmark")
-                    Button("Retry", systemImage: "arrow.clockwise") {
-                        download.retry(attachment, manager: app.attachmentDownloads)
-                    }
-                    .buttonStyle(.modulaSecondary)
+            // Speed (#3): playback streams, so there is no download to wait on. The
+            // player itself shows the poster + preparing state while the stream
+            // buffers. The only overlay left is the data-saver gate (nothing fetched
+            // until tap) and the no-URL-at-all case.
+            if waitingForTap {
+                // Data saver / expensive network: nothing is fetched until asked.
+                // Tapping attaches the stream (no full download); the player then
+                // autoplays only if the autoplay policy allows it.
+                Button {
+                    waitingForTap = false
+                } label: {
+                    Label(loadLabel, systemImage: "play.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .modulaGlass(in: Capsule(), interactive: false)
                 }
-                .font(.caption.weight(.semibold))
-                .padding(12)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.small))
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .downloading:
-                ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-            case .notDownloaded:
-                if waitingForTap {
-                    // Data saver / "Data saver" playback quality: nothing is fetched until asked.
-                    Button {
-                        waitingForTap = false
-                        download.retry(attachment, manager: app.attachmentDownloads)
-                    } label: {
-                        Label(loadLabel, systemImage: "arrow.down.circle.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .modulaGlass(in: Capsule(), interactive: false)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.white)
+                .accessibilityHint("Plays this video. Data saver is on.")
+            } else if playableURL == nil {
+                Label("Video unavailable", systemImage: "video.badge.exclamationmark")
+                    .font(.caption.weight(.semibold))
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.small))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityHint("Downloads this video. Data saver is on.")
-                } else {
-                    ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            case .downloaded:
-                EmptyView()
             }
 
             if !immersive {
@@ -435,11 +436,21 @@ struct ModulaVideoSurface: View {
             coordinator?.remove(id: attachment.id)
             controller.release()
         }
+        .onChange(of: isVideoActive) { _, active in
+            // Speed (#3): a cell/page that stops being the active video gives its
+            // player back to the pool instead of holding a paused player (and its
+            // buffers) for every mounted cell. Re-attaching on return is cheap:
+            // the stream starts from the pool's pre-rolled item. PiP is safe —
+            // `release()` recycles a PiP player only once PiP stops.
+            if !active { controller.release() }
+        }
         .task(id: attachment.id) {
             // Settings → Media → Video quality / Battery & Data → Data saver.
-            let prefetch = ModulaPreferences.prefetchesVideo()
-            waitingForTap = !prefetch
-            download.prepare(attachment, downloadsRemote: prefetch, manager: app.attachmentDownloads)
+            waitingForTap = !ModulaPreferences.prefetchesVideo()
+            // Speed (#3): playback streams the remote URL, so never start a full
+            // download here. Only pick up a file that is already on disk (saved for
+            // offline / previously downloaded) — the player prefers it over the stream.
+            download.prepare(attachment, downloadsRemote: false, manager: app.attachmentDownloads)
         }
         .onChange(of: download.state) { _, state in
             guard case .downloaded(let url) = state, attachment.bestPreviewURL == nil else { return }
@@ -447,9 +458,15 @@ struct ModulaVideoSurface: View {
         }
     }
 
+    // Speed (#3): stream the remote URL directly instead of waiting for a full
+    // download. `ModulaVideoPlayer.attach` already handles remote URLs (2.5 s
+    // forward buffer, pool pre-roll); a downloaded/cached file still wins when
+    // present, so offline playback is unchanged. Full download remains only for
+    // offline/save (AttachmentDownloadManager.download, used by the viewers and
+    // Settings → Data & Storage → Downloads).
     private var playableURL: URL? {
         if case .downloaded(let url) = download.state { return url }
-        return attachment.localFileURL
+        return attachment.playableURL
     }
 
     private func generatePoster(from url: URL) {

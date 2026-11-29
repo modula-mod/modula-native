@@ -83,17 +83,52 @@ struct ModulaVideoViewer: View {
     @AppStorage("video.viewer.rate") private var savedRate = 1.0
     @Environment(AppEnvironment.self) private var app
 
+    /// Speed (#3): stream the remote URL directly — the viewer used to wait for
+    /// the whole file to download before the first frame. A cached file still
+    /// wins when present, so offline playback is unchanged.
+    private var playableURL: URL? {
+        if case .downloaded(let url) = download.state { return url }
+        return attachment.playableURL
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if case .downloaded(let url) = download.state {
+                if let url = playableURL {
                     // Pooled AVPlayerLayer (not AVKit's VideoPlayer) so ModulaPiP owns PiP: closing the
                     // viewer while in PiP keeps the video playing until PiP ends.
                     ZStack {
+                        // While the stream buffers, show the poster instead of black
+                        // (it used to cover the download wait).
+                        if let poster = attachment.bestPreviewURL {
+                            ModulaRemoteImage(url: poster, cacheKey: "message-inline:\(poster.absoluteString)", maximumPixelSize: 600) { phase in
+                                if case .success(let image) = phase {
+                                    Image(uiImage: image).resizable().scaledToFit().opacity(0.55)
+                                } else {
+                                    Color.clear
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .ignoresSafeArea()
+                            .accessibilityHidden(true)
+                        }
                         if let player = controller.player {
                             ModulaPlayerLayerView(player: player, autoPiP: !controller.isMuted && controller.state == .playing)
                                 .ignoresSafeArea()
+                        }
+                        // A failed stream used to be a black screen with no feedback;
+                        // the download gate was the only error path. Retry re-attaches.
+                        if controller.state == .failed {
+                            VStack(spacing: 8) {
+                                Label("Video couldn’t play", systemImage: "video.badge.exclamationmark")
+                                Button("Retry", systemImage: "arrow.clockwise") { controller.retry() }
+                                    .buttonStyle(.modulaSecondary)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(12)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.small))
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,6 +157,11 @@ struct ModulaVideoViewer: View {
                         if savedRate != 1 { controller.setRate(Float(savedRate)) }
                         controller.play()
                     }
+                    .onChange(of: url) { _, newURL in
+                        // A cached file turned up after the stream started: prefer it.
+                        controller.attach(url: newURL)
+                        controller.play()
+                    }
                     .onChange(of: controller.rate) { _, rate in savedRate = Double(rate) }
                     // Loop (toggle in the controls): restart at the end instead of pausing.
                     .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification)) { note in
@@ -148,36 +188,11 @@ struct ModulaVideoViewer: View {
                     .accessibilityAction(named: controller.state == .playing ? "Pause" : "Play") {
                         controller.toggle()
                     }
-                } else if case .failed(let message) = download.state {
-                    ContentUnavailableView("Video unavailable", systemImage: "video.badge.exclamationmark", description: Text(message))
-                        .foregroundStyle(.white)
-                        .overlay(alignment: .bottom) {
-                            Button("Retry", systemImage: "arrow.clockwise") {
-                                download.retry(attachment, manager: app.attachmentDownloads)
-                            }
-                            .buttonStyle(.modulaPrimary).padding(.bottom, 32)
-                        }
                 } else {
-                    // Polish: while the video downloads, show its poster (the chat thumbnail is usually already
-                    // cached at this key and size) instead of a bare spinner on black.
-                    if let poster = attachment.bestPreviewURL {
-                        ModulaRemoteImage(url: poster, cacheKey: "message-inline:\(poster.absoluteString)", maximumPixelSize: 600) { phase in
-                            if case .success(let image) = phase {
-                                Image(uiImage: image).resizable().scaledToFit().opacity(0.55)
-                            } else {
-                                Color.clear
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .ignoresSafeArea()
-                        .accessibilityHidden(true)
-                    }
-                    ProgressView("Preparing video…")
-                        .tint(.white)
+                    // No local file and no remote URL: nothing to play. (A failed
+                    // stream is handled inside the player branch above, with Retry.)
+                    ContentUnavailableView("Video unavailable", systemImage: "video.badge.exclamationmark", description: Text("This video has no playable file."))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 14)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
             }
             .navigationTitle(attachment.displayName)
@@ -189,7 +204,11 @@ struct ModulaVideoViewer: View {
             }
         }
         .modulaPullDownToDismiss(onDismiss)
-        .task(id: attachment.id) { download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads) }
+        .task(id: attachment.id) {
+            // Speed (#3): playback streams, so never start a full download here —
+            // only pick up a file that is already on disk.
+            download.prepare(attachment, downloadsRemote: false, manager: app.attachmentDownloads)
+        }
         .onDisappear { download.cancel(attachment.id) }
     }
 }
