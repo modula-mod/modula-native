@@ -44,4 +44,22 @@ final class Round5Tests: XCTestCase {
         ModulaBrowserReadingPosition.clearAll(defaults)
         XCTAssertNil(ModulaBrowserReadingPosition.entry(for: url, defaults))
     }
+
+    // MARK: Command Center
+
+    @MainActor
+    func testCommandCenterIndexMapUsesFirstOccurrenceAcrossSections() {
+        func command(_ id: String) -> ModulaCommand {
+            ModulaCommand(id: CommandID(rawValue: id), title: id, icon: .init("circle"), category: .search,
+                          action: .searchStart(query: id), accessibilityHint: "")
+        }
+        let sections = [
+            CommandSectionModel(id: "recent", title: "Recent", commands: [command("a"), command("b")]),
+            CommandSectionModel(id: "all", title: "All", commands: [command("c"), command("a")])
+        ]
+        let map = CommandCenterView.indexByID(sections)
+        XCTAssertEqual(map[CommandID(rawValue: "a")], 0)
+        XCTAssertEqual(map[CommandID(rawValue: "b")], 1)
+        XCTAssertEqual(map[CommandID(rawValue: "c")], 2)
+    }
 }

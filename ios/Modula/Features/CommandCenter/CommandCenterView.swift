@@ -108,6 +108,11 @@ struct CommandCenterView: View {
                         .accessibilityIdentifier("command.notice")
                 }
 
+                // Speed: the sections (fuzzy match over every command) and the row → keyboard index map
+                // are built once per render. Before, each row re-ran `flatCommands`, which rebuilt every
+                // section and re-matched every command: O(rows²) matcher passes per keystroke.
+                let sectionList = sections
+                let indexByID = Self.indexByID(sectionList)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: sectionSpacing, pinnedViews: []) {
@@ -131,10 +136,10 @@ struct CommandCenterView: View {
                                     ProgressView().frame(maxWidth: .infinity)
                                 }
                             }
-                            ForEach(sections) { section in
+                            ForEach(sectionList) { section in
                                 CommandSectionView(title: section.title) {
-                                    ForEach(Array(section.commands.enumerated()), id: \.element.id) { _, command in
-                                        let globalIndex = flatCommands.firstIndex(where: { $0.id == command.id }) ?? 0
+                                    ForEach(section.commands, id: \.id) { command in
+                                        let globalIndex = indexByID[command.id] ?? 0
                                         CommandRow(
                                             command: command,
                                             selected: globalIndex == selectedIndex && !query.isEmpty
@@ -200,6 +205,15 @@ struct CommandCenterView: View {
                 return .handled
             }
         }
+    }
+
+    /// First keyboard index of each command across the flattened sections.
+    static func indexByID(_ sections: [CommandSectionModel]) -> [CommandID: Int] {
+        var map: [CommandID: Int] = [:]
+        for (index, command) in sections.flatMap(\.commands).enumerated() where map[command.id] == nil {
+            map[command.id] = index
+        }
+        return map
     }
 
     private var sectionSpacing: CGFloat {
@@ -339,7 +353,7 @@ struct CommandCenterView: View {
             HStack(spacing: 12) {
                 icon.frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+                    Text(title).font(.body.weight(.medium)).lineLimit(2)
                     if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
