@@ -45,7 +45,7 @@ enum ProfileContextActions {
             if capabilities.canEdit {
                 items.append(.init(id: "edit", title: "Edit Profile", systemImage: "pencil"))
             }
-            return items
+            return ModulaContextMenuOrder.normalized(items)
         }
 
         var items: [ModulaContextAction] = []
@@ -76,7 +76,7 @@ enum ProfileContextActions {
                 accessibilityLabel: "Report profile"
             ))
         }
-        return items
+        return ModulaContextMenuOrder.normalized(items)
     }
 
     static func avatarMenu(
@@ -102,7 +102,7 @@ enum ProfileContextActions {
             items.append(.init(id: "share", title: "Share Profile", systemImage: "square.and.arrow.up"))
             items.append(.init(id: "copy-link", title: "Copy Profile Link", systemImage: "link"))
         }
-        return items
+        return ModulaContextMenuOrder.normalized(items)
     }
 
     static func coverMenu(
@@ -127,7 +127,7 @@ enum ProfileContextActions {
         } else {
             items.append(.init(id: "share", title: "Share Profile", systemImage: "square.and.arrow.up"))
         }
-        return items
+        return ModulaContextMenuOrder.normalized(items)
     }
 
     static func postMenu(isOwn: Bool, saved: Bool = false) -> [ModulaContextAction] {
