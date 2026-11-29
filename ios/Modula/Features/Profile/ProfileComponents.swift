@@ -64,6 +64,8 @@ struct ProfileCover: View {
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()
+                                // Round 8: the cover drifts a few points as you tilt (Full effects only).
+                                .modulaMotionTilt(parallax: 8)
                                 .frame(width: width, height: coverHeight + stretch)
                                 .clipped()
                             // Banner softens as the page scrolls (and a touch while stretching).

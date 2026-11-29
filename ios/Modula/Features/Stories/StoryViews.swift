@@ -2045,6 +2045,14 @@ struct StoryGradientBG: Identifiable, Hashable, Sendable {
         .init(id: "aurora", title: "Aurora", hexes: ["#0F2027", "#2C5364", "#36D1DC"]),
         .init(id: "peach", title: "Peach", hexes: ["#FFECD2", "#FCB69F"]),
         .init(id: "noir", title: "Noir", hexes: ["#232526", "#414345"]),
+        // Round 8: richer backgrounds (three-stop, same family as the chat / Board mesh palettes).
+        .init(id: "lagoon", title: "Lagoon", hexes: ["#0BA5A4", "#5EE7DF", "#2F80ED"]),
+        .init(id: "nebula", title: "Nebula", hexes: ["#2B1055", "#7597DE", "#C471F5"]),
+        .init(id: "lava", title: "Lava Lamp", hexes: ["#F83600", "#FE8C00", "#F9D423"]),
+        .init(id: "sorbet", title: "Sorbet", hexes: ["#FBC2EB", "#A6C1EE", "#FDE2C9"]),
+        .init(id: "midnight", title: "Midnight", hexes: ["#0F0C29", "#302B63", "#24243E"]),
+        .init(id: "citrus", title: "Citrus", hexes: ["#D4FC79", "#96E6A1", "#F6D365"]),
+        .init(id: "holo", title: "Holo", hexes: ["#A1FFCE", "#FAFFD1", "#E0C3FC"]),
         // Solid colours
         .init(id: "solid.black", title: "Black", hexes: ["#000000", "#000000"]),
         .init(id: "solid.white", title: "White", hexes: ["#F7F7F7", "#F7F7F7"]),

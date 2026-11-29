@@ -396,13 +396,8 @@ extension View {
     /// `refreshable` plus closure: a soft success haptic and a VoiceOver "Updated"
     /// announcement when the pull finishes (goal-gradient: the gesture visibly completes).
     func modulaRefreshable(_ action: @escaping @Sendable () async -> Void) -> some View {
-        refreshable {
-            await action()
-            await MainActor.run {
-                HapticEngine.shared.play(.drop)
-                UIAccessibility.post(notification: .announcement, argument: "Updated")
-            }
-        }
+        // Round 8: a soft sparkle drops in at the top when the refresh lands (ModulaRefreshEffect).
+        modifier(ModulaRefreshEffect(action: action))
     }
 }
 
