@@ -315,7 +315,8 @@ struct HomeFeedsSheet: View {
                     .background(Circle().fill(selected ? AnyShapeStyle(accent.gradient) : AnyShapeStyle(accent.opacity(0.12))))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(feed.heroSubtitle).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(feed.feedBlurb).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                    // No truncation: the blurb wraps to as many lines as it needs (was cut at two).
+                    Text(feed.feedBlurb).font(.caption2).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
