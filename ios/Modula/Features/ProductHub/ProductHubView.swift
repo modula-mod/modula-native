@@ -1734,9 +1734,8 @@ struct ProductHubView: View {
     }
 
     private var visible: [CatalogueProduct] {
-        query.isEmpty ? app.catalogue.products : app.catalogue.products.filter {
-            $0.name.localizedCaseInsensitiveContains(query) || $0.description.localizedCaseInsensitiveContains(query)
-        }
+        // Round 11: every word, any order, name matches first (see ProductHubSearch).
+        ProductHubSearch.rank(app.catalogue.products, query: query)
     }
 
     var body: some View {

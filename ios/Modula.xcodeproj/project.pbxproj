@@ -381,6 +381,7 @@
 		DB3BEA70380AF2D78B2306D5 /* ModulaIntelligenceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F97B62939727826A0A7B6B6A /* ModulaIntelligenceService.swift */; };
 		DD2D9165C4BF6D11F9F01BC4 /* ProductHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAE09CBC367DDAC2E39D358A /* ProductHubView.swift */; };
 		D98B000000000000000000B3 /* ProductHubLayouts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A3 /* ProductHubLayouts.swift */; };
+		9CCBB402CE9F2951E4ADF545 /* ProductHubSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CB211969CCBB402CE9F2951 /* ProductHubSearch.swift */; };
 		D98B000000000000000000B4 /* ProductHubLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A4 /* ProductHubLayoutTests.swift */; };
 		37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */; };
 		E0D95AA46131E2250F52B55D /* NodusKnowledgeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC3695AE2813EB68FE1AE272 /* NodusKnowledgeModels.swift */; };
@@ -936,6 +937,7 @@
 		D902DDFA87CA1FD5224F1994 /* libPods-Modula.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Modula.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		DAE09CBC367DDAC2E39D358A /* ProductHubView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubView.swift; path = Features/ProductHub/ProductHubView.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A3 /* ProductHubLayouts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubLayouts.swift; path = Features/ProductHub/ProductHubLayouts.swift; sourceTree = "<group>"; };
+		9CB211969CCBB402CE9F2951 /* ProductHubSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubSearch.swift; path = Features/ProductHub/ProductHubSearch.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A4 /* ProductHubLayoutTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductHubLayoutTests.swift; sourceTree = "<group>"; };
 		15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GubicBridgeTests.swift; sourceTree = "<group>"; };
 		DC4EF43E9E96C1202C4F7E36 /* Debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
@@ -1587,6 +1589,7 @@
 				Q40100000000000000000008 /* LegalDocumentView.swift */,
 				DAE09CBC367DDAC2E39D358A /* ProductHubView.swift */,
 				D98B000000000000000000A3 /* ProductHubLayouts.swift */,
+				9CB211969CCBB402CE9F2951 /* ProductHubSearch.swift */,
 				F00100000000000000000001 /* ProfileModels.swift */,
 				F00100000000000000000002 /* ProfileRepository.swift */,
 				F00100000000000000000003 /* ProfileStore.swift */,
@@ -2389,6 +2392,7 @@
 				E40100000000000000000008 /* ModulaProgressiveHeader.swift in Sources */,
 				DD2D9165C4BF6D11F9F01BC4 /* ProductHubView.swift in Sources */,
 				D98B000000000000000000B3 /* ProductHubLayouts.swift in Sources */,
+				9CCBB402CE9F2951E4ADF545 /* ProductHubSearch.swift in Sources */,
 				F10100000000000000000001 /* ProfileModels.swift in Sources */,
 				F10100000000000000000002 /* ProfileRepository.swift in Sources */,
 				F10100000000000000000003 /* ProfileStore.swift in Sources */,

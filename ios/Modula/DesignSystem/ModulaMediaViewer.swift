@@ -91,7 +91,7 @@ struct ModulaMediaViewerControls: View {
                 .accessibilityLabel("Close media")
                 Spacer()
                 VStack(spacing: 1) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                     if count > 1 {
                         Text("\(index + 1) of \(count)").font(.caption2).foregroundStyle(.secondary)
                     }

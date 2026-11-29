@@ -213,4 +213,25 @@ final class Round11Tests: XCTestCase {
         XCTAssertEqual(BoardWidgetKind.trending.category, .people)
         XCTAssertEqual(BoardWidgetKind(rawValue: "trending"), .trending)
     }
+
+    // MARK: Product Hub search
+
+    func testProductHubSearchMatchesAllWordsInAnyOrder() {
+        let score = { (q: String) in
+            ProductHubSearch.score(name: "Photo Booth", publisher: "Modula Labs", kind: "mini-app", description: "Snap fun portraits", query: q)
+        }
+        XCTAssertNotNil(score("booth photo"))
+        XCTAssertNotNil(score("labs portraits"))
+        XCTAssertNotNil(score("MINI app"))
+        XCTAssertNil(score("photo calendar"))
+        XCTAssertEqual(score("   "), 0)
+    }
+
+    func testProductHubSearchRanksNameMatchesFirst() {
+        let nameHit = ProductHubSearch.score(name: "Notes", publisher: "Acme", kind: "app", description: "", query: "notes")!
+        let descHit = ProductHubSearch.score(name: "Tasks", publisher: "Acme", kind: "app", description: "Keep notes too", query: "notes")!
+        let accentHit = ProductHubSearch.score(name: "Café Finder", publisher: "", kind: "", description: "", query: "cafe")
+        XCTAssertGreaterThan(nameHit, descHit)
+        XCTAssertNotNil(accentHit)
+    }
 }
