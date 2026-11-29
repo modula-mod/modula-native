@@ -132,6 +132,7 @@ struct InMailThreadView: View {
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 16)
+            .modulaReadableWidth()
         }
         .modulaSoftScrollEdge()
         .navigationTitle(thread?.subject ?? "In-Mail")
@@ -248,6 +249,7 @@ struct InMailComposer: View {
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 16)
+            .modulaReadableWidth()
         }
         .modulaSoftScrollEdge()
         .navigationTitle("New In-Mail")

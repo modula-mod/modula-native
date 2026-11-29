@@ -8,6 +8,7 @@ struct PostDetailView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var post: SocialPost?
     @State private var loadError: String?
     @State private var isLoading = true
@@ -102,7 +103,7 @@ struct PostDetailView: View {
                 }
         }
         // Skeleton → post crossfades instead of snapping.
-        .animation(.smooth(duration: 0.3), value: post == nil)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: post == nil)
         .modulaSoftScrollEdge()
         .navigationTitle(navigationTitle)
         .toolbar { toolbarContent }

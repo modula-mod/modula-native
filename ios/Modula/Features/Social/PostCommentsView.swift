@@ -552,6 +552,8 @@ struct PostCommentsView: View {
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, isSheet ? 12 : 16)
                     .padding(.bottom, 24)
+                    // iPad / landscape: keep threads at a readable line length, centred.
+                    .modulaReadableWidth()
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .modulaFreezesScrollDuringReactions()
