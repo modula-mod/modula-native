@@ -127,11 +127,11 @@ struct HomeView: View {
             if state.newerAvailable {
                 newerPill
                     .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             } else if showsBackToTop {
                 backToTopPill
                     .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
@@ -1353,6 +1353,7 @@ struct CommentsFloatingBubble: View {
     var accent: Color
     var onOpen: () -> Void
     var onClose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: CGSize = .zero
 
     var body: some View {
@@ -1386,7 +1387,7 @@ struct CommentsFloatingBubble: View {
                     if abs(value.translation.width) > 90 || value.translation.height > 90 {
                         onClose()
                     }
-                    withAnimation(.spring(duration: 0.3)) { drag = .zero }
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { drag = .zero }
                 }
         )
         .contextMenu {

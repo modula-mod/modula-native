@@ -1445,6 +1445,7 @@ struct ImmersivePostContextPanel: View {
 struct ReactionGridSheet: View {
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
 
     private var results: [(String, String)] {
@@ -1480,7 +1481,7 @@ struct ReactionGridSheet: View {
                             }
                         }
                         .padding(16)
-                        .animation(.snappy, value: query)
+                        .animation(reduceMotion ? nil : .snappy, value: query)
                     }
                 }
                 .scrollDismissesKeyboard(.immediately)
