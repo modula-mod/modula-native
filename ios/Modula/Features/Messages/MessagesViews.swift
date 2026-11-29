@@ -1344,7 +1344,11 @@ struct ConversationRow: View {
                             .accessibilityHidden(true)
                     }
                     if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
-                    Text(Self.relative(conversation.updatedAt))
+                    // Fix: "now"/"5m" froze while the inbox sat open (rows only redraw on data changes);
+                    // the stamp now ticks once a minute on its own, without redrawing the row.
+                    TimelineView(.everyMinute) { _ in
+                        Text(Self.relative(conversation.updatedAt))
+                    }
                         .font(.caption.weight(unread ? .semibold : .regular))
                         .foregroundStyle(unread ? accent : Color.secondary)
                         .monospacedDigit()
@@ -1978,10 +1982,13 @@ struct ConversationView: View {
                         let calls = callSlots
                         // Speed: one Set for search highlighting instead of a linear scan per bubble.
                         let matchIDs: Set<MessageID> = searching ? Set(searchMatches.map(\.id)) : []
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, message in
-                            let position = MessageGroupPosition.resolve(index: index, in: items)
+                        // Speed: grouping + separators come from a memoised one-pass layout (see MessageThreadLayout).
+                        ForEach(MessageThreadLayout.cached(items, for: conversationID).rows) { row in
+                            let index = row.index
+                            let message = row.message
+                            let position = row.position
                             ForEach(calls.before[message.id] ?? []) { record in callRow(record) }
-                            if let label = MessageTimeline.separator(at: index, in: items) {
+                            if let label = row.separator {
                                 MessageTimeSeparator(label: label)
                                     .padding(.top, index == 0 ? 0 : 12)
                                     .padding(.bottom, 8)

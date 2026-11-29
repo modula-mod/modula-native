@@ -1200,3 +1200,67 @@ extension EnvironmentValues {
     /// Per-chat theme accent for own bubbles (nil = app accent).
     @Entry var chatThemeAccent: Color? = nil
 }
+
+/// Speed (long threads): grouping and time separators for a whole thread, worked out in one pass with
+/// one calendar, and memoised until the thread's messages or the day change. The thread used to
+/// re-resolve every bubble's group position and separator (two `Calendar.current` lookups and a date
+/// format each) on every render, including typing dots and draft saves.
+struct MessageThreadLayout: Sendable {
+    struct Row: Identifiable, Sendable {
+        let index: Int
+        let message: Message
+        let position: MessageGroupPosition
+        let separator: String?
+        var id: MessageID { message.id }
+    }
+
+    let rows: [Row]
+
+    static func build(_ items: [Message], calendar: Calendar = .current, now: Date = Date()) -> MessageThreadLayout {
+        guard !items.isEmpty else { return MessageThreadLayout(rows: []) }
+        var sameDayAsPrevious = [Bool](repeating: false, count: items.count)
+        for index in items.indices.dropFirst() {
+            sameDayAsPrevious[index] = calendar.isDate(items[index - 1].sentAt, inSameDayAs: items[index].sentAt)
+        }
+        func joined(_ index: Int) -> Bool { // joins items[index - 1] → items[index]
+            let a = items[index - 1], b = items[index]
+            return a.sender.id == b.sender.id && a.isOwn == b.isOwn
+                && abs(b.sentAt.timeIntervalSince(a.sentAt)) < 5 * 60 && sameDayAsPrevious[index]
+        }
+        var rows: [Row] = []
+        rows.reserveCapacity(items.count)
+        for index in items.indices {
+            let joinsPrevious = index > 0 && joined(index)
+            let joinsNext = index + 1 < items.count && joined(index + 1)
+            let position: MessageGroupPosition
+            switch (joinsPrevious, joinsNext) {
+            case (false, false): position = .single
+            case (false, true): position = .first
+            case (true, true): position = .middle
+            case (true, false): position = .last
+            }
+            var separator: String?
+            if index == 0 || !sameDayAsPrevious[index]
+                || items[index].sentAt.timeIntervalSince(items[index - 1].sentAt) >= 60 * 60 {
+                separator = MessageTimeline.label(for: items[index].sentAt, calendar: calendar, now: now)
+            }
+            rows.append(Row(index: index, message: items[index], position: position, separator: separator))
+        }
+        return MessageThreadLayout(rows: rows)
+    }
+
+    /// Last layout per thread. Main-actor only; keyed by the message list itself (edits/reactions included)
+    /// plus the day, so "Today"/"Yesterday" labels roll over at midnight.
+    @MainActor private static var memo: [ConversationID: (items: [Message], day: Date, layout: MessageThreadLayout)] = [:]
+
+    @MainActor static func cached(_ items: [Message], for conversation: ConversationID) -> MessageThreadLayout {
+        let calendar = Calendar.current
+        let now = Date()
+        let day = calendar.startOfDay(for: now)
+        if let hit = memo[conversation], hit.day == day, hit.items == items { return hit.layout }
+        let layout = build(items, calendar: calendar, now: now)
+        if memo.count > 12 { memo.removeAll(keepingCapacity: true) }
+        memo[conversation] = (items, day, layout)
+        return layout
+    }
+}

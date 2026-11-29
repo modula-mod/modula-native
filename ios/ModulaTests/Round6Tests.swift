@@ -30,4 +30,22 @@ final class Round6Tests: XCTestCase {
         XCTAssertEqual(MessageInboxReadSwipe.choice(serverUnread: false, locallyMarkedUnread: false, canMarkRead: true, canMarkUnreadOnServer: false), .markUnread(server: false))
         XCTAssertEqual(MessageInboxReadSwipe.choice(serverUnread: true, locallyMarkedUnread: false, canMarkRead: false, canMarkUnreadOnServer: false), .none)
     }
+
+    func testThreadLayoutMatchesPerIndexResolution() {
+        let base = Date(timeIntervalSince1970: 1_790_000_000)
+        let other = ConversationParticipant(id: "u2", handle: "lena", displayName: "Lena", avatarURL: nil)
+        func msg(_ id: String, _ offset: TimeInterval, own: Bool) -> Message {
+            Message(id: id, conversationID: "c", sender: own ? MessagingFixtures.marcus : other, body: .text(id), sentAt: base.addingTimeInterval(offset),
+                    delivery: .read, isOwn: own, localDraft: nil)
+        }
+        let items = [msg("a", 0, own: true), msg("b", 60, own: true), msg("c", 120, own: false),
+                     msg("d", 4000, own: false), msg("e", 4100, own: false), msg("f", 90_000, own: false)]
+        let layout = MessageThreadLayout.build(items)
+        XCTAssertEqual(layout.rows.map(\.id), items.map(\.id))
+        for index in items.indices {
+            XCTAssertEqual(layout.rows[index].position, MessageGroupPosition.resolve(index: index, in: items), "position \(index)")
+            XCTAssertEqual(layout.rows[index].separator, MessageTimeline.separator(at: index, in: items), "separator \(index)")
+        }
+        XCTAssertTrue(MessageThreadLayout.build([]).rows.isEmpty)
+    }
 }
