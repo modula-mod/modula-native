@@ -368,6 +368,8 @@ enum ShellChromeFreeze {
     /// True while the card is being dragged AND for the whole release / settle animation that
     /// follows. A fast flick ends the drag almost immediately, but the spring then moves the card
     /// for ~0.6s; geometry writers must stay frozen for all of it or they feed back into layout.
+    /// Speed audit #18: the freeze was held 0.75 s (padded past the spring), so the feed
+    /// stayed visibly stale for ¾ s after closing the sidebar. Now 0.35 s.
     static var isSidebarDragging: Bool {
         get { liveDrag || CACurrentMediaTime() < settleUntil }
         set {
@@ -376,8 +378,8 @@ enum ShellChromeFreeze {
         }
     }
 
-    /// Keeps the freeze for the settle animation (spring settles in ~0.6s; padded).
-    static func holdForSettle(_ duration: CFTimeInterval = 0.75) {
+    /// Keeps the freeze for the settle animation (was 0.75 s; speed audit #18).
+    static func holdForSettle(_ duration: CFTimeInterval = 0.35) {
         settleUntil = max(settleUntil, CACurrentMediaTime() + duration)
         scheduleThaw()
     }
@@ -1234,12 +1236,16 @@ struct InstalledModulesPanel: View {
 
     private var shown: [CatalogueProduct] {
         var list = installed
+        // Speed audit #18: recents were re-read from UserDefaults three times
+        // per pass (filter, sort, half-dock) — load once here.
+        let recentsOrder = ProductHubRecents.load()
         switch filter {
         case .all:
             break
         case .recent:
-            let order = ProductHubRecents.load()
-            list = order.compactMap { id in list.first { $0.moduleId == id } }
+            // Speed audit #18: was order × list.first — an O(n·m) scan per open.
+            let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.moduleId, $0) })
+            list = recentsOrder.compactMap { byID[$0] }
         case .updates:
             list = list.filter { app.catalogue.installations[$0.moduleId]?.status == "updateAvailable" }
         case .kind(let kind):
@@ -1255,8 +1261,10 @@ struct InstalledModulesPanel: View {
                 if !order.isEmpty { list = ModulesDockPrefs.pinnedFirst(list, pins: order, id: \.moduleId) }
             case .name: list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             case .recent:
-                let order = ProductHubRecents.load()
-                list.sort { (order.firstIndex(of: $0.moduleId) ?? .max) < (order.firstIndex(of: $1.moduleId) ?? .max) }
+                // Speed audit #18: was firstIndex(of:) inside the comparator —
+                // O(n²) on large installed sets. Precompute the rank map once.
+                let rank = Dictionary(recentsOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+                list.sort { (rank[$0.moduleId] ?? .max) < (rank[$1.moduleId] ?? .max) }
             }
         }
         // Pinned first, in the order they were pinned (Move earlier/later rearranges).
@@ -1267,7 +1275,7 @@ struct InstalledModulesPanel: View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if isHalfDock {
             // Half detent: favourites (pinned) + recently used only; drag up for everything.
-            let recents = Set(ProductHubRecents.load())
+            let recents = Set(recentsOrder)
             let quick = list.filter { pins.contains($0.moduleId) || recents.contains($0.moduleId) }
             return Array((quick.isEmpty ? list : quick).prefix(8))
         }
@@ -1379,7 +1387,9 @@ struct InstalledModulesPanel: View {
             }
             .toolbar(dockState == nil ? .visible : .hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
-            .task { await app.catalogue.load() }
+            // Speed audit #18: was an unconditional full catalogue load on
+            // every dock open — only load when nothing is loaded or loading.
+            .task { if !app.catalogue.loaded && !app.catalogue.loading { await app.catalogue.load() } }
             .onChange(of: filters) { _, chips in
                 if !chips.contains(filter) { filter = .all }
             }
