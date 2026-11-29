@@ -218,7 +218,7 @@ struct ConversationListView: View {
                                 // A single glyph: the overlapping avatar stack read as a broken "AN P6" pill.
                                 Image(systemName: circleOpen ? "person.2.fill" : "person.2")
                                     .font(.body.weight(.semibold))
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
@@ -226,63 +226,72 @@ struct ConversationListView: View {
                             .accessibilityIdentifier("messages.circle.toggle")
                         }
                         if selecting {
-                            // Notes-style: a row of three icon actions, then a short list. Outline
-                            // SF Symbols throughout (no filled/outlined mix).
                             Menu {
-                                ControlGroup {
-                                    Button("Read", systemImage: "checkmark.message") {
-                                        Task { await markSelectedRead() }
+                                Section {
+                                    Button { Task { await markSelectedRead() } } label: {
+                                        Label("Mark as Read", systemImage: "checkmark.message")
                                     }
-                                    Button("Pin", systemImage: "pin") {
+                                    Button {
                                         for id in selectedIDs { app.messaging.togglePin(id) }
                                         selectedIDs = []
                                         selecting = false
+                                    } label: {
+                                        Label("Pin", systemImage: "pin")
                                     }
                                     if app.messaging.capabilities.archive {
-                                        Button("Archive", systemImage: "archivebox") {
-                                            Task { await archiveSelected() }
+                                        Button { Task { await archiveSelected() } } label: {
+                                            Label("Archive", systemImage: "archivebox")
                                         }
                                     } else {
-                                        Button("Hide", systemImage: "eye.slash") { Task { await hideSelected() } }
+                                        Button { Task { await hideSelected() } } label: {
+                                            Label("Hide", systemImage: "eye.slash")
+                                        }
                                     }
                                 }
-                                .controlGroupStyle(.compactMenu)
                                 Section {
                                     if app.messaging.capabilities.mute {
-                                        Button("Mute…", systemImage: "bell.slash") { muteSheetIDs = Array(selectedIDs) }
+                                        Button { muteSheetIDs = Array(selectedIDs) } label: {
+                                            Label("Mute…", systemImage: "bell.slash")
+                                        }
                                     }
-                                    Button("Move to Folder…", systemImage: "folder") { folderSheetIDs = Array(selectedIDs) }
+                                    Button { folderSheetIDs = Array(selectedIDs) } label: {
+                                        Label("Move to Folder…", systemImage: "folder")
+                                    }
                                     if app.messaging.capabilities.archive {
-                                        Button("Hide", systemImage: "eye.slash") { Task { await hideSelected() } }
+                                        Button { Task { await hideSelected() } } label: {
+                                            Label("Hide", systemImage: "eye.slash")
+                                        }
                                     }
                                 }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.body.weight(.semibold))
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Circle())
                             }
                             .disabled(selectedIDs.isEmpty)
                             .accessibilityLabel("Actions for selected chats")
                         } else {
                             Menu {
-                                ControlGroup {
-                                    Button("Select", systemImage: "checkmark.circle") { selecting = true }
-                                    Button("Archived", systemImage: "archivebox") { inboxDestination = .archived }
-                                    Button("Hidden", systemImage: "eye.slash") { Task { await openHidden() } }
+                                Section {
+                                    Button { inboxDestination = .archived } label: {
+                                        Label("Archived", systemImage: "archivebox")
+                                    }
+                                    Button { Task { await openHidden() } } label: {
+                                        Label("Hidden", systemImage: "eye.slash")
+                                    }
                                 }
-                                .controlGroupStyle(.compactMenu)
                                 if app.messaging.capabilities.markRead {
                                     Section {
-                                        Button("Mark All as Read", systemImage: "checkmark.message") {
-                                            Task { await app.messaging.markAllVisibleRead() }
+                                        Button { Task { await app.messaging.markAllVisibleRead() } } label: {
+                                            Label("Mark All as Read", systemImage: "checkmark.message")
                                         }
                                     }
                                 }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.body.weight(.semibold))
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44)
                                     .contentShape(Circle())
                             }
                             .accessibilityLabel("Inbox options")
@@ -396,7 +405,9 @@ struct ConversationListView: View {
             if !app.messaging.conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 searchKindRow
             }
-            if !app.messaging.folderNames.isEmpty, !app.messaging.capabilities.features4.chatFolders {
+            // A single folder used to float as a lonely "Hello" chip; one folder lives in the
+            // title menu, and the rail only appears when there are two or more.
+            if app.messaging.folderNames.count >= 2, !app.messaging.capabilities.features4.chatFolders {
                 folderRow
             }
         }
@@ -414,36 +425,61 @@ struct ConversationListView: View {
                 .fixedSize()
                 .accessibilityAddTraits(.isHeader)
             Menu {
-                ControlGroup {
+                Section("Filter") {
                     titleFilterButton(.all)
                     titleFilterButton(.unread)
                     if app.messaging.capabilities.groups || filter == .groups { titleFilterButton(.groups) }
-                }
-                .controlGroupStyle(.compactMenu)
-                Section {
                     titleFilterButton(.direct)
-                    Button("Requests", systemImage: "tray.and.arrow.down") { app.navigation.replaceTop(with: .messages(.requests)) }
                     titleFilterButton(.favourites)
                     if app.messaging.capabilities.mute { titleFilterButton(.muted) }
-                    Button("Archived", systemImage: "archivebox") { inboxDestination = .archived }
                     titleFilterButton(.drafts)
                 }
-                Section {
-                    Button("Modula Number", systemImage: "circle.grid.3x3") { showsModulaNumber = true }
-                    Button("Calls", systemImage: "phone") { app.navigation.replaceTop(with: .messages(.calls)) }
-                    Button("Chat Settings", systemImage: "gearshape") { app.navigation.push(.settings(.chats(.root))) }
-                    Button("Quick Reactions", systemImage: "face.smiling") { showsQuickReactions = true }
-                    Toggle(isOn: $showFilterChips) { Label("Show Filter Chips", systemImage: "line.3.horizontal.decrease") }
+                Section("Places") {
+                    Button { app.navigation.replaceTop(with: .messages(.requests)) } label: {
+                        Label("Requests", systemImage: "tray.and.arrow.down")
+                    }
+                    Button { inboxDestination = .archived } label: {
+                        Label("Archived", systemImage: "archivebox")
+                    }
+                    if !app.messaging.folderNames.isEmpty, !app.messaging.capabilities.features4.chatFolders {
+                        ForEach(app.messaging.folderNames, id: \.self) { name in
+                            Button { inboxDestination = .folder(name) } label: {
+                                Label(name, systemImage: "folder")
+                            }
+                        }
+                    }
+                }
+                Section("Tools") {
+                    Button { showsModulaNumber = true } label: {
+                        Label("Modula Number", systemImage: "circle.grid.3x3")
+                    }
+                    Button { app.navigation.replaceTop(with: .messages(.calls)) } label: {
+                        Label("Calls", systemImage: "phone")
+                    }
+                    Button { app.navigation.push(.settings(.chats(.root))) } label: {
+                        Label("Chat Settings", systemImage: "gearshape")
+                    }
+                    Button { showsQuickReactions = true } label: {
+                        Label("Quick Reactions", systemImage: "face.smiling")
+                    }
+                    Button { showFilterChips.toggle() } label: {
+                        Label(showFilterChips ? "Hide Filter Chips" : "Show Filter Chips",
+                              systemImage: "line.3.horizontal.decrease")
+                    }
                 }
                 Section {
                     if app.messaging.capabilities.markRead {
-                        Button("Mark All as Read", systemImage: "checkmark.message") {
-                            Task { await app.messaging.markAllVisibleRead() }
+                        Button { Task { await app.messaging.markAllVisibleRead() } } label: {
+                            Label("Mark All as Read", systemImage: "checkmark.message")
                         }
                     }
-                    Button("Select Chats", systemImage: "checkmark.circle") { selecting = true }
+                    Button { selecting = true } label: {
+                        Label("Select Chats", systemImage: "checkmark.circle")
+                    }
                     if app.messaging.capabilities.groups {
-                        Button("New Group", systemImage: "person.2.badge.plus") { showNewGroup = true }
+                        Button { showNewGroup = true } label: {
+                            Label("New Group", systemImage: "person.2.badge.plus")
+                        }
                     }
                 }
             } label: {
@@ -1224,6 +1260,9 @@ struct MessageUnreadSeparator: View {
 
 /// Roadmap #07: bold, accent-coloured search matches (case and accent insensitive).
 enum MessageSearchHighlight {
+    /// Subtle bubble tint while searching — never a full-width outline.
+    static func rowFillOpacity(isCurrent: Bool) -> Double { isCurrent ? 0.14 : 0.07 }
+
     static func attributed(_ text: String, query: String, accent: Color) -> AttributedString {
         // Fast path: not searching → no trimming/scanning per row per redraw.
         if query.isEmpty { return AttributedString(text) }
@@ -1248,6 +1287,8 @@ enum MessageSearchHighlight {
 struct MessagesGlassSearchField: View {
     @Binding var text: String
     var prompt = "Search"
+    /// Thread search uses a single Cancel beside the field, so the in-field clear is hidden there.
+    var showsClear = true
     @FocusState private var focused: Bool
     var body: some View {
         HStack(spacing: 8) {
@@ -1257,7 +1298,7 @@ struct MessagesGlassSearchField: View {
                 .focused($focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
-            if !text.isEmpty {
+            if showsClear, !text.isEmpty {
                 Button {
                     text = ""
                 } label: {
@@ -1265,6 +1306,8 @@ struct MessagesGlassSearchField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
         }
         .padding(.horizontal, 14)
@@ -1620,9 +1663,11 @@ struct ConversationView: View {
                                 searchQuery = ""
                                 searchScope = .all
                                 app.messaging.clearThreadSearch()
-                            }
+                            },
+                            historyCaption: threadHistoryCaption,
+                            historyLoading: app.messaging.threadSearchState == .loading
                         )
-                        if showThreadHistory { threadHistoryHits }
+                        if showThreadHistoryList { threadHistoryHits }
                     }
                     .padding(.bottom, 6)
                     .transition(.opacity)
@@ -1652,11 +1697,17 @@ struct ConversationView: View {
                             count: selectedMessageIDs.count,
                             onCopy: copySelectedMessages,
                             onForward: forwardSelectedMessages,
+                            onDelete: deleteSelectedMessages,
+                            onStar: starSelectedMessages,
                             onCancel: {
                                 selectingMessages = false
                                 selectedMessageIDs = []
                             }
                         )
+                    } else if searching {
+                        // Search owns the keyboard; hiding the composer (and its GIF / "Hi" chips)
+                        // stops them overlapping the field and stops bubbles bleeding through.
+                        EmptyView()
                     } else {
                         gestureTip
                         ConversationComposerDock(
@@ -1769,53 +1820,79 @@ struct ConversationView: View {
                 showSchedule: $showSchedule
             ))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(selectingMessages)
             .modulaSoftScrollEdge()
-            .navigationTitle(conversation?.title ?? "Conversation")
+            .navigationTitle(selectingMessages
+                             ? (selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
+                             : (conversation?.title ?? "Conversation"))
             // t217u #21: no shared glass slab behind the avatar/name (it showed as a blank grey
             // capsule beside the back button while the push animated).
-            .messagesPrincipalToolbar { header }
+            .messagesPrincipalToolbar {
+                if selectingMessages {
+                    Text(selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                } else {
+                    header
+                }
+            }
             .toolbar {
+                if selectingMessages {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") {
+                            selectingMessages = false
+                            selectedMessageIDs = []
+                        }
+                        .accessibilityLabel("Done selecting")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 8) {
-                        if showsCallButtons {
-                            CallHeaderButtons(conversationID: conversationID)
+                    if selectingMessages {
+                        EmptyView()
+                    } else {
+                        HStack(spacing: 4) {
+                            if showsCallButtons {
+                                CallHeaderButtons(conversationID: conversationID, showsVideo: false)
+                            }
+                            Menu {
+                                if showsCallButtons {
+                                    Button {
+                                        HapticEngine.shared.play(.selection)
+                                        Task { await CallManager.shared.startCall(conversationID: conversationID, mediaKind: .video) }
+                                    } label: {
+                                        Label("Video call", systemImage: "video")
+                                    }
+                                    .disabled(CallManager.shared.session != nil || !CallManager.shared.capabilities.allows(.video))
+                                }
+                                Button {
+                                    searching = true
+                                } label: {
+                                    Label("Search", systemImage: "magnifyingglass")
+                                }
+                                .accessibilityIdentifier("messages.conversation.search")
+                                Button {
+                                    selectingMessages = true
+                                    selectedMessageIDs = []
+                                } label: {
+                                    Label("Select Messages", systemImage: "checkmark.circle")
+                                }
+                                Button {
+                                    HapticEngine.shared.play(.navigation)
+                                    showInfo = true
+                                } label: {
+                                    Label("Chat Info", systemImage: "info.circle")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.body.weight(.semibold))
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .modulaGlass(in: Circle(), interactive: true)
+                            .accessibilityLabel("Chat options")
+                            .accessibilityIdentifier("messages.conversation.info")
                         }
-                        Button {
-                            searching.toggle()
-                            if !searching { searchQuery = ""; searchScope = .all }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                                .font(.body.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Search this chat")
-                        .accessibilityIdentifier("messages.conversation.search")
-                        Button {
-                            selectingMessages.toggle()
-                            if !selectingMessages { selectedMessageIDs = [] }
-                        } label: {
-                            Image(systemName: selectingMessages ? "checkmark.circle.fill" : "checkmark.circle")
-                                .font(.body.weight(.semibold))
-                                .frame(width: 36, height: 36)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(selectingMessages ? "Done selecting" : "Select messages")
-                        Button {
-                            HapticEngine.shared.play(.navigation)
-                            showInfo = true
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.body.weight(.bold))
-                                .frame(width: 36, height: 36)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-                        .modulaPrimaryCTA(in: Circle())
-                        .accessibilityLabel("Chat info")
-                        .accessibilityIdentifier("messages.conversation.info")
                     }
                 }
             }
@@ -2032,11 +2109,11 @@ struct ConversationView: View {
                             ))
                             // The held bubble is lifted into the overlay; leave its slot empty meanwhile.
                             .opacity(focusRequest?.id == message.id ? 0 : 1)
-                            .overlay {
+                            .background {
                                 if searching, matchIDs.contains(message.id) {
                                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                        .stroke(Color.primary.opacity(message.id == currentSearchID ? 1 : 0.45), lineWidth: 2)
-                                        .padding(-3)
+                                        .fill(Color.primary.opacity(MessageSearchHighlight.rowFillOpacity(isCurrent: message.id == currentSearchID)))
+                                        .padding(-4)
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -2682,6 +2759,36 @@ struct ConversationView: View {
             && app.messaging.threadSearchState != .idle
     }
 
+    /// One-line caption in the compact search bar. An empty glass card is never shown for "no hits yet".
+    private var threadHistoryCaption: String? {
+        guard app.messaging.capabilities.historySearch else {
+            return "Search covers the messages loaded on this device."
+        }
+        if !showThreadHistory {
+            return searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "Also searches your full history on the server."
+                : "Searching your full history…"
+        }
+        switch app.messaging.threadSearchState {
+        case .loading, .refreshing:
+            return "Searching your full history…"
+        case .failed(let message):
+            return message
+        case .loaded:
+            let n = app.messaging.threadSearchHits.count
+            if n == 0 { return "Nothing older in your full history matches." }
+            if n == 1 { return "1 older match in your full history." }
+            return "\(n) older matches in your full history."
+        case .idle:
+            return "Also searches your full history on the server."
+        }
+    }
+
+    /// Only reveal the compact hit list when there is something to tap.
+    private var showThreadHistoryList: Bool {
+        showThreadHistory && !app.messaging.threadSearchHits.isEmpty
+    }
+
     private var threadHistoryHits: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -2727,13 +2834,11 @@ struct ConversationView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 160)
             }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 4)
     }
 
     /// A server hit may predate the loaded thread: page older messages in until it
@@ -2809,6 +2914,27 @@ struct ConversationView: View {
             copySelectedMessages()
             app.navigation.flash("Copied \(items.count) messages. Forward them one at a time.", symbol: "arrowshape.turn.up.right")
         }
+    }
+
+    private func starSelectedMessages() {
+        let items = app.messaging.messages(for: conversationID).filter { selectedMessageIDs.contains($0.id) }
+        guard !items.isEmpty else { return }
+        for message in items where !app.messaging.isStarred(message.id) {
+            app.messaging.toggleStar(message.id)
+        }
+        HapticEngine.shared.play(.confirmation)
+        app.navigation.flash(items.count == 1 ? "Starred" : "Starred \(items.count) messages", symbol: "star")
+    }
+
+    private func deleteSelectedMessages() {
+        let own = app.messaging.messages(for: conversationID).filter {
+            selectedMessageIDs.contains($0.id) && $0.isOwn && !$0.id.hasPrefix("local-") && !$0.isDeleted
+        }
+        guard let first = own.first, app.messaging.capabilities.deleteOwn else {
+            app.navigation.flash("You can only unsend your own messages.", symbol: "trash")
+            return
+        }
+        unsending = first
     }
 
     @ViewBuilder
@@ -3227,7 +3353,15 @@ struct MessageBubble: View {
     private static let avatarSize = 28.0
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: selecting ? .center : .bottom, spacing: 8) {
+            if selecting {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .accessibilityHidden(true)
+            }
             if message.isOwn {
                 Spacer(minLength: sideGutter)
             } else if !largeText {
@@ -3270,6 +3404,8 @@ struct MessageBubble: View {
                     MessageReplyQuote(preview: MessageReplyPreview(id: "", senderName: "Reply", body: quote.isEmpty ? "Earlier message" : quote, deleted: false))
                         .accessibilityLabel("Quoting: \(MessagePreviewText.plain(quote))")
                 }
+                let parsed = ModulaLocalSticker.extract(split.body)
+                Group {
                 if !message.isDeleted, message.kind == .voice, let attachment = message.voiceAttachment {
                     MessageVoicePlayer(attachment: attachment,
                                        // Incoming voice notes pick up the chat theme's accent for the play circle + waveform.
@@ -3278,14 +3414,12 @@ struct MessageBubble: View {
                         .padding(6)
                         .background { bubbleBackground }
                 }
-                let parsed = ModulaLocalSticker.extract(split.body)
                 if message.kind != .voice, !message.isDeleted, let jumbo = MessageJumboEmoji.pointSize(for: parsed.text) {
                     // Delight: one to three emoji on their own are drawn big, without a bubble.
-                    Text(parsed.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                        .font(.system(size: jumbo))
-                        .fixedSize()
+                    // Animated (once, then rest) when the cell is visible; static under Reduce Motion / Low Power.
+                    MessageJumboEmojiView(text: parsed.text, pointSize: jumbo)
                         .padding(.horizontal, 4)
-                        .accessibilityIdentifier("messages.bubble.jumboEmoji")
+                        .allowsHitTesting(!selecting && !isPreview)
                 } else if !parsed.text.isEmpty && message.kind != .voice {
                     // Very long messages fold to 14 lines with Read more / Show less.
                     let long = !isPreview && parsed.text.count > 700
@@ -3329,26 +3463,25 @@ struct MessageBubble: View {
                         }
                     }
                 }
-                if !message.reactions.isEmpty {
-                    MessageReactionsRow(
-                        reactions: message.reactions,
-                        inspectsOnTap: app.messaging.capabilities.reactionDetails && !message.id.hasPrefix("local-")
-                    ) { emoji in
-                        onAction(.init(id: "react:\(emoji)", title: emoji))
-                    } onInspect: {
-                        onAction(.init(id: "reactors", title: "Who reacted"))
-                    }
-                    .transition(reduceMotion ? .opacity : .opacity)
                 }
+                .overlay(alignment: message.isOwn ? .bottomLeading : .bottomTrailing) {
+                    if !message.reactions.isEmpty {
+                        MessageReactionsRow(
+                            reactions: message.reactions,
+                            inspectsOnTap: app.messaging.capabilities.reactionDetails && !message.id.hasPrefix("local-")
+                        ) { emoji in
+                            onAction(.init(id: "react:\(emoji)", title: emoji))
+                        } onInspect: {
+                            onAction(.init(id: "reactors", title: "Who reacted"))
+                        }
+                        .offset(x: message.isOwn ? 8 : -8, y: 12)
+                    }
+                }
+                .padding(.bottom, message.reactions.isEmpty ? 0 : 16)
                 if replyCount > 0, let onOpenReplies {
                     MessageReplyStack(count: replyCount, onOpen: onOpenReplies)
                 }
                 HStack(spacing: 8) {
-                    if selecting {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                    }
                     if app.messaging.isStarred(message.id) {
                         Image(systemName: "star.fill").font(.caption2).foregroundStyle(.primary)
                             .accessibilityHidden(true)
@@ -3511,7 +3644,7 @@ struct MessageBubble: View {
             message: message,
             position: position,
             frame: rowFrame,
-            actions: actions.filter { $0.children.isEmpty },
+            actions: actions,
             canReact: canReact
         ))
     }
@@ -3641,16 +3774,22 @@ struct MessageBubble: View {
             items.insert(.init(id: "react", title: "React", systemImage: "face.smiling",
                                children: emojis.map { ModulaContextAction(id: "react:\($0)", title: $0) }), at: 0)
         }
-        return items
+        // Trim, de-dupe (Translate used to appear twice) and put Reply first. Overflow goes in More.
+        return MessageThreadMenu.organize(items).menuItems
     }
 
     /// Roadmap #13: every action the long-press menu offers is also a named VoiceOver action
     /// (React, Star, Edit, Forward, Unsend…), with Copy and Reply always first as before.
     private var voiceOverActions: [ModulaContextAction] {
         var flat: [ModulaContextAction] = [
-            .init(id: "copy", title: "Copy"),
             .init(id: "reply", title: "Reply"),
+            .init(id: "copy", title: "Copy"),
         ]
+        if app.messaging.capabilities.reactions, !message.isDeleted, !message.id.hasPrefix("local-") {
+            for emoji in ["❤️", "👍", "😂", "😮", "😢", "🔥"] {
+                flat.append(.init(id: "react:\(emoji)", title: "React \(emoji)"))
+            }
+        }
         if let replyTo = message.replyTo, !message.isDeleted {
             flat.append(.init(id: "jumpReply:\(replyTo.id)", title: "Show original message"))
         }
@@ -5524,30 +5663,35 @@ struct MessageReactionsRow: View {
                     if inspectsOnTap, let onInspect { onInspect() } else { onTap(reaction.emoji) }
                 } label: {
                     HStack(spacing: 3) {
-                        Text(reaction.emoji).font(.footnote)
+                        MessageEmojiLabel(emoji: reaction.emoji, fontSize: 16)
                         if reaction.count > 1 {
                             Text("\(reaction.count)").font(.caption2.weight(.semibold)).monospacedDigit()
                         }
                     }
                     .padding(.horizontal, 8)
-                    .frame(minHeight: 26)
+                    .frame(minWidth: 44, minHeight: 28)
+                    .contentShape(Capsule())
                     .modulaGlass(in: Capsule(), interactive: true)
-                    .overlay { if reaction.mine { Capsule().strokeBorder(Color.primary, lineWidth: 1.2) } }
+                    .overlay {
+                        // Own reaction: a soft fill, never a heavy black outline.
+                        if reaction.mine { Capsule().fill(Color.primary.opacity(0.10)) }
+                    }
                     .contentTransition(.numericText(value: Double(reaction.count)))
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
-                // A new reaction pops in; a changed count bounces.
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity))
-                .keyframeAnimator(initialValue: 1.0, trigger: reduceMotion ? 0 : reaction.count) { view, scale in
-                    view.scaleEffect(scale)
-                } keyframes: { _ in
-                    SpringKeyframe(1.22, duration: 0.14)
-                    SpringKeyframe(1.0, duration: 0.3, spring: .bouncy)
-                }
+                .accessibilityLabel(Self.accessibilityLabel(reaction))
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.6), value: reactions.map(\.emoji))
-        .padding(.top, -10)
+    }
+
+    static func accessibilityLabel(_ reaction: MessageReaction) -> String {
+        let who = reaction.mine ? "including you" : ""
+        if reaction.count == 1 {
+            return reaction.mine ? "Your \(reaction.emoji) reaction" : "1 \(reaction.emoji) reaction"
+        }
+        return "\(reaction.count) \(reaction.emoji) reactions \(who)".trimmingCharacters(in: .whitespaces)
     }
 }
 
@@ -7012,6 +7156,8 @@ struct MessageRecentTokenLabel: View {
         if let sticker = ModulaLocalSticker.extract(token).stickers.first {
             ModulaLocalStickerView(sticker: sticker, size: 26)
                 .frame(width: 28, height: 28)
+        } else if token.unicodeScalars.contains(where: { $0.properties.isEmoji }) {
+            MessageEmojiLabel(emoji: token, fontSize: 22)
         } else {
             Text(token).font(.title3)
         }

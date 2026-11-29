@@ -344,7 +344,7 @@ struct CommunicationCreateButton: View {
         } label: {
             Image(systemName: "plus")
                 .font(.body.weight(.bold))
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -357,26 +357,28 @@ struct CommunicationCreateButton: View {
 
     @ViewBuilder
     private var chatActions: some View {
-        Button("New chat", systemImage: "message.badge.plus") {
-            HapticEngine.shared.play(.navigation)
-            dockState.showNewChat = true
+        Section {
+            Button { HapticEngine.shared.play(.navigation); dockState.showNewChat = true } label: {
+                Label("New chat", systemImage: "message.badge.plus")
+            }
+            Button { HapticEngine.shared.play(.navigation); dockState.showNewGroup = true } label: {
+                Label("New group", systemImage: "person.2.badge.plus")
+            }
+            Button { HapticEngine.shared.play(.navigation); dockState.showManageFolders = true } label: {
+                Label("Create folder", systemImage: "folder.badge.plus")
+            }
         }
-        Button("New group", systemImage: "person.2.badge.plus") {
-            HapticEngine.shared.play(.navigation)
-            dockState.showNewGroup = true
-        }
-        Button("Create folder", systemImage: "folder.badge.plus") {
-            HapticEngine.shared.play(.navigation)
-            dockState.showManageFolders = true
-        }
-        Button("Messaging settings", systemImage: "gearshape") {
-            HapticEngine.shared.play(.navigation)
-            app.navigation.push(.settings(.chats(.root)))
-        }
-        Button("Search conversations", systemImage: "magnifyingglass") {
-            HapticEngine.shared.play(.navigation)
-            dockState.focusInboxSearch = true
-            app.navigation.replaceTop(with: .messages(.inbox))
+        Section {
+            Button { HapticEngine.shared.play(.navigation); app.navigation.push(.settings(.chats(.root))) } label: {
+                Label("Messaging settings", systemImage: "gearshape")
+            }
+            Button {
+                HapticEngine.shared.play(.navigation)
+                dockState.focusInboxSearch = true
+                app.navigation.replaceTop(with: .messages(.inbox))
+            } label: {
+                Label("Search conversations", systemImage: "magnifyingglass")
+            }
         }
     }
 
@@ -384,26 +386,34 @@ struct CommunicationCreateButton: View {
 
     @ViewBuilder
     private var mailActions: some View {
-        Button("Compose mail", systemImage: "square.and.pencil") {
-            HapticEngine.shared.play(.navigation)
-            app.navigation.replaceTop(with: .messages(.inMail(.compose)))
+        Section {
+            Button { HapticEngine.shared.play(.navigation); app.navigation.replaceTop(with: .messages(.inMail(.compose))) } label: {
+                Label("Compose mail", systemImage: "square.and.pencil")
+            }
+            Button {
+                HapticEngine.shared.play(.navigation)
+                dockState.clearDestination()
+                app.navigation.replaceTop(with: .drafts(.inMail))
+            } label: {
+                Label("New draft", systemImage: "doc.badge.plus")
+            }
+            Button {
+                HapticEngine.shared.play(.navigation)
+                app.navigation.flash("Mailbox folders are coming soon", symbol: "folder", actionTitle: "OK", action: {})
+            } label: {
+                Label("Create mailbox folder", systemImage: "folder.badge.plus")
+            }
         }
-        Button("New draft", systemImage: "doc.badge.plus") {
-            HapticEngine.shared.play(.navigation)
-            dockState.clearDestination()
-            app.navigation.replaceTop(with: .drafts(.inMail))
-        }
-        Button("Create mailbox folder", systemImage: "folder.badge.plus") {
-            HapticEngine.shared.play(.navigation)
-            app.navigation.flash("Mailbox folders are coming soon", symbol: "folder", actionTitle: "OK", action: {})
-        }
-        Button("Mail preferences", systemImage: "gearshape") {
-            HapticEngine.shared.play(.navigation)
-            app.navigation.flash("Mail preferences are coming soon", symbol: "gearshape", actionTitle: "OK", action: {})
-        }
-        Button("Search correspondence", systemImage: "magnifyingglass") {
-            HapticEngine.shared.play(.navigation)
-            app.navigation.replaceTop(with: .messages(.inMail(.inbox)))
+        Section {
+            Button {
+                HapticEngine.shared.play(.navigation)
+                app.navigation.flash("Mail preferences are coming soon", symbol: "gearshape", actionTitle: "OK", action: {})
+            } label: {
+                Label("Mail preferences", systemImage: "gearshape")
+            }
+            Button { HapticEngine.shared.play(.navigation); app.navigation.replaceTop(with: .messages(.inMail(.inbox))) } label: {
+                Label("Search correspondence", systemImage: "magnifyingglass")
+            }
         }
     }
 
@@ -411,27 +421,29 @@ struct CommunicationCreateButton: View {
 
     @ViewBuilder
     private var voiceActions: some View {
-        Button("New call", systemImage: "phone") {
-            HapticEngine.shared.play(.navigation)
-            dockState.clearDestination()
-            UserDefaults.standard.set(CallsHomeView.Tab.keypad.rawValue, forKey: CommunicationDock.callsTabKey)
-            app.navigation.replaceTop(with: .messages(.calls))
+        Section {
+            Button {
+                HapticEngine.shared.play(.navigation)
+                dockState.clearDestination()
+                UserDefaults.standard.set(CallsHomeView.Tab.keypad.rawValue, forKey: CommunicationDock.callsTabKey)
+                app.navigation.replaceTop(with: .messages(.calls))
+            } label: {
+                Label("New call", systemImage: "phone")
+            }
+            Button { HapticEngine.shared.play(.navigation); dockState.destination = .sharedContacts } label: {
+                Label("Video call", systemImage: "video")
+            }
+            Button { HapticEngine.shared.play(.navigation); dockState.showAddContact = true } label: {
+                Label("Add contact", systemImage: "person.crop.circle.badge.plus")
+            }
         }
-        Button("Video call", systemImage: "video") {
-            HapticEngine.shared.play(.navigation)
-            dockState.destination = .sharedContacts
-        }
-        Button("Add contact", systemImage: "person.crop.circle.badge.plus") {
-            HapticEngine.shared.play(.navigation)
-            dockState.showAddContact = true
-        }
-        Button("Call preferences", systemImage: "gearshape") {
-            HapticEngine.shared.play(.navigation)
-            dockState.showCallPreferences = true
-        }
-        Button("Search contacts", systemImage: "magnifyingglass") {
-            HapticEngine.shared.play(.navigation)
-            dockState.destination = .sharedContacts
+        Section {
+            Button { HapticEngine.shared.play(.navigation); dockState.showCallPreferences = true } label: {
+                Label("Call preferences", systemImage: "gearshape")
+            }
+            Button { HapticEngine.shared.play(.navigation); dockState.destination = .sharedContacts } label: {
+                Label("Search contacts", systemImage: "magnifyingglass")
+            }
         }
     }
 }

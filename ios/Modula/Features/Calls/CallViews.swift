@@ -913,13 +913,17 @@ struct CallVideoView: UIViewRepresentable {
 /// enabled for this build's protocol; otherwise nothing is drawn (no disabled placeholder).
 struct CallHeaderButtons: View {
     let conversationID: String
+    /// When false, only the voice-call button is shown (video lives in the thread overflow).
+    var showsVideo = true
     private var calls: CallManager { CallManager.shared }
 
     var body: some View {
         // Always visible in 1:1 chats; disabled ("coming soon") until the server turns calls on.
         HStack(spacing: 4) {
             button(symbol: "phone", label: "Voice call", kind: .audio)
-            button(symbol: "video", label: "Video call", kind: .video)
+            if showsVideo {
+                button(symbol: "video", label: "Video call", kind: .video)
+            }
         }
     }
 
@@ -930,7 +934,7 @@ struct CallHeaderButtons: View {
         } label: {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
