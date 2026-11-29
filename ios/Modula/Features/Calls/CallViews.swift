@@ -310,8 +310,10 @@ struct CallScreen: View {
             VStack(spacing: 28) {
                 if showKeypad {
                     inCallKeypad
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                 } else if showAudioPanel {
                     audioPanel
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                 } else {
                     VStack(spacing: 28) {
                         HStack(spacing: 22) {
@@ -347,9 +349,13 @@ struct CallScreen: View {
                     }
                     // Media controls wait for the engine; End is always available.
                     .disabled(media == nil)
+                    .transition(.opacity)
                 }
                 CallControlButton(symbol: "phone.down.fill", title: "End", style: .destructive) { calls.hangUp() }
             }
+            // Polish: keypad and audio panels cross-fade in place of the control rows instead of snapping.
+            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: showKeypad)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: showAudioPanel)
         }
     }
 
@@ -362,6 +368,9 @@ struct CallScreen: View {
                 .font(.title3.monospacedDigit())
                 .foregroundStyle(.white)
                 .lineLimit(1)
+                // No truncation: a long tone string shrinks to fit instead of ending in "…".
+                .minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
                 .frame(height: 30)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(80), spacing: 12), count: 3), spacing: 12) {
                 ForEach([("1", ""), ("2", "ABC"), ("3", "DEF"),
