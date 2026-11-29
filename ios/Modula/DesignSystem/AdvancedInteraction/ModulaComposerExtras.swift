@@ -46,7 +46,9 @@ final class ModulaVoiceRecorder: ObservableObject {
             startedAt = Date()
             elapsed = 0
             isRecording = true
-            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+                // The owner is gone (sheet/row dismissed mid-recording or playback): stop the run-loop timer too.
+                guard self != nil else { timer.invalidate(); return }
                 Task { @MainActor in self?.tick() }
             }
             return true

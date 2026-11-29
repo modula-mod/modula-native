@@ -191,7 +191,9 @@ fileprivate final class CommentAudioPlayer: NSObject, ObservableObject, AVAudioP
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+            // The owner is gone (sheet/row dismissed mid-recording or playback): stop the run-loop timer too.
+            guard self != nil else { timer.invalidate(); return }
             Task { @MainActor in
                 guard let self, let player = self.player, player.duration > 0 else { return }
                 self.progress = CGFloat(player.currentTime / player.duration)

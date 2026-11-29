@@ -154,7 +154,9 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
         isRecording = true
         recordedSeconds = 0
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            // The owner is gone (sheet/row dismissed mid-recording or playback): stop the run-loop timer too.
+            guard self != nil else { timer.invalidate(); return }
             DispatchQueue.main.async { self?.recordedSeconds += 0.1 }
         }
     }
