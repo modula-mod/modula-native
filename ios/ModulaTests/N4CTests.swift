@@ -969,7 +969,9 @@ final class WebGameHostHardeningTests: XCTestCase {
         try attach(probe.browser)
         let started = await probe.load(url)
         XCTAssertTrue(started, "the local-only rule list must compile before the game loads")
-        await fulfillment(of: [finished], timeout: 20)
+        // Condition-based: returns as soon as WebKit finishes. Hosted CI simulators spawn the
+        // WebContent process slowly (~18-20 s seen), so 20 s timed out there; 60 s is the ceiling.
+        await fulfillment(of: [finished], timeout: 60)
         XCTAssertNil(outcome.error)
         return (probe, url)
     }
@@ -1186,7 +1188,9 @@ final class WebGameHostHardeningTests: XCTestCase {
         let permissive = PermissiveRecordingNavigation(finished: finished)
         browser.navigationDelegate = permissive
         browser.load(URLRequest(url: svgURL))
-        await fulfillment(of: [finished], timeout: 20)
+        // Condition-based: returns as soon as WebKit finishes. Hosted CI simulators spawn the
+        // WebContent process slowly (~18-20 s seen), so 20 s timed out there; 60 s is the ceiling.
+        await fulfillment(of: [finished], timeout: 60)
         XCTAssertNil(permissive.failure, "the SVG document should render so the test proves its script is inert")
         try await Task.sleep(for: .milliseconds(1_500))
         XCTAssertFalse(permissive.requested.contains { $0.hasSuffix("/ran.html") },
@@ -1315,7 +1319,9 @@ final class WebGameHostHardeningTests: XCTestCase {
             view.navigationDelegate = delegate
             let before = connections.value
             view.loadHTMLString(page, baseURL: URL(string: "http://127.0.0.1:\(port.rawValue)/"))
-            await fulfillment(of: [finished], timeout: 20)
+            // Condition-based: returns as soon as WebKit finishes. Hosted CI simulators spawn the
+            // WebContent process slowly (~18-20 s seen), so 20 s timed out there; 60 s is the ceiling.
+            await fulfillment(of: [finished], timeout: 60)
             try await Task.sleep(for: .milliseconds(1_500))
             return withExtendedLifetime(delegate) { connections.value - before }
         }
