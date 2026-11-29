@@ -2141,6 +2141,17 @@ enum StoryMusicCatalog {
     ]
 }
 
+/// Speed: picked photos are decoded straight to the editor's working size with ImageIO, off the
+/// main actor. `UIImage(data:)` + a thumbnail pass decoded the full original first (a 48 MP photo
+/// is ~190 MB of pixels) on the main thread, which stalled the picker dismissal.
+enum StoryPhotoDecoder {
+    nonisolated static func decode(_ data: Data, maxPixel: CGFloat) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: maxPixel) ?? UIImage(data: data)
+        }.value
+    }
+}
+
 /// Decodes GIF data into an animated UIImage (frames capped for memory).
 enum StoryGIFDecoder {
     static func animatedImage(from data: Data, maxFrames: Int = 48, maxPixel: CGFloat = 360) -> UIImage? {
@@ -4187,7 +4198,8 @@ struct StoryCreateView: View {
         guard let item = items.first else { return }
         cutoutItems = []
         sheet = nil
-        guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = await StoryPhotoDecoder.decode(data, maxPixel: 2160) else {
             toast = "Couldn’t open that photo."
             return
         }
@@ -4462,8 +4474,9 @@ struct StoryCreateView: View {
         collagePickerItems = []
         var images: [UIImage] = []
         for item in items {
-            if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                images.append(await downsampled(image, maxPixel: 1440))
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let image = await StoryPhotoDecoder.decode(data, maxPixel: 1440) {
+                images.append(image)
             }
         }
         let slots = (collageLayout ?? .grid).slots
@@ -4669,7 +4682,7 @@ struct StoryCreateView: View {
         guard let item = items.first else { return }
         pickerItems = []
         if let data = try? await item.loadTransferable(type: Data.self),
-           let image = UIImage(data: data) {
+           let image = await StoryPhotoDecoder.decode(data, maxPixel: 2160) {
             await accept(image: image)
             return
         }
@@ -4767,8 +4780,11 @@ struct StoryCreateView: View {
             return
         }
         do {
-            let data = try Data(contentsOf: app.draftMedia.fileURL(media))
-            if let image = UIImage(data: data) {
+            // Speed: read and decode the draft photo off the main actor, at the editor's working
+            // size (it used to decode the full original on main and filter at full size).
+            let fileURL = app.draftMedia.fileURL(media)
+            let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: fileURL) }.value
+            if let image = await StoryPhotoDecoder.decode(data, maxPixel: 2160) {
                 sourceImage = image
                 filteredPreview = image
                 showsCamera = false

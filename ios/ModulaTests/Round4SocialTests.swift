@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -78,5 +79,24 @@ final class Round4SocialTests: XCTestCase {
         XCTAssertEqual(summary.authors.count, 3, "capped at three faces")
         XCTAssertEqual(summary.title, "New posts")
         XCTAssertEqual(HomeNewerSummary(count: 1, authors: []).title, "1 new post")
+    }
+
+    // MARK: Story editor photo decode
+
+    func testStoryPhotoDecoderDecodesStraightToTheWorkingSize() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 1500), format: format).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 3000, height: 1500))
+        }
+        let data = try XCTUnwrap(big.jpegData(compressionQuality: 0.8))
+        let image = try XCTUnwrap(await StoryPhotoDecoder.decode(data, maxPixel: 1440))
+        let longest = max(image.size.width, image.size.height) * image.scale
+        XCTAssertEqual(longest, 1440, accuracy: 1)
+        let small = try XCTUnwrap(await StoryPhotoDecoder.decode(data, maxPixel: 4000))
+        XCTAssertEqual(max(small.size.width, small.size.height) * small.scale, 3000, accuracy: 1, "never upscales")
+        let junk = await StoryPhotoDecoder.decode(Data([0, 1, 2, 3]), maxPixel: 1440)
+        XCTAssertNil(junk)
     }
 }
