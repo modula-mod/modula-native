@@ -108,7 +108,7 @@ struct CallScreen: View {
                 topBar
                     .opacity(controlsHidden ? 0 : 1)
                     .allowsHitTesting(!controlsHidden)
-                if !showsRemoteVideo { identity.padding(.top, 48) }
+                if !showsRemoteVideo { identity.padding(.top, 48).transition(.opacity) }
                 Spacer(minLength: 24)
                 controls
                     .padding(.bottom, 28)
@@ -124,6 +124,10 @@ struct CallScreen: View {
             }
         }
         .animation(hideAnimation, value: controlsHidden)
+        // Polish: ringing → connecting → active morphs (answer buttons give way to the control rows,
+        // the remote video fades up) instead of snapping between layouts.
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: session.phase)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: showsRemoteVideo)
         .onChange(of: session.phase) { _, newPhase in
             // Never hide the answer buttons, and never hide on the ended screen.
             if newPhase == .incomingRinging { controlsHidden = false }
@@ -312,6 +316,7 @@ struct CallScreen: View {
                 CallControlButton(symbol: "phone.down.fill", title: "Decline", style: .destructive) { calls.hangUp() }
                 CallControlButton(symbol: record.mediaKind == .video ? "video.fill" : "phone.fill", title: "Accept", style: .accept) { calls.answer() }
             }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
         } else if isEnded {
             CallControlButton(symbol: "phone.down.fill", title: "Ended", style: .destructive) {}
                 .disabled(true)
