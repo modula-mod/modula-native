@@ -2012,6 +2012,9 @@ struct ConversationView: View {
                                         .transition(.opacity)
                                 }
                             }
+                            // …and gives a small nudge so the eye lands on it (still under Reduce Motion).
+                            .scaleEffect(highlightedID == message.id && !reduceMotion ? 1.03 : 1,
+                                         anchor: message.isOwn ? .trailing : .leading)
                             // Tight spacing inside a run of messages, roomier between senders.
                             .padding(.top, index == 0 ? 0 : (position.startsGroup ? 8 : 2))
                             .id(message.id)
@@ -2322,9 +2325,22 @@ struct ConversationView: View {
 
     /// Roadmap #09: scroll to (and briefly highlight) the message a reply quotes, when it is in
     /// the loaded history. Otherwise say so plainly rather than reconstructing it.
-    private func jumpToOriginal(_ id: MessageID, deleted: Bool) {
+    private func jumpToOriginal(_ id: MessageID, deleted: Bool, pagesLoaded: Int = 0) {
         let items = app.messaging.messages(for: conversationID)
         guard let original = items.first(where: { $0.id == id }) else {
+            // Fix: a quote of an older message used to dead-end at "isn’t loaded". Page back through history
+            // (up to 6 pages) until the original turns up, then jump to it.
+            if !deleted, pagesLoaded < 6, app.messaging.threadHasMore[conversationID] == true {
+                if pagesLoaded == 0 { app.navigation.flash("Finding the original…", symbol: "arrow.up.message") }
+                Task { @MainActor in
+                    if await app.messaging.loadOlderMessages(conversationID) {
+                        jumpToOriginal(id, deleted: deleted, pagesLoaded: pagesLoaded + 1)
+                    } else {
+                        app.navigation.flash("The original message isn’t loaded", symbol: "text.bubble")
+                    }
+                }
+                return
+            }
             app.navigation.flash(deleted ? "The original message was unsent" : "The original message isn’t loaded", symbol: "text.bubble")
             return
         }
