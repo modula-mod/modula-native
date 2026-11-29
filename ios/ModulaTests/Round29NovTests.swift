@@ -224,4 +224,13 @@ final class Round29NovTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: key)
         XCTAssertFalse(MessageEffectReplay.isOffered(text: "Congrats!! 🎉", reduceMotion: false))
     }
+
+    // MARK: Round 2 · Modula Number share link
+
+    func testModulaNumberShareLinkIsAlwaysValid() {
+        XCTAssertEqual(ModulaNumberStore.shareLink(for: "12345678").absoluteString, "https://modula.digital/n/12345678")
+        XCTAssertEqual(ModulaNumberStore.shareLink(for: "1234 5678").absoluteString, "https://modula.digital/n/12345678")
+        XCTAssertEqual(ModulaNumberStore.shareLink(for: "(+44) 77-00").absoluteString, "https://modula.digital/n/+447700")
+        XCTAssertEqual(ModulaNumberStore.shareLink(for: "").absoluteString, "https://modula.digital/n/")
+    }
 }

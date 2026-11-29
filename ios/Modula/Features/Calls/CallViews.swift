@@ -3795,7 +3795,15 @@ final class ModulaNumberStore {
         }
     }
 
-    var shareLink: URL { URL(string: "https://modula.digital/n/\(state.number)")! }
+    /// Digits (and a leading +) only, percent-safe: a number typed with spaces, brackets or letters can never
+    /// crash the share sheet / QR code with a nil URL.
+    var shareLink: URL { Self.shareLink(for: state.number) }
+
+    nonisolated static func shareLink(for number: String) -> URL {
+        let cleaned = String(number.filter { $0.isASCII && ($0.isNumber || $0 == "+") })
+        let base = URL(string: "https://modula.digital/n/")!
+        return cleaned.isEmpty ? base : base.appendingPathComponent(cleaned)
+    }
 
     func regenerate() {
         adopt(Self.generate())
