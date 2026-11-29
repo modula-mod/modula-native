@@ -253,6 +253,7 @@ struct PostHeader: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                             }
                         } else {
                             ModulaWordmark(height: 15)
