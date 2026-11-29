@@ -152,4 +152,26 @@ final class Round11Tests: XCTestCase {
         XCTAssertEqual(ActivityCluster.others(1), "1 other")
         XCTAssertEqual(ActivityCluster.others(3), "3 others")
     }
+
+    // MARK: Trending tags
+
+    func testTrendingTagsCountOncePerPostCaseInsensitively() {
+        let tags = TrendingTagCounter.top(from: [
+            "Loving #SwiftUI and #swiftui today #ios",
+            "More #swiftui",
+            "#iOS release notes",
+            "Issue #42 fixed, see https://x.com/#anchor",
+            "#solo"
+        ])
+        XCTAssertEqual(tags.map(\.id), ["swiftui", "ios"])
+        XCTAssertEqual(tags.first?.count, 2)
+        XCTAssertEqual(tags.first?.label, "SwiftUI")
+    }
+
+    func testTrendingTagsRespectLimitAndMinimum() {
+        let texts = (0..<30).map { "#tag\($0 % 15) post" }
+        XCTAssertEqual(TrendingTagCounter.top(from: texts, limit: 5).count, 5)
+        XCTAssertTrue(TrendingTagCounter.top(from: ["#one"]).isEmpty)
+        XCTAssertEqual(TrendingTagCounter.top(from: ["#one"], minimumPosts: 1).count, 1)
+    }
 }

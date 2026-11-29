@@ -387,6 +387,7 @@
 		E20100000000000000000001 /* DiscoverModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000001 /* DiscoverModels.swift */; };
 		E20100000000000000000002 /* DiscoverRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000002 /* DiscoverRepository.swift */; };
 		E20100000000000000000003 /* DiscoverStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000003 /* DiscoverStore.swift */; };
+		BE57FDD054568CBF1D134CCD /* SocialSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */; };
 		E20100000000000000000004 /* DiscoverScopePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000004 /* DiscoverScopePicker.swift */; };
 		E20100000000000000000005 /* DiscoverComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000005 /* DiscoverComponents.swift */; };
 		E20100000000000000000006 /* DiscoverDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000006 /* DiscoverDashboard.swift */; };
@@ -943,6 +944,7 @@
 		E10100000000000000000001 /* DiscoverModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverModels.swift; path = Features/Discover/DiscoverModels.swift; sourceTree = "<group>"; };
 		E10100000000000000000002 /* DiscoverRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverRepository.swift; path = Features/Discover/DiscoverRepository.swift; sourceTree = "<group>"; };
 		E10100000000000000000003 /* DiscoverStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverStore.swift; path = Features/Discover/DiscoverStore.swift; sourceTree = "<group>"; };
+		468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SocialSuggestions.swift; path = Features/Discover/SocialSuggestions.swift; sourceTree = "<group>"; };
 		E10100000000000000000004 /* DiscoverScopePicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverScopePicker.swift; path = Features/Discover/DiscoverScopePicker.swift; sourceTree = "<group>"; };
 		E10100000000000000000005 /* DiscoverComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverComponents.swift; path = Features/Discover/DiscoverComponents.swift; sourceTree = "<group>"; };
 		E10100000000000000000006 /* DiscoverDashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverDashboard.swift; path = Features/Discover/DiscoverDashboard.swift; sourceTree = "<group>"; };
@@ -1681,6 +1683,7 @@
 				E10100000000000000000001 /* DiscoverModels.swift */,
 				E10100000000000000000002 /* DiscoverRepository.swift */,
 				E10100000000000000000003 /* DiscoverStore.swift */,
+				468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */,
 				E10100000000000000000004 /* DiscoverScopePicker.swift */,
 				E10100000000000000000005 /* DiscoverComponents.swift */,
 				E10100000000000000000006 /* DiscoverDashboard.swift */,
@@ -2471,6 +2474,7 @@
 				E20100000000000000000001 /* DiscoverModels.swift in Sources */,
 				E20100000000000000000002 /* DiscoverRepository.swift in Sources */,
 				E20100000000000000000003 /* DiscoverStore.swift in Sources */,
+				BE57FDD054568CBF1D134CCD /* SocialSuggestions.swift in Sources */,
 				E20100000000000000000004 /* DiscoverScopePicker.swift in Sources */,
 				E20100000000000000000005 /* DiscoverComponents.swift in Sources */,
 				E20100000000000000000006 /* DiscoverDashboard.swift in Sources */,
