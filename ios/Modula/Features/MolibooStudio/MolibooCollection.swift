@@ -24,7 +24,9 @@ enum MolibooPortrait {
         guard let d = MolibooRegistry.descriptor(for: id) else { return render2D(id, pointSize: 180, scale: 2) }
         if let i = cache[d.id] { return i }
         guard let url = Bundle.main.url(forResource: "Portrait_\(d.displayName)", withExtension: "png"),
-              let i = UIImage(contentsOfFile: url.path) else { return render2D(id, pointSize: 180, scale: 2) }
+              let raw = UIImage(contentsOfFile: url.path) else { return render2D(id, pointSize: 180, scale: 2) }
+        // Speed: decode the PNG once into the cache instead of lazily on every draw while scrolling.
+        let i = raw.preparingForDisplay() ?? raw
         cache[d.id] = i
         return i
     }

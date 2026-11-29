@@ -93,7 +93,9 @@ enum MolibooWardrobeThumbs {
     static func image(_ id: String) -> UIImage? {
         if let i = cache.object(forKey: id as NSString) { return i }
         guard let url = Bundle.main.url(forResource: "WardrobeThumb_\(id)", withExtension: "png", subdirectory: "MolibooWardrobe/Thumbs"),
-              let i = UIImage(contentsOfFile: url.path) else { return nil }
+              let raw = UIImage(contentsOfFile: url.path) else { return nil }
+        // Speed: cache the decoded bitmap (wardrobe grid scrolls re-drew from the compressed PNG).
+        let i = raw.preparingForDisplay() ?? raw
         cache.setObject(i, forKey: id as NSString)
         return i
     }
