@@ -216,7 +216,7 @@ struct ImmersivePostCard: View {
             .modulaGlassPresentation()
         }
         .fullScreenCover(item: $viewer) { item in
-            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery) { viewer = nil }
+            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
                 .environment(app)
                 .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
         }
@@ -1118,6 +1118,9 @@ struct ImmersivePostCard: View {
                     .padding(.horizontal, 4)
             }
         }
+        // Round 11: poll + quoted post under media posts too.
+        PostExtras(post: post)
+            .padding(.horizontal, 4)
     }
 
     // MARK: Text card
@@ -1147,6 +1150,12 @@ struct ImmersivePostCard: View {
                 }
                 translationBlock
                     .padding(.horizontal, 4)
+                if post.text?.isEmpty ?? true {
+                    // Text-less poll / quote posts (PostBody shows them when there is text).
+                    PostExtras(post: post)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                }
                     .padding(.bottom, showsTranslation ? 8 : 0)
 
                 Group {

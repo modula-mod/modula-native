@@ -55,7 +55,7 @@ struct PostDetailView: View {
             .modulaSheetStyle()
         }
         .fullScreenCover(item: $attachmentViewerItem) { item in
-            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery) { attachmentViewerItem = nil }
+            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText)) { attachmentViewerItem = nil }
         }
         .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Post", role: .destructive) {
@@ -75,7 +75,7 @@ struct PostDetailView: View {
         guard let post else { return [] }
         return post.media
             .map(ModulaPostMapper.attachment)
-            .filter { $0.kind == .image }
+            .filter { $0.kind == .image || $0.kind == .video }
     }
 
     @ViewBuilder

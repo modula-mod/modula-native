@@ -210,6 +210,10 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     var location: String? = nil
     /// Pinned to the author's profile — only when the API says so (`pinned` / `isPinned` / `pinnedAt`).
     var isPinned: Bool = false
+    /// Round 11: a poll attached to the post, only when the API sends one (`poll`).
+    var poll: SocialPostPoll? = nil
+    /// Round 11: the post this one quotes, only when the API sends it (`quotedPost` / `quote`).
+    var quoted: SocialQuotedPost? = nil
 
     var liked: Bool {
         get { engagement.liked }
@@ -514,7 +518,9 @@ enum SocialPayloadDecoder {
                 reactionSummary: ReactionSummary.decode(from: value["reactionSummary"] ?? value["reactions"] ?? value["reactionBreakdown"] ?? value["byType"])
             ),
             location: emptyToNil(value["location"]?.string ?? value["location"]?["name"]?.string ?? value["place"]?["name"]?.string ?? value["place"]?.string),
-            isPinned: value["pinned"]?.bool ?? value["isPinned"]?.bool ?? (value["pinnedAt"]?.string != nil)
+            isPinned: value["pinned"]?.bool ?? value["isPinned"]?.bool ?? (value["pinnedAt"]?.string != nil),
+            poll: value["poll"].flatMap(SocialPostPoll.init(json:)),
+            quoted: (value["quotedPost"] ?? value["quoted_post"] ?? value["quote"]).flatMap(SocialQuotedPost.init(json:))
         )
     }
 

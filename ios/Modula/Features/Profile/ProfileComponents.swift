@@ -1313,6 +1313,7 @@ struct ProfileHighlightsRow: View {
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                                     .frame(width: 72)
                             }
                         }
@@ -1322,9 +1323,20 @@ struct ProfileHighlightsRow: View {
                                 Button("Move to Front", systemImage: "arrow.left.to.line") { move(item.id, by: .min) }
                                 Button("Move Left", systemImage: "arrow.left") { move(item.id, by: -1) }
                                 Button("Move Right", systemImage: "arrow.right") { move(item.id, by: 1) }
+                                Button("Move to End", systemImage: "arrow.right.to.line") { move(item.id, by: items.count) }
                             }
                         }
+                        // Round 11: drag a highlight onto another to drop it there (own profile).
+                        .modifier(ProfileHighlightDragReorder(enabled: reorderable && item.id != "new" && items.count > 2, id: item.id) { dragged in
+                            place(dragged, at: item.id)
+                        })
                         .accessibilityLabel(item.title)
+                        .accessibilityActions {
+                            if reorderable, item.id != "new", items.count > 2 {
+                                Button("Move left") { move(item.id, by: -1) }
+                                Button("Move right") { move(item.id, by: 1) }
+                            }
+                        }
                         .accessibilityIdentifier("profile.highlight.\(item.id)")
                     }
                 }
@@ -1336,6 +1348,13 @@ struct ProfileHighlightsRow: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.highlights")
+    }
+
+    /// Round 11: drop `id` where `targetID` sits (before it when moving left, after when right).
+    private func place(_ id: String, at targetID: String) {
+        let ids = ordered.map(\.id).filter { $0 != "new" }
+        guard id != targetID, let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: targetID) else { return }
+        move(id, by: to - from)
     }
 
     @ViewBuilder
@@ -1363,6 +1382,30 @@ struct ProfileHighlightsRow: View {
                 style: StrokeStyle(lineWidth: live ? 2.5 : 1.5, dash: live ? [] : [4, 3])
             )
         )
+    }
+}
+
+/// Round 11: drag-and-drop reordering for highlights. Off (no drag source) unless enabled, so
+/// other people's profiles and the "+ New" bubble behave exactly as before.
+private struct ProfileHighlightDragReorder: ViewModifier {
+    let enabled: Bool
+    let id: String
+    let onDrop: (String) -> Void
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .draggable(id)
+                .dropDestination(for: String.self) { ids, _ in
+                    guard let dragged = ids.first, dragged != id else { return false }
+                    onDrop(dragged)
+                    return true
+                } isTargeted: { targeted = $0 }
+                .scaleEffect(targeted ? 1.08 : 1)
+        } else {
+            content
+        }
     }
 }
 

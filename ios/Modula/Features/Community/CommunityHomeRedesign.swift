@@ -74,6 +74,11 @@ struct CommunityHomeRedesignView: View {
                 header.modulaAppear()
                 search.modulaAppear(delay: 0.05)
                 scopes.modulaAppear(delay: 0.1)
+                if scope == .forYou {
+                    // Round 11: who to follow + what people are tagging.
+                    ModulaFollowSuggestionsRail()
+                    ModulaTrendingTagsRow()
+                }
                 scopeBody.modulaAppear(delay: 0.15)
             }
             .padding(.horizontal, ModulaLayout.contentInset)

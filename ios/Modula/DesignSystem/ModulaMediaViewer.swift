@@ -1,3 +1,4 @@
+import AVKit
 import Photos
 import SwiftUI
 
@@ -5,6 +6,8 @@ enum ModulaMediaViewerSource: Hashable, Sendable {
     case remote(URL)
     case asset(String)
     case symbol(String)
+    /// Round 11: a video page in a mixed photo/video gallery (plays in place, poster first).
+    case video(URL, poster: URL?)
 }
 
 struct ModulaMediaViewerItem: Identifiable, Hashable, Sendable {
@@ -13,10 +16,21 @@ struct ModulaMediaViewerItem: Identifiable, Hashable, Sendable {
     let source: ModulaMediaViewerSource?
     let accessibilityDescription: String
     var allowsShare: Bool = true
+    /// Round 11: caption under the media (post text or the photo's alt text). Never truncated:
+    /// long captions scroll inside their panel.
+    var caption: String? = nil
 
     var url: URL? {
-        if case .remote(let url) = source { return url }
-        return nil
+        switch source {
+        case .remote(let url): return url
+        case .video(let url, _): return url
+        default: return nil
+        }
+    }
+
+    var isVideo: Bool {
+        if case .video = source { return true }
+        return false
     }
 
     init(
@@ -24,13 +38,16 @@ struct ModulaMediaViewerItem: Identifiable, Hashable, Sendable {
         title: String,
         source: ModulaMediaViewerSource?,
         accessibilityDescription: String,
-        allowsShare: Bool = true
+        allowsShare: Bool = true,
+        caption: String? = nil
     ) {
         self.id = id ?? "\(title)|\(String(describing: source))"
         self.title = title
         self.source = source
         self.accessibilityDescription = accessibilityDescription
         self.allowsShare = allowsShare
+        let trimmed = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.caption = (trimmed?.isEmpty ?? true) ? nil : trimmed
     }
 
     init(title: String, url: URL?, accessibilityDescription: String, allowsShare: Bool = true) {
@@ -55,7 +72,12 @@ struct ModulaMediaViewerControls: View {
     var count: Int
     var shareURL: URL?
     var allowsShare: Bool
+    var isVideo: Bool = false
+    var caption: String? = nil
     var onDismiss: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var captionExpanded = false
 
     var body: some View {
         VStack {
@@ -69,7 +91,7 @@ struct ModulaMediaViewerControls: View {
                 .accessibilityLabel("Close media")
                 Spacer()
                 VStack(spacing: 1) {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                     if count > 1 {
                         Text("\(index + 1) of \(count)").font(.caption2).foregroundStyle(.secondary)
                     }
@@ -79,11 +101,20 @@ struct ModulaMediaViewerControls: View {
                     // Share, plus Save to Photos / Copy image (same permission as sharing).
                     Menu {
                         ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }
-                        Button { Task { await ModulaImageActions.saveToPhotos(shareURL) } } label: {
-                            Label("Save to Photos", systemImage: "square.and.arrow.down")
+                        if !isVideo {
+                            Button { Task { await ModulaImageActions.saveToPhotos(shareURL) } } label: {
+                                Label("Save to Photos", systemImage: "square.and.arrow.down")
+                            }
+                            Button { Task { await ModulaImageActions.copy(shareURL) } } label: {
+                                Label("Copy image", systemImage: "doc.on.doc")
+                            }
                         }
-                        Button { Task { await ModulaImageActions.copy(shareURL) } } label: {
-                            Label("Copy image", systemImage: "doc.on.doc")
+                        Button {
+                            UIPasteboard.general.url = shareURL
+                            HapticEngine.shared.play(.success)
+                            ModulaToastCenter.shared.show("Link copied", symbol: "link")
+                        } label: {
+                            Label("Copy link", systemImage: "link")
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
@@ -109,12 +140,43 @@ struct ModulaMediaViewerControls: View {
                             .frame(width: page == index ? 18 : 6, height: 6)
                     }
                 }
-                .animation(.easeOut(duration: 0.18), value: index)
-                .padding(.bottom, ModulaSpacing.md)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: index)
+                .padding(.bottom, caption == nil ? ModulaSpacing.md : ModulaSpacing.xs)
                 .accessibilityHidden(true)
+            }
+            if let caption {
+                captionPanel(caption)
             }
         }
         .allowsHitTesting(true)
+        .onChange(of: index) { _, _ in captionExpanded = false }
+    }
+
+    /// Caption in a glass panel: two lines' worth of height until tapped, then up to 40% of the
+    /// screen; always scrollable, so nothing is ever cut off.
+    private func captionPanel(_ caption: String) -> some View {
+        ScrollView {
+            Text(caption)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: captionExpanded ? 280 : 64)
+        .padding(ModulaSpacing.sm)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: true)
+        .environment(\.colorScheme, .dark)
+        .onTapGesture {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { captionExpanded.toggle() }
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.bottom, ModulaSpacing.md)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Caption: \(caption)")
+        .accessibilityIdentifier("media.viewer.caption")
     }
 }
 
@@ -193,6 +255,8 @@ struct ModulaMediaViewer: View {
                     count: items.count,
                     shareURL: currentItem.url,
                     allowsShare: currentItem.allowsShare,
+                    isVideo: currentItem.isVideo,
+                    caption: currentItem.caption,
                     onDismiss: dismiss
                 )
                 .opacity(1 - min(pullProgress * 3, 1))
@@ -223,8 +287,15 @@ struct ModulaMediaViewer: View {
         guard let client = app?.client else { return }
         let index = currentIndex
         for neighbour in [index + 1, index - 1] {
-            guard let item = items[safe: neighbour], case .remote(let url) = item.source else { continue }
-            ModulaImagePrefetcher.prefetch(url: url, cacheKey: "viewer:\(item.id)", maximumPixelSize: 4_096, client: client)
+            guard let item = items[safe: neighbour] else { continue }
+            switch item.source {
+            case .remote(let url):
+                ModulaImagePrefetcher.prefetch(url: url, cacheKey: "viewer:\(item.id)", maximumPixelSize: 4_096, client: client)
+            case .video(_, let poster?):
+                ModulaImagePrefetcher.prefetch(url: poster, cacheKey: "viewer-poster:\(item.id)", maximumPixelSize: 1_600, client: client)
+            default:
+                continue
+            }
         }
     }
 }
@@ -259,10 +330,10 @@ struct ModulaMediaViewerPage: View {
             .offset(x: settledOffset.width + gestureOffset.width, y: settledOffset.height + gestureOffset.height)
             .contentShape(Rectangle())
             .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
-            .gesture(magnifyGesture)
+            .gesture(magnifyGesture, including: item.isVideo ? .subviews : .all)
             .simultaneousGesture(panGesture)
             // Enhancements-50: double-tap registered first so it isn't swallowed by the single tap.
-            .onTapGesture(count: 2) { location in toggleZoom(at: location) }
+            .onTapGesture(count: 2) { location in if !item.isVideo { toggleZoom(at: location) } }
             .onTapGesture { onToggleControls() }
             .onChange(of: isSelected) { _, selected in if !selected { reset() } }
             .onChange(of: pullProgress) { _, progress in onPullChanged(progress) }
@@ -298,6 +369,8 @@ struct ModulaMediaViewerPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .asset(let name):
             Image(name).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .video(let url, let poster):
+            ModulaMediaViewerVideoPage(id: item.id, url: url, poster: poster, isSelected: isSelected)
         case .symbol(let name):
             Image(systemName: name)
                 .resizable().scaledToFit()
@@ -489,5 +562,54 @@ enum ModulaImageActions {
         UIPasteboard.general.image = image
         HapticEngine.shared.play(.success)
         ModulaToastCenter.shared.show("Image copied", symbol: "doc.on.doc")
+    }
+}
+
+
+// MARK: - Round 11: video pages in the gallery
+
+/// Poster first, then plays in place when selected; pauses when you swipe away or close.
+private struct ModulaMediaViewerVideoPage: View {
+    let id: String
+    let url: URL
+    let poster: URL?
+    let isSelected: Bool
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                if let poster {
+                    ModulaRemoteImage(url: poster, cacheKey: "viewer-poster:\(id)", maximumPixelSize: 1_600) { phase in
+                        if case .success(let image) = phase { Image(uiImage: image).resizable().scaledToFit() } else { Color.clear }
+                    }
+                }
+                Button(action: start) {
+                    Image(systemName: "play.fill")
+                        .font(.title.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 72, height: 72)
+                        .modulaGlass(in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play video")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { if isSelected { start() } }
+        .onChange(of: isSelected) { _, selected in
+            if selected { start() } else { player?.pause() }
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+        }
+    }
+
+    private func start() {
+        if player == nil { player = AVPlayer(url: url) }
+        player?.play()
     }
 }
