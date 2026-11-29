@@ -2711,13 +2711,13 @@ struct BoardWidgetGallery: View {
                 .frame(width: CGFloat(w) * unit + CGFloat(w - 1) * 8, height: CGFloat(h) * unit * 0.85)
                 .frame(maxWidth: .infinity)
                 .allowsHitTesting(false)
-                .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.78), value: size)
+                .animation(galleryReduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.78), value: size)
             ModulaSegmentedControl(segments: kind.sizes.map { .init(id: $0, title: $0.title) },
                                    selection: Binding(get: { size }, set: { sizes[kind] = $0 }),
                                    accessibilityLabel: "\(kind.title) size",
                                    identifier: { "board.gallery.\(kind.rawValue).\($0.rawValue)" })
             Button {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.75)) {
+                withAnimation(galleryReduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.75)) {
                     BoardStore.shared.add(BoardWidget(kind: kind, size: size), page: page)
                     added = kind
                 }
