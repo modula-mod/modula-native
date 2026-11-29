@@ -247,7 +247,7 @@ struct MolibooTradingCardView: View {
     var faceDown = false
 
     private static let base = CGSize(width: 240, height: 336)
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous) }
 
     var body: some View {
         ZStack {
@@ -278,7 +278,7 @@ struct MolibooTradingCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 art
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
                         Text(card.name)
                             .font(.system(size: 21, weight: .bold, design: .rounded))
                             .foregroundStyle(.primary)
@@ -317,8 +317,8 @@ struct MolibooTradingCardView: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 12)
+                .padding(.top, ModulaSpacing.sm)
+                .padding(.bottom, ModulaSpacing.sm)
             }
             if animating { holo }
             shape.strokeBorder(Color.primary.opacity(scheme == .dark ? 0.14 : 0.08), lineWidth: 0.8)
@@ -377,7 +377,7 @@ struct MolibooTradingCardView: View {
     private var back: some View {
         ZStack {
             shape.fill(LinearGradient(colors: [Color(red: 0.16, green: 0.17, blue: 0.24), Color(red: 0.09, green: 0.10, blue: 0.15)], startPoint: .top, endPoint: .bottom))
-            VStack(spacing: 12) {
+            VStack(spacing: ModulaSpacing.sm) {
                 MoliboosWordmark(height: 24, onDark: true)
                 Text(MolibooCardCatalogue.collectionName)
                     .font(.system(size: 11, weight: .medium))
@@ -439,7 +439,7 @@ struct MolibooCardBinderView: View {
                 }
                 Text("Founding packs are free. Cards stay on this device.")
                     .font(.caption).foregroundStyle(.secondary)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, ModulaSpacing.xl)
             }
             .padding(.horizontal, 20)
         }
@@ -479,8 +479,8 @@ struct MolibooCardBinderView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .padding(.top, 8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .padding(.top, ModulaSpacing.xs)
     }
 
     /// Every slot has the same card aspect, sized by the grid column (no fixed widths, no clipping).
@@ -497,18 +497,18 @@ struct MolibooCardBinderView: View {
                                 .foregroundStyle(.primary)
                                 .padding(.horizontal, 7).padding(.vertical, 3)
                                 .background(.regularMaterial, in: Capsule())
-                                .padding(8)
+                                .padding(ModulaSpacing.xs)
                         }
                     }
             }
             .buttonStyle(MolibooSpringPress(enabled: !reduceMotion))
-            .matchedTransitionSource(id: c.id, in: cardNS) { $0.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) }
+            .matchedTransitionSource(id: c.id, in: cardNS) { $0.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)) }
             .accessibilityIdentifier("cards.slot.\(c.characterID)")
         } else {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 )
                 .aspectRatio(240.0 / 336.0, contentMode: .fit)
@@ -553,7 +553,7 @@ struct MolibooCardInspectView: View {
                             .onChanged { v in drag = CGSize(width: max(-1, min(1, v.translation.width / 150)), height: max(-1, min(1, v.translation.height / 150))) }
                             .onEnded { _ in withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.7)) { drag = .zero } })
                         .accessibilityIdentifier("cards.inspect.card")
-                    VStack(spacing: 4) {
+                    VStack(spacing: ModulaSpacing.xxs) {
                         Text("\(card.rarity.title) · \(card.element.title)")
                             .font(.subheadline.weight(.semibold))
                         Text(owned > 1 ? "You have \(owned)" : (reduceMotion ? "From the \(MolibooCardCatalogue.collectionName)" : (tiltSource.usingMotion ? "Tilt your phone to catch the shine" : "Drag the card to catch the shine")))
@@ -568,7 +568,7 @@ struct MolibooCardInspectView: View {
         .overlay(alignment: .topTrailing) {
             ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 44) { dismiss() }
                 .padding(.trailing, 20)
-                .padding(.top, 8)
+                .padding(.top, ModulaSpacing.xs)
                 .accessibilityIdentifier("cards.inspect.close")
         }
         .onAppear { if live { tiltSource.start() } }

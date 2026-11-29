@@ -60,7 +60,7 @@ struct DraftsView: View {
             }
             Section {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         // Enhancements-50: accent chips with Dynamic Type height + press spring.
                         ForEach(DraftLibraryFilter.allCases) { option in
                             ModulaAccentChip(title: option.title, selected: filter == option) {
@@ -68,7 +68,7 @@ struct DraftsView: View {
                             }
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, ModulaSpacing.xxs)
                 }
                 .modulaHorizontalRail()
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
@@ -85,7 +85,7 @@ struct DraftsView: View {
             } else {
                 Section {
                     ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             DraftRow(item: item) {
                                 continueDraft(kind: item.kind, id: item.id)
                             } onDelete: {
@@ -179,13 +179,13 @@ struct DraftRow: View {
 
     var body: some View {
         Button(action: onContinue) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
                 Image(systemName: icon)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color(hex: "#D66056"))
                     .frame(width: 36, height: 36)
                     .background(Color(hex: "#D66056").opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(title)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -197,7 +197,7 @@ struct DraftRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if item.mediaCount > 0 || item.audienceTitle != nil {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             if item.mediaCount > 0 {
                                 Label("\(item.mediaCount) \(item.mediaCount == 1 ? "media item" : "media items")", systemImage: "photo")
                             }
@@ -216,7 +216,7 @@ struct DraftRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, ModulaSpacing.xxs)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -282,7 +282,7 @@ struct DraftRestorePrompt: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             Text("Continue your draft?")
                 .font(.title3.weight(.semibold))
             Text("You have an unfinished post. Continue editing or start a new one.")

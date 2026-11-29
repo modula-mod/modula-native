@@ -82,7 +82,7 @@ struct ModulaIslandBannerHost: View {
     }
 
     private func labelRow(_ banner: ModulaBanner) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: banner.symbol)
                 .font(.subheadline.weight(.semibold))
                 .symbolRenderingMode(.hierarchical)
@@ -172,7 +172,7 @@ private struct IslandGooeyToast: View, @MainActor Animatable {
             IslandGooeyCanvas(layout: layout, fill: .black)
                 .frame(width: containerWidth, height: layout.canvasHeight)
 
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: banner.symbol)
                     .font(.subheadline.weight(.semibold))
                     .symbolRenderingMode(.hierarchical)
@@ -652,7 +652,7 @@ struct ModulaToastHost: View {
                         .scaleEffect(bumpScale)
                         .offset(y: min(drag, 0))
                         .padding(.top, top)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, ModulaSpacing.lg)
                         .transition(calm
                             ? .opacity
                             : .asymmetric(
@@ -707,10 +707,10 @@ struct ModulaToastHost: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
-                    .padding(.leading, 4)
+                    .padding(.leading, ModulaSpacing.xxs)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .frame(minHeight: 44)
         .background {
             if reduceTransparency {
@@ -840,10 +840,10 @@ private struct IslandToastPresenter: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
-                    .padding(.leading, 4)
+                    .padding(.leading, ModulaSpacing.xxs)
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, ModulaLayout.contentInset)
         .frame(minHeight: 46)
         .frame(maxWidth: containerWidth - 32)
         .fixedSize(horizontal: true, vertical: true)
@@ -1078,7 +1078,7 @@ struct IslandSendLayer: View {
         }
         .padding(.horizontal, 22)
         .frame(height: 64)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
         .opacity(1 - t)
         .position(x: size.width / 2, y: size.height - 150)
     }

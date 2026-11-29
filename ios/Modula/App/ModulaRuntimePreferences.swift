@@ -130,7 +130,7 @@ struct ModulaDebugOverlay: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 2)) { _ in
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(RouteSerializer.serialize(route))
                 Text([
                     NetworkConditions.shared.isExpensive ? "net: metered" : "net: unmetered",
@@ -144,7 +144,7 @@ struct ModulaDebugOverlay: View {
             .foregroundStyle(.white)
             .padding(6)
             .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .padding(.top, 2)
+            .padding(.top, ModulaSpacing.hairline)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

@@ -92,7 +92,7 @@ struct ShellSceneCoverPicker: View {
                                     .scaledToFill()
                                     .frame(height: 108)
                                     .frame(maxWidth: .infinity)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                                 Text(scene.title)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
@@ -104,7 +104,7 @@ struct ShellSceneCoverPicker: View {
                         .accessibilityIdentifier("profile.cover.scene.\(scene.rawValue)")
                     }
                 }
-                .padding(16)
+                .padding(ModulaSpacing.md)
             }
             .navigationTitle("Modula scenes")
             .navigationBarTitleDisplayMode(.inline)

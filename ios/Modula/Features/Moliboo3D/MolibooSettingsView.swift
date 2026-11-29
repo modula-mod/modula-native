@@ -62,7 +62,7 @@ struct MolibooSettingsView: View {
                 VStack(spacing: 28) {
                     selectedRow
                         .padding(.horizontal, 20)
-                        .padding(.top, 8)
+                        .padding(.top, ModulaSpacing.xs)
 
                     segmentBar(proxy)
                         .padding(.horizontal, 20)
@@ -86,7 +86,7 @@ struct MolibooSettingsView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             hubTopBar
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 .padding(.vertical, 10)
                 .background(Color(uiColor: .systemGroupedBackground).opacity(0.94).ignoresSafeArea(edges: .top))
         }
@@ -163,7 +163,7 @@ struct MolibooSettingsView: View {
             .accessibilityIdentifier("moliboo.hub.stage")
             .accessibilityLabel(kind.map { "\($0.name). Tap to say hi." } ?? "No Moliboo chosen")
 
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 Text(kind?.name ?? "No Moliboo")
                     .font(.title2.weight(.bold))
                     .foregroundStyle(.primary)
@@ -175,7 +175,7 @@ struct MolibooSettingsView: View {
                     Text("Mood \(Int(state.mood.rounded()))%  ·  Energy \(Int(state.energy.rounded()))%  ·  Bond Lv \(state.bondLevel)")
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .padding(.top, 2)
+                        .padding(.top, ModulaSpacing.hairline)
                         .accessibilityIdentifier("moliboo.hub.stats")
                 }
             }
@@ -254,7 +254,7 @@ struct MolibooSettingsView: View {
                 let ks = kinds.filter { $0.family == fam }
                 if !ks.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(fam.name).font(.headline)
                             Text("\(fam.world) · \(ks.count)").font(.caption).foregroundStyle(.secondary)
                         }
@@ -265,7 +265,7 @@ struct MolibooSettingsView: View {
                     }
                 }
             }
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 offCard.frame(maxWidth: .infinity)
                 createCard.frame(maxWidth: .infinity)
             }
@@ -328,20 +328,20 @@ struct MolibooSettingsView: View {
 
     /// Inset-grouped section (Settings-app style): small caps header, one rounded surface, optional footer.
     private func settingsGroup<C: View>(_ title: String, footer: String?, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(title)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
-                .padding(.leading, 16)
+                .padding(.leading, ModulaSpacing.md)
                 .accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) { content() }
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
             if let footer {
                 Text(footer)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ModulaSpacing.md)
             }
         }
     }
@@ -366,14 +366,14 @@ struct MolibooSettingsView: View {
             }
         }
         .tint(.accentColor)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .padding(.vertical, 10)
         .frame(minHeight: 60)
         .accessibilityIdentifier(id)
     }
 
     private var collectionHeader: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Text("Your Moliboos").font(.title3.weight(.bold))
             Spacer()
             ModulaGlassIconButton(title: "Search", systemImage: "magnifyingglass", size: 36) { searching.toggle(); if !searching { search = "" } }
@@ -382,7 +382,7 @@ struct MolibooSettingsView: View {
                 Picker("Sort", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
             } label: {
                 Label("Sort", systemImage: "arrow.up.arrow.down").font(.footnote.weight(.semibold)).foregroundStyle(.primary)
-                    .padding(.horizontal, 12).frame(height: 36)
+                    .padding(.horizontal, ModulaSpacing.sm).frame(height: 36)
             }
             .modulaGlass(in: Capsule(), specular: true)
             .accessibilityIdentifier("moliboo.hub.sort")
@@ -401,16 +401,16 @@ struct MolibooSettingsView: View {
             MascotSound.shared.play(.pick)
             HapticEngine.shared.play(.selection)
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .fill(LinearGradient(colors: [k.palette.light, k.palette.mid.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing))
                         .overlay {
                             MolibooHubArt(kind: k, size: 108)
-                                .padding(8)
+                                .padding(ModulaSpacing.xs)
                         }
                         .frame(height: 132)
-                    HStack(spacing: 4) {
+                    HStack(spacing: ModulaSpacing.xxs) {
                         if selected {
                             Image(systemName: "checkmark.circle.fill")
                                 .font(.caption.weight(.bold))
@@ -432,7 +432,7 @@ struct MolibooSettingsView: View {
                                 .padding(5)
                         }
                     }
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
                 }
                 HStack(alignment: .firstTextBaseline) {
                     Text(k.name).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1)
@@ -450,8 +450,8 @@ struct MolibooSettingsView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(uiColor: .secondarySystemGroupedBackground)))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(selected ? Color(red: 0.21, green: 0.61, blue: 0.67) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous).fill(Color(uiColor: .secondarySystemGroupedBackground)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous).strokeBorder(selected ? Color(red: 0.21, green: 0.61, blue: 0.67) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5))
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.char.\(k.rawValue)")
@@ -465,14 +465,14 @@ struct MolibooSettingsView: View {
             withAnimation(.snappy) { kindRaw = ModulaMascotSettings.off }
             HapticEngine.shared.play(.selection)
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 Image(systemName: "eye.slash").font(.title2).foregroundStyle(.secondary)
                 Text("Off").font(.footnote.weight(.bold))
                 Text("No Moliboo").font(.system(size: 9)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? Color.primary : .clear, lineWidth: 2.5))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.04)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.primary : .clear, lineWidth: 2.5))
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.off")
@@ -489,8 +489,8 @@ struct MolibooSettingsView: View {
                 Text("Custom").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.blue.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.blue.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.blue.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(Color.blue.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.create")
@@ -498,7 +498,7 @@ struct MolibooSettingsView: View {
     }
 
     private func sectionTitle(_ s: String) -> some View {
-        Text(s).font(.headline).padding(.top, 4)
+        Text(s).font(.headline).padding(.top, ModulaSpacing.xxs)
     }
 
     private var originals: some View {
@@ -509,8 +509,8 @@ struct MolibooSettingsView: View {
                     Button { if k != nil { kindRaw = id } } label: {
                         VStack(spacing: 3) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(LinearGradient(colors: [k?.palette.light ?? .gray, (k?.palette.mid ?? .gray).opacity(0.8)], startPoint: .top, endPoint: .bottom))
-                                if native3D, let img = MolibooPortrait.image(for: id) { Image(uiImage: img).resizable().interpolation(.high).scaledToFit().padding(4).molibooPortraitEdge() }
+                                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(LinearGradient(colors: [k?.palette.light ?? .gray, (k?.palette.mid ?? .gray).opacity(0.8)], startPoint: .top, endPoint: .bottom))
+                                if native3D, let img = MolibooPortrait.image(for: id) { Image(uiImage: img).resizable().interpolation(.high).scaledToFit().padding(ModulaSpacing.xxs).molibooPortraitEdge() }
                                 else if let k { ModulaMascotFigure(kind: k, pose: .still(), size: 22) }
                                 else { Image(systemName: "questionmark").font(.title3.weight(.bold)).foregroundStyle(.tertiary) }
                             }
@@ -523,7 +523,7 @@ struct MolibooSettingsView: View {
                     .accessibilityElement(children: .combine)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, ModulaSpacing.xxs)
         }
         .modulaHorizontalRail()
     }
@@ -605,7 +605,7 @@ struct MolibooWelcomeSheet: View {
                         .accessibilityIdentifier("moliboo.welcome.skip")
                 }
             }
-            .padding(.bottom, 24)
+            .padding(.bottom, ModulaSpacing.lg)
         }
         .environment(\.colorScheme, .dark)
         .presentationDetents([.large])

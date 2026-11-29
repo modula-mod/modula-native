@@ -226,8 +226,8 @@ struct OnboardingLandingView: View {
                 .opacity(entrance.button ? 1 : 0)
                 .offset(y: entrance.button ? 0 : 14)
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 12)
+        .padding(.horizontal, ModulaSpacing.lg)
+        .padding(.bottom, ModulaSpacing.sm)
         .frame(maxWidth: 560)
         .layoutPriority(1)
     }

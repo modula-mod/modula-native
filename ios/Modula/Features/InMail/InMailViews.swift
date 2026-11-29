@@ -39,8 +39,8 @@ struct InMailInboxView: View {
             }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.top, 2)
-        .padding(.bottom, 4)
+        .padding(.top, ModulaSpacing.hairline)
+        .padding(.bottom, ModulaSpacing.xxs)
     }
 
     @ViewBuilder
@@ -122,7 +122,7 @@ struct InMailThreadView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 header
                 ForEach(app.inMail.messages[threadID] ?? []) { message in
                     article(message)
@@ -131,7 +131,8 @@ struct InMailThreadView: View {
                 reply
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 16)
+            .padding(.vertical, ModulaSpacing.md)
+            .modulaReadableWidth()
         }
         .modulaSoftScrollEdge()
         .navigationTitle(thread?.subject ?? "In-Mail")
@@ -162,7 +163,7 @@ struct InMailThreadView: View {
     }
 
     private func article(_ message: InMailMessage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             HStack {
                 Text(message.sender.displayName)
                     .font(.subheadline.weight(.semibold))
@@ -180,7 +181,7 @@ struct InMailThreadView: View {
     }
 
     private var reply: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text("Reply")
                 .font(.headline)
             ModulaComposer(
@@ -209,7 +210,7 @@ struct InMailComposer: View {
     var body: some View {
         @Bindable var mail = app.inMail
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 field(title: "To") {
                     TextField("Handle", text: $mail.draft.toHandle)
                         .textInputAutocapitalization(.never)
@@ -247,7 +248,8 @@ struct InMailComposer: View {
                 .disabled(mail.sendState == .sending || !mail.capabilities.send)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 16)
+            .padding(.vertical, ModulaSpacing.md)
+            .modulaReadableWidth()
         }
         .modulaSoftScrollEdge()
         .navigationTitle("New In-Mail")
@@ -260,14 +262,14 @@ struct InMailComposer: View {
                 Text(error)
                     .font(.caption)
                     .padding(10)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.control))
             } else if app.drafts.showSavedIndicator {
                 Text("Draft saved")
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.top, 8)
+                    .padding(.top, ModulaSpacing.xs)
                     .accessibilityLabel("Draft saved")
             }
         }
@@ -285,13 +287,13 @@ struct InMailComposer: View {
     }
 
     private func field<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             content()
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(minHeight: 44, alignment: .leading)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         }
     }
 }

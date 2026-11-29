@@ -74,7 +74,7 @@ struct DiscoverDashboardView: View {
             if !previewPosts.isEmpty {
                 DiscoverPostShelf(posts: Array(previewPosts.prefix(3)), onOpen: onPost)
             } else if !dashboard.media.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     Text("Visuals").font(.title3.bold())
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
@@ -117,7 +117,7 @@ struct DiscoverHeroCarousel: View {
         VStack(alignment: .leading, spacing: 10) {
             TabView(selection: $page) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    heroCard(item).tag(index).padding(.horizontal, 2)
+                    heroCard(item).tag(index).padding(.horizontal, ModulaSpacing.hairline)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -161,7 +161,7 @@ struct DiscoverHeroCarousel: View {
                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(eyebrow(item)).font(.caption2.weight(.bold)).foregroundStyle(.white.opacity(0.7))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), interactive: false, tint: .white.opacity(0.12))
                     Text(title(item)).font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
                     if let sub = subtitle(item) {
@@ -169,12 +169,12 @@ struct DiscoverHeroCarousel: View {
                     }
                     if case .post(let post) = item { heroPostMeta(post) }
                     if case .welcome = item {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             Text("Explore now")
                             Image(systemName: "arrow.right")
                         }
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, ModulaSpacing.md)
                         .frame(height: 40)
                         .modulaPrimaryCTA()
                         .padding(.top, 6)
@@ -194,7 +194,7 @@ struct DiscoverHeroCarousel: View {
 
     /// Author + real engagement so a text-only post card isn't an empty black slab.
     private func heroPostMeta(_ post: DiscoverPost) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             if let author = post.author {
                 ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 22, name: author.displayName)
                 Text(author.displayName).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
@@ -207,7 +207,7 @@ struct DiscoverHeroCarousel: View {
                 Label("\(replies)", systemImage: "bubble.left.fill").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
             }
         }
-        .padding(.top, 4)
+        .padding(.top, ModulaSpacing.xxs)
     }
 
     @ViewBuilder private func heroBackdrop(_ item: DiscoverHeroItem) -> some View {
@@ -215,7 +215,7 @@ struct DiscoverHeroCarousel: View {
         case .welcome:
             ZStack(alignment: .trailing) {
                 Image("SceneMountainLake").resizable().scaledToFill()
-                Image("SproutBuilder").resizable().scaledToFit().frame(width: 130).padding(.trailing, 16).offset(y: -10)
+                Image("SproutBuilder").resizable().scaledToFit().frame(width: 130).padding(.trailing, ModulaSpacing.md).offset(y: -10)
             }
         case .topic(let topic):
             DiscoverTopicArtwork(seed: topic.id)
@@ -261,21 +261,21 @@ struct DiscoverBentoTopics: View {
     var onOpen: (DiscoverTopic) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             ModulaSectionHeader(title: "Trending topics")
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 10) {
+                VStack(spacing: ModulaSpacing.gutter) {
                     ForEach(Array(topics.enumerated()), id: \.element.id) { item in
-                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { onOpen(item.element) }
+                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { onOpen(item.element) }
                     }
                 }
             } else {
                 // Even count only, so the 2-column grid never leaves a lone card.
                 let shown = Array(topics.prefix(6))
                 let grid = shown.count > 1 ? Array(shown.prefix(shown.count - shown.count % 2)) : shown
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     ForEach(Array(grid.enumerated()), id: \.element.id) { item in
-                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { onOpen(item.element) }
+                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { onOpen(item.element) }
                             .frame(maxWidth: .infinity, minHeight: 100)
                     }
                 }
@@ -290,7 +290,7 @@ struct DiscoverModuleSpotlight: View {
     var onSeeAll: () -> Void
     var onOpen: (CatalogueProduct) -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack {
                 Text("Module spotlight").font(.title3.bold())
                 Spacer()
@@ -352,7 +352,7 @@ struct DiscoverMosaic: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             header
             if !topics.isEmpty { tagRow }
             let items = visible
@@ -382,7 +382,7 @@ struct DiscoverMosaic: View {
 
     @ViewBuilder
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             if let selected {
                 Button {
                     self.selected = nil
@@ -477,8 +477,8 @@ struct DiscoverMosaic: View {
         } label: {
             DiscoverMosaicTileView(item: item)
                 .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.6))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.6))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .navigation))
         .transition(.scale(scale: 0.9).combined(with: .opacity))
@@ -521,7 +521,7 @@ private struct DiscoverMosaicTileView: View {
                     .foregroundStyle(.white)
                     .padding(6)
                     .background(.black.opacity(0.35), in: Circle())
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
@@ -597,7 +597,7 @@ struct DiscoverRailHeader: View {
     var onSeeAll: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: symbol)
                 .font(.headline)
                 .foregroundStyle(.primary)
@@ -605,7 +605,7 @@ struct DiscoverRailHeader: View {
             Spacer()
             if let onSeeAll {
                 Button(action: onSeeAll) {
-                    HStack(spacing: 4) { Text("See all"); Image(systemName: "arrow.right") }
+                    HStack(spacing: ModulaSpacing.xxs) { Text("See all"); Image(systemName: "arrow.right") }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .frame(minWidth: 44, minHeight: 44)
@@ -622,7 +622,7 @@ struct DiscoverTopicRail: View {
     let topics: [DiscoverTopic]
     var onOpen: (DiscoverTopic) -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             DiscoverRailHeader(title: "Trending topics", symbol: "flame.fill")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -636,7 +636,7 @@ struct DiscoverTopicRail: View {
                                     .foregroundStyle(.white.opacity(0.14))
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                                     .offset(x: 8, y: -14)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text("#\(index + 1)").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.85))
                                     Text(topic.label).font(.headline).foregroundStyle(.white).lineLimit(2)
                                     HStack {
@@ -651,10 +651,10 @@ struct DiscoverTopicRail: View {
                                             .modulaGlass(in: Circle(), interactive: false)
                                     }
                                 }
-                                .padding(12)
+                                .padding(ModulaSpacing.sm)
                             }
                             .frame(width: 150, height: 120)
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                         }
                         .buttonStyle(.modulaPressTilt)
                         .accessibilityLabel([topic.label, topic.postCountLabel].compactMap { $0 }.joined(separator: ", "))
@@ -676,7 +676,7 @@ struct DiscoverFeaturedModulesRail: View {
     var onOpen: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             DiscoverRailHeader(title: "Featured modules", symbol: "shippingbox.fill", onSeeAll: onSeeAll)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -685,21 +685,21 @@ struct DiscoverFeaturedModulesRail: View {
                         Button { onOpen(product); HapticEngine.shared.play(.navigation) } label: {
                             HStack(alignment: .center, spacing: 10) {
                                 ProductArtwork(product: product, size: 48)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     Text(product.description).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 Spacer(minLength: 4)
                                 Text(installed ? "Open" : "Get")
                                     .font(.caption.weight(.bold))
-                                    .padding(.horizontal, 12)
+                                    .padding(.horizontal, ModulaSpacing.sm)
                                     .frame(height: 30)
                                     .modulaPrimaryCTA()
                             }
-                            .padding(12)
+                            .padding(ModulaSpacing.sm)
                             .frame(width: 270, alignment: .leading)
                             .frame(minHeight: 76)
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(product.name), \(installed ? "installed, open" : "get")")

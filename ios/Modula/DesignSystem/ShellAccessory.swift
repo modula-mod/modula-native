@@ -294,7 +294,7 @@ struct ShellAccessorySystemSlot: View {
                 .foregroundStyle(.secondary)
         }
         .font(.subheadline.weight(.semibold))
-        .padding(.leading, 4)
+        .padding(.leading, ModulaSpacing.xxs)
         .padding(.trailing, 10)
         .frame(maxWidth: .infinity)
         .transition(.blurReplace.combined(with: .scale(0.86)))
@@ -601,7 +601,7 @@ struct ShellAccessoryHost: View {
             activity: app.activity,
             signedIn: app.auth.isSignedIn
         )
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             switch page {
             case 0: quickTabsRow
             case 1: toolsRow(config)
@@ -664,14 +664,14 @@ struct ShellAccessoryHost: View {
     }
 
     private var pageDots: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: ModulaSpacing.xxs) {
             ForEach(0..<Self.pageTitles.count, id: \.self) { i in
                 Capsule()
                     .fill(i == page ? Color.primary : Color.secondary.opacity(0.35))
                     .frame(width: i == page ? 12 : 5, height: 5)
             }
         }
-        .padding(.trailing, 4)
+        .padding(.trailing, ModulaSpacing.xxs)
         .fixedSize()
         .layoutPriority(1)
         .accessibilityHidden(true)
@@ -920,24 +920,24 @@ struct ModulaBottomChrome: View {
         VStack(spacing: 0) {
             if showsAccessory {
                 ShellAccessoryDock(route: route)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
-                    .padding(.bottom, 2)
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    .padding(.top, ModulaSpacing.xxs)
+                    .padding(.bottom, ModulaSpacing.hairline)
             }
             ModulaTabBar(embedded: true)
                 .modifier(AccessoryModulesLift())
         }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 4)
-        .padding(.top, 2)
+        .padding(.horizontal, ModulaSpacing.xs)
+        .padding(.bottom, ModulaSpacing.xxs)
+        .padding(.top, ModulaSpacing.hairline)
         .modulaMaterial(
             .control,
             in: RoundedRectangle(cornerRadius: app.appearance.interfaceShape.radius(for: .control) + 10, style: .continuous),
             depth: .floating
         )
-        .padding(.horizontal, 8)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
+        .padding(.horizontal, ModulaSpacing.xs)
+        .padding(.top, ModulaSpacing.xxs)
+        .padding(.bottom, ModulaSpacing.xxs)
     }
 }
 
@@ -953,7 +953,7 @@ struct ModulaTabBar: View {
 
     var body: some View {
         @Bindable var navigation = app.navigation
-        HStack(spacing: 2) {
+        HStack(spacing: ModulaSpacing.hairline) {
             ForEach(navigation.visibleTabs) { tab in
                 let selected = navigation.selectedTab == tab
                 let custom = TabBarCustomization.shared
@@ -963,7 +963,7 @@ struct ModulaTabBar: View {
                     navigation.select(tab)
                     if custom.haptics { HapticEngine.shared.play(.navigation) }
                 } label: {
-                    VStack(spacing: 2) {
+                    VStack(spacing: ModulaSpacing.hairline) {
                         if tab == .profile {
                             ProfileTabIcon(selected: selected, size: 26)
                                 .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
@@ -1338,7 +1338,7 @@ struct InstalledModulesPanel: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                     header
                     if !isHalfDock {
                         searchField
@@ -1354,8 +1354,8 @@ struct InstalledModulesPanel: View {
                     if !isHalfDock { exploreBanner }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
+                .padding(.top, ModulaSpacing.xxs)
+                .padding(.bottom, ModulaSpacing.lg)
             }
             .scrollDismissesKeyboard(.immediately)
             .toolbar {
@@ -1396,8 +1396,8 @@ struct InstalledModulesPanel: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text("Modules")
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
@@ -1442,7 +1442,7 @@ struct InstalledModulesPanel: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search your modules", text: $query)
                 .focused($searchFocused)
@@ -1497,14 +1497,14 @@ struct InstalledModulesPanel: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 18) {
                 ForEach(0..<8, id: \.self) { _ in
                     VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                             .fill(Color.primary.opacity(0.07))
                             .aspectRatio(1, contentMode: .fit)
                         Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 8)
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             .modulaShimmer()
             .frame(maxWidth: .infinity, minHeight: 160)
             .accessibilityElement(children: .ignore)
@@ -1571,14 +1571,14 @@ struct InstalledModulesPanel: View {
                             app.navigation.open(.module(product.moduleId, localPath: nil))
                         }
                     } preview: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: ModulaSpacing.sm) {
                             ProductArtwork(product: product, size: 58)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(product.name).font(.headline)
                                 Text(product.publisherName).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
-                        .padding(16)
+                        .padding(ModulaSpacing.md)
                         .frame(width: 280, alignment: .leading)
                     }
                     // Expanded launcher: drag a module onto another to arrange (persisted order).
@@ -1592,7 +1592,7 @@ struct InstalledModulesPanel: View {
                     }
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, ModulaSpacing.xxs)
         }
     }
 
@@ -1600,7 +1600,7 @@ struct InstalledModulesPanel: View {
         let accent = app.appearance.liveAccent
         return Button(action: openHub) {
             HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text("Explore Modules")
                         .font(.headline)
                     Text("Find new modules and games in Product Hub.")
@@ -1613,15 +1613,15 @@ struct InstalledModulesPanel: View {
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 52, height: 52)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 LinearGradient(colors: [accent.opacity(0.16), accent.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
             )
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: true)
         }
         .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
         .accessibilityIdentifier("accessory.modules.explore")

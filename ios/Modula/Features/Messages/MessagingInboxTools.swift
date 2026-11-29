@@ -41,7 +41,7 @@ enum MessageDeliveryTicks {
         if delivery == .failed {
             EmptyView()
         } else if delivery == .sending {
-            HStack(spacing: 4) {
+            HStack(spacing: ModulaSpacing.xxs) {
                 ProgressView().controlSize(.mini)
                 Text("Sending…").font(.caption2).foregroundStyle(.secondary)
             }
@@ -309,8 +309,8 @@ struct ConversationSearchBar: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
+            HStack(spacing: ModulaSpacing.xs) {
                 MessagesGlassSearchField(text: $query, prompt: "Search this chat")
                     .focused($focused)
                 if total > 0 {
@@ -340,7 +340,7 @@ struct ConversationSearchBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.vertical, 8)
+        .padding(.vertical, ModulaSpacing.xs)
         .onAppear { focused = true }
         .accessibilityIdentifier("messages.thread.search")
     }
@@ -355,7 +355,7 @@ struct MessageRecentTokensRow: View {
     var body: some View {
         if !tokens.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(tokens, id: \.self) { token in
                         Button {
                             onPick(token)
@@ -373,7 +373,7 @@ struct MessageRecentTokensRow: View {
                 .padding(.horizontal, ModulaLayout.contentInset)
             }
             .modulaHorizontalRail()
-            .padding(.bottom, 4)
+            .padding(.bottom, ModulaSpacing.xxs)
             .accessibilityIdentifier("messages.recentTokens")
         }
     }
@@ -416,7 +416,7 @@ struct MessageReactionPickerSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     TextField("Type or paste an emoji", text: $typed)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -425,7 +425,7 @@ struct MessageReactionPickerSheet: View {
                     Button("Add", action: submitTyped)
                         .disabled(extractedEmoji == nil)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 .padding(.vertical, 10)
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
@@ -443,7 +443,7 @@ struct MessageReactionPickerSheet: View {
                             .accessibilityLabel(item.1.split(separator: " ").first.map(String.init) ?? item.0)
                         }
                     }
-                    .padding(16)
+                    .padding(ModulaSpacing.md)
                 }
             }
             .navigationTitle("Reactions")
@@ -520,7 +520,7 @@ struct MessageSelectionBar: View {
     var onCancel: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Button("Cancel", action: onCancel)
             Spacer()
             Text(count == 1 ? "1 selected" : "\(count) selected")
@@ -615,7 +615,7 @@ struct ChatLockOverlay: View {
                     .transition(.opacity)
             }
         }
-        .padding(32)
+        .padding(ModulaSpacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.ultraThinMaterial)
         .background(Color(uiColor: .systemBackground).opacity(0.55))
@@ -716,7 +716,7 @@ struct QuickReactionsEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     Text("Tap a slot, then pick an emoji.").font(.subheadline).foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         ForEach(0..<6, id: \.self) { i in
                             Button {
                                 HapticEngine.shared.play(.selection)
@@ -726,13 +726,13 @@ struct QuickReactionsEditor: View {
                                     .scaleEffect(slot == i ? 1.12 : 1)
                                     .frame(maxWidth: .infinity, minHeight: 56)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                             .strokeBorder(Color.primary, lineWidth: slot == i ? 2 : 0)
                                     }
                                     .contentTransition(.opacity)
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
                             .accessibilityLabel("Slot \(i + 1), \(picks[i])")
                             .accessibilityAddTraits(slot == i ? .isSelected : [])
                         }
@@ -753,7 +753,7 @@ struct QuickReactionsEditor: View {
                     }
                     Button("Restore default") { withAnimation(reduceMotion ? nil : .snappy) { picks = QuickReactionPrefs.defaults } }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .padding(.horizontal, ModulaSpacing.md).frame(minHeight: 44)
                         .modulaGlass(in: Capsule(), interactive: true)
                 }
                 .padding(20)

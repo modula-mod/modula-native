@@ -192,7 +192,7 @@ struct ModulaEmojiReactionStrip: View {
     private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: ModulaSpacing.hairline) {
             ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                 slot(id: option.id, index: index, title: option.title) {
                     Button {
@@ -234,7 +234,7 @@ struct ModulaEmojiReactionStrip: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 2)
+        .padding(.vertical, ModulaSpacing.hairline)
         .modulaGlass(in: Capsule(), specular: true)
         .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
         // The presenter plays the open haptic (once); picks play `.reactionSelect`.
@@ -267,8 +267,8 @@ struct ModulaEmojiReactionStrip: View {
                         .font(.caption2.weight(.semibold))
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, ModulaSpacing.xs)
+                        .padding(.vertical, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), interactive: false)
                         .offset(y: calm ? -30 : -62)
                         .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
@@ -307,8 +307,8 @@ struct ModulaReactionSummaryLabel: View {
                     .fixedSize()
             }
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 8)
+        .padding(.leading, ModulaSpacing.xxs)
+        .padding(.trailing, ModulaSpacing.xs)
         .frame(minHeight: 28)
         .modulaGlass(in: Capsule(), interactive: true)
     }

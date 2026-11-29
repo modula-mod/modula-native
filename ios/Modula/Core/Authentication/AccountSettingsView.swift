@@ -100,7 +100,7 @@ private struct AccountRootView: View {
     private func accountFact(_ title: String, _ value: String, _ symbol: String) -> some View {
         HStack(spacing: 13) {
             Image(systemName: symbol).frame(width: 28).foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(title).font(.caption).foregroundStyle(.secondary)
                 Text(value).font(.body.weight(.medium))
             }
@@ -127,7 +127,7 @@ private struct AccountIdentityGraphic: View {
 
     var body: some View {
         SettingsGraphicFrame(caption: "\(status) session on this device") {
-            VStack(spacing: 12) {
+            VStack(spacing: ModulaSpacing.sm) {
                 ZStack {
                     Circle()
                         .stroke(app.appearance.liveAccent.opacity(0.35), lineWidth: 1.5)
@@ -139,7 +139,7 @@ private struct AccountIdentityGraphic: View {
                     ModulaAvatar(initials: String(name.prefix(1)), url: avatarURL, size: 72)
                         .scaleEffect(appeared ? 1 : 0.9)
                 }
-                VStack(spacing: 2) {
+                VStack(spacing: ModulaSpacing.hairline) {
                     Text(name).font(.title3.weight(.semibold))
                     Text(handle).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -232,19 +232,19 @@ private struct AccountSessionsView: View {
                     // with a count; missing platform reads as "Unknown device".
                     ForEach(groupedSessions, id: \.key) { group in
                         let session = group.first
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
                             Image(systemName: deviceSymbol(session))
                                 .font(.title3)
                                 .foregroundStyle(.secondary)
                                 .frame(width: 28)
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                 HStack(spacing: 6) {
                                     Text(session.current ? "This device" : deviceName(session))
                                         .font(.headline)
                                     if group.count > 1 {
                                         Text("×\(group.count)")
                                             .font(.caption.weight(.semibold))
-                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .padding(.horizontal, 6).padding(.vertical, ModulaSpacing.hairline)
                                             .background(Color.primary.opacity(0.08), in: Capsule())
                                     }
                                 }

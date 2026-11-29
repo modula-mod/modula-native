@@ -25,7 +25,7 @@ struct CommunitySettingsView: View {
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
         .task { await app.communities.loadBuildersIfNeeded(signedIn: app.auth.isSignedIn) }
@@ -54,12 +54,12 @@ struct CommunitySettingsView: View {
                 Text("Community type").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 ModulaSegmentedControl("Community type", selection: draft.visibility, segments: [(CommunityVisibility.public, "Public"), (CommunityVisibility.private, "Private")])
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, ModulaSpacing.hairline)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Join policy").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 ModulaSegmentedControl("Join policy", selection: draft.membershipPolicy, segments: [(CommunityMembershipPolicy.open, "Open"), (CommunityMembershipPolicy.approval, "Approval")])
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, ModulaSpacing.hairline)
             Toggle("Invite links", isOn: draft.inviteLinksEnabled)
         }
         .disabled(!canManage)
@@ -68,7 +68,7 @@ struct CommunitySettingsView: View {
                 Text("Who can post").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 ModulaSegmentedControl("Who can post", selection: draft.postingPolicy, segments: [(CommunityPostingPolicy.members, "Members"), (CommunityPostingPolicy.moderators, "Moderators")])
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, ModulaSpacing.hairline)
             Toggle("Allow file attachments", isOn: draft.allowAttachments)
             Toggle("Reactions", isOn: draft.reactionsEnabled)
             Toggle("Featured posts", isOn: draft.featuredPostsEnabled)
@@ -110,9 +110,9 @@ struct CommunitySettingsView: View {
 
     private var identity: some View {
         CommunityPanel {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 CommunityMark()
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(app.communities.selectedCommunity?.summary.name ?? CommunityCopy.buildersTitle)
                         .font(.headline)
                     Text(app.communities.selectedCommunity?.summary.viewerRole?.rawValue.capitalized ?? "Community member")
@@ -123,18 +123,18 @@ struct CommunitySettingsView: View {
     }
 
     private func section<Content: View>(_ title: String, footnote: String, @ViewBuilder content: @escaping () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             ModulaSectionHeader(title: title, subtitle: footnote)
             CommunityPanel { content() }
         }
     }
 
     private func field(_ title: String, prompt: String, text: Binding<String>, axis: Axis = .horizontal) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             Text(title).font(.subheadline.weight(.semibold))
             TextField(prompt, text: text, axis: axis).textFieldStyle(.roundedBorder)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, ModulaSpacing.xxs)
     }
 
     private func synchronizeDraft() {
@@ -149,7 +149,7 @@ struct CommunityPollView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 CommunityPanel {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("COMMUNITY POLLS").font(.caption.weight(.bold)).foregroundStyle(.secondary)
@@ -176,7 +176,7 @@ struct CommunityPollView: View {
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
         .refreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
@@ -185,7 +185,7 @@ struct CommunityPollView: View {
 
     private func pollCard(_ poll: CommunityPoll) -> some View {
         CommunityPanel {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Text(poll.question).font(.headline)
                 ForEach(poll.options.sorted { $0.position < $1.position }) { option in
                     let selected = poll.viewerOptionID == option.id
@@ -230,7 +230,7 @@ struct CommunityEventView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 ZStack(alignment: .bottomLeading) {
                     Image("SceneMoonLake")
                         .resizable().scaledToFill()
@@ -268,7 +268,7 @@ struct CommunityEventView: View {
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaSoftScrollEdge()
         .refreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
@@ -278,17 +278,17 @@ struct CommunityEventView: View {
 
     private func eventCard(_ event: CommunityEvent) -> some View {
         CommunityPanel {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                    VStack(spacing: ModulaSpacing.hairline) {
                         Text(event.startsAt.formatted(.dateTime.day()))
                             .font(.title2.bold())
                         Text(event.startsAt.formatted(.dateTime.month(.abbreviated)).uppercased())
                             .font(.caption2.weight(.semibold))
                     }
                     .frame(width: 64, height: 64)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, specular: true)
-                    VStack(alignment: .leading, spacing: 4) {
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(event.title).font(.title3.bold())
                         Text(event.startsAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -329,7 +329,7 @@ struct CommunityEventView: View {
         } label: {
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12).frame(minHeight: 44)
+                .padding(.horizontal, ModulaSpacing.sm).frame(minHeight: 44)
         }
         .buttonStyle(.plain)
         .foregroundStyle(selected ? Color.white : Color.primary)
@@ -357,19 +357,19 @@ struct CommunityInfoRow: View {
     let subtitle: String
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 40, height: 40)
-                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .frame(minHeight: 64)
         .accessibilityElement(children: .combine)
     }

@@ -18,7 +18,7 @@ struct FirstRunView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
                     Text(step.title)
                         .font(.largeTitle.bold())
                     Text(step.body)
@@ -36,7 +36,7 @@ struct FirstRunView: View {
                     }
                     actions
                 }
-                .padding(24)
+                .padding(ModulaSpacing.lg)
             }
             .modulaSoftScrollEdge()
             .modulaCanvas()
@@ -52,18 +52,18 @@ struct FirstRunView: View {
     }
 
     private var profileStep: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             TextField("Display name", text: $displayName)
                 .textContentType(.name)
                 .padding(14)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .accessibilityIdentifier("firstrun.display-name")
             TextField("Username", text: $handle)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .disabled(true)
                 .padding(14)
-                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .accessibilityIdentifier("firstrun.username")
             Text("Your username was set when you signed up and can’t be changed yet.")
                 .font(.footnote)
@@ -76,11 +76,11 @@ struct FirstRunView: View {
 
     private var modulesStep: some View {
         let vault = app.catalogue.product("digital.modula.vault-notes")
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             if let vault {
                 HStack(spacing: 14) {
                     ProductArtwork(product: vault, size: 56)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(vault.name).font(.headline)
                         Text(vault.description).font(.footnote).foregroundStyle(.secondary)
                         Text(app.catalogue.installedIDs.contains(vault.id) || bundled(vault.id) ? "Ready to open" : "Available in Product Hub")
@@ -114,7 +114,7 @@ struct FirstRunView: View {
         Button {
             Task { await advance() }
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 if busy { ProgressView().controlSize(.small) }
                 Text(primaryTitle)
             }

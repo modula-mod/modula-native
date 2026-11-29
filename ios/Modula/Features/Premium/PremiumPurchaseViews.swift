@@ -427,7 +427,7 @@ struct PremiumProfilePreviewView: View {
             }
             HStack(spacing: 14) {
                 ModulaAvatar(initials: profile?.initials ?? initials(name), url: profile?.avatarURL, size: 72, name: name)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     HStack(spacing: 6) {
                         Text(name).font(.title3.weight(.semibold)).lineLimit(2)
                         if store.showsOwnBadge {
@@ -473,7 +473,7 @@ struct PremiumProfilePreviewView: View {
     }
 
     private func count(_ label: String, _ value: Int) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: ModulaSpacing.hairline) {
             Text(value.formatted()).font(.headline.monospacedDigit())
             Text(label).font(.caption).foregroundStyle(.secondary)
         }

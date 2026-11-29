@@ -13,8 +13,8 @@ struct PollEditor: View {
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: "chart.bar.xaxis").font(.subheadline.weight(.bold))
                 Text("Poll").font(.subheadline.weight(.bold))
                 Spacer()
@@ -78,7 +78,7 @@ struct PollEditor: View {
                             } label: {
                                 Text(title).font(.caption.weight(.semibold))
                                     .foregroundStyle(on ? Color.modulaOnPrimary : Color.primary)
-                                    .padding(.horizontal, 12).frame(height: 30)
+                                    .padding(.horizontal, ModulaSpacing.sm).frame(height: 30)
                                     .background(Capsule().fill(on ? AnyShapeStyle(Color.modulaPrimaryFill) : AnyShapeStyle(Color.primary.opacity(0.07))))
                             }
                             .buttonStyle(.plain)
@@ -86,7 +86,7 @@ struct PollEditor: View {
                         }
                         if !Self.durations.contains(where: { $0.0 == poll.durationHours }) {
                             Text("\(poll.durationHours)h").font(.caption.weight(.semibold))
-                                .padding(.horizontal, 12).frame(height: 30)
+                                .padding(.horizontal, ModulaSpacing.sm).frame(height: 30)
                                 .background(Capsule().fill(Color.modulaPrimaryFill)).foregroundStyle(Color.modulaOnPrimary)
                         }
                     }
@@ -98,7 +98,7 @@ struct PollEditor: View {
                 .foregroundStyle(.secondary)
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
         .animation(spring, value: poll.options.map(\.id))
         .accessibilityElement(children: .contain)
     }

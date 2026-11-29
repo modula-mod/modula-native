@@ -278,17 +278,18 @@ struct DiscoverScreen: View {
     /// Two columns normally; one column at accessibility text sizes so
     /// topic titles are not truncated to a couple of letters.
     private var topicColumns: [GridItem] {
+        // Equal gutters both ways; 2 columns on phones, more on iPad / landscape (cards ≥ 160 pt).
         dynamicTypeSize.isAccessibilitySize
-            ? [GridItem(.flexible())]
-            : [GridItem(.flexible()), GridItem(.flexible())]
+            ? ModulaGrid.columns(1, spacing: ModulaSpacing.gutter)
+            : [GridItem(.adaptive(minimum: 160), spacing: ModulaSpacing.gutter)]
     }
 
     @ViewBuilder private var topicsContent: some View {
         let state = app.discover.topics
         switch state.loadState {
         case .loading where state.items.isEmpty:
-            LazyVGrid(columns: topicColumns, spacing: 12) {
-                ForEach(0..<4, id: \.self) { _ in DiscoverSkeleton(kind: .topic) }
+            LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
+                ForEach(0..<4, id: \.self) { _ in DiscoverSkeleton(kind: .topic, fillsWidth: true) }
             }
         case .failed(let message) where state.items.isEmpty:
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.topics) } }
@@ -297,9 +298,9 @@ struct DiscoverScreen: View {
             ModulaEmptyState(title: "Nothing trending here yet.", message: "Check back soon.", symbol: "number")
                 .padding(.top, 28)
         default:
-            LazyVGrid(columns: topicColumns, spacing: 12) {
+            LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
                 ForEach(Array(state.items.enumerated()), id: \.element.id) { item in
-                    DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { openTopic(item.element) }
+                    DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { openTopic(item.element) }
                         .frame(maxWidth: .infinity)
                 }
             }

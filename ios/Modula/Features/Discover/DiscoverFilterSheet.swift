@@ -77,13 +77,13 @@ struct DiscoverFilterSheet: View {
                     HapticEngine.shared.play(.selection)
                     dismiss()
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         ModulaGlassSheetIcon(symbol: "line.3.horizontal.decrease")
                         Text(kind.title).font(.body.weight(.medium)).foregroundStyle(.primary)
                         Spacer()
                         if current.kind == kind { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.primary) }
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .padding(.horizontal, ModulaSpacing.md).padding(.vertical, ModulaSpacing.sm)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

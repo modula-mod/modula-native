@@ -286,7 +286,7 @@ struct ProductHubVariantView: View {
         if !discover.isEmpty {
             sectionHeader("Discover something new")
             Text("From the registry").font(.subheadline).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 ForEach(discover.prefix(4)) { product in
                     ProductHubDiscoverCard(product: product, installed: false, prominent: true) { onOpen(product) }
                 }
@@ -303,7 +303,7 @@ struct ProductHubVariantView: View {
         case .discover:
             if !installed.isEmpty {
                 sectionHeader("Ready when you are", action: "Manage all", handler: onUpdates)
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     ForEach(installed.prefix(4)) { product in
                         ProductHubInstalledTile(product: product, installed: true) { onOpen(product) }
                     }
@@ -378,7 +378,7 @@ struct ProductHubVariantView: View {
     @ViewBuilder private var purposeGrid: some View {
         if !purposes.isEmpty {
             sectionHeader("Explore by purpose")
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 ForEach(purposes) { purpose in
                     Button {
                         onCategory(purpose.kind)

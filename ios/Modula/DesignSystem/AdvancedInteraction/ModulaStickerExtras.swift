@@ -84,7 +84,7 @@ struct ModulaLocalStickerView: View {
 struct ModulaLocalStickerRow: View {
     let stickers: [ModulaLocalSticker]
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             ForEach(Array(stickers.prefix(4).enumerated()), id: \.offset) { _, sticker in
                 ModulaLocalStickerView(sticker: sticker, size: 96)
                     .accessibilityLabel("\(sticker.label) sticker")
@@ -234,16 +234,16 @@ struct ModulaKaomojiGrid: View {
                 if !recents.isEmpty { section("Recent", recents) }
                 ForEach(ModulaKaomoji.sections, id: \.0) { title, faces in section(title, faces) }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 24)
+            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.bottom, ModulaSpacing.lg)
         }
         .scrollIndicators(.hidden)
         .accessibilityIdentifier("composer.panel.kaomoji")
     }
 
     private func section(_ title: String, _ faces: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 2)
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, ModulaSpacing.hairline)
             // Equal-size cells in a fixed 3-column grid; no glass per chip, so nothing stays highlighted.
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                 ForEach(faces, id: \.self) { face in
@@ -261,7 +261,7 @@ struct ModulaKaomojiGrid: View {
                             .padding(.horizontal, 6)
                             .frame(maxWidth: .infinity)
                             .frame(height: 42)
-                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                     }
                     .buttonStyle(KaomojiKeyStyle())
                     .accessibilityLabel(face)
@@ -352,8 +352,8 @@ struct ModulaCustomPackEditor: View {
                     .modulaGlass(in: Capsule(), interactive: false, specular: true)
                 TextField("Type or paste emoji for this pack", text: $emojiText, axis: .vertical)
                     .lineLimit(2...4)
-                    .padding(12)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false, specular: true)
+                    .padding(ModulaSpacing.sm)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
                 if !emoji.isEmpty {
                     ScrollView {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 8) {
@@ -437,7 +437,7 @@ private struct KaomojiKeyStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(.primary)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.06))
             )
             .scaleEffect(configuration.isPressed ? 0.96 : 1)

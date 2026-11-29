@@ -41,7 +41,7 @@ struct ProfileAccentPicker: View {
             }
             if writable {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         ForEach(ProfileAccent.allCases) { accent in
                             Button {
                                 selection = accent
@@ -65,7 +65,7 @@ struct ProfileAccentPicker: View {
                             .accessibilityAddTraits(selection == accent ? [.isSelected, .isButton] : .isButton)
                         }
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, ModulaSpacing.hairline)
                 }
                 .modulaHorizontalRail()
             } else if let selection {
@@ -86,7 +86,7 @@ struct ProfileLinksEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if links.isEmpty {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     Image(systemName: "link")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -101,13 +101,13 @@ struct ProfileLinksEditor: View {
             } else {
                 ForEach(Array(links.enumerated()), id: \.element.id) { index, link in
                     if index > 0 { Divider().padding(.leading, 44) }
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Image(systemName: "link")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .frame(width: 32, height: 32)
                             .background(Color.primary.opacity(0.06), in: Circle())
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(link.label).font(.subheadline.weight(.semibold))
                             Text(link.domain ?? link.url?.host ?? "")
                                 .font(.caption)
@@ -146,13 +146,13 @@ struct FeaturedModulesEditor: View {
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.8) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             if installed.isEmpty {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     Image(systemName: "square.grid.2x2")
                         .font(.title3)
                         .foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text("No modules yet").font(.subheadline.weight(.semibold))
                         Text("Install modules to feature them on your profile.")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -160,7 +160,7 @@ struct FeaturedModulesEditor: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
             } else {
                 row(title: "Featured", items: featured, isFeatured: true)
@@ -182,12 +182,12 @@ struct FeaturedModulesEditor: View {
     }
 
     private func row(title: String, items: [CatalogueProduct], isFeatured: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     if items.isEmpty && isFeatured {
                         Label(writable ? "Tap or drag a module here" : "None featured", systemImage: "plus.circle")
                             .font(.footnote.weight(.medium))
@@ -200,7 +200,7 @@ struct FeaturedModulesEditor: View {
                         chip(product, isFeatured: isFeatured)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, ModulaSpacing.hairline)
             }
             .modulaHorizontalRail()
         }
@@ -226,7 +226,7 @@ struct FeaturedModulesEditor: View {
                     .lineLimit(1)
             }
             .foregroundStyle(isFeatured ? Color.white : Color.primary)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, ModulaSpacing.sm)
             .frame(height: 36)
             .background(isFeatured ? AnyShapeStyle(accent) : AnyShapeStyle(Color.primary.opacity(0.07)), in: Capsule())
             .contentShape(Capsule())
@@ -261,8 +261,8 @@ struct ProfileVisitorPreviewBanner: View {
             Button("Exit", action: onExit)
                 .font(.caption.weight(.semibold))
         }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(ModulaSpacing.sm)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .accessibilityIdentifier("profile.visitor.preview")
     }
 }

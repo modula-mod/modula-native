@@ -551,7 +551,9 @@ struct PostCommentsView: View {
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, isSheet ? 12 : 16)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, ModulaSpacing.lg)
+                    // iPad / landscape: keep threads at a readable line length, centred.
+                    .modulaReadableWidth()
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .modulaFreezesScrollDuringReactions()
@@ -584,9 +586,9 @@ struct PostCommentsView: View {
             } isTargeted: { dropTargeted = $0 }
             .overlay {
                 if dropTargeted {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .strokeBorder(app.appearance.liveAccent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
-                        .padding(8)
+                        .padding(ModulaSpacing.xs)
                         .allowsHitTesting(false)
                 }
             }
@@ -787,8 +789,8 @@ struct PostCommentsView: View {
     }
 
     private var conversationHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+        HStack(spacing: ModulaSpacing.xs) {
             // One horizontal title: "Comments" + a quiet glass count badge. Fixed size so it can
             // never be squeezed into a vertical column by the buttons beside it.
             HStack(spacing: 6) {
@@ -827,7 +829,7 @@ struct PostCommentsView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: ModulaSpacing.xxs) {
                     Text(sort.title)
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
@@ -836,7 +838,7 @@ struct PostCommentsView: View {
                         .foregroundStyle(.secondary)
                 }
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .frame(height: 36)
                 .contentShape(Capsule())
                 .modulaGlass(in: Capsule(), interactive: true)
@@ -912,9 +914,9 @@ struct PostCommentsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 36)
-                .padding(.horizontal, 16)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
-                .padding(.top, 8)
+                .padding(.horizontal, ModulaSpacing.md)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
+                .padding(.top, ModulaSpacing.xs)
                 .accessibilityLabel("Loading comments")
             } else if let loadError = store.loadError, store.items.isEmpty {
                 ContentUnavailableView {
@@ -928,7 +930,7 @@ struct PostCommentsView: View {
                     .modulaGlass(in: Capsule(), interactive: true)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, ModulaSpacing.sm)
                 .accessibilityIdentifier("post.comments.error")
             } else if store.items.isEmpty {
                 VStack(spacing: 10) {
@@ -944,9 +946,9 @@ struct PostCommentsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .padding(.horizontal, 16)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
-                .padding(.top, 8)
+                .padding(.horizontal, ModulaSpacing.md)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
+                .padding(.top, ModulaSpacing.xs)
             } else if !searchText.isEmpty && filteredRoots(store).isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
@@ -960,7 +962,7 @@ struct PostCommentsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             } else {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     // Keyed on scene activity too: polling stops in the background / app switcher
@@ -1010,7 +1012,7 @@ struct PostCommentsView: View {
                                     }
                                     HapticEngine.shared.play(.selection)
                                 } label: {
-                                    HStack(spacing: 8) {
+                                    HStack(spacing: ModulaSpacing.xs) {
                                         Rectangle().frame(width: 20, height: 1)
                                         Text("Hide replies")
                                         Image(systemName: "chevron.up")
@@ -1028,7 +1030,7 @@ struct PostCommentsView: View {
                             Button {
                                 Task { await store.loadReplies(for: comment) }
                             } label: {
-                                HStack(spacing: 8) {
+                                HStack(spacing: ModulaSpacing.xs) {
                                     Rectangle().frame(width: 20, height: 1)
                                     Text("View \(comment.replyCount) \(comment.replyCount == 1 ? "reply" : "replies")")
                                     if store.loadingReplies.contains(comment.id) { ProgressView().controlSize(.mini) }
@@ -1158,7 +1160,7 @@ struct PostCommentsView: View {
                 RoundedRectangle(cornerRadius: 1)
                     .fill(app.appearance.liveAccent.opacity(0.35))
                     .frame(width: 2)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, ModulaSpacing.xxs)
                 Color.clear.frame(width: 8)
             }
             if let author = comment.author {
@@ -1170,9 +1172,9 @@ struct PostCommentsView: View {
             } else {
                 Circle().fill(Color.primary.opacity(0.08)).frame(width: 32, height: 32)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                     Text(comment.author?.displayName ?? "Someone")
                         .font(.subheadline.weight(.semibold))
                     Text(ActivityRelativeTime.string(from: comment.createdAt))
@@ -1200,13 +1202,13 @@ struct PostCommentsView: View {
                             .modulaGlass(in: Capsule(), interactive: false)
                     }
                     }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(comment.author?.displayName ?? "Someone").font(.subheadline.weight(.semibold))
                         Text(ActivityRelativeTime.string(from: comment.createdAt)).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if let quoted = comment.quoted {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(quoted.authorName ?? "Comment").font(.caption.weight(.semibold))
                         Text(quoted.deleted ? "Comment deleted" : quoted.text).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                     }
@@ -1276,7 +1278,7 @@ struct PostCommentsView: View {
                         Task { await store.react(comment, type: "like") }
                         HapticEngine.shared.play(.confirmation)
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: ModulaSpacing.xxs) {
                             Image(systemName: comment.viewerReaction == "like" ? "heart.fill" : "heart")
                                 .foregroundStyle(comment.viewerReaction == "like" ? Color.red : Color.secondary)
                                 .symbolEffect(.bounce, value: comment.viewerReaction == "like")
@@ -1300,7 +1302,7 @@ struct PostCommentsView: View {
                 .frame(minHeight: 44, alignment: .leading)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, ModulaSpacing.hairline)
         // The whole row (including blank space beside short comments) takes the swipe.
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -1450,13 +1452,13 @@ struct PostCommentsView: View {
     @ViewBuilder private var composer: some View {
         let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         VStack(spacing: 0) {
-            VStack(spacing: 8) {
+            VStack(spacing: ModulaSpacing.xs) {
                 if let error = store?.composerError {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.red)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, ModulaSpacing.md)
                 }
                 if mediaStage.isExpanded {
                     ComposeMediaAttachStage(
@@ -1477,7 +1479,7 @@ struct PostCommentsView: View {
                             Task { await store?.addVideoFile(url) }
                         }
                     )
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, ModulaSpacing.sm)
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
                     .gesture(DragGesture(minimumDistance: 24).onEnded { value in
                         if value.translation.height > 70 {
@@ -1558,7 +1560,7 @@ struct PostCommentsView: View {
                         Task { _ = await store?.send() }
                     }
                 )
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .accessibilityIdentifier("post.comment.composer")
             }
             // Reserve headroom for Moliboo, who perches on top of the bar, so he sits on the
@@ -1847,7 +1849,7 @@ struct CommentMediaGrid: View {
 
     var body: some View {
         let columns = media.count == 1 ? 1 : 2
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
+        LazyVGrid(columns: ModulaGrid.columns(columns, spacing: ModulaSpacing.xxs), spacing: ModulaSpacing.xxs) {
             ForEach(media) { item in
                 ZStack {
                     ModulaAnimatedRemoteImage(url: item.kind == .gif ? (item.previewURL ?? item.url) : item.url)
@@ -1855,18 +1857,36 @@ struct CommentMediaGrid: View {
                         Image(systemName: "play.fill").font(.title2).foregroundStyle(.white).shadow(radius: 4)
                     }
                     if item.kind == .gif {
-                        Text("GIF").font(.caption2.weight(.heavy)).padding(.horizontal, 5).padding(.vertical, 2)
+                        Text("GIF").font(.caption2.weight(.heavy)).padding(.horizontal, 5).padding(.vertical, ModulaSpacing.hairline)
                             .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(6)
                     }
                 }
-                .frame(height: columns == 1 ? min(220, 220 / max(item.aspectRatio ?? 1, 0.6) * (item.aspectRatio ?? 1)) : 120)
-                .frame(maxWidth: columns == 1 ? 260 : .infinity, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                // Several items: square tiles (was a fixed 120 pt height, so tiles stretched to
+                // wide strips on big phones and iPad). One item keeps its capped preview size.
+                .modifier(CommentMediaTileFrame(square: columns > 1, singleHeight: min(220, 220 / max(item.aspectRatio ?? 1, 0.6) * (item.aspectRatio ?? 1))))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .accessibilityLabel(item.kind == .gif ? "GIF" : (item.kind == .video ? "Video" : "Photo"))
             }
         }
         .frame(maxWidth: columns == 1 ? 260 : .infinity, alignment: .leading)
+    }
+}
+
+private struct CommentMediaTileFrame: ViewModifier {
+    let square: Bool
+    let singleHeight: CGFloat
+    func body(content: Content) -> some View {
+        if square {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay { content }
+                .clipped()
+        } else {
+            content
+                .frame(height: singleHeight)
+                .frame(maxWidth: 260, alignment: .leading)
+        }
     }
 }
 
@@ -1911,7 +1931,7 @@ private struct CommentQuickEmojiGate: View {
                     store.draft = emoji
                     HapticEngine.shared.play(.selection)
                 }
-                .padding(.leading, 12)
+                .padding(.leading, ModulaSpacing.sm)
                 // Leave the trailing corner for Moliboo, who perches on the composer just below.
                 .padding(.trailing, trailing)
                 .transition(.opacity)

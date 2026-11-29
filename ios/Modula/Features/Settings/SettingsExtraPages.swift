@@ -62,13 +62,13 @@ struct WhatsNewSettingsHost: View {
                 SettingsHeroBanner(title: "What’s New", subtitle: "Release highlights for this build.", symbol: "sparkles")
                 SettingsSceneGraphic(style: .ribbon)
                 SettingsGroup(title: "In this version") {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                         bullet("Live service status in Help, measured from Modula’s servers")
                         bullet("Open support requests from the app, with optional diagnostics you can review")
                         bullet("Export a copy of your account data from Data & Storage")
                         bullet("Smoother Settings motion that follows Reduce Motion")
                     }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, ModulaSpacing.xs)
                 }
                 SettingsAPIFootnote(text: "Highlights from this version of Modula.")
             }
@@ -266,13 +266,13 @@ struct QRCodeSettingsHost: View {
                             .overlay(ModulaUnitTile(variant: .teal, cornerFraction: 0.2).padding(3))
                     }
                     .padding(14)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
                 } else {
                     Image(systemName: "qrcode")
                         .font(.system(size: 72, weight: .regular))
                         .foregroundStyle(accent.opacity(0.85))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .background(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                             .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
                             .foregroundStyle(accent.opacity(0.45)))
                 }
@@ -282,7 +282,7 @@ struct QRCodeSettingsHost: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, ModulaSpacing.xs)
         .accessibilityLabel("Open my Modula Code")
     }
 }
@@ -413,7 +413,7 @@ private struct MigrationOverviewPage: View {
         SettingsScrollCanvas {
             SettingsHeroBanner(title: "Migration Overview", subtitle: "Your account, with a choice of home.", symbol: "arrow.triangle.swap")
             SettingsGroup(title: "Status") {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Label("Not yet available", systemImage: "clock.badge.questionmark")
                         .font(.headline)
                         .foregroundStyle(.primary)
@@ -431,10 +431,10 @@ private struct MigrationOverviewPage: View {
                     }
                     .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .selection))
                     .modulaPrimaryCTA()
-                    .padding(.top, 4)
+                    .padding(.top, ModulaSpacing.xxs)
                     .accessibilityIdentifier("settings.migration.learn")
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, ModulaSpacing.xs)
                 .accessibilityElement(children: .contain)
             }
             SettingsGroup(title: "About migration") {
@@ -463,7 +463,7 @@ private struct MigrationOverviewPage: View {
                 }
             }
             SettingsGroup(title: "Move My Account") {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Button {} label: {
                         Label("Move My Account", systemImage: "arrow.right.circle")
                             .font(.headline)
@@ -479,7 +479,7 @@ private struct MigrationOverviewPage: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, ModulaSpacing.xs)
             }
             SettingsAPIFootnote(text: "Guidance only. Nothing on these screens contacts another node or changes your account.")
         }
@@ -563,18 +563,18 @@ private struct MigrationDataPage: View {
                 Text("A migration plan must separately verify identity, destination acceptance and supported data. Portability support hasn’t been verified for your account’s data.")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, ModulaSpacing.xs)
             }
             SettingsGroup(title: "How each kind of data would be handled", subtitle: "Intended handling, not a check of your account.") {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(rows, id: \.0) { row in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(row.0).font(.subheadline.weight(.semibold))
                             Text(row.1).font(.footnote).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, ModulaSpacing.xs)
                         .accessibilityElement(children: .combine)
                         Divider()
                     }
@@ -597,7 +597,7 @@ private struct MigrationIdentityPage: View {
                 Text("A node’s local account ID can differ from your portable principal. Your handle may need to change. Private signing keys are never stored in profile data or shown here.")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, ModulaSpacing.xs)
             }
             SettingsGroup(title: "Your account") {
                 VStack(spacing: 0) {
@@ -653,13 +653,13 @@ private struct MigrationHelpPage: View {
             SettingsGroup(title: "Glossary") {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(glossary, id: \.0) { term in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(term.0).font(.subheadline.weight(.semibold))
                             Text(term.1).font(.footnote).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, ModulaSpacing.xs)
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -686,7 +686,7 @@ private struct MigrationDisclosure: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 8)
+                .padding(.bottom, ModulaSpacing.xs)
         } label: {
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                 .frame(minHeight: 44, alignment: .leading)

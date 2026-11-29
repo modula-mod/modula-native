@@ -137,7 +137,7 @@ struct MolibooRoomBackdrop: View {
 
     private func shelfBoard(_ ids: [String], plant: Bool) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .bottom, spacing: 4) {
+            HStack(alignment: .bottom, spacing: ModulaSpacing.xxs) {
                 ForEach(ids, id: \.self) { id in
                     // Speed: 38 pt figurines use the cached 64 pt thumb, not a 180 pt portrait render each.
                     if let img = MolibooPortrait.thumb(for: id, dressed: true) ?? MolibooPortrait.image(for: id) {
@@ -284,7 +284,7 @@ struct MolibooActivityScene: View {
                         .offset(x: CGFloat(-56 + i * 22), y: CGFloat(-10 - (i % 2) * 8))
                 }
                 Image(systemName: "butterfly.fill").foregroundStyle(.orange).font(.title3)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(ModulaSpacing.sm)
             }
         case .clean:
             ZStack(alignment: .bottom) {
@@ -301,7 +301,7 @@ struct MolibooActivityScene: View {
                 Ellipse().fill(Color(red: 0.95, green: 0.72, blue: 0.56)).frame(height: 36).offset(y: 14).scaleEffect(x: 1.4)
                 cookie.frame(width: 34, height: 34).offset(x: 38, y: -20)
                 Image(systemName: "heart.fill").foregroundStyle(.pink).font(.footnote)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(ModulaSpacing.sm)
             }
         }
     }

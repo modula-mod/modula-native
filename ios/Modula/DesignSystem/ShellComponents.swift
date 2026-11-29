@@ -105,11 +105,11 @@ struct ModulaErrorBanner: View {
             .accessibilityLabel("Dismiss")
         }
         .padding(.leading, 14)
-        .padding(.trailing, 2)
+        .padding(.trailing, ModulaSpacing.hairline)
         // Enhancements-50: Modula glass (solid under Reduce Transparency) + a warning tick.
         .modulaGlass(in: Capsule(), interactive: false)
         .padding(.horizontal, ModulaSpacing.md)
-        .padding(.bottom, 12)
+        .padding(.bottom, ModulaSpacing.sm)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
         .onAppear {
@@ -227,7 +227,7 @@ struct Lab30OfflineBanner: View {
 struct Lab30OfflineState: View {
     var retry: () -> Void = {}
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: ModulaSpacing.sm) {
             Image(systemName: "icloud.slash").font(.largeTitle).foregroundStyle(.secondary)
                 .symbolEffect(.pulse, options: .repeating)
             Text("No connection").font(.headline)
@@ -238,7 +238,7 @@ struct Lab30OfflineState: View {
                 .buttonStyle(.plain)
                 .modulaPrimaryCTA()
         }
-        .multilineTextAlignment(.center).padding(32)
+        .multilineTextAlignment(.center).padding(ModulaSpacing.xl)
     }
 }
 
@@ -378,12 +378,12 @@ struct Lab30ScrollReactiveHeader<Content: View>: View {
     @State private var offset: CGFloat = 0
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(title).font(.largeTitle.bold())
                 Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20).padding(.top, 24)
+            .padding(.horizontal, 20).padding(.top, ModulaSpacing.lg)
             .scaleEffect(max(0.82, 1 - max(0, offset) / 400), anchor: .topLeading)
             .opacity(Double(max(0, 1 - max(0, offset) / 120)))
             .blur(radius: max(0, offset) / 40)
@@ -393,9 +393,9 @@ struct Lab30ScrollReactiveHeader<Content: View>: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if offset > 70 {
                 Text(title).font(.headline)
-                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .padding(.horizontal, ModulaSpacing.md).padding(.vertical, ModulaSpacing.xs)
                     .modulaGlass(in: Capsule())
-                    .padding(.top, 4)
+                    .padding(.top, ModulaSpacing.xxs)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -429,7 +429,7 @@ struct Lab30TiltBadge: View {
     var tint: Color = .accentColor
     @State private var drag: CGSize = .zero
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             Image(systemName: symbol).font(.title).foregroundStyle(.white)
                 .frame(width: 64, height: 64)
                 .background(LinearGradient(colors: [tint, tint.opacity(0.6)], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
@@ -437,7 +437,7 @@ struct Lab30TiltBadge: View {
             Text(title).font(.caption.weight(.semibold))
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), specular: true)
         .rotation3DEffect(.degrees(Double(drag.width) / 4), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
         .rotation3DEffect(.degrees(Double(-drag.height) / 4), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
         .gesture(DragGesture(minimumDistance: 0)
@@ -462,7 +462,7 @@ struct Lab30PeekCard: View {
     var profile: Lab30PeekProfile
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Lab30Avatar(name: profile.name, url: profile.avatarURL, size: 52)
                 VStack(alignment: .leading) {
                     Text(profile.name).font(.headline)
@@ -470,12 +470,12 @@ struct Lab30PeekCard: View {
                 }
             }
             if !profile.bio.isEmpty { Text(profile.bio).font(.subheadline).lineLimit(3) }
-            HStack(spacing: 16) {
-                HStack(spacing: 4) { Lab30Odometer(value: profile.followers).bold(); Text("followers").foregroundStyle(.secondary) }
-                HStack(spacing: 4) { Lab30Odometer(value: profile.following).bold(); Text("following").foregroundStyle(.secondary) }
+            HStack(spacing: ModulaSpacing.md) {
+                HStack(spacing: ModulaSpacing.xxs) { Lab30Odometer(value: profile.followers).bold(); Text("followers").foregroundStyle(.secondary) }
+                HStack(spacing: ModulaSpacing.xxs) { Lab30Odometer(value: profile.following).bold(); Text("following").foregroundStyle(.secondary) }
             }.font(.footnote)
         }
-        .padding(16)
+        .padding(ModulaSpacing.md)
         .frame(width: 280, alignment: .leading)
     }
 }
@@ -551,13 +551,13 @@ struct Lab30FocusReader: View {
     @State private var scale: CGFloat = 1
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 Text(title).font(.title.bold())
                 Text(author).font(.subheadline).foregroundStyle(.secondary)
                 Text(text).font(.body).lineSpacing(6 * scale).textSelection(.enabled)
             }
             .frame(maxWidth: 640, alignment: .leading)
-            .padding(24)
+            .padding(ModulaSpacing.lg)
             .frame(maxWidth: .infinity)
         }
         .onScrollGeometryChange(for: CGFloat.self, of: { g in
@@ -577,7 +577,7 @@ struct Lab30FocusReader: View {
                     .accessibilityLabel("Text size")
                     .accessibilityValue("\(Int((scale * 100).rounded()))%")
             }
-            .padding(.horizontal, 16).padding(.vertical, 6)
+            .padding(.horizontal, ModulaSpacing.md).padding(.vertical, 6)
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
@@ -590,18 +590,19 @@ struct Lab30PinchGrid<Item: Identifiable, Cell: View>: View {
     @ViewBuilder var cell: (Item, Int) -> Cell
     @AppStorage(Lab30Keys.gridColumns) private var columns = 1
     @GestureState private var pinch: CGFloat = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
+            // Edge-to-edge like the profile grid: one media gutter between tiles, none at the edges.
+            LazyVGrid(columns: ModulaGrid.columns(columns, spacing: ModulaSpacing.mediaGutter), spacing: ModulaSpacing.mediaGutter) {
                 ForEach(items) { cell($0, columns) }
             }
-            .padding(.horizontal, columns == 1 ? 0 : 4)
-            .scaleEffect(min(1.08, max(0.92, pinch)))
+            .scaleEffect(reduceMotion ? 1 : min(1.08, max(0.92, pinch)))
         }
         .simultaneousGesture(MagnifyGesture()
             .updating($pinch) { v, s, _ in s = v.magnification }
             .onEnded { v in
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                     if v.magnification < 0.85 { columns = min(3, columns + 1) }
                     else if v.magnification > 1.15 { columns = max(1, columns - 1) }
                 }
@@ -619,9 +620,17 @@ struct Lab30SharedMediaGrid: View {
     @Namespace private var ns
     @State private var selected: Lab30MediaItem?
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 4)], spacing: 4) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: ModulaSpacing.mediaGutter)], spacing: ModulaSpacing.mediaGutter) {
             ForEach(items) { item in
-                Button { selected = item } label: { thumb(item).aspectRatio(1, contentMode: .fill) }
+                // Square cells: a clear 1:1 frame with the image clipped inside (fill alone overflowed
+                // into neighbours, so gutters looked uneven).
+                Button { selected = item } label: {
+                    Color.clear
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay { thumb(item) }
+                        .clipped()
+                        .contentShape(Rectangle())
+                }
                     .buttonStyle(.plain)
                     .matchedTransitionSource(id: item.id, in: ns)
             }
@@ -671,20 +680,20 @@ struct Lab30DraftTrayView: View {
     var body: some View {
         if !tray.drafts.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(tray.drafts) { d in
                         Button { onPick(d) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                 Text(d.text).lineLimit(2).font(.footnote)
                                 Text(d.updated, style: .relative).font(.caption2).foregroundStyle(.secondary)
                             }
                             .frame(width: 150, alignment: .leading).padding(10)
                         }
                         .buttonStyle(.plain)
-                        .modulaGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .contextMenu { Button("Delete draft", systemImage: "trash", role: .destructive) { tray.remove(d) } }
                     }
-                }.padding(.horizontal, 16)
+                }.padding(.horizontal, ModulaSpacing.md)
             }
         }
     }
@@ -701,7 +710,7 @@ struct Lab30InlinePoll: View {
         let mine = myVote
         let counts = options.indices.map { (seedVotes.indices.contains($0) ? seedVotes[$0] : 0) + (mine == $0 ? 1 : 0) }
         let total = max(1, counts.reduce(0, +))
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(question).font(.subheadline.weight(.semibold))
             ForEach(options.indices, id: \.self) { i in
                 Button { vote(i) } label: {
@@ -709,7 +718,7 @@ struct Lab30InlinePoll: View {
                         Text(options[i]); Spacer()
                         if mine != nil { Text("\(Int(Double(counts[i]) / Double(total) * 100))%").monospacedDigit() }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 9)
                     .background(alignment: .leading) {
                         GeometryReader { g in
                             Capsule().fill(Color.accentColor.opacity(mine == i ? 0.35 : 0.15))
@@ -746,15 +755,15 @@ struct Lab30RichLinkCard: View {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill().frame(height: 140).clipped()
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(title ?? url.host() ?? url.absoluteString).font(.subheadline.weight(.semibold)).lineLimit(2)
                     Label(url.host() ?? "", systemImage: "link").font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(12)
+                .padding(ModulaSpacing.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         }
         .buttonStyle(.plain)
         .task(id: url) { await load() }
@@ -796,8 +805,8 @@ struct Lab30CoachMarksOverlay: View {
                     }
                 }
                 .padding(18)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .padding(.horizontal, 16).padding(.bottom, 110)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                .padding(.horizontal, ModulaSpacing.md).padding(.bottom, 110)
                 .id(mark.id)
                 .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
             }
@@ -831,20 +840,20 @@ struct Lab30WhatsNewSheet: View {
     var body: some View {
         VStack(spacing: 22) {
             Text("What's new in Modula").font(.title2.bold()).padding(.top, 28)
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 ForEach(rows, id: \.1) { row in
                     HStack(alignment: .top, spacing: 14) {
                         Image(systemName: row.0).font(.title3).foregroundStyle(Color.accentColor).frame(width: 32)
-                        VStack(alignment: .leading, spacing: 2) { Text(row.1).font(.headline); Text(row.2).font(.subheadline).foregroundStyle(.secondary) }
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { Text(row.1).font(.headline); Text(row.2).font(.subheadline).foregroundStyle(.secondary) }
                     }
                 }
-            }.padding(.horizontal, 24)
+            }.padding(.horizontal, ModulaSpacing.lg)
             Spacer(minLength: 0)
-            Button { dismiss(); onTry() } label: { Text("Try them").frame(maxWidth: .infinity).padding(.vertical, 12) }
+            Button { dismiss(); onTry() } label: { Text("Try them").frame(maxWidth: .infinity).padding(.vertical, ModulaSpacing.sm) }
                 .buttonStyle(.plain).foregroundStyle(Color.modulaOnPrimary)
                 .modulaPrimaryCTA()
-                .padding(.horizontal, 24)
-            Button("Not now") { dismiss() }.padding(.bottom, 16)
+                .padding(.horizontal, ModulaSpacing.lg)
+            Button("Not now") { dismiss() }.padding(.bottom, ModulaSpacing.md)
         }
         .presentationDetents([.large])
         .modulaSheetStyle()
@@ -895,7 +904,7 @@ struct Lab30SettingsRedesignPreview: View {
                             Text(section.title.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 6)
                             VStack(spacing: 0) {
                                 ForEach(rows) { row in
-                                    HStack(spacing: 12) {
+                                    HStack(spacing: ModulaSpacing.sm) {
                                         Image(systemName: row.symbol).foregroundStyle(.white).frame(width: 30, height: 30)
                                             .background(row.tint.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                         Text(row.title); Spacer()
@@ -905,13 +914,13 @@ struct Lab30SettingsRedesignPreview: View {
                                     if row.id != rows.last?.id { Divider().padding(.leading, 56) }
                                 }
                             }
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
                         }
                     }
                 }
                 VStack(spacing: 0) { Lab30SoundToggle().padding(14); Divider(); Lab30SeasonPicker().padding(14) }
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
-            }.padding(16)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
+            }.padding(ModulaSpacing.md)
         }
         .navigationTitle("Settings (preview)")
     }
@@ -934,7 +943,7 @@ struct Lab30ModuleLauncher: View {
                         VStack(spacing: 6) {
                             Image(systemName: m.symbol).font(.title2).foregroundStyle(.white)
                                 .frame(width: 60, height: 60)
-                                .background(m.tint.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .background(m.tint.gradient, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                             Text(m.name).font(.caption).lineLimit(1)
                         }
                     }
@@ -944,7 +953,7 @@ struct Lab30ModuleLauncher: View {
                 }
             }
         }
-        .padding(16)
+        .padding(ModulaSpacing.md)
     }
 }
 
@@ -966,10 +975,10 @@ struct Lab30AccountSwitcher: View {
                 Label("Add account", systemImage: "plus.circle").padding(14).frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
         }
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
     }
     private func row(_ a: Lab30LocalAccount, selected: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Lab30Avatar(name: a.name, size: 36)
             VStack(alignment: .leading) { Text(a.name).font(.subheadline.weight(.semibold)); Text("@\(a.handle)").font(.caption).foregroundStyle(.secondary) }
             Spacer()
@@ -995,7 +1004,7 @@ struct Lab30QuickActionsShelf: View {
                         .buttonStyle(.plain)
                         .modulaGlass(in: Capsule(), specular: true)
                     }
-                }.padding(.horizontal, 16).padding(.vertical, 4)
+                }.padding(.horizontal, ModulaSpacing.md).padding(.vertical, ModulaSpacing.xxs)
             }
         }
     }
@@ -1019,18 +1028,18 @@ struct Lab30MentionField: View {
                         ForEach(Array(matches)) { p in
                             Button { complete(p) } label: {
                                 HStack(spacing: 10) { Lab30Avatar(name: p.name, url: p.avatarURL, size: 28); Text(p.name).font(.subheadline); Text("@\(p.handle)").font(.caption).foregroundStyle(.secondary); Spacer() }
-                                    .padding(.horizontal, 12).padding(.vertical, 8).contentShape(Rectangle())
+                                    .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xs).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
                     }
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             TextField(prompt, text: $text, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(1...5)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         }
         .animation(.snappy, value: query)
     }
@@ -1058,14 +1067,14 @@ struct Lab30SmartReplies: View {
     var onPick: (String) -> Void
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: "sparkles").foregroundStyle(.secondary).accessibilityHidden(true)
                 ForEach(Lab30SmartReplyStub.suggestions(for: message), id: \.self) { s in
-                    Button { Lab30Sound.play(.tap); onPick(s) } label: { Text(s).font(.subheadline).padding(.horizontal, 12).padding(.vertical, 7) }
+                    Button { Lab30Sound.play(.tap); onPick(s) } label: { Text(s).font(.subheadline).padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 7) }
                         .buttonStyle(.plain)
                         .modulaGlass(in: Capsule())
                 }
-            }.padding(.horizontal, 16)
+            }.padding(.horizontal, ModulaSpacing.md)
         }
         .accessibilityLabel("Suggested replies")
     }
@@ -1077,7 +1086,7 @@ struct Lab30StoryProgress: View {
     var index: Int
     var progress: Double
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: ModulaSpacing.xxs) {
             ForEach(0..<count, id: \.self) { i in
                 GeometryReader { g in
                     Capsule().fill(.white.opacity(0.3))
@@ -1102,7 +1111,7 @@ struct Lab30StoryPlayer: View {
         ZStack(alignment: .top) {
             (colors.indices.contains(index) ? colors[index] : .black).ignoresSafeArea()
                 .scaleEffect(paused ? 0.96 : 1).animation(.spring, value: paused)
-            Lab30StoryProgress(count: colors.count, index: index, progress: progress).padding(.top, 8)
+            Lab30StoryProgress(count: colors.count, index: index, progress: progress).padding(.top, ModulaSpacing.xs)
             HStack(spacing: 0) {
                 Color.clear.contentShape(Rectangle()).onTapGesture { step(-1) }
                 Color.clear.contentShape(Rectangle()).onTapGesture { step(1) }
@@ -1152,7 +1161,7 @@ struct Lab30CollectionsDeck: View {
                 }
             }
         }
-        .padding(.horizontal, 24).padding(.top, 50)
+        .padding(.horizontal, ModulaSpacing.lg).padding(.top, 50)
         .gesture(DragGesture()
             .onChanged { drag = $0.translation }
             .onEnded { v in
@@ -1172,9 +1181,9 @@ struct Lab30GlassShareSheet: View {
     @State private var copied = false
     var body: some View {
         VStack(spacing: 18) {
-            Capsule().fill(.secondary.opacity(0.4)).frame(width: 36, height: 5).padding(.top, 8)
+            Capsule().fill(.secondary.opacity(0.4)).frame(width: 36, height: 5).padding(.top, ModulaSpacing.xs)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
+                HStack(spacing: ModulaSpacing.md) {
                     ForEach(people) { p in
                         Button { onSendTo(p) } label: { VStack { Lab30Avatar(name: p.name, url: p.avatarURL, size: 56); Text(p.name).font(.caption).lineLimit(1) }.frame(width: 64) }
                             .buttonStyle(.plain)
@@ -1186,7 +1195,7 @@ struct Lab30GlassShareSheet: View {
                 ShareLink(item: url) { VStack(spacing: 6) { Image(systemName: "square.and.arrow.up").font(.title3).frame(width: 56, height: 56).modulaGlass(in: Circle()); Text("More").font(.caption) } }
                     .buttonStyle(.plain)
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, ModulaSpacing.sm)
         }
         .frame(maxWidth: .infinity)
         .presentationDetents([.height(260)])
@@ -1300,7 +1309,7 @@ struct Lab30GalleryView: View {
         List {
             Section("Feed") {
                 HStack { Text("Odometer"); Spacer(); Lab30Odometer(value: counter).font(.title3.bold()); Button("+", action: { counter += Int.random(in: 1...900) }) }
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     ForEach(people) { p in Lab30Avatar(name: p.name, size: 40).lab30ProfilePeek(p) {} }
                     Text("Long-press").font(.caption).foregroundStyle(.secondary)
                 }

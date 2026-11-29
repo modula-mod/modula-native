@@ -118,7 +118,7 @@ struct MolibooWardrobeSheet: View {
 
     var body: some View {
         if let legend = ModulaMascotKind(rawValue: kindRaw), !legend.supportsWardrobe {
-            MolibooLegendLookCard(kind: legend).padding(.horizontal, 24).padding(.top, 8)
+            MolibooLegendLookCard(kind: legend).padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.xs)
         } else {
             wardrobeBody
         }
@@ -135,7 +135,7 @@ struct MolibooWardrobeSheet: View {
                     .accessibilityIdentifier("wardrobe.count")
             }
             TextField("Search hats, costumes, colours…", text: $query.text)
-                .textFieldStyle(.plain).padding(.horizontal, 12).frame(minHeight: 38)
+                .textFieldStyle(.plain).padding(.horizontal, ModulaSpacing.sm).frame(minHeight: 38)
                 .modulaGlass(in: Capsule(), interactive: false)
                 .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
                 .accessibilityIdentifier("wardrobe.search")
@@ -163,7 +163,7 @@ struct MolibooWardrobeSheet: View {
             .contentMargins(.bottom, 28, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
         }
-        .padding(.horizontal, 24).padding(.top, 8)
+        .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.xs)
         .onChange(of: session.previewIDs) { _, ids in
             Task {
                 await controller.sync(outfitItemIDs: ids)
@@ -179,7 +179,7 @@ struct MolibooWardrobeSheet: View {
 
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ModulaSegmentedControl("Ownership", selection: $query.ownership, options: MolibooWardrobeOwnership.allCases) { $0.title }.frame(width: 130)
                 .accessibilityIdentifier("wardrobe.ownership")
                 chip("All slots", on: query.slot == nil, id: "wardrobe.slot.all") { query.slot = nil }
@@ -194,7 +194,7 @@ struct MolibooWardrobeSheet: View {
 
     private func chip(_ title: String, on: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.caption.weight(.semibold)).lineLimit(1).padding(.horizontal, 12).padding(.vertical, 7)
+            Text(title).font(.caption.weight(.semibold)).lineLimit(1).padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 7)
                 .foregroundStyle(on ? .white : .primary)
                 .modulaGlass(in: Capsule(), interactive: true, tint: on ? Color.accentColor : nil, prominent: on)
         }
@@ -234,7 +234,7 @@ struct MolibooWardrobeSheet: View {
 
     private var presetsRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ForEach(session.store.presets, id: \.id) { p in
                     Button { session.load(p) } label: {
                         Label(p.name, systemImage: "hanger").font(.caption.weight(.semibold))
@@ -256,14 +256,14 @@ struct MolibooWardrobeSheet: View {
         let owned = session.store.owns(item)
         let in3D = supports3D(item.id)
         return Button { session.tryOn(item) } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous)
                         .fill(LinearGradient(colors: [item.tint.opacity(0.35), item.tint.opacity(0.12)], startPoint: .top, endPoint: .bottom))
                         .overlay {
                             // Live vector preview: this item alone on the selected mascot. Shipped PNG, then slot glyph, as fallbacks.
                             if let img = MolibooWardrobeThumbs.image(item.id) {
-                                Image(uiImage: img).resizable().interpolation(.medium).scaledToFit().padding(8)
+                                Image(uiImage: img).resizable().interpolation(.medium).scaledToFit().padding(ModulaSpacing.xs)
                             } else if item.slot == .costume, let kind = ModulaMascotKind(rawValue: kindRaw) {
                                 ModulaMascotFigure(kind: kind, pose: .still(.happy), size: 28, outfit: .solo(item))
                                     .allowsHitTesting(false)
@@ -271,14 +271,14 @@ struct MolibooWardrobeSheet: View {
                                 Image(systemName: item.slot.symbol).font(.title3).foregroundStyle(item.tint)
                             }
                         }
-                    HStack(spacing: 2) {
+                    HStack(spacing: ModulaSpacing.hairline) {
                         if in3D && MolibooFeatureFlags.native3DEnabled { Text("3D").font(.system(size: 9, weight: .bold)).padding(3).background(Color.accentColor, in: Capsule()).foregroundStyle(.white) }
                         if !owned { Image(systemName: "lock.fill").font(.system(size: 9)).padding(3) }
                     }
-                    .padding(4)
+                    .padding(ModulaSpacing.xxs)
                 }
                 .frame(height: 64)
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(on ? Color(red: 0.21, green: 0.61, blue: 0.67) : .clear, lineWidth: 2))
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).stroke(on ? Color(red: 0.21, green: 0.61, blue: 0.67) : .clear, lineWidth: 2))
                 Text(item.name).font(.caption2.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
                     .frame(minHeight: 26, alignment: .top)
                 MolibooWardrobePriceLabel(item: item)
@@ -339,15 +339,15 @@ struct MolibooPhotoPreview: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            VStack(spacing: ModulaSpacing.md) {
                 Image(uiImage: photo.image).resizable().scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .shadow(radius: 8).padding(.horizontal, 24)
+                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                    .shadow(radius: 8).padding(.horizontal, ModulaSpacing.lg)
                     .accessibilityIdentifier("studio.photo.preview")
                 ShareLink(item: picture, preview: SwiftUI.SharePreview(shareTitle, image: picture)) {
                     Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.modulaPrimary).padding(.horizontal, 24)
+                .buttonStyle(.modulaPrimary).padding(.horizontal, ModulaSpacing.lg)
                 .accessibilityIdentifier("studio.photo.share")
             }
             .navigationTitle("Photo").navigationBarTitleDisplayMode(.inline)
@@ -372,21 +372,21 @@ struct MolibooWardrobeSheet2D: View {
 
     var body: some View {
         if let legend = ModulaMascotKind(rawValue: kindRaw), !legend.supportsWardrobe {
-            MolibooLegendLookCard(kind: legend).padding(.horizontal, 24).padding(.top, 4)
+            MolibooLegendLookCard(kind: legend).padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.xxs)
         } else {
             wardrobeBody
         }
     }
 
     private var wardrobeBody: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             TextField("Search hats, costumes…", text: $query.text)
                 .textFieldStyle(.plain).padding(.horizontal, 14).frame(minHeight: 44)
                 .modulaGlass(in: Capsule(), interactive: false)
                 .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
                 .accessibilityIdentifier("wardrobe.search")
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     chip("All", on: query.slot == nil) { query.slot = nil }
                     ForEach(MascotWardrobeSlot.allCases) { s in
                         chip(s.title, on: query.slot == s) { query.slot = query.slot == s ? nil : s }
@@ -407,9 +407,9 @@ struct MolibooWardrobeSheet2D: View {
                     ForEach(results, id: \.id) { item in
                         let on = session.preview.contains(item)
                         Button { session.tryOn(item) } label: {
-                            VStack(spacing: 8) {
+                            VStack(spacing: ModulaSpacing.xs) {
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                         .fill(Color(uiColor: .secondarySystemGroupedBackground))
                                         .frame(height: 88)
                                     if let img = MolibooWardrobeThumbs.image(item.id) {
@@ -444,7 +444,7 @@ struct MolibooWardrobeSheet2D: View {
                 .padding(.bottom, 40)
             }
         }
-        .padding(.horizontal, 24).padding(.top, 4)
+        .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.xxs)
         .alert("Save outfit", isPresented: $saving) {
             TextField("Name", text: $outfitName)
             Button("Save") { session.save(named: outfitName); outfitName = "" }
@@ -455,7 +455,7 @@ struct MolibooWardrobeSheet2D: View {
     private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.caption.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xs)
                 .background(on ? Color.primary.opacity(0.12) : Color.primary.opacity(0.06), in: Capsule())
         }
         .buttonStyle(.plain)

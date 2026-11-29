@@ -169,8 +169,8 @@ struct MolibooLivingStudioView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .center, spacing: ModulaSpacing.md) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(displayName)
                     .font(.title2.weight(.bold))
                 Text(headerCaption)
@@ -195,7 +195,7 @@ struct MolibooLivingStudioView: View {
             .accessibilityIdentifier("studio.envMenu")
         }
         .foregroundStyle(environment.isDark ? .white : .primary)
-        .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 4)
+        .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.sm).padding(.bottom, ModulaSpacing.xxs)
     }
 
     private var displayName: String {
@@ -402,7 +402,7 @@ struct MolibooLivingStudioView: View {
                 .accessibilityIdentifier("studio.sheet.close")
                 .accessibilityLabel("Close")
             }
-            .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 8)
+            .padding(.horizontal, ModulaSpacing.lg).padding(.top, 22).padding(.bottom, ModulaSpacing.xs)
 
             sheet(for: p)
             Spacer(minLength: 0)
@@ -476,7 +476,7 @@ struct MolibooLivingStudioView: View {
                 }
             }
         }
-        .padding(.horizontal, 24).padding(.top, 8)
+        .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.xs)
     }
 
     private func expressionSymbol(_ e: MolibooExpression) -> String {
@@ -514,14 +514,14 @@ struct MolibooLivingStudioView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(selected ? .white : .primary)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true,
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true,
                                  tint: selected ? teal : Color.primary.opacity(0.06), prominent: selected)
                     .accessibilityIdentifier("studio.expr.\(e.rawValue)")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
         }
-        .padding(.horizontal, 24).padding(.top, 8)
+        .padding(.horizontal, ModulaSpacing.lg).padding(.top, ModulaSpacing.xs)
     }
 
     @ViewBuilder private var styleSheet: some View {

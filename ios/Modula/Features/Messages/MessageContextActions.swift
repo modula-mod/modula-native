@@ -361,7 +361,7 @@ struct MessageFocusOverlay: View {
     }
 
     private var reactionBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: ModulaSpacing.hairline) {
             ForEach(Self.quickReactions, id: \.self) { emoji in
                 Button {
                     select(.init(id: "react:\(emoji)", title: emoji))
@@ -388,7 +388,7 @@ struct MessageFocusOverlay: View {
             .buttonStyle(.plain)
             .accessibilityLabel("More reactions")
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, ModulaSpacing.xs)
         .frame(height: MessageFocusLayout.barHeight)
         .modulaGlass(in: Capsule(), interactive: true)
         .accessibilityIdentifier("messages.focus.reactions")
@@ -407,17 +407,17 @@ struct MessageFocusOverlay: View {
                     }
                     .font(.body)
                     .foregroundStyle(action.role == .destructive ? Color.red : Color.primary)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ModulaSpacing.md)
                     .frame(height: MessageFocusLayout.rowHeight)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("messages.focus.action.\(action.id)")
-                if index < request.actions.count - 1 { Divider().padding(.leading, 16) }
+                if index < request.actions.count - 1 { Divider().padding(.leading, ModulaSpacing.md) }
             }
         }
         .frame(width: 240)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("messages.focus.menu")
     }
 

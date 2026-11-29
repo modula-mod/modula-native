@@ -60,8 +60,8 @@ struct ChatPinnedMessagesBar: View {
                 .accessibilityLabel("All pinned messages")
             }
             .padding(.leading, 14)
-            .padding(.trailing, 4)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+            .padding(.trailing, ModulaSpacing.xxs)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 6)
             .sheet(isPresented: $showAll) {
@@ -147,7 +147,7 @@ struct ChatScheduledChip: View {
             .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: .selection))
             .modulaGlass(in: Capsule(), interactive: true)
             .frame(minHeight: 44)
-            .padding(.bottom, 2)
+            .padding(.bottom, ModulaSpacing.hairline)
             .accessibilityIdentifier("messages.scheduledChip")
         }
     }
@@ -188,7 +188,7 @@ struct ChatScheduleSheet: View {
                 if !items.isEmpty {
                     Section("Scheduled") {
                         ForEach(items) { item in
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                 Text(item.text).lineLimit(3)
                                 HStack(spacing: 6) {
                                     if item.failed {
@@ -283,10 +283,10 @@ private struct MessagingExtrasToastModifier: ViewModifier {
             if let toast = MessagingExtras.shared.toast {
                 Text(toast)
                     .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ModulaSpacing.md)
                     .frame(minHeight: 40)
                     .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.top, 8)
+                    .padding(.top, ModulaSpacing.xs)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .accessibilityAddTraits(.isStaticText)
                     .onAppear { UIAccessibility.post(notification: .announcement, argument: toast) }
@@ -308,7 +308,7 @@ struct MessageQuickReplySuggestions: View {
         if let matches = MessageQuickReplyStore.matches(for: composerText, in: extras.quickReplies), !matches.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 ModulaGlassGroup(spacing: 8) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         Image(systemName: "bolt.fill")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(.secondary)

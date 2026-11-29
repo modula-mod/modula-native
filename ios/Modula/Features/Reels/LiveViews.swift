@@ -105,7 +105,7 @@ struct LiveSetupView: View {
             LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)
 
-            VStack(spacing: 16) {
+            VStack(spacing: ModulaSpacing.md) {
                 HStack {
                     ModulaGlassIconButton(title: "Close", systemImage: "xmark", foreground: .white, action: onCancel)
                     Spacer()
@@ -126,9 +126,9 @@ struct LiveSetupView: View {
                 TextField("Add a title…", text: $title)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .padding(.horizontal, ModulaLayout.contentInset).padding(.vertical, ModulaSpacing.sm)
                     .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, ModulaSpacing.lg)
                     .accessibilityIdentifier("live.setup.title")
 
                 Button {
@@ -147,7 +147,7 @@ struct LiveSetupView: View {
                 Text("Local preview only — nothing is broadcast yet.")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.7))
-                    .padding(.bottom, 12)
+                    .padding(.bottom, ModulaSpacing.sm)
             }
 
             if let countdown {
@@ -165,7 +165,7 @@ struct LiveSetupView: View {
 
     private var setupControls: some View {
         ModulaGlassGroup(spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Menu {
                     Picker("Look", selection: $look) {
                         ForEach(LiveLook.allCases) { Text($0.title).tag($0) }
@@ -272,7 +272,7 @@ struct LiveRoomView: View {
                     Spacer(minLength: 12)
                     sideActions
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 inputBar
             }
 
@@ -305,11 +305,11 @@ struct LiveRoomView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Text("LIVE")
                 .font(.caption.weight(.heavy))
                 .foregroundStyle(.white)
-                .padding(.horizontal, 8).padding(.vertical, 4)
+                .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                 .background(Color.red, in: RoundedRectangle(cornerRadius: 5))
             Label("— preview", systemImage: "eye.fill")
                 .font(.caption.weight(.semibold))
@@ -325,8 +325,8 @@ struct LiveRoomView: View {
             }
             .accessibilityIdentifier("live.end")
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.top, ModulaSpacing.xs)
     }
 
     private var commentsList: some View {
@@ -339,7 +339,7 @@ struct LiveRoomView: View {
                             Text(comment.text).font(.subheadline).foregroundStyle(.white)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .id(comment.id)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -361,11 +361,11 @@ struct LiveRoomView: View {
             }
             .accessibilityIdentifier("live.heart")
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private var inputBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             TextField("Add a comment…", text: $draft)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
@@ -378,9 +378,9 @@ struct LiveRoomView: View {
                 ModulaGlassIconButton(title: "Flip camera", systemImage: "arrow.triangle.2.circlepath.camera", foreground: .white) { camera.flip() }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .padding(.bottom, 10)
-        .padding(.top, 8)
+        .padding(.top, ModulaSpacing.xs)
     }
 
     private func sendComment() {
@@ -442,7 +442,7 @@ struct LiveSummaryView: View {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green)
             Text("Live ended").font(.title.bold()).foregroundStyle(.white)
             if !title.isEmpty { Text(title).foregroundStyle(.white.opacity(0.7)) }
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 stat("Duration", Duration.seconds(stats.duration).formatted(.time(pattern: .minuteSecond)))
                 stat("Hearts", "\(stats.hearts)")
                 stat("Comments", "\(stats.comments)")
@@ -456,7 +456,7 @@ struct LiveSummaryView: View {
                     .modulaGlass(in: Capsule(), tint: .white.opacity(0.2), specular: true)
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 24)
+            .padding(.horizontal, ModulaSpacing.lg)
             .accessibilityIdentifier("live.summary.done")
         }
         .padding(.bottom, 20)
@@ -464,12 +464,12 @@ struct LiveSummaryView: View {
     }
 
     private func stat(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: ModulaSpacing.xxs) {
             Text(value).font(.title2.bold()).monospacedDigit().foregroundStyle(.white)
             Text(label).font(.caption).foregroundStyle(.white.opacity(0.7))
         }
         .frame(maxWidth: .infinity).padding(.vertical, 14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
     }
 }
 

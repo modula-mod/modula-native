@@ -70,7 +70,7 @@ extension EnvironmentValues {
 }
 
 struct SettingsDivider: View {
-    var body: some View { Divider().padding(.leading, 42).containerValue(\.settingsIsDivider, true) }
+    var body: some View { Divider().padding(.leading, ModulaLayout.iconRowTextInset).containerValue(\.settingsIsDivider, true) }
 }
 
 extension ContainerValues {
@@ -133,7 +133,7 @@ private struct AppearanceMenuRow<Value: Hashable, Options: RandomAccessCollectio
     let label: (Value) -> String
 
     var body: some View {
-        HStack(spacing: 13) {
+        HStack(spacing: ModulaLayout.iconRowSpacing) {
             SettingsIconTile(symbol: symbol)
             Text(title)
             Spacer()
@@ -143,7 +143,7 @@ private struct AppearanceMenuRow<Value: Hashable, Options: RandomAccessCollectio
             .labelsHidden()
             .pickerStyle(.menu)
         }
-        .frame(minHeight: 52)
+        .frame(minHeight: ModulaLayout.iconRowHeight)
     }
 }
 
@@ -1341,7 +1341,7 @@ struct AppearanceSettingsView: View {
                 SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.") {
                     VStack(spacing: 0) {
                         AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display)
-                        Divider().padding(.leading, 43)
+                        SettingsDivider()
                         AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display)
                         Divider().padding(.vertical, 12)
                         TypographyPreviewCard(family: store.fontFamily)
@@ -1352,6 +1352,10 @@ struct AppearanceSettingsView: View {
                         GlassIntensityRow()
                         SettingsDivider()
                         AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display)
+                        SettingsDivider()
+                        MediaGridSizeSettingsRow()
+                        SettingsDivider()
+                        ReadableWidthSettingsRow()
                         SettingsDivider()
                         AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display)
                         SettingsDivider()
@@ -1979,10 +1983,10 @@ private struct GlassIntensityRow: View {
     @AppStorage(ModulaGlassIntensity.storageKey) private var raw = ModulaGlassIntensity.standard.rawValue
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "cube.transparent")
-                .frame(width: 31)
-                .foregroundStyle(.secondary)
+        // Same icon tile, spacing and height as the Appearance rows around it (was a bare 31 pt
+        // glyph in a 48 pt row, so its title started 1 pt off and the row sat shorter).
+        HStack(spacing: ModulaLayout.iconRowSpacing) {
+            SettingsIconTile(symbol: "cube.transparent")
             Text("Glass Intensity")
             Spacer(minLength: 8)
             Picker("Glass Intensity", selection: $raw) {
@@ -1993,7 +1997,7 @@ private struct GlassIntensityRow: View {
             .pickerStyle(.menu)
             .labelsHidden()
         }
-        .frame(minHeight: 48)
+        .frame(minHeight: ModulaLayout.iconRowHeight)
         .accessibilityIdentifier("appearance.glass-intensity")
     }
 }

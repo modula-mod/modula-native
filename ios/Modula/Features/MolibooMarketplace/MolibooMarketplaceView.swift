@@ -45,11 +45,11 @@ struct MolibooMarketplaceEntry: View {
 
     var body: some View {
         Button { shown = true } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Image(systemName: "storefront")
                     .font(.body.weight(.semibold))
                     .frame(width: 34, height: 32)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("Marketplace").font(.subheadline.weight(.semibold))
                     Text("\(draftCount) Series 2 Moliboos · signed packs")
                         .font(.caption).foregroundStyle(.secondary)
@@ -57,11 +57,11 @@ struct MolibooMarketplaceEntry: View {
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
             }
-            .padding(12)
+            .padding(ModulaSpacing.sm)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityIdentifier("moliboo.marketplace.entry")
         .sheet(isPresented: $shown) { MolibooMarketplaceView().modulaSheetStyle() }
     }
@@ -112,9 +112,9 @@ struct MolibooMarketplaceView: View {
         .overlay(alignment: .bottom) {
             if let toast {
                 Text(toast).font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(.horizontal, ModulaSpacing.md).padding(.vertical, 10)
                     .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, ModulaSpacing.lg)
                     .transition(.opacity)
             }
         }
@@ -152,7 +152,7 @@ struct MolibooMarketplaceView: View {
                         marketplace(shown, families: families)
                     }
                 }
-                .padding(.vertical, 12)
+                .padding(.vertical, ModulaSpacing.sm)
                 .id(tab)
                 .transition(.opacity.combined(with: .offset(y: 8)))
             }
@@ -166,8 +166,8 @@ struct MolibooMarketplaceView: View {
     private var tabBar: some View {
         ModulaSegmentedControl("Marketplace", selection: $tab, options: MolibooMarketplaceTab.allCases, symbol: { $0.symbol },
                                identifier: { "moliboo.marketplace.tab.\($0.rawValue)" }) { $0.title }
-            .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+            .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, ModulaSpacing.xs)
     }
 
     // MARK: Discover
@@ -179,11 +179,11 @@ struct MolibooMarketplaceView: View {
                               subtitle: "Ten new families, drawn live with the same rig as the originals.",
                               colors: [Color(red: 0.42, green: 0.72, blue: 0.98), Color(red: 0.78, green: 0.66, blue: 0.98)],
                               kind: hero?.kind, action: ("Explore", { tab = .marketplace }))
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
             familyChips(families, onPick: { tab = .marketplace })
             sectionHeader("Meet the families", trailing: "\(families.count) families")
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     ForEach(families) { fam in
                         let members = drafts.filter { $0.familyId == fam.id }
                         Button { path.append(fam.id) } label: { familyTile(fam, members: members) }
@@ -191,7 +191,7 @@ struct MolibooMarketplaceView: View {
                             .accessibilityIdentifier("moliboo.marketplace.family.\(fam.id)")
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
             }
             .modulaHorizontalRail()
             sectionHeader("New arrivals", trailing: "Preview only")
@@ -211,11 +211,11 @@ struct MolibooMarketplaceView: View {
             Text(fam.name).font(.headline).foregroundStyle(.primary)
             Text(rangeLabel(fam)).font(.caption.monospaced()).foregroundStyle(.secondary)
         }
-        .padding(12)
+        .padding(ModulaSpacing.sm)
         .frame(width: 176, alignment: .leading)
         .background(LinearGradient(colors: [c.opacity(0.32), c.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(c.opacity(0.35), lineWidth: 1))
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).stroke(c.opacity(0.35), lineWidth: 1))
     }
 
     // MARK: Families
@@ -233,7 +233,7 @@ struct MolibooMarketplaceView: View {
                 .accessibilityIdentifier("moliboo.marketplace.familybanner.\(fam.id)")
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
     }
 
     // MARK: Marketplace
@@ -252,7 +252,7 @@ struct MolibooMarketplaceView: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .modulaGlass(in: Capsule(), interactive: false)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             familyChips(families, onPick: nil)
             HStack {
                 Text("\(shown.count) \(shown.count == 1 ? "Moliboo" : "Moliboos")").font(.subheadline.weight(.semibold))
@@ -261,7 +261,7 @@ struct MolibooMarketplaceView: View {
                 Spacer()
                 Label("Ownership verified", systemImage: "checkmark.shield").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             if shown.isEmpty {
                 ContentUnavailableView {
                     Label(search.isEmpty ? "No Moliboos here yet" : "No matches for “\(search)”", systemImage: "magnifyingglass")
@@ -275,12 +275,12 @@ struct MolibooMarketplaceView: View {
                 grid(shown, families: families)
             }
             Text(MolibooMarketplaceFacts.extrasReason)
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, ModulaSpacing.md)
         }
     }
 
     private func grid(_ characters: [MolibooRegistryCharacter], families: [MolibooRegistryFamily]) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
             ForEach(characters) { character in
                 Button { detail = character } label: {
                     MolibooMarketCard(character: character, family: families.first { $0.id == character.familyId })
@@ -292,18 +292,18 @@ struct MolibooMarketplaceView: View {
                 .accessibilityIdentifier("moliboo.marketplace.\(character.key)")
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
     }
 
     private func familyChips(_ families: [MolibooRegistryFamily], onPick: (() -> Void)?) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 chip("All", color: .primary, selected: family == nil) { family = nil; onPick?() }
                 ForEach(families) { item in
                     chip(item.label, color: MolibooFamilyStyle.color(item), selected: family == item.id) { family = item.id; onPick?() }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
         }
         .modulaHorizontalRail()
     }
@@ -314,7 +314,7 @@ struct MolibooMarketplaceView: View {
                 Circle().fill(color).frame(width: 10, height: 10)
                 Text(title).font(.subheadline.weight(.semibold))
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xs)
             // Selected = solid black/white (unified with the segmented control); others tinted by family.
             .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
             .background(selected ? AnyShapeStyle(Color.primary) : AnyShapeStyle(color.opacity(0.12)), in: Capsule())
@@ -332,7 +332,7 @@ struct MolibooMarketplaceView: View {
             Spacer()
             Text(trailing).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
     }
 
     private func rangeLabel(_ family: MolibooRegistryFamily) -> String {
@@ -376,7 +376,7 @@ struct MolibooHeroBanner: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text(eyebrow).font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.85))
                 Text(title).font(compact ? .title2.weight(.bold) : .largeTitle.weight(.bold)).foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
@@ -385,11 +385,11 @@ struct MolibooHeroBanner: View {
                 if let action {
                     Button(action: action.1) {
                         Label(action.0, systemImage: "arrow.right").font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .padding(.horizontal, 14).padding(.vertical, ModulaSpacing.xs)
                             .background(.white, in: Capsule()).foregroundStyle(.black)
                     }
                     .buttonStyle(.plain)
-                    .padding(.top, 4)
+                    .padding(.top, ModulaSpacing.xxs)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -430,29 +430,29 @@ struct MolibooMarketCard: View {
 
     var body: some View {
         let c = MolibooFamilyStyle.color(family)
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                     .fill(LinearGradient(colors: [c.opacity(0.28), c.opacity(0.1)], startPoint: .top, endPoint: .bottom))
                 MolibooMarketplaceArtwork(character: character, tint: c)
                     .padding(6)
                 Text("✦ Series 2").font(.caption2.weight(.bold))
-                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                     .background(.white.opacity(0.9), in: Capsule()).foregroundStyle(c)
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
             }
             .frame(height: 140)
             Text("#\(character.catalogueNumber) · \((family?.label ?? character.familyId).uppercased())")
                 .font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                .padding(.top, 4)
+                .padding(.top, ModulaSpacing.xxs)
             Text(character.name).font(.headline).lineLimit(1)
             Text(character.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Label(stateLabel, systemImage: stateSymbol).font(.caption2.weight(.semibold)).foregroundStyle(c)
         }
         .padding(10)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
     private var stateLabel: String {
@@ -477,7 +477,7 @@ struct MolibooFamilyCollection: View {
     var body: some View {
         let c = MolibooFamilyStyle.color(family)
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 MolibooHeroBanner(eyebrow: "\(family.label.uppercased()) · #\(family.range.first ?? 0)–\(family.range.last ?? 0)",
                                   title: family.name, subtitle: family.artDirection ?? family.palette ?? "",
                                   colors: MolibooFamilyStyle.gradient(family), kind: characters.first?.kind, action: nil)
@@ -486,32 +486,32 @@ struct MolibooFamilyCollection: View {
                     Spacer()
                     Text("\(characters.count) \(characters.count == 1 ? "character" : "characters")").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     ForEach(characters) { m in
                         Button { open(m) } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: ModulaSpacing.xs) {
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.opacity(0.18))
-                                    MolibooMarketplaceArtwork(character: m, tint: c).padding(2)
+                                    RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(c.opacity(0.18))
+                                    MolibooMarketplaceArtwork(character: m, tint: c).padding(ModulaSpacing.hairline)
                                 }
                                 .frame(width: 70, height: 70)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text("#\(m.catalogueNumber)").font(.caption2).foregroundStyle(.secondary)
                                     Text(m.name).font(.subheadline.weight(.bold)).lineLimit(1)
                                     Label("View", systemImage: "arrow.up.right").font(.caption2.weight(.semibold)).foregroundStyle(.primary)
                                 }
                                 Spacer(minLength: 0)
                             }
-                            .padding(8)
-                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                            .padding(ModulaSpacing.xs)
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("moliboo.marketplace.collection.\(m.key)")
                     }
                 }
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
         }
         .navigationTitle(family.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -556,24 +556,24 @@ struct MolibooMarketplaceDetail: View {
                         .accessibilityHint("Double-tap for the next expression")
                         .accessibilityAddTraits(.isButton)
                     } else {
-                        MolibooMarketplaceArtwork(character: character, tint: c).frame(height: 240).padding(12)
+                        MolibooMarketplaceArtwork(character: character, tint: c).frame(height: 240).padding(ModulaSpacing.sm)
                     }
                     Text("✦ Series 2 · Signed content").font(.caption.weight(.bold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(.white.opacity(0.9), in: Capsule()).foregroundStyle(c)
-                        .padding(12)
+                        .padding(ModulaSpacing.sm)
                 }
                 .frame(height: 260)
-                VStack(spacing: 4) {
+                VStack(spacing: ModulaSpacing.xxs) {
                     Text("#\(character.catalogueNumber) · \((family?.name ?? character.familyId).uppercased())")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Text(character.name).font(.system(.largeTitle, design: .rounded).weight(.bold))
                     Text(character.title).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     if !character.traits.isEmpty {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             ForEach(Array(character.traits.prefix(4).enumerated()), id: \.offset) { _, trait in
                                 Text(trait).font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 6)
                                     .modulaGlass(in: Capsule(), interactive: false)
                             }
                         }
@@ -588,23 +588,23 @@ struct MolibooMarketplaceDetail: View {
                     Text(character.personality.disclaimer).font(.caption).foregroundStyle(.secondary)
                 }
                 if let kind = character.kind {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                         HStack {
                             Text("Expressions").font(.title3.weight(.bold))
                             Spacer()
                             Text("Tap to preview").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: ModulaSpacing.xs) {
                                 ForEach(MolibooStickerExpression.all) { e in
                                     Button { mood = e; HapticEngine.shared.play(.selection) } label: {
-                                        VStack(spacing: 2) {
+                                        VStack(spacing: ModulaSpacing.hairline) {
                                             ModulaMascotFigure(kind: kind, pose: e.pose, size: 26).frame(width: 56, height: 50)
                                             Text(e.label).font(.caption2)
                                         }
                                         .padding(6)
-                                        .background((mood == e ? c.opacity(0.25) : Color.primary.opacity(0.05)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(mood == e ? 0.5 : 0), lineWidth: 1.5))
+                                        .background((mood == e ? c.opacity(0.25) : Color.primary.opacity(0.05)), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).stroke(Color.primary.opacity(mood == e ? 0.5 : 0), lineWidth: 1.5))
                                     }
                                     .buttonStyle(MolibooSpringPressStyle())
                                     .accessibilityAddTraits(mood == e ? .isSelected : [])
@@ -613,7 +613,7 @@ struct MolibooMarketplaceDetail: View {
                         }
                         .modulaHorizontalRail()
                     }
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                         Text("Stickers").font(.title3.weight(.bold))
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
@@ -663,22 +663,22 @@ struct MolibooMarketplaceDetail: View {
                 Button {
                     Task { await installOrEquip() }
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         if operationInFlight { ProgressView().controlSize(.small) }
                         Text(actionTitle).font(.headline)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, ModulaSpacing.sm)
                 }
                 .buttonStyle(.plain)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: app.auth.isSignedIn)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: app.auth.isSignedIn)
                 .disabled(operationInFlight || !app.auth.isSignedIn || isEquipped)
                 .accessibilityIdentifier("moliboo.marketplace.purchase")
                 .accessibilityHint(actionHint)
                 Text(operationMessage ?? app.molibooOwnership.error ?? actionHint)
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
         }
         .navigationTitle(character.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -784,6 +784,6 @@ struct MolibooDraftSilhouette: View {
             Capsule().frame(width: 18, height: 5).offset(y: 12)
         }
         .foregroundStyle(Color.primary.opacity(0.55))
-        .padding(8)
+        .padding(ModulaSpacing.xs)
     }
 }

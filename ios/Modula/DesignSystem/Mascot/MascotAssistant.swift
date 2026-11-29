@@ -193,31 +193,31 @@ struct MascotAssistantDraftSheet: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, 8)
+            Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, ModulaSpacing.xs)
             HStack(spacing: 10) {
                 mascotFace
                     .frame(width: 64, height: 56)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("Draft reply").font(.headline)
                     Text("Matched “\(draft.keyword)” · \(selection.displayName)")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, ModulaSpacing.xxs)
 
             Text("Original: \(draft.originalText)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+                .background(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(Color.primary.opacity(0.05)))
 
             TextEditor(text: $text)
                 .frame(minHeight: 90, maxHeight: 140)
                 .padding(10)
                 .scrollContentBackground(.hidden)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false, specular: true)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
 
             Text("Nothing posts until you tap Send. Auto-send stays off unless you turn it on in Settings.")
                 .font(.caption2)
@@ -242,7 +242,7 @@ struct MascotAssistantDraftSheet: View {
                 } label: {
                     Label("Send", systemImage: "paperplane.fill")
                         .font(.headline)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, ModulaSpacing.xs)
                 }
                 .buttonStyle(.modulaPrimary)
                 .buttonBorderShape(.capsule)
@@ -250,7 +250,7 @@ struct MascotAssistantDraftSheet: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, ModulaLayout.contentInset)
         .onAppear {
             text = draft.draftText
             brain.react(.curious)

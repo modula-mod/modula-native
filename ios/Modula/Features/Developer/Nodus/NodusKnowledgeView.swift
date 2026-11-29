@@ -41,7 +41,7 @@ struct NodusKnowledgeView: View {
                     Text("No matching Knowledge").foregroundStyle(.secondary)
                 } else {
                     ForEach(results) { match in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                             Text(match.item.title).font(.body.weight(.medium))
                             Text(match.chunk.text).font(.caption).foregroundStyle(.secondary).lineLimit(4)
                             Text("\(match.collection.name) · \(match.item.sourceName)\(match.chunk.location.map { " · \($0)" } ?? "")")
@@ -99,7 +99,7 @@ struct NodusKnowledgeView: View {
     }
 
     private func itemRow(_ item: NodusKnowledgeItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             HStack {
                 Text(item.title).font(.body.weight(.medium))
                 Spacer()
@@ -117,7 +117,7 @@ struct NodusKnowledgeView: View {
                 .font(.caption)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, ModulaSpacing.hairline)
     }
 
     private func refresh() async {

@@ -203,7 +203,7 @@ struct GubicPremiumNote: View {
     var body: some View {
         HStack(alignment: .top, spacing: ModulaSpacing.sm) {
             Image(systemName: "sparkles").foregroundStyle(.primary)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(text).font(.footnote)
                 Button("What's in Modula Premium") { app.navigation.open(.settings(.premium(.compare))) }
                     .font(.footnote.weight(.semibold)).foregroundStyle(.primary)

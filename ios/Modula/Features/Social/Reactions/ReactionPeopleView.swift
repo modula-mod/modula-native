@@ -38,7 +38,7 @@ struct ReactionPeopleView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
         }
         .refreshable { await load() }
         .modulaSoftScrollEdge()
@@ -65,17 +65,17 @@ struct ReactionPeopleView: View {
     }
 
     private func header(_ summary: ReactionSummary) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.sm) {
             HStack(spacing: -6) {
                 ForEach(summary.presentKinds.sorted { summary.count(for: $0) > summary.count(for: $1) }.prefix(3), id: \.self) { kind in
                     Text(kind.emoji)
                         .font(.title2)
-                        .padding(4)
+                        .padding(ModulaSpacing.xxs)
                         .background(Circle().fill(Color(.secondarySystemBackground)))
                 }
             }
             .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(summary.total, format: .number)
                     .font(.largeTitle.weight(.bold).monospacedDigit())
                     .contentTransition(.numericText(value: Double(summary.total)))
@@ -105,7 +105,7 @@ struct ReactionPeopleView: View {
                     HapticEngine.shared.play(.selection)
                     withAnimation(reduceMotion ? nil : .snappy) { filter = selected ? nil : kind }
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Text(kind.emoji).font(.title3).frame(width: 32)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
@@ -130,10 +130,10 @@ struct ReactionPeopleView: View {
                             .frame(height: 6)
                         }
                     }
-                    .padding(.vertical, 10).padding(.horizontal, 12)
+                    .padding(.vertical, 10).padding(.horizontal, ModulaSpacing.sm)
                     .background {
                         if selected {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06))
+                            RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(Color.primary.opacity(0.06))
                         }
                     }
                     .contentShape(Rectangle())

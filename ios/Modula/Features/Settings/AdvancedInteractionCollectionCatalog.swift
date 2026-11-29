@@ -28,7 +28,7 @@ struct TabsCatalogPage: View {
             }
             Section("Text + icon + badge") {
                 ModulaSegmentedControl(items: items, selection: $selection, layout: layout, compact: compact)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, ModulaSpacing.xs)
                 Text("Selected: \(selection.rawValue)").font(.caption).foregroundStyle(.secondary)
             }
             Section("Dynamic items") {
@@ -61,7 +61,7 @@ struct SpacesCatalogPage: View {
         List {
             Section("Switcher") {
                 ModulaSpaceSwitcher(spaces: spaces.filter { enabled.contains($0.id) }, selection: $selection)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, ModulaSpacing.xs)
             }
             Section("Editor rows") {
                 ForEach(spaces) { space in
@@ -131,7 +131,7 @@ struct IndicatorsCatalogPage: View {
         Form {
             Section("Count lab") {
                 Slider(value: $count, in: 0...120, step: 1)
-                HStack(spacing: 16) {
+                HStack(spacing: ModulaSpacing.md) {
                     ModulaUnreadIndicator(count: Int(count), tone: .accent)
                     ModulaUnreadIndicator(count: Int(count), tone: .neutral)
                     ModulaUnreadIndicator(count: Int(count), tone: .warning)

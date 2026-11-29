@@ -48,7 +48,7 @@ struct ProductUIHostView: View {
         .background(palette.canvas)
         .environment(\.font, .system(.body, design: .default))
         .overlay(alignment: .top) {
-            if mediaUploadInProgress { ProgressView("Attaching file…").padding(8).background(.regularMaterial, in: Capsule()) }
+            if mediaUploadInProgress { ProgressView("Attaching file…").padding(ModulaSpacing.xs).background(.regularMaterial, in: Capsule()) }
         }
         .toolbar {
             if runtime.route != "/" {
@@ -662,7 +662,7 @@ struct ProductUINode: View {
             if ProductUILayout.showsBadge(copy) {
                 Text(copy)
                     .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                     .background(app.appearance.liveAccent.opacity(0.14), in: Capsule())
             }
         case "divider":
@@ -670,12 +670,12 @@ struct ProductUINode: View {
         case "icon":
             Image(systemName: node["icon"]?.string ?? "square.stack.3d.up").foregroundStyle(app.appearance.liveAccent)
         case "image", "media":
-            RoundedRectangle(cornerRadius: 12).fill(.quaternary).frame(height: 120)
+            RoundedRectangle(cornerRadius: ModulaRadius.control).fill(.quaternary).frame(height: 120)
                 .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
         case "button":
             actionButton
         case "search":
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField(runtime.boundText(node).isEmpty ? "Search" : runtime.boundText(node), text: $runtime.query)
                     .textInputAutocapitalization(.never)
@@ -693,7 +693,7 @@ struct ProductUINode: View {
                     .accessibilityIdentifier("product-ui.search.clear")
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, ModulaSpacing.sm)
             .padding(.vertical, 10)
             .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
             .onAppear {
@@ -714,9 +714,9 @@ struct ProductUINode: View {
         case "recordList":
             recordList
         case "recordRow":
-            VStack(alignment: .leading, spacing: 4) { children }
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) { children }
         case "emptyState":
-            VStack(spacing: 12) {
+            VStack(spacing: ModulaSpacing.sm) {
                 Image(systemName: "tray").font(.title2).foregroundStyle(.secondary)
                 Text(runtime.boundText(node).isEmpty ? "Nothing here yet" : runtime.boundText(node))
                     .font(.headline)
@@ -724,7 +724,7 @@ struct ProductUINode: View {
                 children
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         case "errorState":
             let copy = displayText(node)
             if !copy.isEmpty, !ProductUILayout.isContractCopy(copy) {
@@ -939,7 +939,7 @@ struct ProductUINode: View {
             if !items.isEmpty {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        HStack(spacing: 4) {
+                        HStack(spacing: ModulaSpacing.xxs) {
                             if let action = node["action"]?.string {
                                 Button { runtime.perform(actionId: action, record: item) } label: {
                                     recordCard(item)
@@ -988,7 +988,7 @@ struct ProductUINode: View {
                         }
                     }
                 }
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             }
             if let bindingID = node["binding"]?.string,
                let binding = runtime.currentView?["bindings"]?.array?.first(where: { $0["id"]?.string == bindingID }),
@@ -1023,7 +1023,7 @@ struct ProductUINode: View {
     }
 
     private func recordCard(_ item: ProductUIRecord) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
             if let symbol = recordSymbol {
                 Image(systemName: symbol)
                     .font(.body)
@@ -1031,7 +1031,7 @@ struct ProductUINode: View {
                     .frame(width: 26)
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 if let template = node["children"]?.array?.first {
                     ProductUINode(node: template, runtime: runtime, provenance: provenance, record: item, compact: true)
                 } else {
@@ -1077,7 +1077,7 @@ struct ProductUINode: View {
     }
 
     private func fallback(for type: String, capability: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Label("Limited view", systemImage: "square.dashed")
                 .font(.subheadline.weight(.semibold))
             Text("Some controls are unavailable on this device.")
@@ -1085,8 +1085,8 @@ struct ProductUINode: View {
                 .foregroundStyle(.secondary)
             children
         }
-        .padding(12)
-        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(ModulaSpacing.sm)
+        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .accessibilityIdentifier("product-ui.fallback.\(type)")
     }
 }
@@ -1160,7 +1160,7 @@ struct ProductUIEditorToolbar: View {
     var onCommand: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             ForEach(["bold", "italic", "heading", "list", "link"], id: \.self) { command in
                 Button(command.capitalized) { onCommand("ui.richText.commands@1.\(command)") }
                     .buttonStyle(.modulaSecondary)
@@ -1174,7 +1174,7 @@ struct ProductUIGraphFallback: View {
     let records: [ProductUIRecord]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text("Graph").font(.headline)
             Text("\(records.count) linked items")
                 .font(.footnote)
