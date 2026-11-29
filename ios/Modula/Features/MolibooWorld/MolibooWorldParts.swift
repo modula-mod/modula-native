@@ -920,7 +920,7 @@ struct MolibooMemoryGame: View {
         MolibooGameChrome(game: .match, status: "\(moves) moves", finished: done,
                           resultLine: newBest ? "New best! \(moves) moves" : "\(moves) moves · best \(bestMoves)",
                           finish: { finish(score) }, restart: restart) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+            LazyVGrid(columns: ModulaGrid.columns(3, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 ForEach(cards.indices, id: \.self) { i in
                     let up = faceUp.contains(i) || matched.contains(i)
                     Button { flip(i) } label: {

@@ -285,7 +285,8 @@ struct SearchScreen: View {
         } else if hit.entityType == "post", let post = hit.post {
             SharedFeedPostCard(post: post.asSocialPost(), identifierPrefix: "search")
         } else if hit.entityType == "topic", let topic = hit.topic {
-            DiscoverTopicCard(topic: topic) {
+            // Full width like the post / module results around it (was a lone 168 pt card).
+            DiscoverTopicCard(topic: topic, fillsWidth: true) {
                 // Open a search for the topic instead of a haptic-only tap.
                 app.navigation.push(.search(.root(topic.query)))
                 HapticEngine.shared.play(.navigation)

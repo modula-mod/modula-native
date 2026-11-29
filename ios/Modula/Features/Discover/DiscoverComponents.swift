@@ -362,7 +362,7 @@ struct DiscoverTopicShelf: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Trending now").font(.title3.bold())
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: ModulaSpacing.gutter) {
                     ForEach(Array(topics.enumerated()), id: \.element.id) { item in
                         DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { onOpen(item.element) }
                             .modulaCarouselReveal()
