@@ -276,6 +276,7 @@
 		AD4606990CCA5EE8534AC92F /* Round6Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */; };
 		CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 122C4F626DFC4E29DFAA887A /* Round5Tests.swift */; };
 		89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1877A26A89ADFD9EF44A709D /* Round7Tests.swift */; };
+		F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3427042EF308FB884AB67F5B /* Round8Tests.swift */; };
 		B7E4A91C2D6F4A18B0C3E504 /* SproutIllustrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */; };
 		A50100000000000000000006 /* FirstRunModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000006 /* FirstRunModels.swift */; };
 		A50100000000000000000007 /* FirstRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000007 /* FirstRunView.swift */; };
@@ -473,6 +474,7 @@
 		N50100000000000000000001 /* MediaModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000001 /* MediaModels.swift */; };
 		N50100000000000000000002 /* ModulaVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000002 /* ModulaVideoPlayer.swift */; };
 		N50100000000000000000003 /* MessageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000003 /* MessageModels.swift */; };
+		721D6C996305A2484CD20C59 /* ChatAmbientWallpapers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C84028721D6C996305A248 /* ChatAmbientWallpapers.swift */; };
 		N50100000000000000000004 /* MessagingRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000004 /* MessagingRepository.swift */; };
 		N50100000000000000000005 /* MessagingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000005 /* MessagingStore.swift */; };
 		N50100000000000000000006 /* MessageContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000006 /* MessageContextActions.swift */; };
@@ -527,6 +529,9 @@
 		F70200000000000000000002 /* ModulaEffectKit.metal in Sources */ = {isa = PBXBuildFile; fileRef = F70100000000000000000002 /* ModulaEffectKit.metal */; };
 		B02C2D69C89A5323859EB646 /* MolibooShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 041747946D183AA6E7642E17 /* MolibooShaders.metal */; };
 		F70200000000000000000001 /* ModulaEffectKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70100000000000000000001 /* ModulaEffectKit.swift */; };
+		22F41E46142661E88D6AB00B /* ModulaRefreshEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1275683C22F41E46142661E8 /* ModulaRefreshEffect.swift */; };
+		C031590B49952EC7402495EA /* ModulaParticleBursts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AB9B268C031590B49952EC7 /* ModulaParticleBursts.swift */; };
+		D1490FFDDB94488ADDE948AF /* ModulaAmbientEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */; };
 		5B54E113B340B04A3A738180 /* ModulaSurfaceMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */; };
 		R50100000000000000000020 /* SettingsDecisionPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000020 /* SettingsDecisionPages.swift */; };
 		R50100000000000000000012 /* DownloadedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000012 /* DownloadedMedia.swift */; };
@@ -822,6 +827,7 @@
 		2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round6Tests.swift; sourceTree = "<group>"; };
 		122C4F626DFC4E29DFAA887A /* Round5Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round5Tests.swift; sourceTree = "<group>"; };
 		1877A26A89ADFD9EF44A709D /* Round7Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round7Tests.swift; path = Round7Tests.swift; sourceTree = "<group>"; };
+		3427042EF308FB884AB67F5B /* Round8Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round8Tests.swift; sourceTree = "<group>"; };
 		B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SproutIllustrationTests.swift; sourceTree = "<group>"; };
 		A40100000000000000000006 /* FirstRunModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FirstRunModels.swift; path = Features/FirstRun/FirstRunModels.swift; sourceTree = "<group>"; };
 		A40100000000000000000007 /* FirstRunView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FirstRunView.swift; path = Features/FirstRun/FirstRunView.swift; sourceTree = "<group>"; };
@@ -1042,6 +1048,7 @@
 		N40100000000000000000001 /* MediaModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaModels.swift; path = Features/Media/MediaModels.swift; sourceTree = "<group>"; };
 		N40100000000000000000002 /* ModulaVideoPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaVideoPlayer.swift; path = Features/Media/ModulaVideoPlayer.swift; sourceTree = "<group>"; };
 		N40100000000000000000003 /* MessageModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageModels.swift; path = Features/Messages/MessageModels.swift; sourceTree = "<group>"; };
+		25C84028721D6C996305A248 /* ChatAmbientWallpapers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatAmbientWallpapers.swift; sourceTree = "<group>"; };
 		N40100000000000000000004 /* MessagingRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingRepository.swift; path = Features/Messages/MessagingRepository.swift; sourceTree = "<group>"; };
 		N40100000000000000000005 /* MessagingStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingStore.swift; path = Features/Messages/MessagingStore.swift; sourceTree = "<group>"; };
 		N40100000000000000000006 /* MessageContextActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageContextActions.swift; path = Features/Messages/MessageContextActions.swift; sourceTree = "<group>"; };
@@ -1096,6 +1103,9 @@
 		F70100000000000000000002 /* ModulaEffectKit.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; name = ModulaEffectKit.metal; path = DesignSystem/Effects/ModulaEffectKit.metal; sourceTree = "<group>"; };
 		041747946D183AA6E7642E17 /* MolibooShaders.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; name = MolibooShaders.metal; path = DesignSystem/Moliboo/MolibooShaders.metal; sourceTree = "<group>"; };
 		F70100000000000000000001 /* ModulaEffectKit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaEffectKit.swift; path = DesignSystem/Effects/ModulaEffectKit.swift; sourceTree = "<group>"; };
+		1275683C22F41E46142661E8 /* ModulaRefreshEffect.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaRefreshEffect.swift; sourceTree = "<group>"; };
+		9AB9B268C031590B49952EC7 /* ModulaParticleBursts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaParticleBursts.swift; sourceTree = "<group>"; };
+		219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaAmbientEffects.swift; sourceTree = "<group>"; };
 		5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaSurfaceMotion.swift; path = DesignSystem/Effects/ModulaSurfaceMotion.swift; sourceTree = "<group>"; };
 		R40100000000000000000020 /* SettingsDecisionPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsDecisionPages.swift; path = Features/Settings/Real/SettingsDecisionPages.swift; sourceTree = "<group>"; };
 		R40100000000000000000012 /* DownloadedMedia.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadedMedia.swift; path = Features/Media/DownloadedMedia.swift; sourceTree = "<group>"; };
@@ -1186,6 +1196,7 @@
 				2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */,
 				122C4F626DFC4E29DFAA887A /* Round5Tests.swift */,
 				1877A26A89ADFD9EF44A709D /* Round7Tests.swift */,
+				3427042EF308FB884AB67F5B /* Round8Tests.swift */,
 				D91AB23E4F5C6D7E8091A013 /* SproutStickerPackTests.swift */,
 				F70100000000000000000004 /* EffectKitTests.swift */,
 				C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */,
@@ -1351,6 +1362,7 @@
 				N40100000000000000000001 /* MediaModels.swift */,
 				N40100000000000000000002 /* ModulaVideoPlayer.swift */,
 				N40100000000000000000003 /* MessageModels.swift */,
+				25C84028721D6C996305A248 /* ChatAmbientWallpapers.swift */,
 				N40100000000000000000004 /* MessagingRepository.swift */,
 				N40100000000000000000005 /* MessagingStore.swift */,
 				N40100000000000000000006 /* MessageContextActions.swift */,
@@ -1472,6 +1484,9 @@
 				D0A1000000000000000000F1 /* SpectralDrape.metal */,
 				041747946D183AA6E7642E17 /* MolibooShaders.metal */,
 				F70100000000000000000001 /* ModulaEffectKit.swift */,
+				1275683C22F41E46142661E8 /* ModulaRefreshEffect.swift */,
+				9AB9B268C031590B49952EC7 /* ModulaParticleBursts.swift */,
+				219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */,
 				5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */,
 				C0DDDBBFF25F6EC36A7764B8 /* CommentAttachExtras.swift */,
 				C02F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift */,
@@ -2078,6 +2093,7 @@
 				AD4606990CCA5EE8534AC92F /* Round6Tests.swift in Sources */,
 				CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */,
 				89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */,
+				F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */,
 				D91AB23E4F5C6D7E8091A014 /* SproutStickerPackTests.swift in Sources */,
 				F70200000000000000000004 /* EffectKitTests.swift in Sources */,
 				C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */,
@@ -2217,6 +2233,7 @@
 				N50100000000000000000001 /* MediaModels.swift in Sources */,
 				N50100000000000000000002 /* ModulaVideoPlayer.swift in Sources */,
 				N50100000000000000000003 /* MessageModels.swift in Sources */,
+				721D6C996305A2484CD20C59 /* ChatAmbientWallpapers.swift in Sources */,
 				N50100000000000000000004 /* MessagingRepository.swift in Sources */,
 				N50100000000000000000005 /* MessagingStore.swift in Sources */,
 				N50100000000000000000006 /* MessageContextActions.swift in Sources */,
@@ -2276,6 +2293,9 @@
 				D0A1000000000000000000B1 /* SpectralDrape.metal in Sources */,
 				B02C2D69C89A5323859EB646 /* MolibooShaders.metal in Sources */,
 				F70200000000000000000001 /* ModulaEffectKit.swift in Sources */,
+				22F41E46142661E88D6AB00B /* ModulaRefreshEffect.swift in Sources */,
+				C031590B49952EC7402495EA /* ModulaParticleBursts.swift in Sources */,
+				D1490FFDDB94488ADDE948AF /* ModulaAmbientEffects.swift in Sources */,
 				5B54E113B340B04A3A738180 /* ModulaSurfaceMotion.swift in Sources */,
 				C1DDDBBFF25F6EC36A7764B8 /* CommentAttachExtras.swift in Sources */,
 				C12F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift in Sources */,

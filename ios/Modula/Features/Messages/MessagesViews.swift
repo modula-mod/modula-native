@@ -1570,6 +1570,8 @@ struct ConversationView: View {
     var body: some View {
         thread
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
+            .chatMessageEffects(conversationID)
             .environment(\.chatThemeAccent, ChatThemePalette.accent(app.messaging.theme(for: conversationID)))
             .background {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
@@ -5611,10 +5613,16 @@ enum MessagesWallpaperTheme: String, CaseIterable, Identifiable, Sendable {
     case aurora, waves, forest, rain, snow, starry, sunset, fireflies, sakura
     /// Changes through the day: sunrise/sunset, waves by day, aurora or stars at night.
     case timeOfDay
+    /// Round 8: slowly drifting mesh gradients (ModulaAnimatedMeshBackground).
+    case lagoon, nebula, lava, sorbet, midnight, citrus
 
     static let defaultKey = "__default"
     static let stills: [MessagesWallpaperTheme] = [.none, .graphite, .dusk, .ocean, .meadow, .sand, .ember]
     static let natureScenes: [MessagesWallpaperTheme] = [.aurora, .waves, .forest, .rain, .snow, .starry, .sunset, .fireflies, .sakura]
+    static let meshMotion: [MessagesWallpaperTheme] = [.lagoon, .nebula, .lava, .sorbet, .midnight, .citrus]
+
+    /// The animated mesh palette this theme draws, if it's one of the round-8 meshes.
+    var meshPalette: ModulaMeshPalette? { ModulaMeshPalette(rawValue: rawValue) }
 
     /// The nature scene this theme draws (time of day resolves to the scene for the current hour).
     func natureKind(at date: Date = Date()) -> NatureWallpaperView.Kind? {
@@ -5658,6 +5666,7 @@ enum MessagesWallpaperTheme: String, CaseIterable, Identifiable, Sendable {
         case .fireflies: "Fireflies"
         case .sakura: "Sakura"
         case .timeOfDay: "Time of Day"
+        case .lagoon, .nebula, .lava, .sorbet, .midnight, .citrus: meshPalette?.title ?? rawValue.capitalized
         }
     }
 
@@ -5697,10 +5706,16 @@ enum MessagesWallpaperTheme: String, CaseIterable, Identifiable, Sendable {
 
 /// Photo wallpapers live in Application Support, one file per key (chat id or the default).
 enum ChatWallpaperPhotoStore {
-    static func url(key: String) -> URL? {
+    /// Speed (round 8): the folder is created once, not on every lookup.
+    private static let folder: URL? = {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         let folder = base.appendingPathComponent("ChatWallpapers", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+
+    static func url(key: String) -> URL? {
+        guard let folder else { return nil }
         let safe = key.replacingOccurrences(of: "/", with: "_")
         return folder.appendingPathComponent("\(safe).jpg")
     }
@@ -5766,6 +5781,10 @@ struct MessagesWallpaperSurface: View {
                 ChatWallpaperPhoto(key: photoKey, revision: revision)
                     .blur(radius: blur, opaque: true)
                 Color.black.opacity(max(0.1, dim))
+            case _ where theme.meshPalette != nil:
+                if let palette = theme.meshPalette {
+                    ModulaAnimatedMeshBackground(palette: palette, animated: animated)
+                }
             case _ where theme.natureKind() != nil:
                 if let kind = theme.natureKind() {
                     NatureWallpaperView(kind: kind, animated: animated)
@@ -5811,10 +5830,15 @@ struct ChatWallpaperPhoto: View {
         }
         .task(id: "\(key)#\(revision)") {
             let pixels = 1400 * max(displayScale, 1) / 2
-            image = await Task.detached(priority: .utility) {
-                guard let url = ChatWallpaperPhotoStore.url(key: key), let data = try? Data(contentsOf: url) else { return nil }
+            // Speed (round 8): decoded photos are cached, so reopening a chat draws at once.
+            let cacheKey = ChatWallpaperImageCache.key(key, revision: revision, pixels: pixels)
+            if let cached = ChatWallpaperImageCache.image(cacheKey) { image = cached; return }
+            let decoded = await Task.detached(priority: .utility) {
+                guard let url = ChatWallpaperPhotoStore.url(key: key), let data = try? Data(contentsOf: url) else { return nil as UIImage? }
                 return ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: pixels)
             }.value
+            if let decoded { ChatWallpaperImageCache.store(decoded, key: cacheKey) }
+            image = decoded
         }
     }
 }
@@ -5835,6 +5859,8 @@ struct MessagesWallpaper: View {
                 MessagesWallpaperSurface(theme: theme, photoKey: key, dim: style.dim, blur: style.blur, revision: store.wallpaperRevision)
                     .id(theme)
                     .transition(.opacity)
+                // Round 8: optional extra dim in Dark Mode (Wallpaper › Look).
+                ChatWallpaperDarkDim()
             }
         }
         // Crossfade when you switch wallpapers (a dissolve, which suits Reduce Motion too).
@@ -5912,6 +5938,7 @@ struct ChatWallpaperPickerSheet: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
                             tile(.spectral)
                             tile(.timeOfDay)
+                            ForEach(MessagesWallpaperTheme.meshMotion) { theme in tile(theme) }
                         }
                         Text("Pauses with Reduce Motion, Low Power Mode and when the chat isn't on screen.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -5931,7 +5958,22 @@ struct ChatWallpaperPickerSheet: View {
                         if current == .photo {
                             slider("Dim", value: $dim, range: 0...0.8)
                             slider("Blur", value: $blur, range: 0...30)
+                            // Round 8: one tap to a frosted, blurred-photo look.
+                            Button {
+                                let target = ChatWallpaperLook.frosted
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { dim = target.dim; blur = target.blur }
+                                HapticEngine.shared.play(.selection)
+                            } label: {
+                                Label("Frosted Glass Look", systemImage: "camera.filters")
+                                    .font(.body.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.modulaSecondary)
+                            .accessibilityIdentifier("messages.wallpaper.frosted")
                         }
+                    }
+                    section("Look") {
+                        ChatWallpaperLookControls()
                     }
                     Text(conversationID == nil
                          ? "Used in every chat that doesn't have its own wallpaper. Stored on this device only."
@@ -5980,6 +6022,7 @@ struct ChatWallpaperPickerSheet: View {
         return ZStack {
             Color(uiColor: .systemBackground)
             MessagesWallpaperSurface(theme: current, photoKey: key, dim: dim, blur: blur, revision: store.wallpaperRevision)
+            if current != .none { ChatWallpaperDarkDim() }
             VStack(spacing: 8) {
                 HStack {
                     Text("Love this wallpaper")
@@ -6001,6 +6044,9 @@ struct ChatWallpaperPickerSheet: View {
         .frame(height: 220)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        // Round 8: the preview card shimmers and tilts like the glass it previews.
+        .modulaGlassShimmer(shape)
+        .modulaMotionTilt(maxDegrees: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview: \(current.title)")
     }
@@ -7052,9 +7098,11 @@ struct NatureWallpaperView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var visible = false
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// Round 8: Settings › Effects (Off freezes the scene) and the app-wide Low Power monitor.
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var effectsRaw = ModulaEffectsIntensity.fallback.rawValue
 
-    private var running: Bool { animated && !reduceMotion && !lowPower && phase == .active && visible }
+    private var running: Bool { animated && !ModulaEffectGate.reduceMotion(reduceMotion) && !ModulaPowerMonitor.shared.lowPower
+        && ModulaEffectsIntensity.stored(effectsRaw) != .off && phase == .active && visible }
 
     var body: some View {
         let dark = scheme == .dark
@@ -7074,9 +7122,6 @@ struct NatureWallpaperView: View {
         .clipped()
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
