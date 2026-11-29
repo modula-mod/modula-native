@@ -343,7 +343,7 @@ struct ModulaShareSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(minHeight: 44)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
             .accessibilityLabel("Write a message")
             .accessibilityIdentifier("share.message")
     }
@@ -668,7 +668,7 @@ private struct ShareHeroPreview: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, specular: true)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Share preview, \(payload.title)")
         .accessibilityIdentifier("share.preview")
@@ -715,7 +715,7 @@ private struct ShareHeroPreview: View {
             .font(.title2.weight(.semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(app.appearance.liveAccent.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(app.appearance.liveAccent.gradient, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
     }
 }
 

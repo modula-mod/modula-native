@@ -119,7 +119,7 @@ struct PremiumDashboardView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -220,7 +220,7 @@ struct PremiumManageView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
 
             TelegramSettingsCard {
                 manageRow("Next billing date", "Coming soon", "calendar") {}
@@ -270,7 +270,7 @@ struct PremiumManageView: View {
                     .padding(16)
                 }
                 .buttonStyle(.plain)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true, tint: Color.red.opacity(0.2))
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true, tint: Color.red.opacity(0.2))
                 .accessibilityIdentifier("premium.manage.cancel")
             }
 
@@ -456,7 +456,7 @@ struct PremiumStorageView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, specular: true)
             .accessibilityIdentifier("premium.storage.allowance")
 
             Text("Need more space?").font(.title3.bold())
@@ -467,7 +467,7 @@ struct PremiumStorageView: View {
                         Image(systemName: row.2)
                             .font(.body.weight(.semibold)).foregroundStyle(.white)
                             .frame(width: 40, height: 40)
-                            .background(row.3.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(row.3.gradient, in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.0).font(.subheadline.weight(.semibold))
                             Text(row.1).font(.caption).foregroundStyle(.secondary)
@@ -477,7 +477,7 @@ struct PremiumStorageView: View {
                     }
                     .padding(12)
                     .frame(minHeight: 64)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -521,7 +521,7 @@ struct PremiumVisitorsView: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             .accessibilityIdentifier("premium.visitors.soon")
 
             if let insights {
@@ -696,7 +696,7 @@ struct PremiumPossibilitiesView: View {
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
         .modulaGlass(
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+            in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous),
             interactive: false,
             tint: plan == .recommended ? app.appearance.liveAccent.opacity(0.35) : nil,
             specular: plan == .recommended

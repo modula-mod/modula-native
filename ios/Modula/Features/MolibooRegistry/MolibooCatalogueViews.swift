@@ -119,7 +119,7 @@ struct MolibooCollectionBrowser: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(c.name), number \(c.number), \(state.label)")
     }
@@ -201,7 +201,7 @@ struct MolibooCharacterDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
     }
 
     private func meter(_ title: String, _ value: Double) -> some View {
@@ -244,7 +244,7 @@ struct MolibooCollectionEntry: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityIdentifier("moliboo.collection.entry")
         .sheet(isPresented: $shown) {
             Group {

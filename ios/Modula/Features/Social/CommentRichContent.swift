@@ -82,7 +82,7 @@ struct CommentPollView: View {
             Text(footer).font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("comment.poll")
     }
@@ -280,7 +280,7 @@ struct CommentFileRow: View {
             }
             .padding(10)
             .frame(maxWidth: 300)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
         }
         .buttonStyle(.plain)
         .quickLookPreview($localURL)
@@ -322,7 +322,7 @@ struct CommentLocationCard: View {
             }
             .frame(maxWidth: 280)
             .background(Color.primary.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Location: \(name ?? "shared location"). Opens in Maps.")
@@ -483,7 +483,7 @@ struct CommentActionOverlay<Actions: View>: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .scaleEffect(appeared || reduceMotion ? 1 : 0.97)
 
                 VStack(alignment: .leading, spacing: 0) {
@@ -493,7 +493,7 @@ struct CommentActionOverlay<Actions: View>: View {
                 }
                 .padding(.vertical, 6)
                 .frame(width: 260, alignment: .leading)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             }
             .padding(.horizontal, 20)
             .frame(maxHeight: .infinity, alignment: .center)

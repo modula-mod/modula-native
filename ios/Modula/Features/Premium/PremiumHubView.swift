@@ -552,12 +552,12 @@ struct PremiumPlanColumn: View {
             }
             .padding(12)
             .frame(width: 150, height: 330)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.98))
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true, tint: selected ? app.appearance.liveAccent.opacity(0.18) : nil, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: true, tint: selected ? app.appearance.liveAccent.opacity(0.18) : nil, specular: true)
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                 .strokeBorder(selected ? app.appearance.liveAccent : .clear, lineWidth: 1.5)
                 .allowsHitTesting(false)
         }
@@ -613,7 +613,7 @@ struct PremiumWhatYouGetGrid: View {
                             .resizable().scaledToFit()
                             .frame(width: 34, height: 34)
                             .frame(width: 54, height: 54)
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, specular: true)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
                         Text(item.0).font(.caption.weight(.semibold)).multilineTextAlignment(.center).lineLimit(1).minimumScaleFactor(0.8)
                         Text(item.1).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2)
                     }

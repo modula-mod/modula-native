@@ -461,17 +461,17 @@ struct NodusChatView: View {
             .padding(model.messageDensity == "compact" ? 8 : 12)
             .background {
                 if message.role == .user {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(chatTint.color(accent: app.appearance.liveAccent).opacity(0.22))
                 } else if presentation.showsDeveloperDiagnostics {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(Color.secondary.opacity(0.11))
                 }
             }
             .modifier(NodusReplyGlass(enabled: message.role == .nodus && !presentation.showsDeveloperDiagnostics && message.id == latestNodusID))
             .background {
                 if message.role == .nodus, !presentation.showsDeveloperDiagnostics, message.id != latestNodusID {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(.ultraThinMaterial)
                 }
             }
@@ -1265,7 +1265,7 @@ struct NodusChatView: View {
                                     .foregroundStyle(.tertiary)
                             }
                             .padding(12)
-                            .modulaChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), opaque: false)
+                            .modulaChrome(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), opaque: false)
                         }
                         .buttonStyle(.plain)
                         .opacity(welcomeAppeared || reduceMotion ? 1 : 0)
@@ -1367,7 +1367,7 @@ private struct NodusReplyGlass: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if enabled {
-            content.modulaChrome(in: RoundedRectangle(cornerRadius: 22, style: .continuous), opaque: false)
+            content.modulaChrome(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), opaque: false)
         } else {
             content
         }

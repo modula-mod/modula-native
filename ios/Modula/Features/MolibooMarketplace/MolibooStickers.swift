@@ -131,8 +131,8 @@ struct MolibooStickerBrowser: View {
                                 Text(k.name).font(.caption2).lineLimit(1).frame(width: 60)
                             }
                             .padding(4)
-                            .background((kind == k ? k.palette.mid.opacity(0.3) : Color.primary.opacity(0.04)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(kind == k ? 0.55 : 0), lineWidth: 1.5))
+                            .background((kind == k ? k.palette.mid.opacity(0.3) : Color.primary.opacity(0.04)), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).stroke(Color.primary.opacity(kind == k ? 0.55 : 0), lineWidth: 1.5))
                             .animation(.snappy(duration: 0.2), value: kind == k)
                         }
                         .buttonStyle(MolibooSpringPressStyle())
@@ -161,7 +161,7 @@ struct MolibooStickerBrowser: View {
                     } label: {
                         MolibooStickerArt(kind: kind, expression: e, size: 98)
                             .padding(4)
-                            .background(kind.palette.mid.opacity(0.1), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .background(kind.palette.mid.opacity(0.1), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                     }
                     .buttonStyle(MolibooSpringPressStyle())
                     .transition(.scale(scale: 0.9).combined(with: .opacity))

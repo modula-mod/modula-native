@@ -260,7 +260,7 @@ struct InMailComposer: View {
                 Text(error)
                     .font(.caption)
                     .padding(10)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.control))
             } else if app.drafts.showSavedIndicator {
                 Text("Draft saved")
                     .font(.caption.weight(.semibold))
@@ -291,7 +291,7 @@ struct InMailComposer: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(minHeight: 44, alignment: .leading)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         }
     }
 }

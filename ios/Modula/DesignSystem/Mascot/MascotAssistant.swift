@@ -211,13 +211,13 @@ struct MascotAssistantDraftSheet: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+                .background(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(Color.primary.opacity(0.05)))
 
             TextEditor(text: $text)
                 .frame(minHeight: 90, maxHeight: 140)
                 .padding(10)
                 .scrollContentBackground(.hidden)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false, specular: true)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
 
             Text("Nothing posts until you tap Send. Auto-send stays off unless you turn it on in Settings.")
                 .font(.caption2)

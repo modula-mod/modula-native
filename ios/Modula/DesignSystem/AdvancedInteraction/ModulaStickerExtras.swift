@@ -261,7 +261,7 @@ struct ModulaKaomojiGrid: View {
                             .padding(.horizontal, 6)
                             .frame(maxWidth: .infinity)
                             .frame(height: 42)
-                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                     }
                     .buttonStyle(KaomojiKeyStyle())
                     .accessibilityLabel(face)
@@ -353,7 +353,7 @@ struct ModulaCustomPackEditor: View {
                 TextField("Type or paste emoji for this pack", text: $emojiText, axis: .vertical)
                     .lineLimit(2...4)
                     .padding(12)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false, specular: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
                 if !emoji.isEmpty {
                     ScrollView {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 5), spacing: 8) {
@@ -437,7 +437,7 @@ private struct KaomojiKeyStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(.primary)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous)
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.06))
             )
             .scaleEffect(configuration.isPressed ? 0.96 : 1)

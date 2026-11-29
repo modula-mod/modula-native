@@ -266,13 +266,13 @@ struct QRCodeSettingsHost: View {
                             .overlay(ModulaUnitTile(variant: .teal, cornerFraction: 0.2).padding(3))
                     }
                     .padding(14)
-                    .background(Color.white, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
                 } else {
                     Image(systemName: "qrcode")
                         .font(.system(size: 72, weight: .regular))
                         .foregroundStyle(accent.opacity(0.85))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .background(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                             .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
                             .foregroundStyle(accent.opacity(0.45)))
                 }

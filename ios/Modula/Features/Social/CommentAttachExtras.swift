@@ -43,7 +43,7 @@ struct CommentSketchSheet: View {
         NavigationStack {
             CommentCanvas(canvas: canvas, isEmpty: $isEmpty)
                 .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
                 .padding(12)
                 .navigationTitle("Sketch")
                 .navigationBarTitleDisplayMode(.inline)

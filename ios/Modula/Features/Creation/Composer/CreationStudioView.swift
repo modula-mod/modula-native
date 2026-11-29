@@ -372,7 +372,7 @@ struct CreationStudioView: View {
                             .buttonStyle(.plain)
                         }
                         .padding(12)
-                        .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .transition(.opacity)
                     }
 
@@ -455,7 +455,7 @@ struct CreationStudioView: View {
                         HapticEngine.shared.play(.failure)
                     }
                     ModulaRecordingPill(recorder: recorder, cancelProgress: 0)
-                        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+                        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
                     ModulaGlassSendButton(title: "Add voice note", systemImage: "checkmark", ready: true, busy: false, size: ModulaLayout.minimumTouch, tint: app.appearance.liveAccent) {
                         finishVoiceNote(store)
                     }
@@ -1076,7 +1076,7 @@ struct ComposerLinkPreviewCard: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
                 .padding(.horizontal, 12)
-                .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
             }
         }
         .accessibilityLabel("Link preview for \(url.host() ?? url.absoluteString)")

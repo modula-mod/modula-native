@@ -765,7 +765,7 @@ struct ModulaStickerPicker: View {
                             .accessibilityLabel("Delete \(pack.title)")
                     }
                     .padding(10)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 }
                 if custom.packs.isEmpty {
                     Text("Make your own packs from any emoji. They’re saved on this device and send as stickers in comments.")

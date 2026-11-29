@@ -417,7 +417,7 @@ struct MessageFocusOverlay: View {
             }
         }
         .frame(width: 240)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("messages.focus.menu")
     }
 

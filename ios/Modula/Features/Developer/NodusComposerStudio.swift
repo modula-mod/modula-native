@@ -483,7 +483,7 @@ struct NodusPhotoStage: View {
                 .frame(height: 240)
                 .scaleEffect(zoom)
                 .offset(drag)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
                 .matchedGeometryEffect(id: geometryID, in: namespace)
                 .gesture(magnify)
                 .simultaneousGesture(dismissDrag)
@@ -779,7 +779,7 @@ struct NodusSystemInfoSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(TintShapeStyle().opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(TintShapeStyle().opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
     }
 }
 
@@ -1027,7 +1027,7 @@ struct NodusMarketplaceSheet: View {
             }
             .padding(14)
             .frame(width: 210, alignment: .leading)
-            .modulaChrome(in: RoundedRectangle(cornerRadius: 20, style: .continuous), opaque: false)
+            .modulaChrome(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), opaque: false)
         }
         .buttonStyle(.plain)
     }
@@ -1251,7 +1251,7 @@ struct NodusCustomiseSheet: View {
                         .font(model.messageFont)
                         .padding(model.messageDensity == "compact" ? 8 : 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selectedTint.color(accent: app.appearance.liveAccent).opacity(0.22), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(selectedTint.color(accent: app.appearance.liveAccent).opacity(0.22), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                         .animation(.spring(duration: 0.35, bounce: 0.2), value: model.messageTextSize)
                         .animation(.spring(duration: 0.35, bounce: 0.2), value: model.messageDensity)
                         .animation(.spring(duration: 0.35, bounce: 0.25), value: selectedTint)

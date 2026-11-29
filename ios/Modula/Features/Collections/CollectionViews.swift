@@ -84,7 +84,7 @@ struct CollectionsView: View {
                     TextField("Collection name", text: $newName)
                         .textFieldStyle(.plain)
                         .padding(14)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                     Label(app.collections.capabilities.serverCollections
                           ? "Saved locally, synced to your account"
                           : "Stored on this iPhone",

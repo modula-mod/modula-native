@@ -354,7 +354,7 @@ struct ModulaPDFImmersiveReader: View {
             .modulaHorizontalRail()
             .scrollIndicators(.hidden)
             .frame(height: 60)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             .accessibilityIdentifier("pdf.reader.thumbnails")
             .onChange(of: model.currentPage, initial: true) { _, page in
                 withAnimation(motion) { reader.scrollTo(page, anchor: .center) }
@@ -409,7 +409,7 @@ struct ModulaPDFImmersiveReader: View {
             Text("Page \(page + 1)").font(.caption.weight(.semibold).monospacedDigit())
         }
         .padding(10)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("pdf.reader.preview")
         .transition(.scale(scale: 0.9).combined(with: .opacity))
     }

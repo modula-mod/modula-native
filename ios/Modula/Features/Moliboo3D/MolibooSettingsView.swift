@@ -336,7 +336,7 @@ struct MolibooSettingsView: View {
                 .padding(.leading, 16)
                 .accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) { content() }
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
             if let footer {
                 Text(footer)
                     .font(.footnote)
@@ -403,7 +403,7 @@ struct MolibooSettingsView: View {
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .fill(LinearGradient(colors: [k.palette.light, k.palette.mid.opacity(0.82)], startPoint: .topLeading, endPoint: .bottomTrailing))
                         .overlay {
                             MolibooHubArt(kind: k, size: 108)
@@ -450,8 +450,8 @@ struct MolibooSettingsView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(uiColor: .secondarySystemGroupedBackground)))
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(selected ? Color(red: 0.21, green: 0.61, blue: 0.67) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous).fill(Color(uiColor: .secondarySystemGroupedBackground)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous).strokeBorder(selected ? Color(red: 0.21, green: 0.61, blue: 0.67) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5))
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.char.\(k.rawValue)")
@@ -471,8 +471,8 @@ struct MolibooSettingsView: View {
                 Text("No Moliboo").font(.system(size: 9)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? Color.primary : .clear, lineWidth: 2.5))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.04)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.primary : .clear, lineWidth: 2.5))
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.off")
@@ -489,8 +489,8 @@ struct MolibooSettingsView: View {
                 Text("Custom").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.blue.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.blue.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.blue.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(Color.blue.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
         }
         .buttonStyle(MolibooSpringPress(enabled: motionOn))
         .accessibilityIdentifier("moliboo.hub.create")
@@ -509,7 +509,7 @@ struct MolibooSettingsView: View {
                     Button { if k != nil { kindRaw = id } } label: {
                         VStack(spacing: 3) {
                             ZStack {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(LinearGradient(colors: [k?.palette.light ?? .gray, (k?.palette.mid ?? .gray).opacity(0.8)], startPoint: .top, endPoint: .bottom))
+                                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(LinearGradient(colors: [k?.palette.light ?? .gray, (k?.palette.mid ?? .gray).opacity(0.8)], startPoint: .top, endPoint: .bottom))
                                 if native3D, let img = MolibooPortrait.image(for: id) { Image(uiImage: img).resizable().interpolation(.high).scaledToFit().padding(4).molibooPortraitEdge() }
                                 else if let k { ModulaMascotFigure(kind: k, pose: .still(), size: 22) }
                                 else { Image(systemName: "questionmark").font(.title3.weight(.bold)).foregroundStyle(.tertiary) }

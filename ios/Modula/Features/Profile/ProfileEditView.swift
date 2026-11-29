@@ -59,7 +59,7 @@ struct ProfileEditView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: true)
                     .padding(.top, 8)
                     .confirmationDialog("Log out of Modula?", isPresented: $confirmsLogOut, titleVisibility: .visible) {
                         Button("Log Out", role: .destructive) {
@@ -259,7 +259,7 @@ struct ProfileEditView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
         }
     }
 
@@ -433,7 +433,7 @@ struct ProfileEditView: View {
                 .foregroundStyle(.red)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
         }
     }

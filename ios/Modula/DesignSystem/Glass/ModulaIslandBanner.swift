@@ -1078,7 +1078,7 @@ struct IslandSendLayer: View {
         }
         .padding(.horizontal, 22)
         .frame(height: 64)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
         .opacity(1 - t)
         .position(x: size.width / 2, y: size.height - 150)
     }

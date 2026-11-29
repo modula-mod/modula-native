@@ -399,7 +399,7 @@ struct MascotHookBeak: Shape {
 struct MolibooLegendLookCard: View {
     let kind: ModulaMascotKind
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
         VStack(spacing: 12) {
             ModulaMascotFigure(kind: kind, pose: .still(.happy), size: 64)
                 .frame(width: 128, height: 112)

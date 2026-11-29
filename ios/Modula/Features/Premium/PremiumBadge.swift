@@ -209,7 +209,7 @@ struct PremiumBadgeSettingsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .modulaGlass(
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous),
                             interactive: false,
                             tint: asset.plan == store.plan ? app.appearance.liveAccent.opacity(0.35) : nil,
                             specular: asset.plan == store.plan

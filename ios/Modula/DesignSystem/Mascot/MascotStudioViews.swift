@@ -525,7 +525,7 @@ struct MascotStudioView: View {
             .frame(maxWidth: .infinity, minHeight: 46)
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous), interactive: true)
         .opacity(disabled ? 0.4 : 1)
         .disabled(disabled)
     }
@@ -663,11 +663,11 @@ struct MascotStudioView: View {
                                     MascotDressedFigure(selection: selection, size: 30, outfit: preset.outfit)
                                 }
                                 .frame(width: 70, height: 62)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                                 Text(preset.name).font(.caption2.weight(.semibold)).lineLimit(1).frame(width: 70)
                             }
                             .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(preset.outfit == wardrobe.outfit ? 0.1 : 0.04)))
+                            .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(Color.primary.opacity(preset.outfit == wardrobe.outfit ? 0.1 : 0.04)))
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
@@ -695,8 +695,8 @@ struct MascotStudioView: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, minHeight: 118)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(empty ? 0.08 : 0.03)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(empty ? Color.primary : .clear, lineWidth: 2))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(empty ? 0.08 : 0.03)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(empty ? Color.primary : .clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("No \(slot.title.lowercased())")
@@ -759,7 +759,7 @@ struct MascotStudioView: View {
                         }
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.04)))
+                    .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(Color.primary.opacity(0.04)))
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -774,7 +774,7 @@ struct MascotStudioView: View {
                 }
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.03)))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.03)))
             shopSection
         }
     }
@@ -808,8 +808,8 @@ struct MascotStudioView: View {
         }
         .padding(14)
         // Solid-enough card so the copy reads over any stage background.
-        .background(Color(uiColor: .secondarySystemBackground).opacity(0.85), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .background(Color(uiColor: .secondarySystemBackground).opacity(0.85), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
     }
 
     private func rewardText(_ r: MascotChestReward) -> String {
@@ -869,7 +869,7 @@ struct MascotStudioView: View {
                     }
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(kindRaw == custom.id ? 0.08 : 0.03)))
+                .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(Color.primary.opacity(kindRaw == custom.id ? 0.08 : 0.03)))
                 .contentShape(Rectangle())
                 .contextMenu {
                     Button("Use", systemImage: "checkmark") { kindRaw = custom.id; brain.react(.happy) }
@@ -909,13 +909,13 @@ struct MascotItemTile: View {
         let fit = item.fit(on: rig)
         let equipped = outfit.contains(item)
         let inSeason = item.isAvailable()
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
         let dye = equipped ? outfit.dye(for: item.slot) : 0
         VStack(spacing: 4) {
             ZStack {
                 if item.slot == .background {
                     MascotSceneView(item: item, dye: item.dye(dye))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                 }
                 MascotDressedFigure(selection: selection, size: 32, outfit: .solo(item, dye: dye))
                     .frame(width: 80, height: 62)
@@ -1038,8 +1038,8 @@ struct MascotItemDetailSheet: View {
                     MascotDressedLive(selection: selection, size: 76, brain: brain, outfit: preview)
                 }
                 .frame(height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(item.rarity.color.opacity(0.8), lineWidth: 1.5))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous).strokeBorder(item.rarity.color.opacity(0.8), lineWidth: 1.5))
                 .shadow(color: item.rarity.glows ? item.rarity.color.opacity(0.4) : .clear, radius: 10)
 
                 VStack(spacing: 6) {
@@ -1392,7 +1392,7 @@ struct MascotAssistantSettingsSection: View {
                             .accessibilityLabel("Delete rule")
                         }
                         .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+                        .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(0.04)))
                     }
                     HStack {
                         TextField("Add keyword", text: $newKeyword)
@@ -1415,7 +1415,7 @@ struct MascotAssistantSettingsSection: View {
             }
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.03)))
+        .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.03)))
         .onAppear {
             if let b = store.context.birthday,
                let month = b.month, let day = b.day {
@@ -1443,8 +1443,8 @@ struct MascotAssistantSettingsSection: View {
                                 Text(kind.name).font(.caption2)
                             }
                             .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
-                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
+                            .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
+                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.control).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
                         }
                         .buttonStyle(.plain)
                         .opacity(MascotEntitlements.canUse(kind) ? 1 : 0.4)
@@ -1458,8 +1458,8 @@ struct MascotAssistantSettingsSection: View {
                                 Text(custom.name).font(.caption2).lineLimit(1)
                             }
                             .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
-                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
+                            .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
+                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.control).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1500,7 +1500,7 @@ struct MascotAssistantSettingsSection: View {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: ModulaRadius.tile).fill(Color.primary.opacity(0.04)))
     }
 
     private func addKeyword() {

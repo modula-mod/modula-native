@@ -559,7 +559,7 @@ struct MolibooWorldView: View {
         .font(.footnote)
         .padding(.horizontal, 12).padding(.vertical, chat.phase == .composing ? 0 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 16), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium), interactive: false)
         .opacity(chat.phase == .composing ? 0 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("world.chat.status")
@@ -776,11 +776,11 @@ struct MolibooWorldView: View {
             .frame(maxWidth: .infinity).frame(height: Self.pickerTileHeight)
             .foregroundStyle(.primary)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .fill(Color(uiColor: .secondarySystemGroupedBackground))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .strokeBorder(selected ? teal.opacity(0.9) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5)
             )
             .overlay(alignment: .topTrailing) {

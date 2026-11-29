@@ -177,7 +177,7 @@ struct ModulaVideoViewer: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 14)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                 }
             }
             .navigationTitle(attachment.displayName)
@@ -576,7 +576,7 @@ struct ModulaFullscreenVideoControls: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, tint: .black.opacity(0.3))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, tint: .black.opacity(0.3))
         .padding(.horizontal, 12).padding(.bottom, 12)
         .transition(.opacity)
     }

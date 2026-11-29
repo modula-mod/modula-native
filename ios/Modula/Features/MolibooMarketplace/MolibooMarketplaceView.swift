@@ -61,7 +61,7 @@ struct MolibooMarketplaceEntry: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityIdentifier("moliboo.marketplace.entry")
         .sheet(isPresented: $shown) { MolibooMarketplaceView().modulaSheetStyle() }
     }
@@ -214,8 +214,8 @@ struct MolibooMarketplaceView: View {
         .padding(12)
         .frame(width: 176, alignment: .leading)
         .background(LinearGradient(colors: [c.opacity(0.32), c.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(c.opacity(0.35), lineWidth: 1))
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).stroke(c.opacity(0.35), lineWidth: 1))
     }
 
     // MARK: Families
@@ -432,7 +432,7 @@ struct MolibooMarketCard: View {
         let c = MolibooFamilyStyle.color(family)
         VStack(alignment: .leading, spacing: 4) {
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                     .fill(LinearGradient(colors: [c.opacity(0.28), c.opacity(0.1)], startPoint: .top, endPoint: .bottom))
                 MolibooMarketplaceArtwork(character: character, tint: c)
                     .padding(6)
@@ -450,9 +450,9 @@ struct MolibooMarketCard: View {
             Label(stateLabel, systemImage: stateSymbol).font(.caption2.weight(.semibold)).foregroundStyle(c)
         }
         .padding(10)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
     private var stateLabel: String {
@@ -491,7 +491,7 @@ struct MolibooFamilyCollection: View {
                         Button { open(m) } label: {
                             HStack(spacing: 8) {
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.opacity(0.18))
+                                    RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(c.opacity(0.18))
                                     MolibooMarketplaceArtwork(character: m, tint: c).padding(2)
                                 }
                                 .frame(width: 70, height: 70)
@@ -503,8 +503,8 @@ struct MolibooFamilyCollection: View {
                                 Spacer(minLength: 0)
                             }
                             .padding(8)
-                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
+                            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("moliboo.marketplace.collection.\(m.key)")
@@ -603,8 +603,8 @@ struct MolibooMarketplaceDetail: View {
                                             Text(e.label).font(.caption2)
                                         }
                                         .padding(6)
-                                        .background((mood == e ? c.opacity(0.25) : Color.primary.opacity(0.05)), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(mood == e ? 0.5 : 0), lineWidth: 1.5))
+                                        .background((mood == e ? c.opacity(0.25) : Color.primary.opacity(0.05)), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                                        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).stroke(Color.primary.opacity(mood == e ? 0.5 : 0), lineWidth: 1.5))
                                     }
                                     .buttonStyle(MolibooSpringPressStyle())
                                     .accessibilityAddTraits(mood == e ? .isSelected : [])
@@ -671,7 +671,7 @@ struct MolibooMarketplaceDetail: View {
                     .padding(.vertical, 12)
                 }
                 .buttonStyle(.plain)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: app.auth.isSignedIn)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: app.auth.isSignedIn)
                 .disabled(operationInFlight || !app.auth.isSignedIn || isEquipped)
                 .accessibilityIdentifier("moliboo.marketplace.purchase")
                 .accessibilityHint(actionHint)

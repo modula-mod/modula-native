@@ -390,7 +390,7 @@ struct PostShareSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: 48)
                         .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 }
                 .buttonStyle(.plain)
 
@@ -399,7 +399,7 @@ struct PostShareSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: 48)
                         .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 }
                 .simultaneousGesture(TapGesture().onEnded {
                     Task { await app.postActions.recordShare(post) }

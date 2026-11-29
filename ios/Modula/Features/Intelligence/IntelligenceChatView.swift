@@ -182,7 +182,7 @@ struct IntelligenceChatView: View {
             .padding(.vertical, message.role == .status ? 2 : 10)
             .background {
                 if message.role != .status {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .fill(isUser ? app.appearance.liveAccent : Color(uiColor: .secondarySystemBackground))
                 }
             }

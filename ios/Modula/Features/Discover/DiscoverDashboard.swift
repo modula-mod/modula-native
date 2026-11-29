@@ -477,8 +477,8 @@ struct DiscoverMosaic: View {
         } label: {
             DiscoverMosaicTileView(item: item)
                 .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.6))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.6))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .navigation))
         .transition(.scale(scale: 0.9).combined(with: .opacity))
@@ -654,7 +654,7 @@ struct DiscoverTopicRail: View {
                                 .padding(12)
                             }
                             .frame(width: 150, height: 120)
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                         }
                         .buttonStyle(.modulaPressTilt)
                         .accessibilityLabel([topic.label, topic.postCountLabel].compactMap { $0 }.joined(separator: ", "))
@@ -699,7 +699,7 @@ struct DiscoverFeaturedModulesRail: View {
                             .padding(12)
                             .frame(width: 270, alignment: .leading)
                             .frame(minHeight: 76)
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(product.name), \(installed ? "installed, open" : "get")")

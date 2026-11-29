@@ -16,7 +16,7 @@ struct MolibooTradingCardV2: View {
     @Environment(\.colorScheme) private var scheme
 
     static let base = CGSize(width: 260, height: 384)
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous) }
     private var scale: CGFloat { width / Self.base.width }
 
     var body: some View {
@@ -107,7 +107,7 @@ struct MolibooTradingCardV2: View {
     }
 
     private var artWindow: some View {
-        let artShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let artShape = RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
         return ZStack {
             LinearGradient(
                 colors: [card.theme.accent.opacity(0.35), card.theme.secondary.opacity(0.18), card.theme.paper],

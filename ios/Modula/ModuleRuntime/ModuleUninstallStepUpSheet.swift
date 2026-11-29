@@ -197,7 +197,7 @@ struct ModuleUninstallStepUpSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(emailRowBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Email, \(displayedEmail)")
         .accessibilityHint("This is the signed-in email and can’t be changed.")

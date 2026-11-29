@@ -258,7 +258,7 @@ struct MolibooWardrobeSheet: View {
         return Button { session.tryOn(item) } label: {
             VStack(spacing: 4) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous)
                         .fill(LinearGradient(colors: [item.tint.opacity(0.35), item.tint.opacity(0.12)], startPoint: .top, endPoint: .bottom))
                         .overlay {
                             // Live vector preview: this item alone on the selected mascot. Shipped PNG, then slot glyph, as fallbacks.
@@ -278,7 +278,7 @@ struct MolibooWardrobeSheet: View {
                     .padding(4)
                 }
                 .frame(height: 64)
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(on ? Color(red: 0.21, green: 0.61, blue: 0.67) : .clear, lineWidth: 2))
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).stroke(on ? Color(red: 0.21, green: 0.61, blue: 0.67) : .clear, lineWidth: 2))
                 Text(item.name).font(.caption2.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.85)
                     .frame(minHeight: 26, alignment: .top)
                 MolibooWardrobePriceLabel(item: item)
@@ -341,7 +341,7 @@ struct MolibooPhotoPreview: View {
         NavigationStack {
             VStack(spacing: 16) {
                 Image(uiImage: photo.image).resizable().scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                     .shadow(radius: 8).padding(.horizontal, 24)
                     .accessibilityIdentifier("studio.photo.preview")
                 ShareLink(item: picture, preview: SwiftUI.SharePreview(shareTitle, image: picture)) {
@@ -409,7 +409,7 @@ struct MolibooWardrobeSheet2D: View {
                         Button { session.tryOn(item) } label: {
                             VStack(spacing: 8) {
                                 ZStack {
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                         .fill(Color(uiColor: .secondarySystemGroupedBackground))
                                         .frame(height: 88)
                                     if let img = MolibooWardrobeThumbs.image(item.id) {

@@ -247,7 +247,7 @@ struct MolibooTradingCardView: View {
     var faceDown = false
 
     private static let base = CGSize(width: 240, height: 336)
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous) }
 
     var body: some View {
         ZStack {
@@ -479,7 +479,7 @@ struct MolibooCardBinderView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .padding(.top, 8)
     }
 
@@ -502,13 +502,13 @@ struct MolibooCardBinderView: View {
                     }
             }
             .buttonStyle(MolibooSpringPress(enabled: !reduceMotion))
-            .matchedTransitionSource(id: c.id, in: cardNS) { $0.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous)) }
+            .matchedTransitionSource(id: c.id, in: cardNS) { $0.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)) }
             .accessibilityIdentifier("cards.slot.\(c.characterID)")
         } else {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .fill(Color.primary.opacity(0.04))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 )
                 .aspectRatio(240.0 / 336.0, contentMode: .fit)

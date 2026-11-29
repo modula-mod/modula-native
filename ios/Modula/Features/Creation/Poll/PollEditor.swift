@@ -98,7 +98,7 @@ struct PollEditor: View {
                 .foregroundStyle(.secondary)
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
         .animation(spring, value: poll.options.map(\.id))
         .accessibilityElement(children: .contain)
     }

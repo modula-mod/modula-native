@@ -347,8 +347,8 @@ struct CreationMoreOptionsSheet: View {
             }
             .frame(maxWidth: .infinity, minHeight: 96)
             .padding(.vertical, 6)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: enabled, tint: soon ? nil : accent.opacity(0.12), specular: !soon)
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: enabled, tint: soon ? nil : accent.opacity(0.12), specular: !soon)
             .opacity(soon ? 0.55 : (enabled ? 1 : 0.7))
         }
         .buttonStyle(.plain)
@@ -454,7 +454,7 @@ struct MediaAttachmentGrid: View {
         }
         .padding(12)
         .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                 .fill(.secondary.opacity(0.06))
         }
         .accessibilityElement(children: .contain)
@@ -500,9 +500,9 @@ struct MediaAttachmentGrid: View {
             }
             .padding(8)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
         }
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: index)
@@ -618,7 +618,7 @@ struct LinkPreviewEditor: View {
             }
         }
         .padding(12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
     }
 }
 
@@ -710,7 +710,7 @@ struct CreationTextPollEditor: View {
             .fontDesign(.default)
         }
         .padding(14)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         .accessibilityIdentifier("compose.poll.local")
     }
 

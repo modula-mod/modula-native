@@ -61,7 +61,7 @@ struct ChatPinnedMessagesBar: View {
             }
             .padding(.leading, 14)
             .padding(.trailing, 4)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 6)
             .sheet(isPresented: $showAll) {

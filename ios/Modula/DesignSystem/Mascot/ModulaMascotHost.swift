@@ -822,7 +822,7 @@ struct ModulaMascotPicker: View {
                 .scrollIndicators(.hidden)
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: gridHeight)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { gridViewport = $0; publishFrames() }
                 .onAppear { proxy.scrollTo(selected, anchor: .center) }
                 .onChange(of: currentFamily) { _, f in
@@ -943,7 +943,7 @@ struct ModulaMascotPicker: View {
     private func tileView(_ kind: ModulaMascotKind, index: Int) -> some View {
         let isFocus = kind == hovered
         let isSelected = kind == selected
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
         return Button { onSelect(kind) } label: {
             VStack(spacing: 1) {
                 MolibooPickerArt(kind: kind, size: 42, brain: brains[kind] ?? MascotBrain(), animated: isFocus)
@@ -1052,7 +1052,7 @@ struct MascotPremiumSheet: View {
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.primary.opacity(0.05)))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.05)))
             Button {
                 tapped = true
                 HapticEngine.shared.play(.selection)
@@ -1207,7 +1207,7 @@ struct MascotChatView: View {
         Text(m.text)
             .font(.subheadline)
             .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(m.fromUser ? Color.accentColor.opacity(0.85) : kind.palette.mid.opacity(0.35)))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(m.fromUser ? Color.accentColor.opacity(0.85) : kind.palette.mid.opacity(0.35)))
             .foregroundStyle(m.fromUser ? .white : .primary)
             .frame(maxWidth: .infinity, alignment: m.fromUser ? .trailing : .leading)
             .transition(.scale(scale: 0.8, anchor: m.fromUser ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
@@ -1223,7 +1223,7 @@ struct MascotChatView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(kind.palette.mid.opacity(0.3)))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(kind.palette.mid.opacity(0.3)))
         }
     }
 
@@ -1342,7 +1342,7 @@ struct ComposerMascotSettingsSection: View {
                     .textFieldStyle(.plain)
                     .padding(.horizontal, 14)
                     .frame(height: 44)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
                     .modulaMascotPerch()
                 ModulaGlassSendButton(title: "Send preview", ready: !previewText.isEmpty) { previewText = "" }
             }
@@ -1359,7 +1359,7 @@ struct ComposerMascotSettingsSection: View {
         }
         .padding(16)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                 .fill(LinearGradient(colors: [(kind?.palette.light ?? .gray).opacity(0.4), Color.primary.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing))
         )
         .animation(.smooth, value: kindRaw)
@@ -1388,8 +1388,8 @@ struct ComposerMascotSettingsSection: View {
             }
             .padding(.vertical, 8).padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
             .overlay(alignment: .topTrailing) {
                 if k.isPremium {
                     Image(systemName: locked ? "lock.fill" : "crown.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
@@ -1417,8 +1417,8 @@ struct ComposerMascotSettingsSection: View {
             }
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(selected ? 0.07 : 0.025)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Moliboo off")

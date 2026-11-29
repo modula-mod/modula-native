@@ -209,7 +209,7 @@ struct ReelCaptionBlock: View {
                     .background {
                         // Legibility backing only while expanded (cheap: a flat colour, no blur).
                         if expanded {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.black.opacity(0.38))
+                            RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(.black.opacity(0.38))
                                 .transition(.opacity)
                         }
                     }
@@ -370,7 +370,7 @@ struct ReelQuickMenu: View {
                 .padding(.vertical, 4)
         }
         .frame(width: 270)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
         .shadow(color: .black.opacity(0.3), radius: 18, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, onDismiss)
@@ -386,8 +386,8 @@ struct ReelQuickMenu: View {
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: 60)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.08)))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(Color.primary.opacity(0.08)))
+        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
     }
 
     private func row(_ title: String, symbol: String, checked: Bool? = nil, id: String, action: @escaping () -> Void) -> some View {

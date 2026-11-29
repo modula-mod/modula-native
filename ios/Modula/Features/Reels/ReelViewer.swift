@@ -689,7 +689,7 @@ struct ReelPageView: View {
             }
             .foregroundStyle(.white)
             .padding(20)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, tint: .black.opacity(0.35))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, tint: .black.opacity(0.35))
         } else if isActive, playback.state == .playing, playback.duration == 0 {
             ProgressView()
                 .tint(.white)
@@ -887,7 +887,7 @@ struct DiscoverReelsShelf: View {
                             ZStack(alignment: .bottomLeading) {
                                 ModulaMediaPlaceholder(hex: reel.posterColor)
                                     .frame(width: 132, height: 196)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                                 if let url = reel.media?.posterURL {
                                     ModulaRemoteImage(url: url, cacheKey: "reel-poster:\(reel.id)", maximumPixelSize: 480) { phase in
                                         if case .success(let image) = phase {
@@ -913,9 +913,9 @@ struct DiscoverReelsShelf: View {
                                 .foregroundStyle(.white)
                                 .padding(10)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                     .stroke(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
                             )
                             .modulaHeroSource("reel", key: reel.id)

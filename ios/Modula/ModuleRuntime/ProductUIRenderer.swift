@@ -670,7 +670,7 @@ struct ProductUINode: View {
         case "icon":
             Image(systemName: node["icon"]?.string ?? "square.stack.3d.up").foregroundStyle(app.appearance.liveAccent)
         case "image", "media":
-            RoundedRectangle(cornerRadius: 12).fill(.quaternary).frame(height: 120)
+            RoundedRectangle(cornerRadius: ModulaRadius.control).fill(.quaternary).frame(height: 120)
                 .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
         case "button":
             actionButton
@@ -988,7 +988,7 @@ struct ProductUINode: View {
                         }
                     }
                 }
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             }
             if let bindingID = node["binding"]?.string,
                let binding = runtime.currentView?["bindings"]?.array?.first(where: { $0["id"]?.string == bindingID }),
@@ -1086,7 +1086,7 @@ struct ProductUINode: View {
             children
         }
         .padding(12)
-        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .accessibilityIdentifier("product-ui.fallback.\(type)")
     }
 }

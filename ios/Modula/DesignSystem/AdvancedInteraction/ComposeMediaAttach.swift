@@ -161,17 +161,17 @@ struct ComposeMediaAttachStage: View {
                 .padding(12)
                 .frame(maxWidth: .infinity)
                 .background {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(accent.opacity(scheme == .dark ? 0.10 : 0.05))
                 }
                 .modulaGlass(
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
                     interactive: false,
                     tint: accent.opacity(0.18),
                     specular: true
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .strokeBorder(accent.opacity(0.28), lineWidth: 0.9)
                 }
                 .transition(reduceMotion ? .opacity : .asymmetric(
@@ -374,9 +374,9 @@ private struct ComposeMediaLibraryPickerLabel: View {
         }
         .foregroundStyle(Color.primary)
         .padding(14)
-        .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .strokeBorder(accent.opacity(0.35), lineWidth: 0.9)
         }
     }

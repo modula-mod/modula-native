@@ -726,13 +726,13 @@ struct QuickReactionsEditor: View {
                                     .scaleEffect(slot == i ? 1.12 : 1)
                                     .frame(maxWidth: .infinity, minHeight: 56)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                             .strokeBorder(Color.primary, lineWidth: slot == i ? 2 : 0)
                                     }
                                     .contentTransition(.opacity)
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
                             .accessibilityLabel("Slot \(i + 1), \(picks[i])")
                             .accessibilityAddTraits(slot == i ? .isSelected : [])
                         }

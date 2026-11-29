@@ -160,7 +160,7 @@ struct CommunityStoriesFeedView: View {
                 Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity, minHeight: 88)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         }
         .buttonStyle(.modulaPress)
         .accessibilityLabel("Create \(title.lowercased()) story")
@@ -260,7 +260,7 @@ struct CommunityCreateStoryEntry: View {
                 Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity, minHeight: 88)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         }
         .buttonStyle(.modulaPress)
         .disabled(!app.stories.capabilities.create)
@@ -544,7 +544,7 @@ struct CommunityEventDetailView: View {
                     .font(.caption2.weight(.semibold))
             }
             .frame(width: 64, height: 64)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(event.title).font(.title3.bold())
                 Text(event.startsAt.formatted(date: .abbreviated, time: .shortened))

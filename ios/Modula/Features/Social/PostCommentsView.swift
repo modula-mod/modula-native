@@ -584,7 +584,7 @@ struct PostCommentsView: View {
             } isTargeted: { dropTargeted = $0 }
             .overlay {
                 if dropTargeted {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .strokeBorder(app.appearance.liveAccent, style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
                         .padding(8)
                         .allowsHitTesting(false)
@@ -913,7 +913,7 @@ struct PostCommentsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 36)
                 .padding(.horizontal, 16)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .padding(.top, 8)
                 .accessibilityLabel("Loading comments")
             } else if let loadError = store.loadError, store.items.isEmpty {
@@ -945,7 +945,7 @@ struct PostCommentsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
                 .padding(.horizontal, 16)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .padding(.top, 8)
             } else if !searchText.isEmpty && filteredRoots(store).isEmpty {
                 VStack(spacing: 10) {
@@ -960,7 +960,7 @@ struct PostCommentsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             } else {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     // Keyed on scene activity too: polling stops in the background / app switcher
@@ -1862,7 +1862,7 @@ struct CommentMediaGrid: View {
                 }
                 .frame(height: columns == 1 ? min(220, 220 / max(item.aspectRatio ?? 1, 0.6) * (item.aspectRatio ?? 1)) : 120)
                 .frame(maxWidth: columns == 1 ? 260 : .infinity, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .accessibilityLabel(item.kind == .gif ? "GIF" : (item.kind == .video ? "Video" : "Photo"))
             }
         }

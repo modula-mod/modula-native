@@ -1497,7 +1497,7 @@ struct InstalledModulesPanel: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 18) {
                 ForEach(0..<8, id: \.self) { _ in
                     VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                             .fill(Color.primary.opacity(0.07))
                             .aspectRatio(1, contentMode: .fit)
                         Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 8)
@@ -1613,15 +1613,15 @@ struct InstalledModulesPanel: View {
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 52, height: 52)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 LinearGradient(colors: [accent.opacity(0.16), accent.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
             )
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: true)
         }
         .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
         .accessibilityIdentifier("accessory.modules.explore")

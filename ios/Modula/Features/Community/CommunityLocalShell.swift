@@ -271,7 +271,7 @@ struct CommunityLocalBuildersView: View {
                     Divider().padding(.leading, 64)
                     CommunityLocalInfoRow(symbol: "calendar", tint: .blue, title: "Events", subtitle: "None scheduled")
                 }
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
                 tabs
                 tabBody
             }
@@ -432,7 +432,7 @@ struct CommunityLocalBuildersView: View {
 struct CommunityLocalMark: View {
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .fill(Color(red: 0.09, green: 0.11, blue: 0.14))
             ModulaUnitMark(style: .solid(.white))
                 .padding(10)
@@ -449,7 +449,7 @@ struct CommunityLocalPanel<Content: View>: View {
         content()
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
     }
 }
 
@@ -636,7 +636,7 @@ struct CommunityLocalSettingsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
     }
 
     private func comingSoonRow(_ title: String, symbol: String) -> some View {
@@ -832,7 +832,7 @@ struct CommunityLocalEventView: View {
                             .font(.caption2.weight(.semibold))
                     }
                     .frame(width: 64, height: 64)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, specular: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Not scheduled")
                     VStack(alignment: .leading, spacing: 4) {
@@ -875,7 +875,7 @@ struct CommunityLocalEventView: View {
                     Divider().padding(.leading, 64)
                     CommunityLocalInfoRow(symbol: "person.2", tint: .purple, title: settings.interestedOnDevice ? "You’re interested on this device" : "Headcount isn’t available", subtitle: "No attendee route yet")
                 }
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
                 VStack(alignment: .leading, spacing: 8) {
                     ModulaSectionHeader(title: "About this event")
                     Text("Workshops and calls need a community events endpoint. Until then this page stays empty of dates, hosts and headcounts.")
@@ -908,7 +908,7 @@ struct CommunityLocalInfoRow: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 40, height: 40)
-                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)

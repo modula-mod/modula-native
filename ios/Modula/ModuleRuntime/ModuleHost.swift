@@ -303,7 +303,7 @@ private struct ModuleOpeningOverlay: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 20)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Opening \(name)")

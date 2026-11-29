@@ -240,7 +240,7 @@ struct ModulaUnitGalleryView: View {
                     GridRow {
                         cell("Solid") { ModulaUnitMark(style: .solid()) }
                         cell("Mono") { ModulaUnitMark(style: .mono).foregroundStyle(.tint) }
-                        cell("Neon") { ModulaUnitMark(style: .neon()).padding(6).background(.black, in: RoundedRectangle(cornerRadius: 18, style: .continuous)) }
+                        cell("Neon") { ModulaUnitMark(style: .neon()).padding(6).background(.black, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)) }
                     }
                     GridRow {
                         cell("Glass") { ModulaUnitMark(style: .glass()) }

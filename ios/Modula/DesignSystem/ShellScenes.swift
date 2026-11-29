@@ -92,7 +92,7 @@ struct ShellSceneCoverPicker: View {
                                     .scaledToFill()
                                     .frame(height: 108)
                                     .frame(maxWidth: .infinity)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                                 Text(scene.title)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)

@@ -28,7 +28,7 @@ struct MolibooStyleSheet: View {
                         ForEach(MolibooEnvironment.allCases) { e in
                             Button { environment = e.rawValue } label: {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                                         .fill(LinearGradient(colors: e.sky, startPoint: .top, endPoint: .bottom))
                                         .overlay {
                                             Image(systemName: e.symbol)
@@ -37,7 +37,7 @@ struct MolibooStyleSheet: View {
                                         }
                                         .frame(height: 88)
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                                                 .strokeBorder(environment == e.rawValue ? Color.primary : Color.primary.opacity(0.06),
                                                               lineWidth: environment == e.rawValue ? 2 : 0.5)
                                         )

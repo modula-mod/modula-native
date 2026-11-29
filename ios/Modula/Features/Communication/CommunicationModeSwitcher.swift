@@ -243,7 +243,7 @@ struct CommunicationModeMenu: View {
             }
         }
         .padding(6)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 8)
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))

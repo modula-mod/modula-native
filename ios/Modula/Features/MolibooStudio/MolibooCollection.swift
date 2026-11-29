@@ -232,7 +232,7 @@ struct MolibooCollectionView: View {
                 .background(teal.gradient, in: Capsule())
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
     }
 
     private var filterBar: some View {
@@ -255,13 +255,13 @@ struct MolibooCollectionView: View {
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .fill(has3D
                               ? AnyShapeStyle(LinearGradient(colors: [(pal?.light ?? teal).opacity(0.9), (pal?.mid ?? teal).opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
                               : AnyShapeStyle(Color.secondary.opacity(0.12)))
                         .overlay {
                             if selected {
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                                     .fill(.white.opacity(0.16))
                                     .molibooHoloFoil(0.5, animated: !reduceMotion)
                             }
@@ -324,11 +324,11 @@ struct MolibooCollectionView: View {
             }
             .padding(10)
             .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                     .fill(Color(uiColor: .secondarySystemGroupedBackground))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                     .strokeBorder(selected ? teal : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5)
             )
         }

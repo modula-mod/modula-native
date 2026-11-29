@@ -114,8 +114,8 @@ struct ModulaInlineCamera: View {
             .padding(10)
         }
         .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.8) }
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.8) }
         .animation(.snappy, value: camera.isRecording)
         .accessibilityIdentifier(idPrefix)
         .onAppear {

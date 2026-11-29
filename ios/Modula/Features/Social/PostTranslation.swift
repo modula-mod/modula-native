@@ -29,7 +29,7 @@ struct PostTranslationControl: View {
                         .foregroundStyle(.primary)
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(app.appearance.liveAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(app.appearance.liveAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                         .transition(.opacity)
                 }
                 Button {

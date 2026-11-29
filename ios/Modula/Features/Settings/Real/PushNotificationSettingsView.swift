@@ -364,7 +364,7 @@ struct PushPrePromptSheet: View {
             }
             .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
             VStack(spacing: ModulaSpacing.xs) {
                 ModulaButton(title: "Turn On Notifications", symbol: "bell") {
                     Task { await app.push.requestPermission() }

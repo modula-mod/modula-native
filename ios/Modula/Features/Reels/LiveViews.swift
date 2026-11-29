@@ -339,7 +339,7 @@ struct LiveRoomView: View {
                             Text(comment.text).font(.subheadline).foregroundStyle(.white)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .id(comment.id)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
@@ -469,7 +469,7 @@ struct LiveSummaryView: View {
             Text(label).font(.caption).foregroundStyle(.white.opacity(0.7))
         }
         .frame(maxWidth: .infinity).padding(.vertical, 14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
     }
 }
 

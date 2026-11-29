@@ -133,7 +133,7 @@ struct ReactionPeopleView: View {
                     .padding(.vertical, 10).padding(.horizontal, 12)
                     .background {
                         if selected {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06))
+                            RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(Color.primary.opacity(0.06))
                         }
                     }
                     .contentShape(Rectangle())

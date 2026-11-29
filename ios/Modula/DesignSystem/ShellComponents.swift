@@ -437,7 +437,7 @@ struct Lab30TiltBadge: View {
             Text(title).font(.caption.weight(.semibold))
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), specular: true)
         .rotation3DEffect(.degrees(Double(drag.width) / 4), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
         .rotation3DEffect(.degrees(Double(-drag.height) / 4), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
         .gesture(DragGesture(minimumDistance: 0)
@@ -681,7 +681,7 @@ struct Lab30DraftTrayView: View {
                             .frame(width: 150, alignment: .leading).padding(10)
                         }
                         .buttonStyle(.plain)
-                        .modulaGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .contextMenu { Button("Delete draft", systemImage: "trash", role: .destructive) { tray.remove(d) } }
                     }
                 }.padding(.horizontal, 16)
@@ -753,8 +753,8 @@ struct Lab30RichLinkCard: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         }
         .buttonStyle(.plain)
         .task(id: url) { await load() }
@@ -796,7 +796,7 @@ struct Lab30CoachMarksOverlay: View {
                     }
                 }
                 .padding(18)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
                 .padding(.horizontal, 16).padding(.bottom, 110)
                 .id(mark.id)
                 .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
@@ -905,12 +905,12 @@ struct Lab30SettingsRedesignPreview: View {
                                     if row.id != rows.last?.id { Divider().padding(.leading, 56) }
                                 }
                             }
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
                         }
                     }
                 }
                 VStack(spacing: 0) { Lab30SoundToggle().padding(14); Divider(); Lab30SeasonPicker().padding(14) }
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
             }.padding(16)
         }
         .navigationTitle("Settings (preview)")
@@ -934,7 +934,7 @@ struct Lab30ModuleLauncher: View {
                         VStack(spacing: 6) {
                             Image(systemName: m.symbol).font(.title2).foregroundStyle(.white)
                                 .frame(width: 60, height: 60)
-                                .background(m.tint.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .background(m.tint.gradient, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                             Text(m.name).font(.caption).lineLimit(1)
                         }
                     }
@@ -966,7 +966,7 @@ struct Lab30AccountSwitcher: View {
                 Label("Add account", systemImage: "plus.circle").padding(14).frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
         }
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
     }
     private func row(_ a: Lab30LocalAccount, selected: Bool) -> some View {
         HStack(spacing: 12) {
@@ -1023,14 +1023,14 @@ struct Lab30MentionField: View {
                             }.buttonStyle(.plain)
                         }
                     }
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             TextField(prompt, text: $text, axis: .vertical)
                 .textFieldStyle(.plain).lineLimit(1...5)
                 .padding(.horizontal, 14).padding(.vertical, 11)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         }
         .animation(.snappy, value: query)
     }

@@ -514,7 +514,7 @@ struct MolibooLivingStudioView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(selected ? .white : .primary)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true,
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true,
                                  tint: selected ? teal : Color.primary.opacity(0.06), prominent: selected)
                     .accessibilityIdentifier("studio.expr.\(e.rawValue)")
                     .accessibilityAddTraits(selected ? .isSelected : [])

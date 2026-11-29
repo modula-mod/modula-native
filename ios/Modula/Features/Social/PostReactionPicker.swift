@@ -86,7 +86,7 @@ struct PostReactionPicker: View {
             }
         }
         .padding(8)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
         .overlay { PickerReactionBurst(glyph: burst, trigger: burstTrigger).allowsHitTesting(false) }
         .sheet(isPresented: $showsEmojiPanel) {

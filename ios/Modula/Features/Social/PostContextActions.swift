@@ -628,7 +628,7 @@ private struct PostMenuOverlay: View {
             .contentShape(Rectangle())
             .background {
                 if lit {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                         .fill(.white.opacity(0.14))
                         .padding(.horizontal, 8)
                         .matchedGeometryEffect(id: "highlight", in: highlightSpace)
@@ -659,15 +659,15 @@ private struct PostMenuOverlay: View {
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, minHeight: 58)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .fill(.white.opacity(lit ? 0.22 : 0.10))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                             .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
                     )
             )
             .scaleEffect(lit && !calm ? 1.06 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         }
         .buttonStyle(PostMenuRowStyle())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { center.itemFrames[key] = $0 }
@@ -817,7 +817,7 @@ private struct PostMenuRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
                     .padding(.horizontal, 8)
             )
@@ -1115,7 +1115,7 @@ struct PostLivePreview: View {
                 }
                 .frame(height: 210)
                 .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                     if media?.isVideo == true {
                         Image(systemName: "play.fill")
@@ -1146,10 +1146,10 @@ struct PostLivePreview: View {
             }
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                 .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
     }
 }
 

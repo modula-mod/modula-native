@@ -46,7 +46,7 @@ struct ContextCatalogPage: View {
                     Text("Latest action: \(latestAction)").font(.caption).foregroundStyle(.secondary)
                     Text("Long-press this source")
                         .frame(maxWidth: .infinity, minHeight: 88)
-                        .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                        .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.tile))
                         .modulaContextMenu(actions: actions) { latestAction = $0.title }
                 }
                 CatalogLabSection(title: "Context Menu + Preview") {
@@ -73,7 +73,7 @@ struct ContextCatalogPage: View {
                     ) {
                         Label("Edge source", systemImage: "hand.tap")
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
-                            .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.control))
                     } preview: {
                         Text("A deliberately longer preview verifies wrapping, Dynamic Type, bottom-edge placement, and bounded actions without clipping.")
                             .fixedSize(horizontal: false, vertical: true)

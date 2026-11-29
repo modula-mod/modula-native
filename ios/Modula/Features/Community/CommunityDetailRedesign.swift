@@ -412,7 +412,7 @@ struct CommunityDetailRedesignView: View {
                             .font(.caption2.weight(.semibold))
                     }
                     .frame(width: 64, height: 64)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, specular: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(event.title).font(.title3.bold())
                         Text(event.startsAt.formatted(date: .abbreviated, time: .shortened))
@@ -500,7 +500,7 @@ struct CommunityDetailRedesignView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("community.detail.resource.settings")
         }
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
     }
 
     // MARK: - Feed (mockup 5)
@@ -664,7 +664,7 @@ struct CommunityDetailRedesignView: View {
                     )
                 }
             }
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
         }
     }
 

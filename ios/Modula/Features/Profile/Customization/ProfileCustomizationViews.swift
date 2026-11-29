@@ -160,7 +160,7 @@ struct FeaturedModulesEditor: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
             } else {
                 row(title: "Featured", items: featured, isFeatured: true)
@@ -262,7 +262,7 @@ struct ProfileVisitorPreviewBanner: View {
                 .font(.caption.weight(.semibold))
         }
         .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .accessibilityIdentifier("profile.visitor.preview")
     }
 }

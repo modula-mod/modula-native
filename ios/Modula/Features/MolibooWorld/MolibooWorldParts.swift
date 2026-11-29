@@ -279,7 +279,7 @@ struct MolibooStatusPanel: View {
             }
         }
         .padding(16)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
         .accessibilityIdentifier("care.status")
     }
 }
@@ -326,8 +326,8 @@ struct MolibooActionTile: View {
                 .lineLimit(1).frame(height: 14)
             }
             .frame(maxWidth: .infinity).frame(height: 116)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -376,7 +376,7 @@ struct MolibooMomentsList: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("care.moments")
     }
 }
@@ -444,7 +444,7 @@ struct MolibooStickerSheet: View {
                                 } label: {
                                     MolibooStickerArt(kind: kind, expression: e, size: 100)
                                         .padding(4)
-                                        .background(kind.palette.mid.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                        .background(kind.palette.mid.opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                                 }
                                 .buttonStyle(MolibooSpringPressStyle())
                                 .accessibilityLabel("\(name) \(e.label) sticker")
@@ -646,7 +646,7 @@ struct MolibooGoalsCard: View {
             }
         }
         .padding(16)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
         .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.75), value: done)
         .accessibilityIdentifier("care.goals")
     }
@@ -687,7 +687,7 @@ struct MolibooFeelingRow: View {
                 }
             }
             .padding(.vertical, 8)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
             .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.7), value: feelingsRaw)
             .accessibilityIdentifier("care.feelings.week")
         }
@@ -705,7 +705,7 @@ struct MolibooFeelingRow: View {
                         Text(f.label).font(.caption2.weight(.semibold)).foregroundStyle(picked == f ? .primary : .secondary)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("I feel \(f.label.lowercased())")
@@ -744,7 +744,7 @@ struct MolibooGamesRow: View {
                         Spacer(minLength: 0)
                     }
                     .padding(12).frame(maxWidth: .infinity, minHeight: 72)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.96))
                 .accessibilityIdentifier("care.game.\(g.rawValue)")
@@ -787,7 +787,7 @@ private struct MolibooGameChrome<Content: View>: View {
                         .buttonStyle(.plain)
                     }
                     .padding(20)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
             }
@@ -925,7 +925,7 @@ struct MolibooMemoryGame: View {
                     let up = faceUp.contains(i) || matched.contains(i)
                     Button { flip(i) } label: {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                 .fill(up ? AnyShapeStyle(Color.primary.opacity(0.06)) : AnyShapeStyle(Color(red: 0.45, green: 0.45, blue: 0.85).gradient))
                             Image(systemName: up ? cards[i] : "questionmark")
                                 .font(.system(size: 26, weight: .semibold))
