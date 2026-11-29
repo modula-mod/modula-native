@@ -311,6 +311,8 @@ enum ModulaImagePrefetcher {
         return 6
     }
 
+    @MainActor static func forgetRequested() { requested.removeAll(keepingCapacity: false) }
+
     @MainActor static func prefetch(url: URL?, cacheKey: String, maximumPixelSize: CGFloat, client: GreenfieldClient) {
         guard let url, !requested.contains(cacheKey),
               ModulaRemoteImageCache.shared.image(for: cacheKey, atLeast: maximumPixelSize) == nil else { return }
@@ -385,13 +387,51 @@ private actor ModulaRemoteImagePipeline {
 }
 
 @MainActor
-private final class ModulaRemoteImageCache {
+final class ModulaRemoteImageCache {
     static let shared = ModulaRemoteImageCache()
     private let storage = NSCache<NSString, UIImage>()
 
+    private var observers: [NSObjectProtocol] = []
+
     private init() {
+        // Round 12 memory: limits scale with the device instead of a flat 160 + 40 MB, which was
+        // over a fifth of what a 3 GB phone gives a foreground app before jetsam.
+        let limits = Self.limits(physicalMemory: ProcessInfo.processInfo.physicalMemory)
         storage.countLimit = 260
-        storage.totalCostLimit = 160 * 1_024 * 1_024
+        storage.totalCostLimit = limits.large
+        small.totalCostLimit = limits.small
+        let center = NotificationCenter.default
+        // Memory warning: drop the large tier (feed photos re-decode from the disk cache, no network)
+        // and keep the small one (avatars), which is cheap and on nearly every screen.
+        observers.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ModulaRemoteImageCache.shared.purge(keepSmall: true) }
+        })
+        // Background: release the large tier so a suspended Modula is a smaller jetsam target and
+        // is still there when you come back. Avatars stay so the first frame back isn't blank.
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ModulaRemoteImageCache.shared.purge(keepSmall: true) }
+        })
+    }
+
+    /// Decoded-image budgets (bytes) for the large and small tiers, from physical memory.
+    /// ≤2 GB: 48 + 16 MB, ≤4 GB: 96 + 32 MB, ≤6 GB: 140 + 40 MB, above: 180 + 48 MB.
+    nonisolated static func limits(physicalMemory: UInt64) -> (large: Int, small: Int) {
+        let gb: UInt64 = 1_024 * 1_024 * 1_024
+        let mb = 1_024 * 1_024
+        switch physicalMemory {
+        case ..<(2 * gb + gb / 2): return (48 * mb, 16 * mb)
+        case ..<(4 * gb + gb / 2): return (96 * mb, 32 * mb)
+        case ..<(6 * gb + gb / 2): return (140 * mb, 40 * mb)
+        default: return (180 * mb, 48 * mb)
+        }
+    }
+
+    func purge(keepSmall: Bool) {
+        storage.removeAllObjects()
+        if !keepSmall { small.removeAllObjects() }
+        complete.removeAll(keepingCapacity: false)
+        // Purged keys must be prefetchable again, or they'd only load once they're on screen.
+        ModulaImagePrefetcher.forgetRequested()
     }
 
     /// Avatars / story-tray rings / icons: tiny, reused everywhere, and previously

@@ -77,7 +77,8 @@ struct RootView: View {
                 delegate.environment = app
                 delegate.consumePendingShortcutIfNeeded()
             }
-            app.refreshQuickActions()
+            // Round 12 launch: quick actions are refreshed by bootstrapLaunch's deferred utility task
+            // (and on every return to the foreground); calling it here too put it on the first-frame path.
             #if DEBUG
             openQALaunchTarget()
             #endif

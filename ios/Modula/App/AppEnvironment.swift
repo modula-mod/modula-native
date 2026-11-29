@@ -313,8 +313,14 @@ final class AppEnvironment {
     }
 
     func refreshQuickActions() {
-        UIApplication.shared.shortcutItems = QuickActionMapper.shortcutItems(capabilities: commandCapabilities())
+        let items = QuickActionMapper.shortcutItems(capabilities: commandCapabilities())
+        // Round 12: only hand SpringBoard a new list when it changed (this runs on every foreground).
+        let signature = items.map { "\($0.type)|\($0.localizedTitle)" }
+        guard signature != lastQuickActionSignature else { return }
+        lastQuickActionSignature = signature
+        UIApplication.shared.shortcutItems = items
     }
+    @ObservationIgnored private var lastQuickActionSignature: [String]?
 
     func bootstrapLaunch() async {
         ModulaSignpost.begin("Bootstrap")
