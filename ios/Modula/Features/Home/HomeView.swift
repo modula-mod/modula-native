@@ -2137,10 +2137,12 @@ struct HomeSectionEditor: View {
     private var activePreset: HomePreset? { HomePreset.allCases.first { HomeSectionLayout.encode(entries) == $0.raw } }
 
     var body: some View {
+        // Speed: resolved once per render (each preset chip used to re-encode the whole layout 5×).
+        let active = activePreset
         NavigationStack {
             List {
                 Section {
-                    preview
+                    preview(active: active)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
@@ -2148,7 +2150,7 @@ struct HomeSectionEditor: View {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(HomePreset.allCases) { preset in
-                                let on = activePreset == preset
+                                let on = active == preset
                                 Button {
                                     withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                                         entries = HomeSectionLayout.decode(preset.raw)
@@ -2220,7 +2222,7 @@ struct HomeSectionEditor: View {
                 } header: {
                     Text("Sections")
                 } footer: {
-                    Text("Drag to reorder. Your feed always stays at the bottom. Weather arrives when the server offers it.")
+                    Text("Drag to reorder. Your feed always stays at the bottom.")
                 }
             }
             .toggleStyle(SettingsHapticToggleStyle())
@@ -2230,7 +2232,7 @@ struct HomeSectionEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Reset") {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                             entries = HomeSectionLayout.decode(HomeSectionLayout.defaultRaw)
                         }
                         optionsRaw = ""
@@ -2252,12 +2254,13 @@ struct HomeSectionEditor: View {
     }
 
     /// Miniature Home: a bar per visible section in order, springing as you edit.
-    private var preview: some View {
+    private func preview(active activePreset: HomePreset?) -> some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(spacing: 4) {
                 Capsule().fill(Color.primary.opacity(0.25)).frame(width: 28, height: 4).padding(.bottom, 4)
+                let options = HomeSectionOptions.decode(optionsRaw)
                 ForEach(visibleSections.prefix(9)) { section in
-                    let opt = HomeSectionOptions.value(section, in: optionsRaw)
+                    let opt = options[section] ?? HomeSectionOptions.Value()
                     HStack(spacing: 4) {
                         Image(systemName: section.symbol).font(.system(size: 7, weight: .bold))
                         RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(0.35)).frame(height: 3)
