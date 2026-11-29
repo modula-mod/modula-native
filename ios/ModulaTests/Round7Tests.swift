@@ -47,4 +47,29 @@ final class Round7Tests: XCTestCase {
         XCTAssertEqual(ModulaGrid.cardColumns(width: 361, minimumCard: 150, accessibilitySize: true), 1)
         XCTAssertEqual(ModulaGrid.cardColumns(width: 120, minimumCard: 150), 1)
     }
+
+    // MARK: Rows
+
+    func testIconRowSeparatorStartsUnderTheTitle() {
+        XCTAssertEqual(ModulaLayout.iconRowTextInset, ModulaLayout.iconTile + ModulaLayout.iconRowSpacing)
+        XCTAssertEqual(ModulaLayout.iconRowTextInset, 42)
+        XCTAssertGreaterThanOrEqual(ModulaLayout.iconRowHeight, ModulaLayout.minimumTouch)
+    }
+
+    func testLayoutPreferenceKeysAreNamespacedAndDistinct() {
+        XCTAssertTrue(ModulaGridSize.storageKey.hasPrefix("layout."))
+        XCTAssertTrue(ModulaReadableWidthPreference.storageKey.hasPrefix("layout."))
+        XCTAssertNotEqual(ModulaGridSize.storageKey, ModulaReadableWidthPreference.storageKey)
+        XCTAssertEqual(ModulaGridSize(rawValue: "standard"), .standard)
+        XCTAssertEqual(Set(ModulaGridSize.allCases.map(\.title)).count, ModulaGridSize.allCases.count)
+    }
+
+    func testGridSizesAreStrictlyOrdered() {
+        XCTAssertGreaterThan(ModulaGridSize.large.targetTile, ModulaGridSize.standard.targetTile)
+        XCTAssertGreaterThan(ModulaGridSize.standard.targetTile, ModulaGridSize.compact.targetTile)
+        for width: CGFloat in [375, 393, 440, 820, 1024] {
+            XCTAssertLessThanOrEqual(ModulaGrid.mediaColumns(width: width, size: .large), ModulaGrid.mediaColumns(width: width))
+            XCTAssertLessThanOrEqual(ModulaGrid.mediaColumns(width: width), ModulaGrid.mediaColumns(width: width, size: .compact))
+        }
+    }
 }

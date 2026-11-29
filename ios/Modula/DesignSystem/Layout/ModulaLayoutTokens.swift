@@ -111,11 +111,17 @@ enum ModulaGrid {
 
 // MARK: - Readable width
 
+/// Settings › Appearance › "Centre Wide Layouts" (on by default).
+enum ModulaReadableWidthPreference {
+    static let storageKey = "layout.readableWidth.enabled"
+}
+
 private struct ModulaReadableWidth: ViewModifier {
     var maxWidth: CGFloat
+    @AppStorage(ModulaReadableWidthPreference.storageKey) private var enabled = true
     func body(content: Content) -> some View {
         content
-            .frame(maxWidth: maxWidth)
+            .frame(maxWidth: enabled ? maxWidth : .infinity)
             .frame(maxWidth: .infinity)
     }
 }
