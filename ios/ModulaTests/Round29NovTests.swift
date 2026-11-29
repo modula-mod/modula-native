@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -63,5 +64,27 @@ final class Round29NovTests: XCTestCase {
         XCTAssertNil(GreenfieldTimestamp.parse("not a date"))
         XCTAssertNil(GreenfieldTimestamp.parse(nil))
         XCTAssertEqual(ModulaISODate.string(plain!), "2026-11-29T19:47:00Z")
+    }
+
+    // MARK: Story filters off the main actor
+
+    @MainActor
+    func testAsyncStoryFilterMatchesTheMainActorRenderAndThumbnailsCoverTheCatalog() async {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24), format: format).image { ctx in
+            UIColor(red: 0.85, green: 0.12, blue: 0.2, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        let untouched = await StoryFilterEngine.applyAsync("none", to: image)
+        XCTAssertTrue(untouched === image)
+        let zero = await StoryFilterEngine.applyAsync("bw", to: image, intensity: 0)
+        XCTAssertTrue(zero === image)
+        let mono = await StoryFilterEngine.applyAsync("bw", to: image)
+        XCTAssertFalse(mono === image)
+        XCTAssertEqual(mono.size, image.size)
+        let ids = StoryFilter.catalog.map(\.id)
+        let thumbs = await StoryFilterEngine.thumbnails(for: image, filterIDs: ids)
+        XCTAssertEqual(Set(thumbs.keys), Set(ids))
     }
 }

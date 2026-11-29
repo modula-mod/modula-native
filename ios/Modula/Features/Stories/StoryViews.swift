@@ -1559,9 +1559,34 @@ enum StoryFilterEngine {
 
     @MainActor
     static func apply(_ filter: StoryFilter, to image: UIImage, intensity: Double = 1) -> UIImage {
-        guard filter.id != "none", intensity > 0.01, let cg = image.cgImage else { return image }
+        applySync(filter.id, to: image, intensity: intensity)
+    }
+
+    /// Speed: renders the look on a background executor. A full-resolution (2160 px) Core Image render used to
+    /// run on the main actor on every filter change / slider settle, and the ~20 live strip thumbnails were all
+    /// rendered on main when a photo was picked (a visible hitch as the editor opened).
+    static func applyAsync(_ filterID: String, to image: UIImage, intensity: Double = 1) async -> UIImage {
+        guard filterID != "none", intensity > 0.01 else { return image }
+        return await Task.detached(priority: .userInitiated) { applySync(filterID, to: image, intensity: intensity) }.value
+    }
+
+    /// Strip thumbnails for every look, rendered off the main actor in one pass.
+    static func thumbnails(for thumb: UIImage, filterIDs: [String]) async -> [String: UIImage] {
+        await Task.detached(priority: .utility) {
+            var thumbs: [String: UIImage] = [:]
+            thumbs.reserveCapacity(filterIDs.count)
+            for id in filterIDs {
+                if Task.isCancelled { break }
+                thumbs[id] = applySync(id, to: thumb, intensity: 1)
+            }
+            return thumbs
+        }.value
+    }
+
+    nonisolated static func applySync(_ filterID: String, to image: UIImage, intensity: Double = 1) -> UIImage {
+        guard filterID != "none", intensity > 0.01, let cg = image.cgImage else { return image }
         let source = CIImage(cgImage: cg)
-        var output = ciApply(filter.id, to: source).cropped(to: source.extent)
+        var output = ciApply(filterID, to: source).cropped(to: source.extent)
         if intensity < 0.99 {
             output = source.applyingFilter("CIDissolveTransition", parameters: [
                 kCIInputTargetImageKey: output,
@@ -4312,7 +4337,8 @@ struct StoryCreateView: View {
         refilterTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(40))
             guard !Task.isCancelled, let sourceImage else { return }
-            let filtered = StoryFilterEngine.apply(filter, to: sourceImage, intensity: filterIntensity)
+            let filtered = await StoryFilterEngine.applyAsync(filter.id, to: sourceImage, intensity: filterIntensity)
+            guard !Task.isCancelled, sourceImage === self.sourceImage else { return }
             filteredPreview = fx.isIdentity ? filtered : StoryFilterEngine.applyFX(fx, to: filtered, maskSource: sourceImage)
             scheduleBake(delay: 0)
         }
@@ -4352,13 +4378,13 @@ struct StoryCreateView: View {
         gradientBG = nil
         collageLayout = nil
         collageImages = []
-        filteredPreview = StoryFilterEngine.apply(filter, to: base, intensity: filterIntensity)
+        filteredPreview = await StoryFilterEngine.applyAsync(filter.id, to: base, intensity: filterIntensity)
         withAnimation(spring) { showsCamera = false }
         HapticEngine.shared.play(.success)
         scheduleBake(delay: 0)
         if let thumb = await base.byPreparingThumbnail(ofSize: CGSize(width: 140, height: 140)) {
-            var thumbs: [String: UIImage] = [:]
-            for item in StoryFilter.catalog { thumbs[item.id] = StoryFilterEngine.apply(item, to: thumb) }
+            let thumbs = await StoryFilterEngine.thumbnails(for: thumb, filterIDs: StoryFilter.catalog.map(\.id))
+            guard sourceImage === base else { return }
             filterThumbs = thumbs
         }
     }
