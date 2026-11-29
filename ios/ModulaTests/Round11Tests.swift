@@ -175,4 +175,22 @@ final class Round11Tests: XCTestCase {
         XCTAssertTrue(TrendingTagCounter.top(from: ["#one"]).isEmpty)
         XCTAssertEqual(TrendingTagCounter.top(from: ["#one"], minimumPosts: 1).count, 1)
     }
+
+    // MARK: Profile card
+
+    func testProfileCardDetailCutsAtAWordAndFlattensLines() {
+        XCTAssertNil(ModulaCodeSubject.cardDetail("   "))
+        XCTAssertEqual(ModulaCodeSubject.cardDetail("Builder\nof modules"), "Builder of modules")
+        let long = String(repeating: "word ", count: 60)
+        let cut = ModulaCodeSubject.cardDetail(long) ?? ""
+        XCTAssertTrue(cut.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(cut.count, 141)
+        XCTAssertFalse(cut.dropLast().hasSuffix(" "))
+    }
+
+    func testProfileCardStatsSkipZeroesAndSingularise() {
+        XCTAssertNil(ModulaCodeSubject.cardStats(followers: 0, posts: 0))
+        XCTAssertEqual(ModulaCodeSubject.cardStats(followers: 1, posts: 0), "1 follower")
+        XCTAssertEqual(ModulaCodeSubject.cardStats(followers: 0, posts: 1), "1 post")
+    }
 }

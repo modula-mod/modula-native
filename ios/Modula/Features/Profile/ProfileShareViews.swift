@@ -35,6 +35,9 @@ struct ModulaCodeSubject: Equatable {
     var initials: String
     var isVerified = false
     var kind: String = "Profile"
+    /// Round 11: profile card extras on the exported image — short bio and public counts.
+    var detail: String? = nil
+    var stats: String? = nil
 
     init(title: String, subtitle: String?, url: URL, avatarURL: URL? = nil, initials: String, isVerified: Bool = false, kind: String = "Profile") {
         self.title = title
@@ -56,6 +59,26 @@ struct ModulaCodeSubject: Equatable {
             isVerified: profile.isVerified,
             kind: "Profile"
         )
+        let bio = (profile.headline ?? profile.bio).trimmingCharacters(in: .whitespacesAndNewlines)
+        detail = Self.cardDetail(bio)
+        stats = Self.cardStats(followers: profile.followerCount, posts: profile.postCount)
+    }
+
+    /// Up to ~140 characters, cut at a word boundary (the card is a fixed-size image).
+    static func cardDetail(_ text: String, limit: Int = 140) -> String? {
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !flat.isEmpty else { return nil }
+        guard flat.count > limit else { return flat }
+        let head = flat.prefix(limit)
+        let cut = head.lastIndex(of: " ").map { head[..<$0] } ?? head
+        return String(cut) + "…"
+    }
+
+    static func cardStats(followers: Int, posts: Int) -> String? {
+        var parts: [String] = []
+        if followers > 0 { parts.append(followers == 1 ? "1 follower" : "\(followers.formatted(.number.notation(.compactName))) followers") }
+        if posts > 0 { parts.append(posts == 1 ? "1 post" : "\(posts.formatted(.number.notation(.compactName))) posts") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     init(payload: SharePayload) {
@@ -695,11 +718,26 @@ struct ModulaCodeExportCard: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(.white)
                     .lineLimit(2)
+                    .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
                 if let subtitle = subject.subtitle {
                     Text(subtitle)
                         .font(.headline)
                         .foregroundStyle(.white.opacity(0.8))
+                }
+                if let detail = subject.detail {
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 6)
+                }
+                if let stats = subject.stats {
+                    Text(stats)
+                        .font(.footnote.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(.top, 2)
                 }
             }
             Text("Scan with your camera to open on Modula")
