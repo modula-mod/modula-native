@@ -1,3 +1,5 @@
+import AVFoundation
+import Combine
 import SwiftUI
 import UIKit
 
@@ -389,5 +391,53 @@ struct CallDetailSheet: View {
         }
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Audio route
+
+enum CallAudioRoute {
+    /// SF Symbol for an output port, so the audio panel shows *where* sound is going at a glance.
+    nonisolated static func symbol(for port: AVAudioSession.Port?) -> String {
+        switch port {
+        case .builtInSpeaker?: return "speaker.wave.2.fill"
+        case .headphones?: return "headphones"
+        case .bluetoothA2DP?, .bluetoothHFP?, .bluetoothLE?: return "airpods"
+        case .carAudio?: return "car.fill"
+        case .airPlay?: return "airplayaudio"
+        case .HDMI?: return "tv"
+        case .usbAudio?: return "cable.connector"
+        default: return "iphone"
+        }
+    }
+}
+
+/// The live audio output (name + icon). Updates when you connect AirPods, plug in headphones or
+/// switch to the speaker — the old label was read once and went stale.
+struct CallAudioRouteLabel: View {
+    @State private var name = CallMediaEngine.currentAudioRouteName()
+    @State private var port = AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: CallAudioRoute.symbol(for: port))
+                .font(.subheadline.weight(.semibold))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Audio output")
+                    .font(.subheadline.weight(.semibold))
+                Text(name)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification).receive(on: RunLoop.main)) { _ in
+            name = CallMediaEngine.currentAudioRouteName()
+            port = AVAudioSession.sharedInstance().currentRoute.outputs.first?.portType
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Audio output, \(name)")
     }
 }

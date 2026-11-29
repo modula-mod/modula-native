@@ -246,13 +246,13 @@ struct CallScreen: View {
     /// Tapping anywhere (including the pill) brings the controls back.
     private var hiddenStatusPill: some View {
         VStack(alignment: .center, spacing: 2) {
-            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
             CallStatusText(session: session).font(.caption)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
+        .modulaGlass(in: Capsule(), interactive: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 12)
         .transition(.opacity)
@@ -267,7 +267,7 @@ struct CallScreen: View {
                     Image(systemName: "chevron.down")
                         .font(.body.weight(.semibold))
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .modulaGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(CallPressStyle())
                 .accessibilityLabel("Minimise call")
@@ -420,13 +420,8 @@ struct CallScreen: View {
     private var audioPanel: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Audio output")
-                        .font(.subheadline.weight(.semibold))
-                    Text(CallMediaEngine.currentAudioRouteName())
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
+                // Round 12: live route with an icon (AirPods, speaker, car…); it used to be read once.
+                CallAudioRouteLabel()
                 Spacer()
                 CallAudioRoutePicker()
             }

@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Modula
 
@@ -80,5 +81,13 @@ final class Round12Tests: XCTestCase {
         XCTAssertTrue(CallPictureInPicturePreference.isEnabled)
         defaults.set(false, forKey: CallPictureInPicturePreference.key)
         XCTAssertFalse(CallPictureInPicturePreference.isEnabled)
+    }
+
+    func testAudioRouteSymbols() {
+        XCTAssertEqual(CallAudioRoute.symbol(for: .builtInSpeaker), "speaker.wave.2.fill")
+        XCTAssertEqual(CallAudioRoute.symbol(for: .bluetoothA2DP), "airpods")
+        XCTAssertEqual(CallAudioRoute.symbol(for: .carAudio), "car.fill")
+        XCTAssertEqual(CallAudioRoute.symbol(for: .builtInReceiver), "iphone")
+        XCTAssertEqual(CallAudioRoute.symbol(for: nil), "iphone")
     }
 }
