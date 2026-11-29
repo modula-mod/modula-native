@@ -120,11 +120,13 @@ final class SpatialNavigationTests: XCTestCase {
     }
 
     func testSheetGeometryLeavesANarrowHomeStrip() {
+        // Profile sheet and sidebar deliberately cover 95% of the width (Andy, Nov 2026),
+        // leaving a ~20 pt strip of Home visible on a 402 pt iPhone.
         let width = SpatialSheetMetrics.sheetWidth(for: 402)
         let gutter = 402 - width
-        XCTAssertGreaterThanOrEqual(gutter, 8)
-        XCTAssertLessThanOrEqual(gutter, 12)
-        XCTAssertGreaterThanOrEqual(width / 402, 0.97)
+        XCTAssertEqual(width / 402, 0.95, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(gutter, 16)
+        XCTAssertLessThanOrEqual(gutter, 24)
         XCTAssertGreaterThanOrEqual(SpatialSheetMetrics.cornerRadius, 28)
         XCTAssertLessThanOrEqual(SpatialSheetMetrics.cornerRadius, 36)
     }
@@ -255,7 +257,9 @@ final class SpatialNavigationTests: XCTestCase {
         let navigation = NavigationCoordinator()
         navigation.spatialEnabledOverride = false
         navigation.open(.me(.overview))
-        XCTAssertEqual(navigation.selectedTab, .profile)
+        // Profile is no longer a bottom-bar tab: classic routing pushes it on the current tab.
+        XCTAssertEqual(navigation.selectedTab, .home)
+        XCTAssertEqual(navigation.path(for: .home).last, .me(.overview))
         XCTAssertFalse(navigation.spatial.isProfileOpen)
     }
 
@@ -389,7 +393,10 @@ final class SpatialFeatureFlagTests: XCTestCase {
         let navigation = NavigationCoordinator()
         navigation.spatialEnabledOverride = false
         navigation.select(.profile)
-        XCTAssertEqual(navigation.selectedTab, .profile)
+        // Profile isn't in the bar any more: with the flag off its screen opens on the current tab.
+        XCTAssertEqual(navigation.selectedTab, .home)
+        XCTAssertEqual(navigation.path(for: .home).last, AppTab.profile.defaultRoute)
+        XCTAssertFalse(navigation.spatial.isProfileOpen)
         navigation.spatialEnabledOverride = true
         navigation.select(.home)
         navigation.select(.profile)
@@ -409,7 +416,17 @@ final class QuickTabNeighbourTests: XCTestCase {
 
 final class HomeSectionLayoutTests: XCTestCase {
     func testDefaultShowsEverySectionInOrder() {
-        XCTAssertEqual(HomeSectionLayout.visible(HomeSectionLayout.defaultRaw), HomeSection.allCases)
+        // Every section is listed in order; the richer t240u sections ship hidden by default
+        // (Board excepted) so upgrades don't reshuffle Home.
+        XCTAssertEqual(HomeSectionLayout.decode(HomeSectionLayout.defaultRaw).map(\.section), HomeSection.allCases)
+        XCTAssertEqual(
+            HomeSectionLayout.visible(HomeSectionLayout.defaultRaw),
+            HomeSection.allCases.filter(\.isDefaultVisible)
+        )
+        XCTAssertEqual(
+            HomeSectionLayout.visible(HomeSectionLayout.defaultRaw),
+            [.stories, .greeting, .quickActions, .composer, .modules, .today, .moliboo, .board]
+        )
     }
 
     func testHiddenAndReorderedRoundTrip() {
