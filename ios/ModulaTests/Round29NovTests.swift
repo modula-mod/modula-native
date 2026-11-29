@@ -209,4 +209,19 @@ final class Round29NovTests: XCTestCase {
         XCTAssertNil(BoardConverterFace.decodeUnits("x", count: 3))
         XCTAssertNil(BoardConverterFace.decodeUnits(nil, count: 3))
     }
+
+    // MARK: Round 2 · Replay Effect
+
+    @MainActor
+    func testReplayEffectIsOfferedOnlyForTriggeringTextWithMotionOn() {
+        let key = "chat.screenEffects"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.set(true, forKey: key)
+        XCTAssertTrue(MessageEffectReplay.isOffered(text: "Congrats!! 🎉", reduceMotion: false))
+        XCTAssertFalse(MessageEffectReplay.isOffered(text: "Congrats!! 🎉", reduceMotion: true))
+        XCTAssertFalse(MessageEffectReplay.isOffered(text: "ok see you", reduceMotion: false))
+        UserDefaults.standard.set(false, forKey: key)
+        XCTAssertFalse(MessageEffectReplay.isOffered(text: "Congrats!! 🎉", reduceMotion: false))
+    }
 }

@@ -2549,6 +2549,8 @@ struct ConversationView: View {
         case "pinMessage":
             HapticEngine.shared.play(.selection)
             Task { await app.messaging.toggleMessagePin(message) }
+        case "replayEffect":
+            if let kind = ChatScreenEffect.match(message.body.text) { ChatScreenEffectCenter.shared.play(kind) }
         case "editHistory":
             editHistoryFor = message
         case "report":
@@ -3494,6 +3496,10 @@ struct MessageBubble: View {
         }
         if f4.editHistory, message.editedAt != nil, !local {
             items.append(.init(id: "editHistory", title: "Edit History", systemImage: "clock.arrow.circlepath"))
+        }
+        // Replay the screen effect a message triggered (🎉, happy birthday, ❤️…). Local only, never sent.
+        if MessageEffectReplay.isOffered(text: message.body.text) {
+            items.append(.init(id: "replayEffect", title: "Replay Effect", systemImage: "sparkles"))
         }
         // Messaging batch 1: pin in chat, select text, translate (on-device), share, remind me.
         items.insert(contentsOf: MessageExtraActions.items(for: message, local: local), at: min(2, items.count))
@@ -7137,6 +7143,14 @@ enum ChatScreenEffect: String, CaseIterable, Sendable {
     static func incoming(text: String, isOwn: Bool, isDeleted: Bool, sentAt: Date, now: Date = Date()) -> ChatScreenEffect? {
         guard !isOwn, !isDeleted, !text.isEmpty, abs(now.timeIntervalSince(sentAt)) < 120 else { return nil }
         return match(text)
+    }
+}
+
+/// "Replay Effect" in the message menu: only when effects are on, the text triggers one, and Reduce Motion is
+/// off (the overlay never draws under Reduce Motion, so the action would do nothing).
+enum MessageEffectReplay {
+    @MainActor static func isOffered(text: String, reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled) -> Bool {
+        !reduceMotion && ChatScreenEffect.match(text) != nil
     }
 }
 
