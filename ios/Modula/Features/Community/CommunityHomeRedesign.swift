@@ -79,7 +79,7 @@ struct CommunityHomeRedesignView: View {
             .padding(.bottom, 28)
         }
         .modulaSoftScrollEdge()
-        .refreshable { await refreshAll() }
+        .modulaRefreshable { await refreshAll() }
         .task { await loadHome() }
         .task(id: scope) { await load(reset: true) }
         .toolbar { composeToolbar }

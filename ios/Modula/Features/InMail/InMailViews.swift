@@ -24,7 +24,7 @@ struct InMailInboxView: View {
         .navigationTitle("In-Mail")
         .navigationBarTitleDisplayMode(.inline)
         .task { await app.inMail.loadIfNeeded() }
-        .refreshable { await app.inMail.refresh() }
+        .modulaRefreshable { await app.inMail.refresh() }
         .accessibilityIdentifier("inmail.inbox")
         .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.inbox))))
     }

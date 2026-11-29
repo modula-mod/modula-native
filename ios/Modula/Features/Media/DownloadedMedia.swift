@@ -163,7 +163,7 @@ struct MediaDownloadsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($preview)
         .task { await reload() }
-        .refreshable { await reload() }
+        .modulaRefreshable { await reload() }
         .confirmationDialog("Delete all downloads?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Delete \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))", role: .destructive) { Task { await clear() } }
         } message: {

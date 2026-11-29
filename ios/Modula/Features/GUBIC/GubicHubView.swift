@@ -158,7 +158,7 @@ struct GubicHubView: View {
         .navigationTitle("GUBIC")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, prompt: "Search games")
-        .refreshable { await reload() }
+        .modulaRefreshable { await reload() }
         .modulaCanvas()
         .tint(.primary)
         .animation(reduceMotion ? nil : .snappy, value: tab)
