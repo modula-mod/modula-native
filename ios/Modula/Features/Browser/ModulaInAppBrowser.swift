@@ -155,6 +155,9 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     var desktopSite = false
     /// Scrolling down hides the bottom controls; scrolling up (or reaching the top) shows them.
     var barsHidden = false
+    /// Where the reader stopped last time on this page; drives the "Resume reading" pill.
+    var resumeEntry: ModulaBrowserReadingPosition.Entry?
+    @ObservationIgnored private var resumeChecked = false
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var lastOffsetY: CGFloat = 0
 
@@ -200,6 +203,37 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         if allow { reload() }
     }
 
+    /// Saves where the reader is on the current page (or forgets it when back near the top).
+    func saveReadingPosition() {
+        let scroll = webView.scrollView
+        let y = scroll.contentOffset.y + scroll.adjustedContentInset.top
+        ModulaBrowserReadingPosition.save(url, offset: Double(y), contentHeight: Double(scroll.contentSize.height))
+    }
+
+    /// First finished load of a page: offer to jump back to where the reader stopped.
+    fileprivate func offerResumeIfNeeded() {
+        guard !resumeChecked else { return }
+        resumeChecked = true
+        guard let entry = ModulaBrowserReadingPosition.entry(for: url) else { return }
+        let scroll = webView.scrollView
+        // Only when the page opened at the top (the site didn't restore a position itself).
+        guard scroll.contentOffset.y + scroll.adjustedContentInset.top < 200 else { return }
+        resumeEntry = entry
+    }
+
+    func resumeReading(animated: Bool) {
+        guard let entry = resumeEntry else { return }
+        resumeEntry = nil
+        let scroll = webView.scrollView
+        let height = scroll.contentSize.height
+        // The page may have reflowed (fonts, ads, text size): use the fraction when the height moved.
+        let target = entry.offset < height * 0.9 ? entry.offset : entry.fraction * height
+        let maxY = max(height - scroll.bounds.height + scroll.adjustedContentInset.bottom, 0)
+        let y = min(CGFloat(target), maxY) - scroll.adjustedContentInset.top
+        scroll.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
+        HapticEngine.shared.play(.selection)
+    }
+
     func scrollToTop() {
         let scroll = webView.scrollView
         scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: true)
@@ -225,6 +259,7 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     private func trackScroll(_ y: CGFloat, atTop: Bool) {
         let delta = y - lastOffsetY
         lastOffsetY = y
+        if resumeEntry != nil, y > 400 { resumeEntry = nil }
         if atTop { if barsHidden { barsHidden = false }; return }
         if delta > 12, !barsHidden { barsHidden = true } else if delta < -12, barsHidden { barsHidden = false }
     }
@@ -406,6 +441,9 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         Task { @MainActor in
             self.failure = nil
             if let url = webView.url { ModulaBrowserHistory.record(url, title: webView.title) }
+            // Give the layout a beat to settle before reading the offset.
+            try? await Task.sleep(for: .milliseconds(350))
+            self.offerResumeIfNeeded()
         }
     }
 
@@ -542,6 +580,12 @@ struct ModulaInAppBrowserView: View {
                     .opacity(hasDrawer ? Double(smooth(clamped, from: 0.55, to: 1)) : Double(clamped))
                     .allowsHitTesting(clamped > 0.9)
                     .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: page.barsHidden)
+                if let entry = page.resumeEntry, clamped > 0.9, reader == nil, page.failure == nil {
+                    resumePill(entry)
+                        .frame(maxWidth: .infinity)
+                        .offset(y: (hasDrawer ? top - 60 : height - safe.bottom - 62) - 52)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
                 if let manifest = page.extensionPrompt.first, clamped > 0.9, reader == nil {
                     extensionPromptCard(manifest)
                         .padding(.horizontal, 12)
@@ -668,7 +712,38 @@ struct ModulaInAppBrowserView: View {
         }
     }
 
+    /// "Resume reading · 40%": glass pill; tap to jump back, ✕ (or scrolling) to dismiss.
+    private func resumePill(_ entry: ModulaBrowserReadingPosition.Entry) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy) { page.resumeReading(animated: !reduceMotion) }
+            } label: {
+                Label("Resume reading · \(Int((entry.fraction * 100).rounded()))%", systemImage: "arrow.down.to.line")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .minimumScaleFactor(0.8)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("browser.resume")
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy) { page.resumeEntry = nil }
+            } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss resume reading")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .task(id: entry.page) {
+            // Not a nag: it goes away on its own.
+            try? await Task.sleep(for: .seconds(8))
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { page.resumeEntry = nil }
+        }
+    }
+
     private func close() {
+        page.saveReadingPosition()
         if reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) { fade = 0 } completion: { onClose() }
         } else {
@@ -1673,7 +1748,11 @@ enum ModulaBrowserHistory {
         if let data = try? JSONEncoder().encode(Array(items.prefix(150))) { UserDefaults.standard.set(data, forKey: key) }
     }
 
-    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+        // Clearing history also forgets where you stopped reading.
+        ModulaBrowserReadingPosition.clearAll()
+    }
 
     static func remove(_ ids: Set<String>) {
         let items = load().filter { !ids.contains($0.id) }
@@ -1932,6 +2011,62 @@ enum ModulaBrowserSiteZoom {
         if all.count > 200, let drop = all.keys.first(where: { $0 != id }) { all[drop] = nil }
         UserDefaults.standard.set(all, forKey: key)
     }
+}
+
+/// "Resume reading": where you stopped on a long page, remembered per page (no fragment), most
+/// recent first, capped. Stays on device; the browser's own website data is still non-persistent.
+enum ModulaBrowserReadingPosition {
+    static let key = "browser.readingPositions.v1"
+    /// Below this the page is treated as "at the top" and nothing is kept.
+    static let minimumOffset: Double = 600
+    static let capacity = 60
+
+    struct Entry: Codable, Equatable, Sendable {
+        var page: String
+        var offset: Double
+        var fraction: Double
+    }
+
+    /// scheme://host/path?query, lowercased host, no fragment and no trailing slash, so `#section`
+    /// jumps and `www.` variants map to the same page.
+    static func pageKey(_ url: URL) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parts.host?.lowercased() else { return nil }
+        parts.fragment = nil
+        var path = parts.percentEncodedPath
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        let query = parts.percentEncodedQuery.map { "?" + $0 } ?? ""
+        return host.replacingOccurrences(of: "www.", with: "", options: .anchored) + (path == "/" ? "" : path) + query
+    }
+
+    /// Pure update used by `save` (and tests): moves the page to the front, drops it when the
+    /// reader is back near the top, and keeps at most `capacity` pages.
+    static func updated(_ entries: [Entry], page: String, offset: Double, contentHeight: Double) -> [Entry] {
+        var list = entries.filter { $0.page != page }
+        if offset >= minimumOffset, contentHeight > 0 {
+            list.insert(Entry(page: page, offset: offset, fraction: min(max(offset / contentHeight, 0), 1)), at: 0)
+        }
+        return Array(list.prefix(capacity))
+    }
+
+    static func load(_ defaults: UserDefaults = .standard) -> [Entry] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    }
+
+    static func entry(for url: URL, _ defaults: UserDefaults = .standard) -> Entry? {
+        guard let page = pageKey(url) else { return nil }
+        return load(defaults).first { $0.page == page }
+    }
+
+    static func save(_ url: URL, offset: Double, contentHeight: Double, _ defaults: UserDefaults = .standard) {
+        guard let page = pageKey(url) else { return }
+        let next = updated(load(defaults), page: page, offset: offset, contentHeight: contentHeight)
+        defaults.set(try? JSONEncoder().encode(next), forKey: key)
+    }
+
+    static func clearAll(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: key) }
 }
 
 /// Full address: see, copy, edit and go.
