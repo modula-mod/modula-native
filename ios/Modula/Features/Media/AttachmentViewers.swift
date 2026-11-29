@@ -28,22 +28,20 @@ enum AttachmentViewerRoute: Equatable, Sendable {
 struct AttachmentViewerRouter: View {
     let attachment: ModulaAttachment
     var imageGallery: [ModulaAttachment] = []
+    /// Round 11: shown under each photo in the viewer (usually the post's text). A photo's own
+    /// alt text wins when it has one.
+    var caption: String? = nil
     var onDismiss: () -> Void
 
     var body: some View {
         switch AttachmentViewerRoute.resolve(attachment) {
         case .image:
-            let images = imageGallery.filter { $0.kind == .image && $0.isAvailable }
-            let gallery = images.contains(where: { $0.id == attachment.id }) ? images : [attachment]
+            // Round 11: videos in a post gallery are pages too (they play in place), so swiping
+            // through a mixed carousel no longer skips them.
+            let pages = imageGallery.filter { ($0.kind == .image || $0.kind == .video) && $0.isAvailable }
+            let gallery = pages.contains(where: { $0.id == attachment.id }) ? pages : [attachment]
             ModulaMediaViewer(
-                items: gallery.map {
-                    ModulaMediaViewerItem(
-                        id: $0.id,
-                        title: $0.displayName,
-                        source: ($0.playableURL ?? $0.bestPreviewURL).map(ModulaMediaViewerSource.remote),
-                        accessibilityDescription: $0.accessibilityLabel
-                    )
-                },
+                items: gallery.map { Self.viewerItem($0, caption: caption) },
                 initialID: attachment.id,
                 onDismiss: onDismiss
             )
@@ -68,6 +66,26 @@ struct AttachmentViewerRouter: View {
                 }
             }
         }
+    }
+}
+
+extension AttachmentViewerRouter {
+    static func viewerItem(_ attachment: ModulaAttachment, caption: String?) -> ModulaMediaViewerItem {
+        let alt = attachment.accessibilityDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (alt?.isEmpty == false) ? alt : caption
+        let source: ModulaMediaViewerSource?
+        if attachment.kind == .video, let url = attachment.playableURL {
+            source = .video(url, poster: attachment.bestPreviewURL)
+        } else {
+            source = (attachment.playableURL ?? attachment.bestPreviewURL).map(ModulaMediaViewerSource.remote)
+        }
+        return ModulaMediaViewerItem(
+            id: attachment.id,
+            title: attachment.displayName,
+            source: source,
+            accessibilityDescription: attachment.accessibilityLabel,
+            caption: text
+        )
     }
 }
 

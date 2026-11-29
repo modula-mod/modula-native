@@ -107,4 +107,20 @@ final class Round11Tests: XCTestCase {
         XCTAssertEqual(PostPollCard.timeLeft(until: Date(timeIntervalSince1970: 7_200), now: now), "2 h left")
         XCTAssertEqual(PostPollCard.timeLeft(until: Date(timeIntervalSince1970: 86_400 * 3), now: now), "3 days left")
     }
+
+    // MARK: Media viewer
+
+    @MainActor
+    func testViewerItemPrefersAltTextThenCaptionAndMapsVideo() {
+        let url = URL(string: "https://example.com/a.jpg")!
+        let photo = ModulaAttachment(id: "a", kind: .image, remoteURL: url, accessibilityDescription: "A red kite")
+        XCTAssertEqual(AttachmentViewerRouter.viewerItem(photo, caption: "Post text").caption, "A red kite")
+        let bare = ModulaAttachment(id: "b", kind: .image, remoteURL: url)
+        XCTAssertEqual(AttachmentViewerRouter.viewerItem(bare, caption: "  Post text \n").caption, "Post text")
+        XCTAssertNil(AttachmentViewerRouter.viewerItem(bare, caption: "   ").caption)
+        let video = ModulaAttachment(id: "v", kind: .video, remoteURL: URL(string: "https://example.com/v.mp4")!, thumbnailURL: url)
+        let item = AttachmentViewerRouter.viewerItem(video, caption: nil)
+        XCTAssertTrue(item.isVideo)
+        XCTAssertEqual(item.url?.lastPathComponent, "v.mp4")
+    }
 }
