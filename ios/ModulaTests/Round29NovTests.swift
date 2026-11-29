@@ -178,4 +178,23 @@ final class Round29NovTests: XCTestCase {
         // Sync and async paths share one implementation.
         XCTAssertEqual(StoryFilterEngine.applyFX(fx, to: image).size, rendered.size)
     }
+
+    // MARK: Round 2 · wallpapers
+
+    func testTimeOfDayWallpaperFollowsTheHour() {
+        var cal = Calendar.current
+        cal.timeZone = .current
+        func at(_ hour: Int) -> Date { cal.date(bySettingHour: hour, minute: 10, second: 0, of: Date())! }
+        XCTAssertEqual(MessagesWallpaperTheme.timeOfDay.natureKind(at: at(7)), .sunset)
+        XCTAssertEqual(MessagesWallpaperTheme.timeOfDay.natureKind(at: at(12)), .waves)
+        XCTAssertEqual(MessagesWallpaperTheme.timeOfDay.natureKind(at: at(22)), .aurora)
+        XCTAssertEqual(MessagesWallpaperTheme.timeOfDay.natureKind(at: at(3)), .starry)
+        XCTAssertEqual(MessagesWallpaperTheme.sakura.natureKind(), .sakura)
+    }
+
+    func testNatureSceneClockNoLongerWrapsHourly() {
+        let date = Date(timeIntervalSinceReferenceDate: 3600 * 5 + 12)
+        XCTAssertEqual(NatureWallpaperView.sceneTime(date), 3600 * 5 + 12, accuracy: 0.001)
+        XCTAssertLessThan(NatureWallpaperView.sceneTime(Date()), 86_400)
+    }
 }

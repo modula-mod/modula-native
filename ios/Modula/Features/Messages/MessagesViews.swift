@@ -5551,6 +5551,7 @@ struct MessagesWallpaperSurface: View {
     var animated = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let dark = scheme == .dark
@@ -5558,6 +5559,18 @@ struct MessagesWallpaperSurface: View {
             switch theme {
             case .none:
                 Color.clear
+            case .timeOfDay:
+                // Fix: Time of Day was resolved once, so a chat left open kept the morning scene all night.
+                // Re-resolve every minute (cheap) and crossfade when the scene changes.
+                TimelineView(.everyMinute) { context in
+                    let kind = theme.natureKind(at: context.date) ?? .waves
+                    ZStack {
+                        NatureWallpaperView(kind: kind, animated: animated)
+                            .id(kind)
+                            .transition(.opacity)
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 1.2), value: kind)
+                }
             case .spectral:
                 // Fills the thread, preview and tile edge to edge; tiles draw one still frame.
                 SpectralRibbonsView(intensity: 0.8, animated: animated)
@@ -6847,7 +6860,7 @@ struct NatureWallpaperView: View {
             LinearGradient(colors: Self.base(kind, dark: dark), startPoint: .top, endPoint: .bottom)
             if animated {
                 TimelineView(.animation(minimumInterval: 1.0 / 15.0, paused: !running)) { context in
-                    scene(time: running ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3600) : 30, dark: dark)
+                    scene(time: running ? Self.sceneTime(context.date) : 30, dark: dark)
                 }
             } else {
                 scene(time: 30, dark: dark)
@@ -6881,6 +6894,12 @@ struct NatureWallpaperView: View {
             case .sakura: Self.sakura(&ctx, size, t, dark)
             }
         }
+    }
+
+    /// Scene clock in seconds. Wraps once a day instead of once an hour (each wrap is a visible jump),
+    /// and stays small enough for smooth Double trig.
+    static func sceneTime(_ date: Date) -> Double {
+        date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 86_400)
     }
 
     // MARK: Palettes
