@@ -590,18 +590,19 @@ struct Lab30PinchGrid<Item: Identifiable, Cell: View>: View {
     @ViewBuilder var cell: (Item, Int) -> Cell
     @AppStorage(Lab30Keys.gridColumns) private var columns = 1
     @GestureState private var pinch: CGFloat = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
+            // Edge-to-edge like the profile grid: one media gutter between tiles, none at the edges.
+            LazyVGrid(columns: ModulaGrid.columns(columns, spacing: ModulaSpacing.mediaGutter), spacing: ModulaSpacing.mediaGutter) {
                 ForEach(items) { cell($0, columns) }
             }
-            .padding(.horizontal, columns == 1 ? 0 : 4)
-            .scaleEffect(min(1.08, max(0.92, pinch)))
+            .scaleEffect(reduceMotion ? 1 : min(1.08, max(0.92, pinch)))
         }
         .simultaneousGesture(MagnifyGesture()
             .updating($pinch) { v, s, _ in s = v.magnification }
             .onEnded { v in
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                     if v.magnification < 0.85 { columns = min(3, columns + 1) }
                     else if v.magnification > 1.15 { columns = max(1, columns - 1) }
                 }
@@ -619,9 +620,17 @@ struct Lab30SharedMediaGrid: View {
     @Namespace private var ns
     @State private var selected: Lab30MediaItem?
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 4)], spacing: 4) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: ModulaSpacing.mediaGutter)], spacing: ModulaSpacing.mediaGutter) {
             ForEach(items) { item in
-                Button { selected = item } label: { thumb(item).aspectRatio(1, contentMode: .fill) }
+                // Square cells: a clear 1:1 frame with the image clipped inside (fill alone overflowed
+                // into neighbours, so gutters looked uneven).
+                Button { selected = item } label: {
+                    Color.clear
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay { thumb(item) }
+                        .clipped()
+                        .contentShape(Rectangle())
+                }
                     .buttonStyle(.plain)
                     .matchedTransitionSource(id: item.id, in: ns)
             }
