@@ -293,4 +293,15 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(CallCopy.missedSegmentTitle(count: 2), "Missed · 2")
         XCTAssertEqual(CallCopy.missedSegmentTitle(count: 250), "Missed · 99")
     }
+
+    // MARK: Round 2 · inline video links
+
+    func testVideoLinksClassifyAsInlineVideo() {
+        let url = URL(string: "https://cdn.example.com/clips/demo.MP4")!
+        XCTAssertEqual(MessageInlineContent.classify(url), .video(url))
+        XCTAssertEqual(MessageInlineContent.detect(in: "look \(url.absoluteString)", inlineMedia: true, linkPreviews: true), .video(url))
+        XCTAssertEqual(MessageInlineContent.detect(in: "look \(url.absoluteString)", inlineMedia: false, linkPreviews: true), .link(url))
+        XCTAssertNil(MessageInlineContent.detect(in: "look \(url.absoluteString)", inlineMedia: false, linkPreviews: false))
+        XCTAssertEqual(MessageInlineContent.classify(URL(string: "https://example.com/a.png")!), .image(URL(string: "https://example.com/a.png")!))
+    }
 }

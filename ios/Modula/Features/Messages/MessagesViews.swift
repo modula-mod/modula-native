@@ -1374,6 +1374,8 @@ struct ConversationRow: View {
         if let url = MessageInlineContent.firstURL(in: raw) {
             if case .image = MessageInlineContent.classify(url), raw.trimmingCharacters(in: .whitespacesAndNewlines) == url.absoluteString {
                 body = Text(Image(systemName: "photo")) + Text(" Photo")
+            } else if case .video = MessageInlineContent.classify(url), raw.trimmingCharacters(in: .whitespacesAndNewlines) == url.absoluteString {
+                body = Text(Image(systemName: "video")) + Text(" Video")
             } else {
                 body = Text(Image(systemName: "link")) + Text(" ") + body
             }
