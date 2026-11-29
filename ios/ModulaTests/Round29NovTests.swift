@@ -414,4 +414,23 @@ final class Round29NovTests: XCTestCase {
         XCTAssertNil(MessageJumboEmoji.pointSize(for: "#"))
         XCTAssertNil(MessageJumboEmoji.pointSize(for: ""))
     }
+
+    // MARK: Round 3 · longest call toast
+
+    func testLongestCallNeedsAMinuteAndTwoEarlierCalls() {
+        let sophia = CallParty(id: "s", handle: "sophia", displayName: "Sophia", avatarURL: nil)
+        let marcus = CallParty(id: "m", handle: "marcus", displayName: "Marcus", avatarURL: nil)
+        func call(_ id: String, _ who: CallParty, ms: Int?) -> CallRecord {
+            CallRecord(id: id, conversationID: "c", mediaKind: .audio, state: .ended, revision: 1, initiatorActorID: "a",
+                       recipientActorID: "b", direction: .outgoing, other: who, ringDeadlineAt: nil, durationMs: ms,
+                       createdAt: Date(timeIntervalSince1970: 0))
+        }
+        let history = [call("1", sophia, ms: 120_000), call("2", sophia, ms: 300_000), call("3", marcus, ms: 9_000_000), call("4", sophia, ms: nil)]
+        XCTAssertTrue(CallCopy.isLongestCall(durationMs: 301_000, with: "s", excluding: "new", in: history))
+        XCTAssertFalse(CallCopy.isLongestCall(durationMs: 299_000, with: "s", excluding: "new", in: history))
+        XCTAssertFalse(CallCopy.isLongestCall(durationMs: 59_000, with: "s", excluding: "new", in: [call("1", sophia, ms: 1_000), call("2", sophia, ms: 2_000)]))
+        XCTAssertFalse(CallCopy.isLongestCall(durationMs: 600_000, with: "m", excluding: "new", in: history), "only one earlier call with Marcus")
+        // The finished call itself is excluded even if it's already in the list.
+        XCTAssertTrue(CallCopy.isLongestCall(durationMs: 400_000, with: "s", excluding: "5", in: history + [call("5", sophia, ms: 400_000)]))
+    }
 }

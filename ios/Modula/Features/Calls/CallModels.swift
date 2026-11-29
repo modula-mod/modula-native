@@ -414,6 +414,15 @@ enum CallCopy {
         return parts.joined(separator: " · ")
     }
 
+    /// A call of at least a minute that beats every earlier call with the same person (needs 2+ earlier
+    /// answered calls, so the first few calls don't all "win").
+    static func isLongestCall(durationMs: Int, with personID: String, excluding callID: CallID, in records: [CallRecord]) -> Bool {
+        guard durationMs >= 60_000 else { return false }
+        let earlier = records.filter { $0.id != callID && $0.other.id == personID && ($0.durationMs ?? 0) > 0 }
+        guard earlier.count >= 2 else { return false }
+        return durationMs > earlier.map { $0.durationMs ?? 0 }.max() ?? 0
+    }
+
     /// "Missed" or "Missed · 3".
     static func missedSegmentTitle(count: Int) -> String {
         count > 0 ? "Missed · \(min(count, 99))" : "Missed"
