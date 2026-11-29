@@ -304,4 +304,15 @@ final class Round29NovTests: XCTestCase {
         XCTAssertNil(MessageInlineContent.detect(in: "look \(url.absoluteString)", inlineMedia: false, linkPreviews: false))
         XCTAssertEqual(MessageInlineContent.classify(URL(string: "https://example.com/a.png")!), .image(URL(string: "https://example.com/a.png")!))
     }
+
+    // MARK: Round 2 · player pool releases pre-rolled items in the background
+
+    @MainActor
+    func testPlayerPoolReleasesPreparedItems() {
+        let pool = ModulaPlayerPool.shared
+        pool.prepare(URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("round29-a.mp4"))
+        XCTAssertGreaterThanOrEqual(pool.preparedCount, 1)
+        pool.releasePrepared()
+        XCTAssertEqual(pool.preparedCount, 0)
+    }
 }

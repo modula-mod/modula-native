@@ -127,6 +127,7 @@ struct RootView: View {
                 app.refreshQuickActions()
             } else if phase == .background {
                 app.runtime.lifecycle("backgrounded")
+                ModulaPlayerPool.shared.releasePrepared()
             } else {
                 app.runtime.lifecycle("inactive")
             }

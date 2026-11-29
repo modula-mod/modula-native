@@ -560,6 +560,13 @@ final class ModulaPlayerPool {
         return Self.makeItem(url)
     }
 
+    /// Memory: pre-rolled items hold buffered video; once the app is in the background they will be
+    /// stale by the time the user returns, so let them go (PiP keeps its own, already-attached item).
+    func releasePrepared() {
+        prepared.removeAll()
+        preparedOrder.removeAll()
+    }
+
     func drain() {
         idle.removeAll()
         prepared.removeAll()
