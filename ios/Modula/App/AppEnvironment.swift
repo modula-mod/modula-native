@@ -487,6 +487,8 @@ final class AppEnvironment {
         saved.resetForAccountChange()
         messaging.resetForAccountChange()
         stories.resetForAccountChange()
+        posts.resetForAccountChange()
+        postActions.resetForAccountChange()
     }
 
     func performSignOut(resetAppLock: Bool = true) async {
@@ -501,7 +503,7 @@ final class AppEnvironment {
         if resetAppLock {
             appLock.resetAfterSignOut()
         }
-        navigation.home()
+        navigation.resetAllForSignOut()
         refreshLaunchState()
         refreshQuickActions()
     }

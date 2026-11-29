@@ -69,6 +69,15 @@ final class PostStateStore {
         bump()
     }
 
+    /// Sign-out / account switch: drop the previous account's posts, deletions and
+    /// local hides so the next account never paints them (stores outlive the session).
+    func resetForAccountChange() {
+        posts = [:]
+        deletedIDs = []
+        locallyHiddenIDs = []
+        bump()
+    }
+
     func hideLocally(_ postID: SocialPostID) {
         locallyHiddenIDs.insert(postID)
         bump()
