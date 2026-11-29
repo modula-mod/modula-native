@@ -804,6 +804,9 @@ private struct FallingTreat: Identifiable {
     let born: Date
     let duration: Double
     let symbol: String
+    /// About one in ten treats is a golden star worth 3 (falls a little faster).
+    var golden = false
+    var points: Int { golden ? 3 : 1 }
 }
 
 /// Tap falling treats for 20 seconds. Under Reduce Motion treats pop in place and fade instead of falling.
@@ -837,14 +840,15 @@ struct MolibooTreatCatchGame: View {
                             let p: Double = min(1, ctx.date.timeIntervalSince(t.born) / t.duration)
                             let y: CGFloat = reduceMotion ? restingY(t, height: g.size.height) : 30 + CGFloat(p) * (g.size.height - 30)
                             Button { catchTreat(t) } label: {
-                                Image(systemName: t.symbol).font(.system(size: 30, weight: .semibold))
-                                    .foregroundStyle(Color(red: 0.96, green: 0.58, blue: 0.42).gradient)
+                                Image(systemName: t.symbol).font(.system(size: t.golden ? 34 : 30, weight: .semibold))
+                                    .foregroundStyle(t.golden ? Color(red: 1.0, green: 0.78, blue: 0.22).gradient : Color(red: 0.96, green: 0.58, blue: 0.42).gradient)
+                                    .shadow(color: t.golden ? Color(red: 1.0, green: 0.78, blue: 0.22).opacity(0.7) : .clear, radius: t.golden ? 8 : 0)
                                     .frame(width: 56, height: 56).contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                             .opacity(reduceMotion ? 1 - p : 1)
                             .position(x: t.x * (g.size.width - 56) + 28, y: y)
-                            .accessibilityLabel("Treat")
+                            .accessibilityLabel(t.golden ? "Golden treat, 3 points" : "Treat")
                         }
                     }
                 }
@@ -864,7 +868,8 @@ struct MolibooTreatCatchGame: View {
     private func catchTreat(_ t: FallingTreat) {
         guard running, let i = treats.firstIndex(where: { $0.id == t.id }) else { return }
         treats.remove(at: i)
-        withAnimation(reduceMotion ? nil : .snappy) { score += 1 }
+        if t.golden { HapticEngine.shared.play(.success) }
+        withAnimation(reduceMotion ? nil : .snappy) { score += t.points }
     }
 
     private func spawnLoop() async {
@@ -880,7 +885,9 @@ struct MolibooTreatCatchGame: View {
             treats.removeAll { now.timeIntervalSince($0.born) > $0.duration }
             // Gets a little faster as the round goes on.
             let duration = max(1.4, 2.8 - elapsed * 0.06) * (reduceMotion ? 0.8 : 1)
-            treats.append(FallingTreat(x: .random(in: 0...1), born: now, duration: duration, symbol: Self.symbols.randomElement() ?? "star.fill"))
+            let golden = Int.random(in: 0..<10) == 0
+            treats.append(FallingTreat(x: .random(in: 0...1), born: now, duration: golden ? duration * 0.8 : duration,
+                                       symbol: golden ? "star.circle.fill" : (Self.symbols.randomElement() ?? "star.fill"), golden: golden))
             try? await Task.sleep(for: .milliseconds(Int(max(380, 700 - elapsed * 15))))
         }
     }
