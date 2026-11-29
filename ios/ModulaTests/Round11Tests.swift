@@ -1,0 +1,110 @@
+import SwiftUI
+import XCTest
+@testable import Modula
+
+/// Round 11: media viewer, feed polls/quotes, stories, notifications grouping, speed.
+final class Round11Tests: XCTestCase {
+    // MARK: Polls
+
+    private func pollJSON(votes: [Int], viewer: [String] = [], closed: Bool = false) -> JSONValue {
+        .object([
+            "id": .string("p1"),
+            "question": .string("Best tab?"),
+            "options": .array(votes.enumerated().map { i, v in
+                .object(["id": .string("o\(i)"), "text": .string("Option \(i)"), "votes": .number(Double(v))])
+            }),
+            "viewerVotes": .array(viewer.map(JSONValue.string)),
+            "closed": .bool(closed)
+        ])
+    }
+
+    func testPollDecodesAndPercentagesAlwaysSumTo100() throws {
+        let poll = try XCTUnwrap(SocialPostPoll(json: pollJSON(votes: [1, 1, 1])))
+        XCTAssertEqual(poll.options.count, 3)
+        XCTAssertEqual(poll.totalVotes, 3)
+        XCTAssertEqual(poll.percentages().values.reduce(0, +), 100)
+        let skewed = try XCTUnwrap(SocialPostPoll(json: pollJSON(votes: [2, 5, 0, 13])))
+        XCTAssertEqual(skewed.percentages().values.reduce(0, +), 100)
+        XCTAssertEqual(skewed.leaders, ["o3"])
+    }
+
+    func testPollWithoutVotesShowsZeroAndNoLeader() throws {
+        let poll = try XCTUnwrap(SocialPostPoll(json: pollJSON(votes: [0, 0])))
+        XCTAssertEqual(poll.percentages()["o0"], 0)
+        XCTAssertTrue(poll.leaders.isEmpty)
+        XCTAssertFalse(poll.hasVoted)
+    }
+
+    func testPollNeedsTwoOptionsAndReadsViewerVoteAndClosed() throws {
+        XCTAssertNil(SocialPostPoll(json: pollJSON(votes: [3])))
+        let poll = try XCTUnwrap(SocialPostPoll(json: pollJSON(votes: [3, 4], viewer: ["o1"], closed: true)))
+        XCTAssertTrue(poll.hasVoted)
+        XCTAssertTrue(poll.isClosed())
+        let plain = try XCTUnwrap(SocialPostPoll(json: .object(["options": .array([.string("Yes"), .string("No")])])))
+        XCTAssertEqual(plain.options.map(\.text), ["Yes", "No"])
+    }
+
+    func testSingleChoiceVoteMovesTheVote() throws {
+        var poll = try XCTUnwrap(SocialPostPoll(json: pollJSON(votes: [1, 1], viewer: ["o0"])))
+        poll.applyVote("o1")
+        XCTAssertEqual(poll.viewerVotes, ["o1"])
+        XCTAssertEqual(poll.options.map(\.votes), [0, 2])
+        XCTAssertEqual(poll.totalVotes, 2)
+    }
+
+    func testPollClosesByDate() {
+        let poll = SocialPostPoll(id: "p", question: nil, options: [.init(id: "a", text: "A", votes: 0), .init(id: "b", text: "B", votes: 0)], closesAt: Date(timeIntervalSince1970: 100))
+        XCTAssertTrue(poll.isClosed(now: Date(timeIntervalSince1970: 200)))
+        XCTAssertFalse(poll.isClosed(now: Date(timeIntervalSince1970: 50)))
+    }
+
+    func testPollVotingIsOffUntilTheServerShipsIt() {
+        XCTAssertFalse(PostBackendCapabilities.production.pollVote)
+        XCTAssertFalse(PostBackendCapabilities.production.quotePostCreate)
+    }
+
+    // MARK: Quotes
+
+    func testPostDecodesPollAndQuote() throws {
+        let value: JSONValue = .object([
+            "id": .string("post-1"),
+            "text": .string("Look"),
+            "poll": pollJSON(votes: [1, 2]),
+            "quotedPost": .object([
+                "id": .string("post-0"),
+                "text": .string("Original"),
+                "author": .object(["id": .string("u1"), "handle": .string("ada"), "displayName": .string("Ada")])
+            ])
+        ])
+        let post = try XCTUnwrap(SocialPayloadDecoder.post(value))
+        XCTAssertEqual(post.poll?.options.count, 2)
+        XCTAssertEqual(post.quoted?.id, "post-0")
+        XCTAssertEqual(post.quoted?.author?.displayName, "Ada")
+        XCTAssertFalse(post.quoted?.unavailable ?? true)
+    }
+
+    func testDeletedQuoteIsATombstone() throws {
+        let quote = try XCTUnwrap(SocialQuotedPost(json: .object(["id": .string("x"), "deleted": .bool(true)])))
+        XCTAssertTrue(quote.unavailable)
+        XCTAssertNil(SocialQuotedPost(json: .object(["text": .string("no id")])))
+    }
+
+    @MainActor
+    func testReingestKeepsPollQuoteAndPin() throws {
+        let store = PostStateStore()
+        var first = try XCTUnwrap(SocialPayloadDecoder.post(.object(["id": .string("p"), "text": .string("t"), "poll": pollJSON(votes: [1, 1]), "pinned": .bool(true)])))
+        store.upsert(first)
+        first = try XCTUnwrap(SocialPayloadDecoder.post(.object(["id": .string("p"), "text": .string("t"), "pinned": .bool(true)])))
+        store.upsert(first)
+        let merged = try XCTUnwrap(store.post(id: "p"))
+        XCTAssertNotNil(merged.poll)
+        XCTAssertTrue(merged.isPinned)
+    }
+
+    func testPollTimeLeftWording() {
+        let now = Date(timeIntervalSince1970: 0)
+        XCTAssertEqual(PostPollCard.timeLeft(until: Date(timeIntervalSince1970: 600), now: now), "10 min left")
+        XCTAssertEqual(PostPollCard.timeLeft(until: Date(timeIntervalSince1970: 7_200), now: now), "2 h left")
+        XCTAssertEqual(PostPollCard.timeLeft(until: Date(timeIntervalSince1970: 86_400 * 3), now: now), "3 days left")
+    }
+}

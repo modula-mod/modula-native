@@ -27,7 +27,12 @@ final class PostStateStore {
                 module: post.module ?? existing.module,
                 glowColour: post.glowColour ?? existing.glowColour,
                 engagement: post.engagement,
-                location: post.location ?? existing.location
+                location: post.location ?? existing.location,
+                // Round 11: these were dropped on every re-ingest (pin badge, poll, quote vanished
+                // after a refresh merged into an existing post).
+                isPinned: post.isPinned,
+                poll: post.poll ?? existing.poll,
+                quoted: post.quoted ?? existing.quoted
             )
         } else {
             posts[post.id] = post

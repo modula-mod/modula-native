@@ -346,6 +346,18 @@ struct PostBody: View {
 
 
     var body: some View {
+        if post.poll != nil || post.quoted != nil {
+            // Round 11: poll results / voting and the quoted post sit under the text.
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                textBody
+                PostExtras(post: post)
+            }
+        } else {
+            textBody
+        }
+    }
+
+    @ViewBuilder private var textBody: some View {
         if let text = post.text, !text.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 // Rich markup (<mark>, **bold**, links…) like comments, never raw tags.

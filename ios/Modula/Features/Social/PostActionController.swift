@@ -46,6 +46,20 @@ final class PostActionController {
         return summary
     }
 
+    /// Round 11: vote on a post poll. Gated on `capabilities.pollVote`; returns the server's
+    /// fresh post (nil when voting is unavailable or the request failed, so the card rolls back).
+    func votePoll(_ post: SocialPost, optionIDs: [String]) async -> SocialPost? {
+        guard capabilities.pollVote, let poll = state.resolved(post).poll, !poll.isClosed() else { return nil }
+        do {
+            let fresh = try await repository.votePostPoll(postID: post.id, optionIDs: optionIDs)
+            state.upsert(fresh)
+            return state.resolved(fresh)
+        } catch {
+            lastError = "Couldn't record your vote"
+            return nil
+        }
+    }
+
     func loadPost(id: SocialPostID) async throws -> SocialPost {
         let post = try await repository.post(id: id)
         state.upsert(post)
