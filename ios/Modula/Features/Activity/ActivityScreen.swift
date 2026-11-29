@@ -129,7 +129,12 @@ struct ActivityScreen: View {
                             },
                             onDelete: { events in
                                 withAnimation(calm ? nil : .snappy(duration: 0.3)) { app.activity.dismiss(events, mode: mode) }
-                                app.navigation.flash(events.count > 1 ? "\(events.count) notifications removed" : "Notification removed", symbol: "trash")
+                                // New: removed by mistake? Undo puts it straight back.
+                                app.navigation.flash(events.count > 1 ? "\(events.count) notifications removed" : "Notification removed",
+                                                     symbol: "trash", actionTitle: "Undo") {
+                                    withAnimation(calm ? nil : .snappy(duration: 0.3)) { app.activity.restore(events, mode: mode) }
+                                    HapticEngine.shared.play(.selection)
+                                }
                             },
                             onMute: { cluster in mute(cluster) },
                             onAccept: { event in

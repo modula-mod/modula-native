@@ -361,6 +361,7 @@ struct ActivityClusterCard: View {
     var onViewPost: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @AppStorage(ModulaPreferences.Key.focusFilterActive) private var focusFilterActive = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var replying = false
     private var lead: ActivityEvent { cluster.lead }
     private var dimmed: Bool {
@@ -397,7 +398,7 @@ struct ActivityClusterCard: View {
                     } else if isConversation, let postID = replyPostID, !replying {
                         HStack(spacing: 8) {
                             ActivityPillButton(title: "Reply", symbol: "arrowshape.turn.up.left.fill", prominent: true) {
-                                withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { replying = true }
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { replying = true }
                             }
                             ActivityPillButton(title: "View post", symbol: "arrow.up.right") {
                                 if let onViewPost { onViewPost() } else { app.navigation.push(.post(postID, .root)) }
@@ -412,7 +413,7 @@ struct ActivityClusterCard: View {
             if replying, let postID = replyPostID {
                 ActivityInlineReply(postID: postID, parentCommentID: lead.subject?.kind == .comment ? lead.subject?.id : nil,
                                     replyingTo: cluster.actors.first?.displayName ?? "them",
-                                    onDone: { withAnimation(.snappy) { replying = false } })
+                                    onDone: { withAnimation(reduceMotion ? nil : .snappy) { replying = false } })
                     .padding(.leading, 58)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
@@ -426,7 +427,7 @@ struct ActivityClusterCard: View {
                     .transition(.scale(scale: 0.2).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: cluster.isRead)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.7), value: cluster.isRead)
         .contentShape(Rectangle())
         .opacity(dimmed ? 0.5 : 1)
         .accessibilityElement(children: .contain)
@@ -538,7 +539,7 @@ struct ActivitySwipeRow<Content: View>: View {
                 .modulaGlass(in: Circle(), interactive: false, tint: tint.opacity(0.5))
                 .scaleEffect(armed ? 1.1 : 0.6 + 0.4 * p)
             Text(title).font(.caption2.weight(.semibold)).foregroundStyle(tint)
-        }.opacity(Double(p)).animation(.spring(response: 0.3, dampingFraction: 0.6), value: armed)
+        }.opacity(Double(p)).animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: armed)
     }
     private func changed(_ dx: CGFloat) {
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.35) : dx
@@ -810,11 +811,11 @@ struct ActivityClusterFeed: View {
     }
 
     private func sectionHeader(_ section: ActivityTimelineSection, clusters: [ActivityCluster], isFirst: Bool) -> some View {
-        let unread = clusters.reduce(0) { $0 + $1.events.filter { !$0.isRead }.count }
+        let unread = clusters.reduce(0) { total, cluster in cluster.events.reduce(total) { $0 + ($1.isRead ? 0 : 1) } }
         return HStack(alignment: .center, spacing: 8) {
             let folded = foldedSections.contains(section)
             Button {
-                withAnimation(.snappy(duration: 0.28)) {
+                withAnimation(calm ? nil : .snappy(duration: 0.28)) {
                     if folded { foldedSections.remove(section) } else { foldedSections.insert(section) }
                 }
                 HapticEngine.shared.play(.selection)
@@ -847,10 +848,10 @@ struct ActivityClusterFeed: View {
                     }
                 }
                 Button("Fold All Sections", systemImage: "rectangle.compress.vertical") {
-                    withAnimation(.snappy(duration: 0.3)) { foldedSections = Set(sections.map(\.section)) }
+                    withAnimation(calm ? nil : .snappy(duration: 0.3)) { foldedSections = Set(sections.map(\.section)) }
                 }
                 Button("Unfold All Sections", systemImage: "rectangle.expand.vertical") {
-                    withAnimation(.snappy(duration: 0.3)) { foldedSections = [] }
+                    withAnimation(calm ? nil : .snappy(duration: 0.3)) { foldedSections = [] }
                 }
             }
             .accessibilityLabel(folded ? "\(section.title), folded. Show" : "\(section.title). Fold")
