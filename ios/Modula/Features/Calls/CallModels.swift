@@ -393,6 +393,17 @@ enum CallCopy {
     static func isMissed(_ record: CallRecord) -> Bool {
         record.direction == .incoming && (record.state == .missed || record.state == .cancelled)
     }
+
+    /// Missed calls in the last 7 days, for the Recents "Missed · 3" segment.
+    static func recentMissedCount(_ records: [CallRecord], now: Date = .now) -> Int {
+        let cutoff = now.addingTimeInterval(-7 * 86_400)
+        return records.reduce(0) { $0 + (isMissed($1) && $1.createdAt >= cutoff ? 1 : 0) }
+    }
+
+    /// "Missed" or "Missed · 3".
+    static func missedSegmentTitle(count: Int) -> String {
+        count > 0 ? "Missed · \(min(count, 99))" : "Missed"
+    }
 }
 
 /// Places call rows between messages by time. Calls older than the oldest loaded message are

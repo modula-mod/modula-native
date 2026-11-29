@@ -274,4 +274,23 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(Set(phases.map { ($0 * 1000).rounded() }).count, 3)
         XCTAssertEqual(CallRingingPulse.phase(t, ring: 0), CallRingingPulse.phase(t + 2.4, ring: 0), accuracy: 1e-9)
     }
+
+    // MARK: Round 2 · missed calls segment
+
+    func testRecentMissedCountOnlyCountsLastWeeksIncomingMisses() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let party = CallParty(id: "p", handle: "sophia", displayName: "Sophia", avatarURL: nil)
+        func call(_ id: String, _ state: CallState, _ direction: CallDirection, daysAgo: Double) -> CallRecord {
+            CallRecord(id: id, conversationID: "c", mediaKind: .audio, state: state, revision: 1, initiatorActorID: "a",
+                       recipientActorID: "b", direction: direction, other: party, ringDeadlineAt: nil,
+                       createdAt: now.addingTimeInterval(-daysAgo * 86_400))
+        }
+        let records = [call("1", .missed, .incoming, daysAgo: 1), call("2", .cancelled, .incoming, daysAgo: 6),
+                       call("3", .missed, .outgoing, daysAgo: 1), call("4", .missed, .incoming, daysAgo: 9),
+                       call("5", .ended, .incoming, daysAgo: 0)]
+        XCTAssertEqual(CallCopy.recentMissedCount(records, now: now), 2)
+        XCTAssertEqual(CallCopy.missedSegmentTitle(count: 0), "Missed")
+        XCTAssertEqual(CallCopy.missedSegmentTitle(count: 2), "Missed · 2")
+        XCTAssertEqual(CallCopy.missedSegmentTitle(count: 250), "Missed · 99")
+    }
 }

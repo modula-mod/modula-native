@@ -1295,10 +1295,11 @@ struct CallsRecentsList: View {
         let kindFilter = CallMediaKind(rawValue: kindFilterRaw)
         let items = app.calls.recents.filter { (!missedOnly || CallCopy.isMissed($0)) && (kindFilter == nil || $0.mediaKind == kindFilter) }
         let groups = CallsRecentGrouping.groups(items)
+        let missedCount = CallCopy.recentMissedCount(app.calls.recents)
         VStack(spacing: 6) {
             HStack(spacing: 10) {
                 ModulaSegmentedControl("Recents filter", selection: $missedOnly,
-                                       segments: [(false, "All"), (true, "Missed")], identifier: { $0 ? "calls.recents.missed" : "calls.recents.all" })
+                                       segments: [(false, "All"), (true, CallCopy.missedSegmentTitle(count: missedCount))], identifier: { $0 ? "calls.recents.missed" : "calls.recents.all" })
                 if !app.calls.recents.isEmpty {
                     Menu {
                         Picker("Call type", selection: Binding(get: { kindFilterRaw }, set: { v in withAnimation(reduceMotion ? nil : .snappy) { kindFilterRaw = v } })) {
