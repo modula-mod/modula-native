@@ -3118,6 +3118,8 @@ struct MessageBubble: View {
     var onAction: (ModulaContextAction) -> Void
     @State private var showsTime = false
     @State private var textExpanded = false
+    /// Double-tap reaction: the emoji pops up over the bubble and floats away (cleared after the animation).
+    @State private var reactionBurst: MessageReactionBurst.Token?
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
     @Environment(\.chatThemeAccent) private var themeAccent
@@ -3330,6 +3332,13 @@ struct MessageBubble: View {
                     .accessibilityHidden(true)
             }
         }
+        .overlay(alignment: message.isOwn ? .topTrailing : .topLeading) {
+            if let reactionBurst {
+                MessageReactionBurst(emoji: reactionBurst.emoji)
+                    .id(reactionBurst.id)
+                    .padding(.horizontal, 28)
+            }
+        }
         .modifier(MessageBubbleInteractions(
             enabled: !isPreview,
             focusable: onFocus != nil,
@@ -3339,6 +3348,17 @@ struct MessageBubble: View {
                 let chosen = UserDefaults.standard.string(forKey: "messages.doubleTapReaction") ?? ""
                 let emoji = chosen.isEmpty ? (MessageRecentTokenStore.lastReaction() ?? "❤️") : chosen
                 HapticEngine.shared.play(.reactionSelect)
+                // Only when adding: double-tapping your existing reaction removes it, so no celebration.
+                guard !message.reactions.contains(where: { $0.mine && $0.emoji == emoji }) else {
+                    onAction(.init(id: "react:\(emoji)", title: emoji))
+                    return
+                }
+                let token = MessageReactionBurst.Token(emoji: emoji)
+                reactionBurst = token
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(900))
+                    if reactionBurst?.id == token.id { reactionBurst = nil }
+                }
                 onAction(.init(id: "react:\(emoji)", title: emoji))
             },
             onTap: {
@@ -5330,6 +5350,52 @@ struct MessageReplyQuote: View {
         .padding(.vertical, 7)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The emoji that pops up and floats off a bubble when you double-tap to react. Under Reduce Motion it only
+/// fades in and out in place.
+struct MessageReactionBurst: View {
+    struct Token: Equatable {
+        let id = UUID()
+        let emoji: String
+    }
+
+    struct Frame {
+        var scale = 0.4
+        var rise = 0.0
+        var opacity = 0.0
+    }
+
+    let emoji: String
+    @State private var fired = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Text(emoji)
+            .font(.system(size: 40))
+            .fixedSize()
+            .keyframeAnimator(initialValue: Frame(), trigger: fired) { view, frame in
+                view.scaleEffect(frame.scale).offset(y: -frame.rise).opacity(frame.opacity)
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    SpringKeyframe(reduceMotion ? 1.0 : 1.3, duration: reduceMotion ? 0.01 : 0.22, spring: .bouncy)
+                    SpringKeyframe(1.0, duration: 0.2)
+                    LinearKeyframe(reduceMotion ? 1.0 : 0.9, duration: 0.4)
+                }
+                KeyframeTrack(\.rise) {
+                    LinearKeyframe(0, duration: 0.3)
+                    CubicKeyframe(reduceMotion ? 0 : 34, duration: 0.5)
+                }
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(1, duration: 0.12)
+                    LinearKeyframe(1, duration: 0.38)
+                    LinearKeyframe(0, duration: 0.3)
+                }
+            }
+            .onAppear { fired = true }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
