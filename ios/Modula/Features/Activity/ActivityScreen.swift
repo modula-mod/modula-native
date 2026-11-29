@@ -117,6 +117,11 @@ struct ActivityScreen: View {
                     case _ where shown.isEmpty:
                         empty.padding(.top, 24)
                     default:
+                        // No `.id(chip)` here: the feed's grouping derives only
+                        // from `events`/`newIDs`, so it updates in place when the
+                        // chip changes — scroll position and the feed's
+                        // expanded/folded state survive a chip tap instead of
+                        // the whole feed being destroyed and recreated.
                         ActivityClusterFeed(
                             events: shown, mode: mode, newIDs: newIDs, onOpen: open,
                             onMarkRead: { events in Task { await app.activity.markRead(events, mode: mode) } },
@@ -145,7 +150,6 @@ struct ActivityScreen: View {
                             loadingMore: state.loadState == .loadingMore,
                             busyEventID: requestBusyID
                         )
-                        .id(chip)
                         .transition(.opacity)
                     }
                 }
@@ -201,10 +205,15 @@ struct ActivityScreen: View {
         }
     }
 
+    /// Unread counts per chip in a single pass over the events, instead of
+    /// one filter per chip (7 chips × n) on every body pass.
     private func chipUnread(_ events: [ActivityEvent]) -> [ActivityChip: Int] {
         var out: [ActivityChip: Int] = [:]
-        for chip in ActivityChip.allCases where chip != .all {
-            out[chip] = events.filter { !$0.isRead && chip.matches($0) }.count
+        for chip in ActivityChip.allCases where chip != .all { out[chip] = 0 }
+        for event in events where !event.isRead {
+            for chip in ActivityChip.allCases where chip != .all && chip.matches(event) {
+                out[chip, default: 0] += 1
+            }
         }
         return out
     }
