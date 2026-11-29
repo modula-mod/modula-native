@@ -99,6 +99,7 @@ enum ProductHubCatalogue {
 }
 
 struct ProductHubVariantView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let layout: ProductHubLayout
     let products: [CatalogueProduct]
     let installedIDs: Set<String>
@@ -181,7 +182,7 @@ struct ProductHubVariantView: View {
                 Spacer()
                 if recommended.count > 4 {
                     Button(recommendedExpanded ? "Show less" : "See all") {
-                        withAnimation(.snappy) { recommendedExpanded.toggle() }
+                        withAnimation(reduceMotion ? nil : .snappy) { recommendedExpanded.toggle() }
                         HapticEngine.shared.play(.selection)
                     }
                     .font(.subheadline.weight(.semibold))

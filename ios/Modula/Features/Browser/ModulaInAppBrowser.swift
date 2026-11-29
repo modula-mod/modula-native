@@ -861,7 +861,7 @@ struct ModulaInAppBrowserView: View {
                 .fill(Color.primary)
                 .frame(width: proxy.size.width * page.progress, height: 2.5)
                 .opacity(page.isLoading && page.progress < 1 ? 1 : 0)
-                .animation(.easeOut(duration: 0.2), value: page.progress)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: page.progress)
         }
         .frame(height: 2.5)
         .accessibilityHidden(true)
@@ -886,7 +886,7 @@ struct ModulaInAppBrowserView: View {
                             if reduceMotion {
                                 close()
                             } else {
-                                withAnimation(.easeIn(duration: 0.2)) { pullOffset = 1400 } completion: { onClose() }
+                                withAnimation(reduceMotion ? nil : .easeIn(duration: 0.2)) { pullOffset = 1400 } completion: { onClose() }
                             }
                         } else {
                             withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { pullOffset = 0 }
@@ -1379,7 +1379,7 @@ struct ModulaInAppBrowserView: View {
         readerLoading = true
         defer { readerLoading = false }
         if let article = await page.extractReader() {
-            withAnimation(.easeInOut(duration: 0.25)) { reader = article }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { reader = article }
             HapticEngine.shared.play(.selection)
         } else {
             show("Reader isn’t available for this page")
