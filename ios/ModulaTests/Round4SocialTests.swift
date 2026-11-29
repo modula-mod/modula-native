@@ -91,10 +91,12 @@ final class Round4SocialTests: XCTestCase {
             context.fill(CGRect(x: 0, y: 0, width: 3000, height: 1500))
         }
         let data = try XCTUnwrap(big.jpegData(compressionQuality: 0.8))
-        let image = try XCTUnwrap(await StoryPhotoDecoder.decode(data, maxPixel: 1440))
+        let decoded = await StoryPhotoDecoder.decode(data, maxPixel: 1440)
+        let image = try XCTUnwrap(decoded)
         let longest = max(image.size.width, image.size.height) * image.scale
         XCTAssertEqual(longest, 1440, accuracy: 1)
-        let small = try XCTUnwrap(await StoryPhotoDecoder.decode(data, maxPixel: 4000))
+        let decodedSmall = await StoryPhotoDecoder.decode(data, maxPixel: 4000)
+        let small = try XCTUnwrap(decodedSmall)
         XCTAssertEqual(max(small.size.width, small.size.height) * small.scale, 3000, accuracy: 1, "never upscales")
         let junk = await StoryPhotoDecoder.decode(Data([0, 1, 2, 3]), maxPixel: 1440)
         XCTAssertNil(junk)
