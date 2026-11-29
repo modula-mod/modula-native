@@ -34,7 +34,8 @@ struct CallOverlayHost: ViewModifier {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                             .zIndex(11)
                     } else {
-                        CallReturnPill(session: session)
+                        // Round 12: glass pill with Mute and End on it (was a green "return to call" capsule).
+                        CallMinimisedPill(session: session)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                             .zIndex(11)
                     }
@@ -136,6 +137,24 @@ struct CallScreen: View {
         // Dark for this subtree only; `preferredColorScheme` would flip the whole window.
         .environment(\.colorScheme, .dark)
         .accessibilityIdentifier("calls.screen")
+        // Round 12: what's happening while the link drops, and how long Modula keeps trying.
+        .overlay(alignment: .top) {
+            if session.phase == .reconnecting {
+                CallReconnectingBanner(graceMs: calls.capabilities.reconnectGraceMs)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 60)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        // Round 12: incoming-call quick actions sit above Decline / Accept.
+        .overlay(alignment: .bottom) {
+            if session.phase == .incomingRinging {
+                CallIncomingQuickActions(session: session)
+                    .padding(.bottom, 150)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.3), value: session.phase == .reconnecting)
     }
 
     @ViewBuilder
@@ -176,6 +195,8 @@ struct CallScreen: View {
         GeometryReader { proxy in
             CallVideoView(track: track, mirrored: media?.isFrontCamera ?? true)
                 .frame(width: CallSelfViewCorner.width, height: CallSelfViewCorner.height)
+                // Round 12: the self-view turns over when the camera flips.
+                .modifier(CallFlipCameraEffect(isFront: media?.isFrontCamera ?? true))
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18)))
                 .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
@@ -229,13 +250,13 @@ struct CallScreen: View {
     /// Tapping anywhere (including the pill) brings the controls back.
     private var hiddenStatusPill: some View {
         VStack(alignment: .center, spacing: 2) {
-            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
             CallStatusText(session: session).font(.caption)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
+        .modulaGlass(in: Capsule(), interactive: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 12)
         .transition(.opacity)
@@ -250,7 +271,7 @@ struct CallScreen: View {
                     Image(systemName: "chevron.down")
                         .font(.body.weight(.semibold))
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .modulaGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(CallPressStyle())
                 .accessibilityLabel("Minimise call")
@@ -414,13 +435,8 @@ struct CallScreen: View {
     private var audioPanel: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Audio output")
-                        .font(.subheadline.weight(.semibold))
-                    Text(CallMediaEngine.currentAudioRouteName())
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
+                // Round 12: live route with an icon (AirPods, speaker, car…); it used to be read once.
+                CallAudioRouteLabel()
                 Spacer()
                 CallAudioRoutePicker()
             }
@@ -657,7 +673,8 @@ struct CallControlButton: View {
     private var background: some View {
         switch style {
         case .toggle(let on):
-            if on { Circle().fill(.white) } else { Circle().fill(.ultraThinMaterial) }
+            // Round 12: off = Liquid Glass, on = solid white (black glyph).
+            if on { Circle().fill(.white) } else { Color.clear.modulaGlass(in: Circle(), interactive: false) }
         case .destructive:
             Circle().fill(Color.red)
         case .accept:
@@ -742,6 +759,7 @@ struct CallFloatingVideoWindow: View {
                 if record.mediaKind == .video, let local = media?.localVideoTrack, media?.isCameraOn == true {
                     CallVideoView(track: local, mirrored: media?.isFrontCamera ?? true)
                         .frame(width: 56, height: 76)
+                        .modifier(CallFlipCameraEffect(isFront: media?.isFrontCamera ?? true))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.25)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -793,7 +811,7 @@ struct CallFloatingVideoWindow: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
-                .background(destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+                .background { if destructive { Circle().fill(Color.red) } else { Color.clear.modulaGlass(in: Circle(), interactive: false) } }
         }
         .buttonStyle(CallPressStyle())
         .accessibilityLabel(label)
@@ -1332,6 +1350,8 @@ struct CallsRecentsList: View {
     @State private var editing = false
     @State private var confirmClear = false
     @State private var detail: CallsContact?
+    /// Round 12: Call Details for one Recents row (all the calls it groups).
+    @State private var callDetail: CallsRecentGroup?
     @State private var noteFor: CallRecord?
     @State private var noteText = ""
     private var notes: CallNotesStore { CallNotesStore.shared }
@@ -1401,10 +1421,17 @@ struct CallsRecentsList: View {
                                 Button("Delete", systemImage: "trash", role: .destructive) { hide(group) }
                             }
                             .swipeActions(edge: .leading) {
+                                // Round 12: missed / unanswered calls get Call Back first.
+                                if CallDetailCopy.needsCallBack(group.latest) {
+                                    Button("Call Back", systemImage: group.latest.mediaKind == .video ? "video.fill" : "phone.fill") {
+                                        CallsActions.call(group.latest.conversationID, kind: group.latest.mediaKind, app: app)
+                                    }
+                                }
                                 Button("Note", systemImage: "note.text") { editNote(group.latest) }
                                     .tint(.gray)
                             }
                             .contextMenu {
+                                Button("Call Details", systemImage: "info.circle") { callDetail = group }
                                 Button(notes.note(for: group.latest.id) == nil ? "Add Note" : "Edit Note", systemImage: "note.text") { editNote(group.latest) }
                                 Button("Voice Call", systemImage: "phone") { CallsActions.call(group.latest.conversationID, kind: .audio, app: app) }
                                 Button("Video Call", systemImage: "video") { CallsActions.call(group.latest.conversationID, kind: .video, app: app) }
@@ -1430,6 +1457,7 @@ struct CallsRecentsList: View {
             }
         }
         .sheet(item: $detail) { contact in CallsContactCard(contact: contact) }
+        .sheet(item: $callDetail) { group in CallDetailSheet(records: group.records) }
         .alert("Call Note", isPresented: Binding(get: { noteFor != nil }, set: { if !$0 { noteFor = nil } }), presenting: noteFor) { record in
             TextField("What was it about?", text: $noteText, axis: .vertical)
             Button("Save") {
@@ -3644,6 +3672,7 @@ struct CallsPreferencesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pickingBlock = false
     @State private var speedDigit: SpeedDigit?
+    @AppStorage(CallPictureInPicturePreference.key) private var autoPictureInPicture = true
 
     struct SpeedDigit: Identifiable { let id: String }
 
@@ -3662,6 +3691,14 @@ struct CallsPreferencesSheet: View {
                     .listRowBackground(CallsRowGlass())
                 } footer: {
                     Text("Used by swipe-to-call, Recently called and speed dial. Each contact can override it.")
+                }
+
+                Section {
+                    Toggle("Picture in Picture when you leave Modula", isOn: $autoPictureInPicture)
+                        .tint(.accentColor)
+                        .listRowBackground(CallsRowGlass())
+                } footer: {
+                    Text("During a video call, going home keeps the other person on screen in a floating window. You can always pop it out yourself with Pop out.")
                 }
 
                 Section {

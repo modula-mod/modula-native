@@ -40,9 +40,9 @@ final class FeedVideoCoordinator {
         let clamped = (min(max(fraction, 0), 1) * 20).rounded() / 20
         guard visibility[id] != clamped else { return }
         visibility[id] = clamped
-        let next = visibility
-            .filter { $0.value >= activationThreshold }
-            .max { lhs, rhs in lhs.value < rhs.value }?.key
+        // Round 12: hysteresis, so the playing video isn't swapped for one that's only marginally
+        // more visible (two half-visible videos used to flip-flop while scrolling).
+        let next = FeedVideoHandoff.pick(visibility: visibility, current: activeVideoID, threshold: activationThreshold)
         if next != activeVideoID { activeVideoID = next }
     }
 
@@ -352,7 +352,8 @@ struct ModulaVideoSurface: View {
                 isActive: allowsPlayback && (coordinator?.activeVideoID == attachment.id || coordinator == nil),
                 controller: controller,
                 fallbackPoster: decodedPoster,
-                showsChrome: !immersive
+                showsChrome: !immersive,
+                releasesOffscreen: externalController == nil
             )
             .frame(maxWidth: .infinity).frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))

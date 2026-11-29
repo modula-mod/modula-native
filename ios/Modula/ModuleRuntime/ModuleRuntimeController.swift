@@ -45,7 +45,24 @@ final class ModuleRuntimeController {
     private(set) var moduleMountMilliseconds: [Double] = []
     private(set) var manifests: [ModuleManifest] = []
     /// Raw bundled manifest JSON per module, for the integrity digest.
-    private(set) var manifestJSON: [String: JSONValue] = [:]
+    /// Round 12 launch: decoded on first use (opening a module), not in `init`, which runs while
+    /// AppEnvironment is built before the first frame. The typed manifests are still decoded up front.
+    var manifestJSON: [String: JSONValue] {
+        if let manifestJSONStorage { return manifestJSONStorage }
+        let decoded = Self.manifestJSONByID(pendingManifestData)
+        manifestJSONStorage = decoded
+        pendingManifestData = nil
+        return decoded
+    }
+    @ObservationIgnored private var manifestJSONStorage: [String: JSONValue]?
+    @ObservationIgnored private var pendingManifestData: Data?
+
+    nonisolated static func manifestJSONByID(_ data: Data?) -> [String: JSONValue] {
+        guard let data, case .array(let items)? = try? JSONDecoder().decode(JSONValue.self, from: data) else { return [:] }
+        var out: [String: JSONValue] = [:]
+        for item in items { if let id = item["id"]?.string { out[id] = item } }
+        return out
+    }
     private(set) var accountID: String?
     private(set) var lastRejectedAction: String?
     /// Injected by AppEnvironment from Product Hub. nil (unit tests, previews) skips the gate.
@@ -62,15 +79,13 @@ final class ModuleRuntimeController {
     init(manifests injected: [ModuleManifest]? = nil, manifestJSON injectedJSON: [String: JSONValue] = [:]) {
         if let injected {
             manifests = injected
-            manifestJSON = injectedJSON
+            manifestJSONStorage = injectedJSON
             return
         }
         if let url = Bundle.main.url(forResource: "manifests", withExtension: "json"),
            let data = try? Data(contentsOf: url), let values = try? JSONDecoder().decode([ModuleManifest].self, from: data) {
             manifests = values
-            if case .array(let items)? = try? JSONDecoder().decode(JSONValue.self, from: data) {
-                for item in items { if let id = item["id"]?.string { manifestJSON[id] = item } }
-            }
+            pendingManifestData = data
         }
     }
 

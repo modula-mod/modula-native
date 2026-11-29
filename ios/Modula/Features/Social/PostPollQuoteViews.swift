@@ -76,11 +76,9 @@ struct PostPollCard: View {
         .frame(minHeight: ModulaLayout.minimumTouch)
         .background(alignment: .leading) {
             if showsResults {
-                GeometryReader { proxy in
-                    RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous)
-                        .fill(Color.primary.opacity(leading ? 0.16 : 0.08))
-                        .frame(width: max(proxy.size.width * Double(percent) / 100, 0))
-                }
+                // Round 12 speed: a shape that fills its fraction, not a GeometryReader per option row.
+                ModulaFractionFill(fraction: Double(percent) / 100, cornerRadius: ModulaRadius.control)
+                    .fill(Color.primary.opacity(leading ? 0.16 : 0.08))
             }
         }
         .overlay {
