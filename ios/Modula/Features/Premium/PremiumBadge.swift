@@ -222,7 +222,7 @@ struct PremiumBadgeSettingsView: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Artwork").font(.headline)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                     ForEach(PremiumBadgeAsset.gallery) { asset in
                         VStack(spacing: 6) {
                             PremiumBadgeImage(asset: asset, size: 48)

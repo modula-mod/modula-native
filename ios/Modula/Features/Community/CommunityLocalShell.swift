@@ -535,7 +535,7 @@ struct CommunityLocalSettingsView: View {
                     comingSoonRow("Cover image", symbol: "photo.on.rectangle")
                 }
                 section("Analytics", footnote: CommunityLocalCopy.analyticsUnavailable) {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                         analytic("Member growth")
                         analytic("Posts")
                         analytic("Replies")

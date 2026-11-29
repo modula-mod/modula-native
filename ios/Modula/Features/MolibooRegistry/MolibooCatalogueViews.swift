@@ -78,7 +78,7 @@ struct MolibooCollectionBrowser: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 16)
                     .accessibilityIdentifier("moliboo.collection.count")
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                     ForEach(shown) { c in
                         if let kind = c.kind {
                             Button { onSelect(kind) } label: { tile(c, kind: kind) }

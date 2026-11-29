@@ -573,7 +573,7 @@ struct MascotStudioView: View {
             if !wardrobe.presets.isEmpty { presetsRow }
 
             let items = filteredItems
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                 noneTile
                 ForEach(items) { item in
                     MascotItemTile(item: item, selection: selection, rig: rig, outfit: wardrobe.outfit, owned: wardrobe.owns(item)) {
@@ -828,7 +828,7 @@ struct MascotStudioView: View {
             if forSale.isEmpty {
                 Text("You own everything in the shop.").font(.footnote).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                 ForEach(forSale) { item in
                     MascotItemTile(item: item, selection: selection, rig: rig, outfit: wardrobe.outfit, owned: false) {
                         detailItem = item

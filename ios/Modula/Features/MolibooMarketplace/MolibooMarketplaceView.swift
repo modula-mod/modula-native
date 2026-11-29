@@ -280,7 +280,7 @@ struct MolibooMarketplaceView: View {
     }
 
     private func grid(_ characters: [MolibooRegistryCharacter], families: [MolibooRegistryFamily]) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
             ForEach(characters) { character in
                 Button { detail = character } label: {
                     MolibooMarketCard(character: character, family: families.first { $0.id == character.familyId })
@@ -486,7 +486,7 @@ struct MolibooFamilyCollection: View {
                     Spacer()
                     Text("\(characters.count) \(characters.count == 1 ? "character" : "characters")").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     ForEach(characters) { m in
                         Button { open(m) } label: {
                             HStack(spacing: 8) {

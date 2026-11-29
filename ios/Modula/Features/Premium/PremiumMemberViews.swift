@@ -32,7 +32,7 @@ struct PremiumDashboardView: View {
             }
             Text(statusLine).font(.subheadline).foregroundStyle(.secondary)
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 dashboardCard("Visitor insights", "Coming soon", "chart.bar") { open(.visitors) }
                 dashboardCard("Storage", "\(store.plan.storageGB) GB in the catalogue", "internaldrive") { open(.storage) }
                 dashboardCard("Premium badge", store.plan.shortTitle, "seal") { open(.badge) }
@@ -526,7 +526,7 @@ struct PremiumVisitorsView: View {
 
             if let insights {
                 Text("Activity that is counted").font(.headline)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     SettingsStatChip(label: "Followers", value: insights.totals.followers.formatted(), symbol: "person.2")
                     SettingsStatChip(label: "New followers", value: insights.totals.newFollowers.formatted(), symbol: "person.badge.plus")
                     SettingsStatChip(label: "Likes & reactions", value: (insights.totals.likes + insights.totals.reactions).formatted(), symbol: "heart")
@@ -644,7 +644,7 @@ struct PremiumPossibilitiesView: View {
                 possibility(.horizon)
             }
             Text("What you get").font(.headline)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 SettingsFeatureTile(title: "More storage", detail: "Up to \(PremiumPlan.horizon.storageGB) GB in the Horizon catalogue.", symbol: "internaldrive", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Premium tools", detail: "Modules, In-Mail and a membership mark.", symbol: "sparkles", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Deeper insights", detail: "Counted activity is live. Profile visitors are coming soon.", symbol: "chart.bar", tint: app.appearance.liveAccent)

@@ -58,8 +58,8 @@ struct CreatorInsightsView: View {
     }
 
     private func summary(_ insights: CreatorInsightsResponse) -> some View {
-        let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-        return LazyVGrid(columns: columns, spacing: 10) {
+        let columns = ModulaGrid.columns(2, spacing: ModulaSpacing.gutter)
+        return LazyVGrid(columns: columns, spacing: ModulaSpacing.gutter) {
             SettingsStatChip(label: "Followers", value: insights.totals.followers.formatted(), symbol: "person.2")
             SettingsStatChip(label: "New followers", value: "+\(insights.totals.newFollowers.formatted())", symbol: "person.badge.plus")
             SettingsStatChip(label: "Likes & reactions", value: (insights.totals.likes + insights.totals.reactions).formatted(), symbol: "heart")

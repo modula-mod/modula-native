@@ -435,7 +435,7 @@ struct MolibooStickerSheet: View {
                     if let kind {
                         Text("\(MolibooStickerExpression.all.count) stickers · tap to copy, then paste in any chat.")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                             ForEach(MolibooStickerExpression.all) { e in
                                 Button {
                                     let ok = MolibooStickerExpression.copy(kind: kind, e)
@@ -452,7 +452,7 @@ struct MolibooStickerSheet: View {
                             }
                         }
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                             ForEach(moods, id: \.self) { m in
                                 Button { copy(m) } label: { sticker(m).frame(width: 96, height: 96) }
                                     .buttonStyle(MolibooSpringPressStyle())

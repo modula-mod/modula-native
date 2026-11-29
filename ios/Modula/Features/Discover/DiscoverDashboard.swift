@@ -273,7 +273,7 @@ struct DiscoverBentoTopics: View {
                 // Even count only, so the 2-column grid never leaves a lone card.
                 let shown = Array(topics.prefix(6))
                 let grid = shown.count > 1 ? Array(shown.prefix(shown.count - shown.count % 2)) : shown
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     ForEach(Array(grid.enumerated()), id: \.element.id) { item in
                         DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { onOpen(item.element) }
                             .frame(maxWidth: .infinity, minHeight: 100)

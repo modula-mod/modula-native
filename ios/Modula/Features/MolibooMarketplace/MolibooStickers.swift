@@ -152,7 +152,7 @@ struct MolibooStickerBrowser: View {
                 Text("#\(kind.catalogueNumber)").font(.caption.monospaced()).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 16)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 98), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                 ForEach(MolibooStickerExpression.all) { e in
                     Button {
                         let copied = MolibooStickerExpression.copy(kind: kind, e)

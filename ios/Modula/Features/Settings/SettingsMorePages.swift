@@ -17,7 +17,7 @@ struct CameraSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(title: "Camera", subtitle: "Capture framing and save behaviour.", symbol: "camera")
                 SettingsSceneGraphic(style: .filmstrip)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     SettingsStatChip(label: "Grid", value: grid ? "On" : "Off", symbol: "grid")
                     SettingsStatChip(label: "Format", value: format.uppercased(), symbol: "photo")
                 }
@@ -265,7 +265,7 @@ struct WidgetsSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(title: "Widgets", subtitle: "Home Screen and Lock Screen surfaces.", symbol: "rectangle.on.rectangle.angled")
                 SettingsSceneGraphic(style: .grid)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     widgetPreview("Following", "person.2")
                     widgetPreview("Activity", "bell")
                     widgetPreview("Module", "shippingbox")
@@ -388,7 +388,7 @@ struct NetworkSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(title: "Network", subtitle: "Upload and preload behaviour on this device.", symbol: "network")
                 SettingsSceneGraphic(style: .meter)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     SettingsStatChip(label: "Server", value: "Modula", symbol: "server.rack")
                     SettingsStatChip(label: "Preload", value: preload ? "On" : "Off", symbol: "arrow.down.circle")
                 }

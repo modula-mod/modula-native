@@ -125,7 +125,7 @@ struct CommunityStoriesFeedView: View {
             }
             if !others.isEmpty {
                 section("Following", count: others.count) {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                         ForEach(others) { group in
                             StoryCoverCard(group: group, accent: accent, width: nil) { open(group) }
                         }
