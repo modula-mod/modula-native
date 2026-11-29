@@ -990,7 +990,7 @@ struct BoardWidgetView: View {
             case .yearProgress: BoardYearFace(size: size)
             case .habit: BoardHabitFace(size: size, widgetID: widget.id, title: widget.setting("title", "Read 10 pages"))
             case .calculator: BoardCalculatorFace(size: size)
-            case .converter: BoardConverterFace(size: size, category: widget.setting("category", "length"))
+            case .converter: BoardConverterFace(size: size, category: widget.setting("category", "length"), widgetID: widget.id)
             case .photoFrame: BoardPhotoFrameFace(size: size, widgetID: widget.id)
             case .molibooCare: BoardMolibooCareFace(size: size)
             case .drafts: BoardDraftsFace(size: size)
@@ -3890,6 +3890,8 @@ enum BoardUnitCategory: String, CaseIterable, Identifiable {
 struct BoardConverterFace: View {
     let size: BoardWidgetSize
     let category: String
+    /// Remembers the chosen pair of units per widget and category (they reset to km → mi on every launch).
+    var widgetID: String = ""
     @State private var input = "1"
     @State private var from = 0
     @State private var to = 1
@@ -3959,7 +3961,33 @@ struct BoardConverterFace: View {
             }
         }
         .padding(BoardMetrics.padding)
-        .onChange(of: category) { _, _ in from = 0; to = 1 }
+        .onAppear { restoreUnits() }
+        .onChange(of: category) { _, _ in from = 0; to = 1; restoreUnits() }
+        .onChange(of: from) { _, _ in saveUnits() }
+        .onChange(of: to) { _, _ in saveUnits() }
+    }
+
+    nonisolated static func unitsKey(widgetID: String, category: String) -> String { "board.converter.\(widgetID).\(category)" }
+
+    /// "from,to" indices, validated against the category's unit list.
+    nonisolated static func decodeUnits(_ raw: String?, count: Int) -> (from: Int, to: Int)? {
+        guard let parts = raw?.split(separator: ","), parts.count == 2,
+              let f = Int(parts[0]), let t = Int(parts[1]),
+              (0..<count).contains(f), (0..<count).contains(t) else { return nil }
+        return (f, t)
+    }
+
+    private func restoreUnits() {
+        guard !widgetID.isEmpty,
+              let saved = Self.decodeUnits(UserDefaults.standard.string(forKey: Self.unitsKey(widgetID: widgetID, category: category)), count: cat.units.count)
+        else { return }
+        if from != saved.from { from = saved.from }
+        if to != saved.to { to = saved.to }
+    }
+
+    private func saveUnits() {
+        guard !widgetID.isEmpty else { return }
+        UserDefaults.standard.set("\(from),\(to)", forKey: Self.unitsKey(widgetID: widgetID, category: category))
     }
 
     private func unitMenu(_ units: [(String, Dimension)], selection: Binding<Int>) -> some View {

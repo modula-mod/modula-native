@@ -197,4 +197,16 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(NatureWallpaperView.sceneTime(date), 3600 * 5 + 12, accuracy: 0.001)
         XCTAssertLessThan(NatureWallpaperView.sceneTime(Date()), 86_400)
     }
+
+    // MARK: Round 2 · converter remembers its units
+
+    func testConverterUnitPairDecodingIsValidated() {
+        XCTAssertEqual(BoardConverterFace.unitsKey(widgetID: "w1", category: "weight"), "board.converter.w1.weight")
+        XCTAssertEqual(BoardConverterFace.decodeUnits("2,0", count: 5)?.from, 2)
+        XCTAssertEqual(BoardConverterFace.decodeUnits("2,0", count: 5)?.to, 0)
+        XCTAssertNil(BoardConverterFace.decodeUnits("4,7", count: 5))
+        XCTAssertNil(BoardConverterFace.decodeUnits("-1,0", count: 3))
+        XCTAssertNil(BoardConverterFace.decodeUnits("x", count: 3))
+        XCTAssertNil(BoardConverterFace.decodeUnits(nil, count: 3))
+    }
 }
