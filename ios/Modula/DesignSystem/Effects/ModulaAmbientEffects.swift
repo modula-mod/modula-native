@@ -219,19 +219,23 @@ struct ModulaAnimatedMeshBackground: View {
 // MARK: - Glass edge shimmer
 
 /// A thin light sweep travelling around a glass shape's edge (still highlight under Reduce Motion / Low Power).
-struct ModulaGlassEdgeShimmer<S: InsettableShape>: ViewModifier {
+struct ModulaGlassEdgeShimmer<S: Shape>: ViewModifier {
     let shape: S
     var tint: Color = .white
     var lineWidth: CGFloat = 1
+    /// Many copies on screen (Board tiles): only move at Full, otherwise draw the still highlight.
+    var movesOnlyAtFull = false
 
     func body(content: Content) -> some View {
         content.overlay {
             ModulaEffectsBudgetReader { budget in
                 if budget.shimmer {
-                    ModulaEffectClock(isActive: budget.animated, fps: min(max(budget.fps, 1), 20), staticTime: budget.animated ? nil : 1.5) { t in
-                        shape.strokeBorder(
+                    let moving = budget.animated && (!movesOnlyAtFull || budget.tilt)
+                    ModulaEffectClock(isActive: moving, fps: min(max(budget.fps, 1), 20), staticTime: moving ? nil : 1.5) { t in
+                        shape.stroke(
                             AngularGradient(gradient: Self.gradient(tint), center: .center, angle: .degrees(Self.angle(t: Double(t)))),
                             lineWidth: lineWidth)
+                        .padding(lineWidth / 2)
                     }
                     .blendMode(.plusLighter)
                 }
@@ -256,8 +260,8 @@ struct ModulaGlassEdgeShimmer<S: InsettableShape>: ViewModifier {
 
 extension View {
     /// Light shimmer on a glass edge, budgeted by Settings › Effects.
-    func modulaGlassShimmer<S: InsettableShape>(_ shape: S, tint: Color = .white, lineWidth: CGFloat = 1) -> some View {
-        modifier(ModulaGlassEdgeShimmer(shape: shape, tint: tint, lineWidth: lineWidth))
+    func modulaGlassShimmer<S: Shape>(_ shape: S, tint: Color = .white, lineWidth: CGFloat = 1, movesOnlyAtFull: Bool = false) -> some View {
+        modifier(ModulaGlassEdgeShimmer(shape: shape, tint: tint, lineWidth: lineWidth, movesOnlyAtFull: movesOnlyAtFull))
     }
 
     /// Subtle tilt (and optional parallax drift) that follows the iPhone's attitude. Full intensity only.

@@ -923,6 +923,8 @@ struct BoardWidgetChrome<Content: View>: View {
                 .clipShape(shape)
                 .modulaGlass(in: shape, interactive: false)
                 .overlay(shape.boardHairline(Color.white.opacity(0.14), lineWidth: 0.7))
+                // Round 8: light travelling round the glass edge (moves at Full only; a still highlight otherwise).
+                .modulaGlassShimmer(shape, tint: .white.opacity(0.9), lineWidth: 1, movesOnlyAtFull: true)
                 .contentShape(shape)
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
@@ -1335,8 +1337,25 @@ struct BoardActivityFace: View {
 
 struct BoardStreakFace: View {
     let size: BoardWidgetSize
+    /// Round 8: confetti the first time the streak reaches 3, 7, 14, 30… days.
+    @State private var milestone = 0
+
     var body: some View {
         let streak = max(BoardStore.shared.streak, MascotProgressStore.shared.streak)
+        content(streak)
+            .modulaBurst(trigger: milestone, style: BoardFamily(size) == .round ? .stars : .confetti)
+            .task(id: streak) {
+                let key = "board.streak.celebrated"
+                guard let hit = ModulaMilestones.newlyReached(streak, among: ModulaMilestones.streakDays,
+                                                              celebrated: UserDefaults.standard.integer(forKey: key)) else { return }
+                UserDefaults.standard.set(hit, forKey: key)
+                try? await Task.sleep(for: .milliseconds(600))
+                milestone = hit
+            }
+    }
+
+    @ViewBuilder
+    private func content(_ streak: Int) -> some View {
         switch BoardFamily(size) {
         case .wide, .big, .tall:
             VStack(alignment: .leading, spacing: 12) {
@@ -1547,6 +1566,8 @@ struct BoardMolibooFace: View {
                 }
             }
             .accessibilityAction(named: "Pet Moliboo") { pets += 1; HapticEngine.shared.play(.lightImpact) }
+            // Round 8: 2D hearts float up with every pat (haptic already played above).
+            .modulaBurst(trigger: pets, style: .hearts, colors: ModulaBurstPalette.hearts, haptic: false)
     }
 
     @ViewBuilder
@@ -2230,11 +2251,14 @@ struct BoardView: View {
                     Menu("Wallpaper", systemImage: "photo.artframe") {
                         Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
                             Text("Spectral").tag("spectral")
+                            ForEach(ModulaMeshPalette.allCases) { palette in Text(palette.title).tag("mesh.\(palette.rawValue)") }
                             ForEach(NatureWallpaperView.Kind.allCases, id: \.rawValue) { kind in
                                 Text(MessagesWallpaperTheme(rawValue: kind.rawValue)?.title ?? kind.rawValue.capitalized).tag(kind.rawValue)
                             }
                             Text("None").tag("none")
                         }
+                        Divider()
+                        BoardEffectsMenuPicker()
                     }
                     Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
                     Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
@@ -2597,13 +2621,25 @@ struct BoardJiggle: ViewModifier {
 struct BoardWallpaper: View {
     let name: String
     var body: some View {
-        if name == "spectral" {
-            SpectralRibbonsView(intensity: 0.75)
-        } else if let kind = NatureWallpaperView.Kind(rawValue: name) {
-            NatureWallpaperView(kind: kind)
-        } else {
-            Color(uiColor: .systemBackground)
+        Group {
+            if name == "spectral" {
+                SpectralRibbonsView(intensity: 0.75)
+            } else if let palette = Self.meshPalette(name) {
+                ModulaAnimatedMeshBackground(palette: palette)
+            } else if let kind = NatureWallpaperView.Kind(rawValue: name) {
+                NatureWallpaperView(kind: kind)
+            } else {
+                Color(uiColor: .systemBackground)
+            }
         }
+        // Round 8: the wallpaper drifts a little as you tilt the iPhone (Full effects only).
+        .modulaMotionTilt(parallax: name == "none" ? 0 : 12)
+    }
+
+    /// Round 8 animated mesh wallpapers are stored as "mesh.<palette>".
+    nonisolated static func meshPalette(_ name: String) -> ModulaMeshPalette? {
+        guard name.hasPrefix("mesh.") else { return nil }
+        return ModulaMeshPalette(rawValue: String(name.dropFirst(5)))
     }
 }
 
@@ -4154,5 +4190,18 @@ extension BoardWidgetKind {
         case .messages, .callsFavourites, .connectNumber: .people
         case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
         }
+    }
+}
+
+
+/// Board › Wallpaper › Effects: the app-wide Off / Subtle / Full intensity as a menu picker.
+struct BoardEffectsMenuPicker: View {
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
+
+    var body: some View {
+        Picker("Effects", selection: Binding(get: { ModulaEffectsIntensity.stored(intensityRaw) }, set: { intensityRaw = $0.rawValue })) {
+            ForEach(ModulaEffectsIntensity.allCases) { Text($0.title).tag($0) }
+        }
+        .accessibilityIdentifier("board.effects")
     }
 }
