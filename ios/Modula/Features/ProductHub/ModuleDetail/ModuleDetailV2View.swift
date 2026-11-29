@@ -47,12 +47,24 @@ struct ModuleDetailV2View: View {
         }
         .task(id: moduleID) {
             isSaved = ProductHubSaved.contains(moduleID)
-            if !app.catalogue.loaded { await app.catalogue.load() }
-            await app.catalogue.loadListing(moduleID)
+            // The listing fetch does not depend on the catalogue load; fetch
+            // both together instead of waiting for the load first. (The load
+            // itself no longer waits on the eligibility sweep.)
+            if !app.catalogue.loaded {
+                async let catalogueLoad: Void = app.catalogue.load()
+                async let listingLoad: Void = app.catalogue.loadListing(moduleID)
+                await catalogueLoad
+                await listingLoad
+            } else {
+                await app.catalogue.loadListing(moduleID)
+            }
         }
         .task(id: installedVersion) {
-            if installedVersion != nil { await app.catalogue.loadVersions(moduleID) }
-            await loadPermissionGrants()
+            // Versions and permission grants are independent: fetch them together.
+            async let versions: Void = loadVersionsIfInstalled()
+            async let grants: Void = loadPermissionGrants()
+            await versions
+            await grants
         }
         .modulaImmersiveSystemNavigation()
         .toolbar {
@@ -1013,6 +1025,10 @@ struct ModuleDetailV2View: View {
     private func grantColor(_ permission: String) -> Color {
         guard let installationGrants else { return .secondary }
         return installationGrants.contains(permission) ? .green : .orange
+    }
+
+    private func loadVersionsIfInstalled() async {
+        if installedVersion != nil { await app.catalogue.loadVersions(moduleID) }
     }
 
     private func loadPermissionGrants() async {
