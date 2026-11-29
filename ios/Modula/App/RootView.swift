@@ -395,7 +395,8 @@ struct RootView: View {
             case "activity": navigation.open(.activity(.all))
             case "reels": navigation.open(.reels(.feed))
             case "home": break
-            case "comments": navigation.open(.messages(.inbox)); try? await Task.sleep(for: .milliseconds(500)); navigation.push(.messages(.conversation("fx-sophia")))
+            case "comments": navigation.push(.post("fx-post", .comments))
+            case "chat": navigation.open(.messages(.inbox)); try? await Task.sleep(for: .milliseconds(500)); navigation.push(.messages(.conversation("fx-sophia")))
             default: if let route = RouteRegistry.parse(target) { navigation.open(route) }
             }
         }
