@@ -233,4 +233,18 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(ModulaNumberStore.shareLink(for: "(+44) 77-00").absoluteString, "https://modula.digital/n/+447700")
         XCTAssertEqual(ModulaNumberStore.shareLink(for: "").absoluteString, "https://modula.digital/n/")
     }
+
+    // MARK: Round 2 · live video scrubbing
+
+    @MainActor
+    func testScrubbingWithoutAPlayerIsANoOpAndSeekEndsAScrub() {
+        let controller = ModulaVideoPlaybackController()
+        controller.scrub(to: 0.5)
+        XCTAssertFalse(controller.isScrubbing)
+        XCTAssertEqual(controller.progress, 0)
+        controller.seek(to: 0.3)
+        XCTAssertFalse(controller.isScrubbing)
+        controller.release()
+        XCTAssertEqual(controller.state, .idle)
+    }
 }

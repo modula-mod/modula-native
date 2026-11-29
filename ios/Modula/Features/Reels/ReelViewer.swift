@@ -1049,6 +1049,7 @@ struct ReelProgressBar: View {
                     .onChanged { value in
                         let fraction = min(max(value.location.x / max(width, 1), 0), 1)
                         scrubbing = fraction
+                        playback.scrub(to: fraction)
                         // Light tick every 10%.
                         let tick = Int(fraction * 10)
                         if tick != lastTick { lastTick = tick; HapticEngine.shared.play(.selection) }

@@ -136,19 +136,68 @@ final class ModulaVideoPlaybackController {
         UserDefaults.standard.set(isMuted, forKey: "modula.video.lastMuted")
     }
 
-    /// Seek to a normalised progress 0…1. Keeps play/pause state.
+    /// Seek to a normalised progress 0…1. Keeps play/pause state (the state from before a scrub, if scrubbing).
     func seek(to fraction: Double) {
-        guard let player, duration > 0 else { return }
+        guard let player, duration > 0 else { endScrub(); return }
         let clamped = min(max(fraction, 0), 1)
         let target = CMTime(seconds: duration * clamped, preferredTimescale: 600)
-        let wasPlaying = state == .playing
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        let wasPlaying = scrubWasPlaying ?? (state == .playing)
+        endScrub()
+        progress = clamped
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
-                guard let self else { return }
+                // Bug fix: a seek superseded by a newer one completes with finished == false; it used to
+                // resume playback mid-drag. Only the seek that actually landed restores play.
+                guard let self, finished else { return }
                 self.progress = clamped
                 if wasPlaying { self.player?.play(); self.player?.rate = self.rate; self.state = .playing }
             }
         }
+    }
+
+    // MARK: Live scrubbing (the frame under your finger, like Photos)
+
+    private var scrubWasPlaying: Bool?
+    private var scrubInFlight = false
+    private var pendingScrub: Double?
+    var isScrubbing: Bool { scrubWasPlaying != nil }
+
+    /// Called on every drag tick: pauses once, then shows the nearest frame with a tolerant seek. Only one
+    /// seek is in flight; ticks that arrive meanwhile collapse into the latest position (no seek pile-up).
+    /// Finish with `seek(to:)`, which lands precisely and restores play/pause.
+    func scrub(to fraction: Double) {
+        guard let player, duration > 0 else { return }
+        if scrubWasPlaying == nil {
+            scrubWasPlaying = state == .playing
+            player.pause()
+        }
+        let clamped = min(max(fraction, 0), 1)
+        progress = clamped
+        if scrubInFlight { pendingScrub = clamped; return }
+        performScrub(clamped)
+    }
+
+    private func performScrub(_ fraction: Double) {
+        guard let player, duration > 0 else { scrubInFlight = false; return }
+        scrubInFlight = true
+        let tolerance = CMTime(seconds: 0.25, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: duration * fraction, preferredTimescale: 600),
+                    toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.isScrubbing, let next = self.pendingScrub {
+                    self.pendingScrub = nil
+                    self.performScrub(next)
+                } else {
+                    self.scrubInFlight = false
+                }
+            }
+        }
+    }
+
+    private func endScrub() {
+        scrubWasPlaying = nil
+        pendingScrub = nil
     }
 
     /// Relative seek in seconds (keyboard / accessibility skip).
@@ -198,6 +247,9 @@ final class ModulaVideoPlaybackController {
         progress = 0
         duration = 0
         buffered = 0   // bug fix: the next video showed the previous one's buffer bar
+        scrubWasPlaying = nil
+        pendingScrub = nil
+        scrubInFlight = false
     }
 }
 
@@ -913,7 +965,7 @@ struct ModulaVideoDockExpanded: View {
                     .accessibilityLabel(dock.controller.state == .playing ? "Pause" : "Play")
                     Slider(value: Binding(
                         get: { scrubbing ?? dock.controller.progress },
-                        set: { scrubbing = $0 }
+                        set: { scrubbing = $0; dock.controller.scrub(to: $0) }
                     ), in: 0...1) { editing in
                         if !editing, let value = scrubbing { dock.controller.seek(to: value); scrubbing = nil }
                     }

@@ -1770,6 +1770,7 @@ struct ImmersiveVideoProgress: View {
                                     HapticEngine.shared.play(.selection)
                                 }
                                 scrubProgress = fraction
+                                controller.scrub(to: fraction)
                             }
                             .onEnded { value in
                                 let fraction = min(max(value.location.x / max(geo.size.width, 1), 0), 1)

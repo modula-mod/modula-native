@@ -499,7 +499,7 @@ struct ModulaFullscreenVideoControls: View {
                     .font(.caption.monospacedDigit().weight(.semibold))
                 Slider(value: Binding(
                     get: { scrubbing ?? controller.progress },
-                    set: { scrubbing = $0 }
+                    set: { scrubbing = $0; controller.scrub(to: $0) }
                 ), in: 0...1) { editing in
                     if !editing, let value = scrubbing { controller.seek(to: value); scrubbing = nil }
                 }
