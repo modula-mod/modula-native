@@ -62,6 +62,8 @@ struct DiscoverSearchEntry: View {
 struct DiscoverTopicCard: View {
     let topic: DiscoverTopic
     var rank: Int?
+    /// In a grid the card fills its column so gutters stay equal; in a rail it keeps its fixed 168 pt width.
+    var fillsWidth: Bool = false
     var action: () -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
@@ -94,13 +96,14 @@ struct DiscoverTopicCard: View {
                 }
                 .padding(14)
             }
-            .frame(width: 168, height: 132 * app.appearance.density.spacingScale)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(width: fillsWidth ? nil : 168, height: 132 * app.appearance.density.spacingScale)
+            .frame(maxWidth: fillsWidth ? .infinity : nil)
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                     .stroke(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             .modulaHeroSource("topic", key: topic.id)
         }
         .buttonStyle(.modulaPressTilt)
@@ -440,6 +443,7 @@ struct DiscoverModuleShelf: View {
 
 struct DiscoverSkeleton: View {
     var kind: Kind
+    var fillsWidth: Bool = false
     enum Kind { case topic, person, post, module }
 
     var body: some View {
@@ -449,9 +453,10 @@ struct DiscoverSkeleton: View {
     @ViewBuilder private var shape: some View {
         switch kind {
         case .topic:
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                 .fill(Color.primary.opacity(0.06))
-                .frame(width: 168, height: 132)
+                .frame(width: fillsWidth ? nil : 168, height: 132)
+                .frame(maxWidth: fillsWidth ? .infinity : nil)
         case .person:
             HStack {
                 Circle().fill(Color.primary.opacity(0.08)).frame(width: 44, height: 44)

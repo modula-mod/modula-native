@@ -264,9 +264,9 @@ struct DiscoverBentoTopics: View {
         VStack(alignment: .leading, spacing: 12) {
             ModulaSectionHeader(title: "Trending topics")
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 10) {
+                VStack(spacing: ModulaSpacing.gutter) {
                     ForEach(Array(topics.enumerated()), id: \.element.id) { item in
-                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { onOpen(item.element) }
+                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { onOpen(item.element) }
                     }
                 }
             } else {
@@ -275,7 +275,7 @@ struct DiscoverBentoTopics: View {
                 let grid = shown.count > 1 ? Array(shown.prefix(shown.count - shown.count % 2)) : shown
                 LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     ForEach(Array(grid.enumerated()), id: \.element.id) { item in
-                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { onOpen(item.element) }
+                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { onOpen(item.element) }
                             .frame(maxWidth: .infinity, minHeight: 100)
                     }
                 }
