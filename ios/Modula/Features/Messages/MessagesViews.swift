@@ -2818,6 +2818,18 @@ enum MessageGroupPosition: Sendable {
 }
 
 
+/// Which message attachments draw as tiles in the bubble.
+enum MessageAttachmentTiles {
+    static func visible(_ attachments: [MessageAttachment]) -> [MessageAttachment] {
+        attachments.filter { $0.kind != .audio && $0.url != nil }
+    }
+
+    static func aspect(_ attachment: MessageAttachment) -> CGFloat? {
+        guard let w = attachment.width, let h = attachment.height, w > 0, h > 0 else { return nil }
+        return CGFloat(w) / CGFloat(h)
+    }
+}
+
 struct IdentifiedMessageID: Identifiable {
     let id: MessageID
 }
@@ -3220,6 +3232,19 @@ struct MessageBubble: View {
                 }
                 if let attachment = MessageInlineContent.detect(in: message.body.text) {
                     MessageInlineContentView(content: attachment)
+                }
+                // Photo and video attachments (voice notes have their own player above): videos get the poster
+                // tile with a duration badge and play full screen; photos use the inline image pipeline.
+                if !message.isDeleted {
+                    ForEach(MessageAttachmentTiles.visible(message.attachments)) { item in
+                        if let url = item.url {
+                            if item.kind == .video {
+                                MessageInlineVideoTile(url: url, durationMs: item.durationMs, aspect: MessageAttachmentTiles.aspect(item))
+                            } else {
+                                MessageInlineContentView(content: .image(url))
+                            }
+                        }
+                    }
                 }
                 if !message.reactions.isEmpty {
                     MessageReactionsRow(

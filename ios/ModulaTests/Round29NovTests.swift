@@ -315,4 +315,28 @@ final class Round29NovTests: XCTestCase {
         pool.releasePrepared()
         XCTAssertEqual(pool.preparedCount, 0)
     }
+
+    // MARK: Round 3 · video attachment tiles
+
+    func testVideoTileDurationLabelAndSize() {
+        XCTAssertNil(MessageInlineVideoTile.durationLabel(ms: nil))
+        XCTAssertNil(MessageInlineVideoTile.durationLabel(ms: 0))
+        XCTAssertEqual(MessageInlineVideoTile.durationLabel(ms: 42_400), "0:42")
+        XCTAssertEqual(MessageInlineVideoTile.durationLabel(ms: 725_000), "12:05")
+        XCTAssertEqual(MessageInlineVideoTile.durationLabel(ms: 3_723_000), "1:02:03")
+        XCTAssertEqual(MessageInlineVideoTile.tileSize(aspect: nil), CGSize(width: 220, height: 150))
+        XCTAssertEqual(MessageInlineVideoTile.tileSize(aspect: 9.0 / 16.0), CGSize(width: 150, height: 240))
+        XCTAssertEqual(MessageInlineVideoTile.tileSize(aspect: 2), CGSize(width: 220, height: 110))
+    }
+
+    func testAttachmentTilesSkipVoiceNotesAndMissingURLs() {
+        let url = URL(string: "https://cdn.example.com/v.mp4")
+        func a(_ id: String, _ kind: MessageAttachmentKind, _ url: URL?, w: Int? = nil, h: Int? = nil) -> MessageAttachment {
+            MessageAttachment(id: id, kind: kind, mimeType: "", byteSize: 0, durationMs: nil, waveform: [], width: w, height: h, url: url)
+        }
+        let items = [a("1", .audio, url), a("2", .video, url, w: 1080, h: 1920), a("3", .image, nil), a("4", .image, url)]
+        XCTAssertEqual(MessageAttachmentTiles.visible(items).map(\.id), ["2", "4"])
+        XCTAssertEqual(MessageAttachmentTiles.aspect(items[1])!, 0.5625, accuracy: 1e-6)
+        XCTAssertNil(MessageAttachmentTiles.aspect(items[3]))
+    }
 }

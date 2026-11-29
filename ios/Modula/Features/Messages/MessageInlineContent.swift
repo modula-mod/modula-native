@@ -110,6 +110,10 @@ struct MessageInlineContentView: View {
 /// button. Tapping plays it full screen in the system player (scrubbing, PiP and AirPlay come with it).
 struct MessageInlineVideoTile: View {
     let url: URL
+    /// Known length (video attachments carry it); shown as a glass badge.
+    var durationMs: Int? = nil
+    /// width / height when the server sent dimensions, so portrait clips aren't letterboxed into a landscape tile.
+    var aspect: CGFloat? = nil
     @State private var poster: UIImage?
     @State private var playing: MessageLinkTarget?
 
@@ -137,11 +141,22 @@ struct MessageInlineVideoTile: View {
                     .frame(width: 48, height: 48)
                     .background(.ultraThinMaterial, in: Circle())
             }
-            .frame(width: 220, height: 150)
+            .frame(width: Self.tileSize(aspect: aspect).width, height: Self.tileSize(aspect: aspect).height)
+            .overlay(alignment: .bottomTrailing) {
+                if let label = Self.durationLabel(ms: durationMs) {
+                    Text(label)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(8)
+                }
+            }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Video from \(url.host() ?? "link")")
+        .accessibilityLabel(Self.durationLabel(ms: durationMs).map { "Video, \($0)" } ?? "Video from \(url.host() ?? "link")")
         .accessibilityHint("Plays full screen")
         .accessibilityIdentifier("messages.inlineVideo")
         .task(id: url) {
@@ -155,6 +170,21 @@ struct MessageInlineVideoTile: View {
         .fullScreenCover(item: $playing) { target in
             MessageInlineVideoPlayer(url: target.url)
         }
+    }
+
+    /// "0:42", "12:05", "1:02:03"; nil when unknown or zero.
+    nonisolated static func durationLabel(ms: Int?) -> String? {
+        guard let ms, ms > 0 else { return nil }
+        let total = (ms + 500) / 1000
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// 220 wide for landscape/unknown; portrait clips are 150 wide and up to 240 tall.
+    nonisolated static func tileSize(aspect: CGFloat?) -> CGSize {
+        guard let aspect, aspect > 0 else { return CGSize(width: 220, height: 150) }
+        if aspect >= 1 { return CGSize(width: 220, height: max(110, min(220, 220 / aspect))) }
+        return CGSize(width: 150, height: min(240, 150 / aspect))
     }
 
     /// First frame (0.3 s in), downsampled, generated off the main actor.
