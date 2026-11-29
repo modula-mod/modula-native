@@ -40,9 +40,15 @@ extension ModulaLayout {
     static let readableWidth: CGFloat = 680
     /// Minimum height of a tappable list row (matches `listRowMinHeight`, as CGFloat).
     static let rowHeight: CGFloat = 48
-    /// Leading inset of row text when a row has a 28 pt icon (icon + spacing), so separators and
-    /// titles line up across Settings, Activity and the inbox.
-    static let iconRowTextInset: CGFloat = 28 + 14
+    /// Edge of the rounded icon tile at the start of a settings-style row.
+    static let iconTile: CGFloat = 30
+    /// Gap between that icon tile and the row title.
+    static let iconRowSpacing: CGFloat = 12
+    /// Minimum height of a row that starts with an icon tile (Settings, Appearance, Privacy…).
+    static let iconRowHeight: CGFloat = 52
+    /// Leading inset of row text when a row has an icon tile (tile + spacing), so separators start
+    /// exactly under the titles across Settings, Activity and the inbox.
+    static let iconRowTextInset: CGFloat = iconTile + iconRowSpacing
 }
 
 // MARK: - Even grids
