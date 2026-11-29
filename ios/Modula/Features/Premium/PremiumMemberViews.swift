@@ -510,8 +510,8 @@ struct PremiumVisitorsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            Text("Visitor insights").font(.largeTitle.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading)
-            Text("Who views your profile.").font(.subheadline).foregroundStyle(.secondary)
+            Text("Visitor insights").modulaType(.hero, shrinks: true).frame(maxWidth: .infinity, alignment: .leading)
+            Text("Who views your profile.").modulaType(.callout, color: .secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Profile visitors").font(.headline)
                 Text("Coming soon").font(.title2.weight(.semibold))
@@ -534,15 +534,26 @@ struct PremiumVisitorsView: View {
                 }
                 SettingsAPIFootnote(text: "From your posts and profile, excluding your own. Not tracked: \(CreatorInsightsView.untrackedLabel(insights.notTracked)).")
             } else if let error {
-                Text(error).font(.footnote).foregroundStyle(.secondary)
+                ModulaNotice(
+                    tone: .error,
+                    message: error,
+                    actionTitle: "Try Again",
+                    action: { Task { await load() } }
+                )
             } else if app.auth.isSignedIn {
-                ProgressView()
+                ModulaSkeletonCards(cards: 2)
             } else {
-                Text("Sign in to load counted activity.").font(.footnote).foregroundStyle(.secondary)
+                ModulaEmptyScene(
+                    title: "Sign in for insights",
+                    message: "Sign in to load counted activity.",
+                    symbol: "person.crop.circle",
+                    primaryTitle: "Sign In",
+                    primaryAction: { app.navigation.open(.auth(.login)) }
+                )
             }
             Button("Open insights") { app.navigation.open(.settings(.creator(.insights))) }
-                .font(.body.weight(.semibold))
-                .frame(minHeight: 44)
+                .buttonStyle(.modulaPrimary)
+                .frame(maxWidth: 280)
         }
         .navigationTitle("Visitor insights")
         .navigationBarTitleDisplayMode(.inline)

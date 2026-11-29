@@ -221,12 +221,27 @@ private struct AccountSessionsView: View {
             }
             Section("Other sessions") {
                 if !loaded {
-                    ProgressView()
+                    ModulaSkeletonCards(cards: 2)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
                 } else if let error {
-                    Text(error).foregroundStyle(.secondary)
+                    ModulaNotice(
+                        tone: .error,
+                        message: error,
+                        actionTitle: "Try Again",
+                        action: { Task { await load() } }
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
                 } else if sessions.isEmpty {
-                    Text("No other signed-in devices.")
-                        .foregroundStyle(.secondary)
+                    ModulaEmptyScene(
+                        title: "Just this device",
+                        message: "No other signed-in devices are listed.",
+                        symbol: "iphone"
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 } else {
                     // Client-side grouping: identical device/agent/location rows collapse into one
                     // with a count; missing platform reads as "Unknown device".

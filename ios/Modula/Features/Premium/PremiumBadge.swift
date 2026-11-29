@@ -243,7 +243,7 @@ struct PremiumBadgeSettingsView: View {
             }
 
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                ModulaNotice(tone: .error, message: error)
                     .accessibilityIdentifier("premium.badge.error")
             }
             Text(PremiumCatalog.membershipDisclaimer)
