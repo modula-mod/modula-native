@@ -722,6 +722,9 @@ struct HomeView: View {
                         .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, 20)
                 }
+                // Round 12 speed: row positions computed once per pass; each row's onAppear used to
+                // scan the whole feed (firstIndex) to find what to prefetch next — O(n²) on long feeds.
+                let rowIndex = Dictionary(visiblePosts.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
                 ForEach(visiblePosts) { post in
                     let resolved = app.posts.resolved(post)
                     // Speed: the card's body only re-runs when this row's inputs change (post state,
@@ -790,7 +793,7 @@ struct HomeView: View {
                     }
                     .onAppear {
                         ModulaPerf.mark("firstFeedRow")
-                        prefetchAhead(after: post, in: visiblePosts)
+                        prefetchAhead(from: rowIndex[post.id], in: visiblePosts)
                         if post.id == state.items.suffix(3).first?.id || post.id == state.items.last?.id {
                             Task { await app.home.loadMore(mode) }
                         }
@@ -1165,8 +1168,8 @@ struct HomeView: View {
 extension HomeView {
     /// Uses the list the ForEach already built: recomputing `visiblePosts` (filter + resolve
     /// over the whole feed) on every row appearance was O(n²) while scrolling.
-    fileprivate func prefetchAhead(after post: SocialPost, in items: [SocialPost]) {
-        guard let index = items.firstIndex(where: { $0.id == post.id }) else { return }
+    fileprivate func prefetchAhead(from index: Int?, in items: [SocialPost]) {
+        guard let index, index < items.count else { return }
         for next in items.dropFirst(index + 1).prefix(4) {
             // Speed: author avatars too (160 px matches ModulaAvatar's minimum decode), so the
             // header of the next card is ready before it scrolls in.
