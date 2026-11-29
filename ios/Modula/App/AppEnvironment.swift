@@ -174,7 +174,11 @@ final class AppEnvironment {
             // Fires on every account write (incl. a same-account revalidation refresh); only a
             // real sign-out / switch drops the previous account's in-memory stores. (Communities
             // used to be wiped on every write, e.g. when the cached launch account was refreshed.)
-            if let self, self.accountScopeID != account?.accountId {
+            // Launch writes the account twice (`restoreFast`: cached, then fresh). A
+            // same-account revalidation must not re-run the full sequential catalogue
+            // load + ownership refresh — the first write already ran them (audit #1).
+            let accountScopeChanged = self?.accountScopeID != account?.accountId
+            if let self, accountScopeChanged == true {
                 let hadAccount = self.accountScopeID != nil
                 self.accountScopeID = account?.accountId
                 self.communities.resetForAccountChange()
@@ -190,8 +194,14 @@ final class AppEnvironment {
                 }
             }
             Task {
-                await catalogueStore?.load()
-                await self?.molibooOwnership.refresh()
+                // Same-account revalidation (cached → fresh at launch) with the
+                // catalogue already loaded or loading: skip the second full load
+                // and ownership refresh. A failed load still retries (`loaded`
+                // false, `loading` false); a real sign-out / switch always reloads.
+                if accountScopeChanged == true || (catalogueStore?.loaded != true && catalogueStore?.loading != true) {
+                    await catalogueStore?.load()
+                    await self?.molibooOwnership.refresh()
+                }
                 await MainActor.run { self?.refreshLaunchState() }
             }
         }
@@ -351,7 +361,7 @@ final class AppEnvironment {
             // Loaded behind the boot gate: running it on the main actor after the shell
             // appears competed with the first interactive frames. Cold launch no longer
             // waits on every catalogue round trip, though: a deep link waits for the full
-            // load, otherwise the gate opens after at most 450 ms and the rest finishes behind it.
+            // load, otherwise the gate opens after at most 200 ms and the rest finishes behind it.
             let catalogue = self.catalogue
             let load = Task { await catalogue.load() }
             if gate.pendingDestination != nil {
