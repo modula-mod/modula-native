@@ -6898,7 +6898,7 @@ struct NatureWallpaperView: View {
 
     /// Scene clock in seconds. Wraps once a day instead of once an hour (each wrap is a visible jump),
     /// and stays small enough for smooth Double trig.
-    static func sceneTime(_ date: Date) -> Double {
+    nonisolated static func sceneTime(_ date: Date) -> Double {
         date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 86_400)
     }
 
