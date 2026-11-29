@@ -652,8 +652,43 @@ final class BoardStore {
     }
 
     func remove(_ id: String) {
+        var removed: RemovedWidget?
+        for page in layout.pages {
+            if let j = page.widgets.firstIndex(where: { $0.id == id }) { removed = RemovedWidget(widget: page.widgets[j], pageID: page.id, index: j) }
+        }
         mutate { layout in for i in layout.pages.indices { layout.pages[i].widgets.removeAll { $0.id == id } } }
+        lastRemoved = removed
     }
+
+    // MARK: Undo remove (a removed widget, its page and slot, kept until the next removal or Undo)
+
+    struct RemovedWidget: Equatable, Sendable {
+        let widget: BoardWidget
+        let pageID: String
+        let index: Int
+    }
+
+    private(set) var lastRemoved: RemovedWidget?
+
+    /// Puts the last removed widget back where it was (or on the first page if its page is gone).
+    @discardableResult
+    func undoRemove() -> Bool {
+        guard let removed = lastRemoved else { return false }
+        lastRemoved = nil
+        guard widget(removed.widget.id) == nil else { return false }
+        mutate { layout in
+            if let p = layout.pages.firstIndex(where: { $0.id == removed.pageID }) {
+                layout.pages[p].widgets.insert(removed.widget, at: min(max(removed.index, 0), layout.pages[p].widgets.count))
+            } else if !layout.pages.isEmpty {
+                layout.pages[0].widgets.append(removed.widget)
+            } else {
+                layout.pages = [BoardPage(name: "Board", widgets: [removed.widget])]
+            }
+        }
+        return true
+    }
+
+    func clearUndo() { lastRemoved = nil }
 
     func update(_ widget: BoardWidget) {
         mutate { layout in
@@ -2101,11 +2136,46 @@ struct BoardView: View {
             if page >= store.layout.pages.count { page = 0 }
             store.appBecameActive()
         }
-        .onDisappear { store.flush() }
+        .overlay(alignment: .bottom) { undoPill }
+        .task(id: store.lastRemoved?.widget.id) {
+            // The Undo pill stays for 5 s after a removal.
+            guard let shown = store.lastRemoved?.widget.id else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, store.lastRemoved?.widget.id == shown else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { store.clearUndo() }
+        }
+        .onDisappear { store.flush(); store.clearUndo() }
         .onChange(of: phase) { _, p in
             if p == .active { store.appBecameActive() } else if p == .background { store.appResigned() }
         }
         .accessibilityIdentifier("board.root")
+    }
+
+    /// "Widget removed · Undo": glass pill above the page dots; Undo puts it back in its old slot.
+    @ViewBuilder
+    private var undoPill: some View {
+        if let removed = store.lastRemoved {
+            HStack(spacing: 12) {
+                Image(systemName: removed.widget.kind.symbol).font(.subheadline.weight(.semibold))
+                Text("\(removed.widget.kind.title) removed")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    HapticEngine.shared.play(.success)
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78)) { _ = store.undoRemove() }
+                } label: {
+                    Text("Undo").font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.modulaPrimary)
+                .accessibilityIdentifier("board.undoRemove")
+            }
+            .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
+            .modulaGlass(in: Capsule(), interactive: false)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, store.layout.pages.count > 1 ? 64 : 28)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            .accessibilityElement(children: .contain)
+        }
     }
 
     private func pageDots(count: Int) -> some View {
@@ -2114,12 +2184,12 @@ struct BoardView: View {
                 Capsule()
                     .fill(Color.white.opacity(i == page ? 0.95 : 0.4))
                     .frame(width: i == page ? 18 : 7, height: 7)
-                    .onTapGesture { withAnimation(.snappy) { page = i } }
+                    .onTapGesture { withAnimation(reduceMotion ? nil : .snappy) { page = i } }
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
         .modulaGlass(in: Capsule(), interactive: false)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: page)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: page)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Page \(page + 1) of \(count)")
     }
@@ -2297,7 +2367,7 @@ struct BoardView: View {
         if dragID == id { dragID = nil }
         if configuringID?.id == id { configuringID = nil }
         HapticEngine.shared.play(.warning)
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { store.remove(id) }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.82)) { store.remove(id) }
     }
 
     private var emptyPage: some View {

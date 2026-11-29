@@ -87,4 +87,42 @@ final class Round29NovTests: XCTestCase {
         let thumbs = await StoryFilterEngine.thumbnails(for: image, filterIDs: ids)
         XCTAssertEqual(Set(thumbs.keys), Set(ids))
     }
+
+    // MARK: Board undo remove
+
+    @MainActor
+    func testBoardUndoRemovePutsTheWidgetBackInItsSlot() {
+        let store = BoardStore.shared
+        let saved = store.layout
+        defer { store.mutate { $0 = saved }; store.flush(); store.clearUndo() }
+        let a = BoardWidget(id: "r29-a", kind: .clock, size: .small)
+        let b = BoardWidget(id: "r29-b", kind: .notes, size: .small)
+        let c = BoardWidget(id: "r29-c", kind: .water, size: .small)
+        store.mutate { $0.pages = [BoardPage(name: "Test", widgets: [a, b, c])] }
+
+        store.remove("r29-b")
+        XCTAssertNil(store.widget("r29-b"))
+        XCTAssertEqual(store.lastRemoved?.widget.id, "r29-b")
+        XCTAssertEqual(store.lastRemoved?.index, 1)
+
+        XCTAssertTrue(store.undoRemove())
+        XCTAssertEqual(store.layout.pages[0].widgets.map(\.id), ["r29-a", "r29-b", "r29-c"])
+        XCTAssertNil(store.lastRemoved)
+        XCTAssertFalse(store.undoRemove())
+    }
+
+    @MainActor
+    func testBoardUndoFallsBackToTheFirstPageWhenThePageIsGone() {
+        let store = BoardStore.shared
+        let saved = store.layout
+        defer { store.mutate { $0 = saved }; store.flush(); store.clearUndo() }
+        let keep = BoardPage(name: "Keep", widgets: [])
+        let gone = BoardPage(name: "Gone", widgets: [BoardWidget(id: "r29-x", kind: .quote, size: .medium)])
+        store.mutate { $0.pages = [keep, gone] }
+        store.remove("r29-x")
+        store.mutate { $0.pages.removeAll { $0.name == "Gone" } }
+        XCTAssertTrue(store.undoRemove())
+        XCTAssertEqual(store.layout.pages.count, 1)
+        XCTAssertEqual(store.layout.pages[0].widgets.map(\.id), ["r29-x"])
+    }
 }
