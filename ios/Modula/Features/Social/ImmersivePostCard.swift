@@ -1655,13 +1655,10 @@ struct ImmersiveMusicPlayer: View {
                     .font(.system(.caption, design: app.appearance.fontDesign))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                GeometryReader { geo in
-                    Capsule().fill(Color.primary.opacity(0.12))
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(accent).frame(width: max(4, geo.size.width * audio.progress))
-                        }
-                }
-                .frame(height: 4)
+                // Round 12 speed: fraction shape instead of a GeometryReader in the feed row.
+                Capsule().fill(Color.primary.opacity(0.12))
+                    .overlay { ModulaFractionFill(fraction: audio.progress, cornerRadius: 2, minimumWidth: 4).fill(accent) }
+                    .frame(height: 4)
                 .accessibilityHidden(true)
             }
             Spacer(minLength: 0)

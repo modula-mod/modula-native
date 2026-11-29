@@ -138,4 +138,16 @@ final class Round12Tests: XCTestCase {
         XCTAssertEqual(ModulaFeedVideoResume.take(URL(string: "https://example.invalid/44.mp4")!), 10)
         ModulaFeedVideoResume.reset()
     }
+
+    // MARK: Scrolling
+
+    func testFractionFillWidthWithoutGeometryReader() {
+        XCTAssertEqual(ModulaFractionFill.width(for: 0.5, in: 200, minimum: 0), 100)
+        XCTAssertEqual(ModulaFractionFill.width(for: 0, in: 200, minimum: 4), 0, "empty stays empty")
+        XCTAssertEqual(ModulaFractionFill.width(for: 0.001, in: 200, minimum: 4), 4, "a sliver is still visible")
+        XCTAssertEqual(ModulaFractionFill.width(for: 1.7, in: 200, minimum: 0), 200)
+        XCTAssertEqual(ModulaFractionFill.width(for: .nan, in: 200, minimum: 0), 0)
+        let path = ModulaFractionFill(fraction: 0.25, cornerRadius: 4).path(in: CGRect(x: 0, y: 0, width: 80, height: 8))
+        XCTAssertEqual(path.boundingRect.width, 20, accuracy: 0.5)
+    }
 }

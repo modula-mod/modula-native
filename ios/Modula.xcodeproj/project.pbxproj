@@ -399,6 +399,7 @@
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
 		E40100000000000000000001 /* PostModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000001 /* PostModels.swift */; };
 		B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */; };
+		F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */; };
 		E20EAE466924B2AA81F2A0BF /* PostPollQuoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */; };
 		E40100000000000000000002 /* PostComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000002 /* PostComponents.swift */; };
 		E40100000000000000000003 /* PostDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000003 /* PostDetailView.swift */; };
@@ -963,6 +964,7 @@
 		D98B000000000000000000A1 /* AppearanceExperienceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppearanceExperienceTests.swift; sourceTree = "<group>"; };
 		E30100000000000000000001 /* PostModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostModels.swift; path = Features/Social/PostModels.swift; sourceTree = "<group>"; };
 		EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostPollQuoteViews.swift; path = Features/Social/PostPollQuoteViews.swift; sourceTree = "<group>"; };
+		CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedScrollPerf.swift; path = Features/Social/FeedScrollPerf.swift; sourceTree = "<group>"; };
 		3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostPollQuoteModels.swift; path = Features/Social/PostPollQuoteModels.swift; sourceTree = "<group>"; };
 		E30100000000000000000002 /* PostComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostComponents.swift; path = Features/Social/PostComponents.swift; sourceTree = "<group>"; };
 		E30100000000000000000003 /* PostDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostDetailView.swift; path = Features/Social/PostDetailView.swift; sourceTree = "<group>"; };
@@ -1342,6 +1344,7 @@
 				A7D466404D1F497C94E8834E /* BoardMolibooCareWidget.swift */,
 				E30100000000000000000001 /* PostModels.swift */,
 				EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */,
+				CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */,
 				3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */,
 				E30100000000000000000002 /* PostComponents.swift */,
 				E30100000000000000000003 /* PostDetailView.swift */,
@@ -2211,6 +2214,7 @@
 				E89C3999CDFB4E92BC221C4C /* BoardMolibooCareWidget.swift in Sources */,
 				E40100000000000000000001 /* PostModels.swift in Sources */,
 				B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */,
+				F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */,
 				E20EAE466924B2AA81F2A0BF /* PostPollQuoteModels.swift in Sources */,
 				E40100000000000000000002 /* PostComponents.swift in Sources */,
 				E40100000000000000000003 /* PostDetailView.swift in Sources */,

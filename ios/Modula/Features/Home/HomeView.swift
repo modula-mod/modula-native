@@ -1175,6 +1175,13 @@ extension HomeView {
             }
             for media in next.media.prefix(2) {
                 let attachment = ModulaPostMapper.attachment(media)
+                // Round 12: video posters too (same key and size the feed player's poster uses), so a
+                // video card scrolls in with its frame instead of a grey placeholder.
+                if attachment.kind == .video {
+                    ModulaImagePrefetcher.prefetch(url: attachment.bestPreviewURL, cacheKey: "media:\(attachment.id):poster",
+                                                   maximumPixelSize: 1_600, client: app.client)
+                    continue
+                }
                 guard attachment.kind == .image else { continue }
                 ModulaImagePrefetcher.prefetch(
                     url: attachment.bestPreviewURL ?? attachment.playableURL,
