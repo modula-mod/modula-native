@@ -152,6 +152,15 @@ final class PostCommentsStore {
 
     // MARK: Comment media (real uploads through /v1/attachments)
 
+    /// Videos and files can be tens of MB: never read or write them on the main actor (it froze the sheet).
+    nonisolated static func readOffMain(_ url: URL) async -> Data? {
+        await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+    }
+
+    nonisolated static func writeOffMain(_ data: Data, to url: URL) async {
+        await Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }.value
+    }
+
     func addPhotos(_ items: [PhotosPickerItem]) async {
         for item in items.prefix(max(0, 4 - pendingMedia.count)) {
             let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
@@ -169,7 +178,7 @@ final class PostCommentsStore {
     }
 
     func addVideoFile(_ url: URL) async {
-        guard pendingMedia.count < 4, let data = try? Data(contentsOf: url) else { return }
+        guard pendingMedia.count < 4, let data = await Self.readOffMain(url) else { return }
         await upload(data: data, type: .quickTimeMovie, kind: .video, fileName: "Video.mov")
     }
 
@@ -180,11 +189,13 @@ final class PostCommentsStore {
 
     /// Pasted or dropped image data.
     func addImageData(_ data: Data) async {
-        guard pendingMedia.count < 4, let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.86) else {
+        // Speed: decode + re-encode off the main actor (and strip EXIF/GPS) instead of a full UIImage round-trip on main.
+        guard pendingMedia.count < 4,
+              let prepared = try? await MediaPreparation.jpegStrippingMetadata(data, maxPixel: 2048, quality: 0.86) else {
             composerError = "Only images can be added here."
             return
         }
-        await upload(data: jpeg, type: .jpeg, kind: .image)
+        await upload(data: prepared.data, type: .jpeg, kind: .image)
     }
 
     func addSticker(_ sticker: ModulaSticker) {
@@ -208,7 +219,7 @@ final class PostCommentsStore {
     }
 
     func addVoiceNote(_ note: ModulaVoiceNote) async {
-        guard pendingMedia.count < 4, let data = try? Data(contentsOf: note.fileURL) else { return }
+        guard pendingMedia.count < 4, let data = await Self.readOffMain(note.fileURL) else { return }
         await upload(data: data, type: .mpeg4Audio, kind: .voice, fileName: "Voice note.m4a", voice: note)
     }
 
@@ -216,7 +227,7 @@ final class PostCommentsStore {
         guard pendingMedia.count < 4 else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
+        guard let data = await Self.readOffMain(url) else {
             composerError = "That file couldn’t be read."
             return
         }
@@ -241,7 +252,7 @@ final class PostCommentsStore {
         if kind == .voice { mimeType = "audio/mp4" }
         let filename = fileName ?? "\(id).\(type.preferredFilenameExtension ?? (isVideo ? "mp4" : "jpg"))"
         let localURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id)-\(filename)")
-        try? data.write(to: localURL, options: .atomic)
+        await Self.writeOffMain(data, to: localURL)
         var pending = PendingCommentMedia(id: id, kind: kind, previewURL: kind == .image ? localURL : nil, progress: 0)
         pending.fileName = fileName
         pending.voice = voice
