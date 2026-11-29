@@ -300,14 +300,35 @@ struct ModulaRemoteImage<Content: View>: View {
 /// Warms the shared image cache for content that is about to scroll on screen.
 enum ModulaImagePrefetcher {
     @MainActor private static var requested = Set<String>()
+    @MainActor private static var inFlight = 0
+
+    /// Round 11 speed: how many prefetches may run at once. Fast scrolls used to queue dozens,
+    /// all competing with the images actually on screen; metered links / Low Power get fewer and
+    /// Data Saver on a metered link gets none (on-screen images still load).
+    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool) -> Int {
+        if dataSaver && expensive { return 0 }
+        if expensive || lowPower { return 2 }
+        return 6
+    }
 
     @MainActor static func prefetch(url: URL?, cacheKey: String, maximumPixelSize: CGFloat, client: GreenfieldClient) {
         guard let url, !requested.contains(cacheKey),
               ModulaRemoteImageCache.shared.image(for: cacheKey, atLeast: maximumPixelSize) == nil else { return }
+        let limit = budget(dataSaver: ModulaPreferences.dataSaver,
+                           expensive: NetworkConditions.shared.isExpensive,
+                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        // Over budget: skip without marking it requested, so a later pass can still fetch it.
+        guard inFlight < limit else { return }
         requested.insert(cacheKey)
         if requested.count > 600 { requested.removeAll(keepingCapacity: true) }
+        inFlight += 1
         Task(priority: .utility) { @MainActor in
-            guard let data = try? await ModulaRemoteImagePipeline.shared.data(for: cacheKey, fetch: { try await client.mediaData(from: url) }) else { return }
+            defer { inFlight -= 1 }
+            guard let data = try? await ModulaRemoteImagePipeline.shared.data(for: cacheKey, fetch: { try await client.mediaData(from: url) }) else {
+                // A failed prefetch (offline, timeout) may be retried next time it comes up.
+                requested.remove(cacheKey)
+                return
+            }
             guard let image = await ModulaImageDecodeGate.shared.decode(key: cacheKey, data: data, maximumPixelSize: maximumPixelSize, priority: .utility) else { return }
             ModulaRemoteImageCache.shared.insert(image, for: cacheKey, requestedPixelSize: maximumPixelSize)
         }

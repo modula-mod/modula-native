@@ -193,4 +193,14 @@ final class Round11Tests: XCTestCase {
         XCTAssertEqual(ModulaCodeSubject.cardStats(followers: 1, posts: 0), "1 follower")
         XCTAssertEqual(ModulaCodeSubject.cardStats(followers: 0, posts: 1), "1 post")
     }
+
+    // MARK: Speed
+
+    func testImagePrefetchBudgetBacksOffOnMeteredAndLowPower() {
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false), 6)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: true, lowPower: false), 2)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: true), 2)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: true, expensive: true, lowPower: false), 0)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: true, expensive: false, lowPower: false), 6)
+    }
 }

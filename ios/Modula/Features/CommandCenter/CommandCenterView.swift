@@ -334,7 +334,8 @@ struct CommandCenterView: View {
         }
     }
 
-    private func hitRow(icon: AnyView, title: String, subtitle: String?, action: @escaping () -> Void) -> some View {
+    // Round 11 speed: generic icon (was AnyView), so SwiftUI can diff result rows structurally while typing.
+    private func hitRow<Icon: View>(icon: Icon, title: String, subtitle: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 icon.frame(width: 32, height: 32)
@@ -354,7 +355,7 @@ struct CommandCenterView: View {
     private func personRow(_ hit: SearchHit) -> some View {
         let person = hit.person
         return hitRow(
-            icon: AnyView(ModulaAvatar(initials: String((person?.displayName ?? hit.title).prefix(1)), url: person?.avatarURL, size: 32, name: person?.displayName ?? hit.title)),
+            icon: ModulaAvatar(initials: String((person?.displayName ?? hit.title).prefix(1)), url: person?.avatarURL, size: 32, name: person?.displayName ?? hit.title),
             title: person?.displayName ?? hit.title,
             subtitle: person.map { "@\($0.handle)" } ?? hit.handle.map { "@\($0)" }
         ) { open(hit) }
@@ -362,7 +363,7 @@ struct CommandCenterView: View {
 
     private func postRow(_ hit: SearchHit) -> some View {
         hitRow(
-            icon: AnyView(Image(systemName: "text.bubble").font(.body.weight(.semibold))),
+            icon: Image(systemName: "text.bubble").font(.body.weight(.semibold)),
             title: hit.post?.text ?? hit.title,
             subtitle: hit.post?.author.map { "@\($0.handle)" } ?? hit.excerpt
         ) { open(hit) }
@@ -370,7 +371,7 @@ struct CommandCenterView: View {
 
     private func moduleRow(_ product: CatalogueProduct) -> some View {
         hitRow(
-            icon: AnyView(ProductArtwork(product: product, size: 32)),
+            icon: ProductArtwork(product: product, size: 32),
             title: product.name,
             subtitle: app.catalogue.installedIDs.contains(product.id) ? "Installed" : "Module"
         ) {
