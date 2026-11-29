@@ -162,6 +162,10 @@ struct SettingsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var identityNamespace
     @State private var query = ""
+    /// What the results list actually searches for: `query` debounced by
+    /// ~150 ms so a fast typist doesn't re-scan the registry per keystroke.
+    @State private var debouncedQuery = ""
+    @State private var searchDebounceTask: Task<Void, Never>?
     @State private var searchPresented = false
     #if DEBUG
     @State private var debugScroll = ScrollPosition(edge: .top)
@@ -193,11 +197,12 @@ struct SettingsView: View {
                     let groups = groupedSearchItems
                     if groups.isEmpty {
                         SettingsGroup(title: "Results") {
-                            ModulaEmptyState(title: "No settings for “\(query)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
+                            ModulaEmptyState(title: "No settings for “\(debouncedQuery)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
                                 .frame(minHeight: 220)
                         }
                     } else {
-                        Text("\(groups.reduce(0) { $0 + $1.items.count }) result\(groups.reduce(0) { $0 + $1.items.count } == 1 ? "" : "s")")
+                        let totalResults = groups.reduce(0) { $0 + $1.items.count }
+                        Text("\(totalResults) result\(totalResults == 1 ? "" : "s")")
                             .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                             .contentTransition(.numericText())
                             .accessibilityIdentifier("settings.search.count")
@@ -433,6 +438,7 @@ struct SettingsView: View {
         // Liquid Glass search capsule pinned under the nav bar (replaces the system `.searchable`
         // field, which rendered as a flat grey rounded rect). Same query → same results.
         .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented))
+        .onChange(of: query) { _, _ in scheduleSearchDebounce() }
         .task {
             await refreshIntelligenceStatus()
             guard app.auth.account != nil else { return }
@@ -652,7 +658,7 @@ struct SettingsView: View {
     }
 
     private var searchItems: [SettingsSearchItem] {
-        SettingsRegistry.search(query: query, includeDeveloper: {
+        SettingsRegistry.search(query: debouncedQuery, includeDeveloper: {
             #if DEBUG
             true
             #else
@@ -671,6 +677,11 @@ struct SettingsView: View {
 
     private func refreshIntelligenceStatus() async {
         let providers = await app.intelligence.providers.allProviders()
+        let providerIDs = providers.map(\.id)
+        if let cached = IntelligenceStatusCache.status(for: providerIDs) {
+            intelligenceStatus = cached
+            return
+        }
         var nodusLabel = "Nodus not registered"
         for provider in providers where provider.id == NodusIntelligenceProvider.providerID {
             let availability = await provider.availability()
@@ -678,6 +689,43 @@ struct SettingsView: View {
         }
         let product = providers.filter { $0.id != DeterministicLocalProvider.providerID }
         intelligenceStatus = product.isEmpty ? "Not set up" : (nodusLabel == "Nodus available" ? "Nodus ready" : "On device")
+        IntelligenceStatusCache.store(intelligenceStatus, providerIDs: providerIDs)
+    }
+
+    /// Runs the search 150 ms after the last keystroke; the previous pending
+    /// run is cancelled, so a fast typist triggers one registry search.
+    private func scheduleSearchDebounce() {
+        searchDebounceTask?.cancel()
+        let text = query
+        searchDebounceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            debouncedQuery = text
+        }
+    }
+
+    /// Cached intelligence status: the provider availability checks used to
+    /// re-run on every Settings open. The status only changes when the
+    /// registered providers change, so cache it keyed by provider IDs (with
+    /// a 5-minute TTL as a safety valve for availability changes).
+    @MainActor
+    private enum IntelligenceStatusCache {
+        private static var providerIDs: [String]?
+        private static var status: String?
+        private static var cachedAt: Date?
+        private static let ttl: TimeInterval = 300
+
+        static func status(for ids: [String]) -> String? {
+            guard ids == providerIDs, let status, let cachedAt,
+                  Date().timeIntervalSince(cachedAt) < ttl else { return nil }
+            return status
+        }
+
+        static func store(_ status: String, providerIDs ids: [String]) {
+            self.status = status
+            self.providerIDs = ids
+            self.cachedAt = Date()
+        }
     }
 
     private var filteredSearchItems: [SettingsSearchItem] { searchItems }

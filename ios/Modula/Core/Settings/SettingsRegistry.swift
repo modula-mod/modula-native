@@ -41,15 +41,19 @@ enum SettingsRegistry {
         destinations.first { $0.route == route }
     }
 
+    /// Lowercase haystacks, built once. `search` used to rebuild and
+    /// lowercase every destination's haystack on every keystroke.
+    private static let searchIndex: [(destination: SettingsDestination, haystack: String)] = destinations.map {
+        ($0, ([$0.title, $0.subtitle] + $0.searchTerms).joined(separator: " ").lowercased())
+    }
+
     static func search(query: String, includeDeveloper: Bool) -> [SettingsDestination] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return visibleRoots(includeDeveloper: includeDeveloper) }
-        return destinations.filter { destination in
-            if destination.availability == .developerOnly && !includeDeveloper { return false }
-            let haystack = ([destination.title, destination.subtitle] + destination.searchTerms)
-                .joined(separator: " ")
-                .lowercased()
-            return haystack.contains(trimmed.lowercased())
+        let needle = trimmed.lowercased()
+        return searchIndex.compactMap { entry in
+            if entry.destination.availability == .developerOnly && !includeDeveloper { return nil }
+            return entry.haystack.contains(needle) ? entry.destination : nil
         }
     }
 

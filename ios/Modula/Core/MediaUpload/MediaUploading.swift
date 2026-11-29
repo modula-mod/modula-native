@@ -94,7 +94,8 @@ struct GreenfieldMediaUploader: MediaUploading {
             return (createdUploadID, attachmentID)
         }
 
-        let uploadID: String
+        var uploadID: String
+        var attachmentID: String
         if let existingUploadID = media.uploadSessionID,
            let pendingAttachmentID = media.pendingAttachmentID {
             do {
@@ -108,22 +109,83 @@ struct GreenfieldMediaUploader: MediaUploading {
                     )
                 case "created", "failed":
                     uploadID = existingUploadID
+                    attachmentID = pendingAttachmentID
                 default:
-                    uploadID = try await createSession().uploadID
+                    let created = try await createSession()
+                    uploadID = created.uploadID
+                    attachmentID = created.attachmentID
                 }
             } catch APIError.rejected(let status, _) where status == 404 {
-                uploadID = try await createSession().uploadID
+                let created = try await createSession()
+                uploadID = created.uploadID
+                attachmentID = created.attachmentID
             }
         } else {
-            uploadID = try await createSession().uploadID
+            let created = try await createSession()
+            uploadID = created.uploadID
+            attachmentID = created.attachmentID
         }
-        let response = try await client.authenticatedUpload(
-            path: "/v1/attachments/uploads/\(uploadID)/content", fileURL: sourceURL, progress: progress
-        )
-        let attachment = response["attachment"] ?? response
-        guard let remoteID = attachment["id"]?.string else { throw APIError.invalidResponse }
-        return UploadedMedia(id: media.id, remoteID: remoteID,
-                             url: attachment["originalURL"]?.string.flatMap(URL.init(string:)), altText: media.altText)
+        // Retry the PUT from the stored session: a drop mid-upload restarts
+        // only this file, and a PUT whose response was lost is recognised
+        // (the attachment is already "ready") instead of being sent twice.
+        // No chunked upload exists on this endpoint — the whole file goes in
+        // one PUT per attempt; see the chunked-upload issue for that work.
+        var lastError: (any Error)?
+        for attempt in 1...Self.maxPutAttempts {
+            if attempt > 1 {
+                do {
+                    let value = try await client.authenticatedJSON("GET", path: "/v1/attachments/\(attachmentID)")
+                    let attachment = value["attachment"] ?? value
+                    if attachment["status"]?.string == "ready" {
+                        return UploadedMedia(
+                            id: media.id, remoteID: attachmentID,
+                            url: attachment["originalURL"]?.string.flatMap(URL.init(string:)), altText: media.altText
+                        )
+                    }
+                } catch APIError.rejected(let status, _) where status == 404 {
+                    let created = try await createSession()
+                    uploadID = created.uploadID
+                    attachmentID = created.attachmentID
+                } catch {
+                    // Status check is best-effort; the re-PUT below surfaces a real failure.
+                }
+                try await Task.sleep(nanoseconds: UInt64(attempt - 1) * 1_000_000_000)
+            }
+            do {
+                let response = try await client.authenticatedUpload(
+                    path: "/v1/attachments/uploads/\(uploadID)/content", fileURL: sourceURL, progress: progress
+                )
+                let attachment = response["attachment"] ?? response
+                guard let remoteID = attachment["id"]?.string else { throw APIError.invalidResponse }
+                return UploadedMedia(id: media.id, remoteID: remoteID,
+                                     url: attachment["originalURL"]?.string.flatMap(URL.init(string:)), altText: media.altText)
+            } catch {
+                lastError = error
+                guard Self.isTransientUploadError(error), attempt < Self.maxPutAttempts else { throw error }
+            }
+        }
+        throw lastError ?? MediaUploadError.failed
+    }
+
+    /// PUT attempts per file (first try + retries). Only transient failures
+    /// retry — validation, auth and 4xx errors fail immediately.
+    private static let maxPutAttempts = 3
+
+    private static func isTransientUploadError(_ error: any Error) -> Bool {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut, .networkConnectionLost, .notConnectedToInternet,
+                 .cannotConnectToHost, .dnsLookupFailed:
+                return true
+            default:
+                return false
+            }
+        }
+        if let apiError = error as? APIError,
+           case .rejected(let status, _) = apiError, status >= 500 {
+            return true
+        }
+        return false
     }
 }
 

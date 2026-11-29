@@ -10,15 +10,29 @@ final class NotificationPreferencesModel {
     private(set) var loaded = false
     var error: String?
 
+    /// Last server-confirmed values; a failed flush reverts to these.
+    private var confirmedValues: [String: JSONValue] = [:]
+    /// Changes waiting for the debounce window, merged into one PATCH.
+    private var pendingPatch: [String: JSONValue] = [:]
+    private var flushTask: Task<Void, Never>?
+    private var flushing = false
+    /// Bumped by `load()` so a flush already in flight can't overwrite a
+    /// fresher server state fetched by a pull-to-refresh.
+    private var generation = 0
+
     func bool(_ key: String, default fallback: Bool = true) -> Bool {
         if case .bool(let value)? = values[key] { return value }
         return fallback
     }
 
     func load(client: GreenfieldClient) async {
+        flushTask?.cancel()
+        flushTask = nil
+        pendingPatch = [:]
+        generation += 1
         do {
             let value = try await client.authenticatedJSON("GET", path: "/v1/accounts/me/notification-preferences")
-            if case .object(let object) = value { values = object }
+            if case .object(let object) = value { values = object; confirmedValues = object }
             error = nil
         } catch {
             self.error = "Couldn’t load notification settings. Pull to try again."
@@ -26,17 +40,43 @@ final class NotificationPreferencesModel {
         loaded = true
     }
 
+    /// Optimistic toggle; rapid toggles are debounced (~400 ms) and coalesced
+    /// into a single PATCH instead of one request per toggle.
     func set(_ patch: [String: JSONValue], client: GreenfieldClient) async {
-        let previous = values
         for (key, value) in patch { values[key] = value }
+        for (key, value) in patch { pendingPatch[key] = value }
+        if !flushing { scheduleFlush(client: client) }
+    }
+
+    private func scheduleFlush(client: GreenfieldClient) {
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await self?.flush(client: client)
+        }
+    }
+
+    private func flush(client: GreenfieldClient) async {
+        guard !pendingPatch.isEmpty, !flushing else { return }
+        flushing = true
+        defer { flushing = false }
+        let generationAtStart = generation
+        let payload = pendingPatch
+        pendingPatch = [:]
         do {
-            let value = try await client.authenticatedJSON("PATCH", path: "/v1/accounts/me/notification-preferences", body: .object(patch))
-            if case .object(let object) = value { values = object }
+            let value = try await client.authenticatedJSON("PATCH", path: "/v1/accounts/me/notification-preferences", body: .object(payload))
+            guard generationAtStart == generation else { return }
+            if case .object(let object) = value { values = object; confirmedValues = object }
             error = nil
         } catch {
-            values = previous
+            guard generationAtStart == generation else { return }
+            values = confirmedValues
             self.error = SettingsRemoteError.message(error, fallback: "Couldn’t save. Check your connection and try again.")
         }
+        // A toggle that landed while this flush was in flight queued a new
+        // pending change; send it after the debounce window.
+        if !pendingPatch.isEmpty { scheduleFlush(client: client) }
     }
 }
 
