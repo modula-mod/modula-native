@@ -2799,6 +2799,9 @@ enum MessageGroupPosition: Sendable {
             a.sender.id == b.sender.id
                 && a.isOwn == b.isOwn
                 && abs(b.sentAt.timeIntervalSince(a.sentAt)) < 5 * 60
+                // Fix: two messages either side of midnight got a day separator between them but were still
+                // drawn as one joined run (tail and corners connected across the label).
+                && Calendar.current.isDate(a.sentAt, inSameDayAs: b.sentAt)
         }
         let current = items[index]
         let joinsPrevious = index > 0 && joined(items[index - 1], current)

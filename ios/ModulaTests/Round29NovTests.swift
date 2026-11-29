@@ -247,4 +247,21 @@ final class Round29NovTests: XCTestCase {
         controller.release()
         XCTAssertEqual(controller.state, .idle)
     }
+
+    // MARK: Round 2 · chat grouping across midnight
+
+    func testBubblesDoNotJoinAcrossMidnight() {
+        let cal = Calendar.current
+        let midnight = cal.startOfDay(for: Date())
+        func m(_ id: String, _ offset: TimeInterval) -> Message {
+            Message(id: id, conversationID: "c", sender: MessagingFixtures.sophia, body: .text(id), sentAt: midnight.addingTimeInterval(offset),
+                    delivery: .read, isOwn: false, localDraft: nil)
+        }
+        let acrossMidnight = [m("a", -120), m("b", 60)]
+        XCTAssertEqual(MessageGroupPosition.resolve(index: 0, in: acrossMidnight), .single)
+        XCTAssertEqual(MessageGroupPosition.resolve(index: 1, in: acrossMidnight), .single)
+        let sameDay = [m("c", 600), m("d", 660)]
+        XCTAssertEqual(MessageGroupPosition.resolve(index: 0, in: sameDay), .first)
+        XCTAssertEqual(MessageGroupPosition.resolve(index: 1, in: sameDay), .last)
+    }
 }
