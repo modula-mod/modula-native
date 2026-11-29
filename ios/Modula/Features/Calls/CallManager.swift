@@ -615,7 +615,7 @@ final class CallManager {
                 Task { await reconcile(callID: callID) }
             }
         case .closed(let code):
-            signalling = nil
+            signalling?.close(); signalling = nil
             if code == 4403 { Task { await reconcile(callID: callID) } }
             else { scheduleSignallingRetry(callID) }
         }
