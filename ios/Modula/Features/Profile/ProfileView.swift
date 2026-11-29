@@ -328,7 +328,7 @@ struct ProfileView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: shelfPinned)
+        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.15), value: shelfPinned)
         .ignoresSafeArea(edges: .top)
         .modulaCanvas()
         .environment(\.profileAccentColor, profile?.presentation.accent?.color)
@@ -899,7 +899,7 @@ struct ProfileView: View {
             }
         }
         .id(selected)
-        .transition(.asymmetric(
+        .transition(ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 10)),
             removal: .opacity
         ))
@@ -1106,7 +1106,7 @@ struct ProfileView: View {
                 }
             }
             .id(selected)
-            .transition(.asymmetric(
+            .transition(ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
                 insertion: .opacity.combined(with: .offset(y: 10)),
                 removal: .opacity
             ))
