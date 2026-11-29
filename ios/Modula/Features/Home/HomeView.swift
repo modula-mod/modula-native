@@ -46,6 +46,8 @@ struct HomeView: View {
 
     var body: some View {
         let state = app.home.state(for: mode)
+        // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
+        let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -53,7 +55,7 @@ struct HomeView: View {
                     // header and content 8pt apart (Gestalt proximity), matching the Home reference.
                     LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                         // Sections in the order (and visibility) chosen in Edit Home; the feed stays last.
-                        ForEach(HomeSectionLayout.visible(homeSectionsRaw)) { section in
+                        ForEach(visibleSections) { section in
                             homeSection(section, state: state)
                         }
 
@@ -133,7 +135,7 @@ struct HomeView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if HomeSectionLayout.isVisible(.moliboo, in: homeSectionsRaw) {
+            if visibleSections.contains(.moliboo) {
                 HomeMascotCompanion()
                     .padding(.horizontal, 8)
                     .frame(height: 260)
