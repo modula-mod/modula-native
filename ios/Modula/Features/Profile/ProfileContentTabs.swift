@@ -35,13 +35,34 @@ struct ProfilePostLayoutToggle: View {
     @Binding var layout: ProfilePostLayout
     var tint: Color
 
+    @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
+
     var body: some View {
-        ModulaSegmentedControl(segments: ProfilePostLayout.allCases.map {
-            .init(id: $0, title: $0.title, systemImage: $0.symbol)
-        }, selection: $layout, compact: true, accessibilityLabel: "Post layout",
-           identifier: { "profile.posts.layout.\($0.title)" })
-        .frame(width: CGFloat(ProfilePostLayout.allCases.count) * 46)
-        .accessibilityIdentifier("profile.posts.layout")
+        HStack(spacing: ModulaSpacing.xs) {
+            // Grid size (Large / Standard / Compact): tiles stay square, columns follow the width.
+            if layout == .grid {
+                Menu {
+                    Picker("Grid size", selection: $gridSizeRaw) {
+                        ForEach(ModulaGridSize.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                } label: {
+                    Image(systemName: "square.grid.3x3.square")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: ModulaLayout.minimumTouch, height: 36)
+                        .modulaGlass(in: Capsule(), interactive: true)
+                }
+                .accessibilityLabel("Grid size")
+                .accessibilityValue(ModulaGridSize(rawValue: gridSizeRaw)?.title ?? "Standard")
+                .accessibilityIdentifier("profile.posts.grid-size")
+            }
+            ModulaSegmentedControl(segments: ProfilePostLayout.allCases.map {
+                .init(id: $0, title: $0.title, systemImage: $0.symbol)
+            }, selection: $layout, compact: true, accessibilityLabel: "Post layout",
+               identifier: { "profile.posts.layout.\($0.title)" })
+            .frame(width: CGFloat(ProfilePostLayout.allCases.count) * 46)
+            .accessibilityIdentifier("profile.posts.layout")
+        }
     }
 }
 
@@ -53,9 +74,18 @@ struct ProfilePostGrid: View {
     var onReachEnd: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
+    @State private var width: CGFloat = 0
+
+    /// Even grid: square tiles, one gutter size both ways, columns from the real width.
+    private var columnCount: Int {
+        ModulaGrid.mediaColumns(width: width, size: ModulaGridSize(rawValue: gridSizeRaw) ?? .standard,
+                                accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+    }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
+        LazyVGrid(columns: ModulaGrid.columns(columnCount, spacing: ModulaSpacing.mediaGutter), spacing: ModulaSpacing.mediaGutter) {
             ForEach(posts) { post in
                 Button {
                     // Grid → post: the detail zooms out of this tile (RouteView consumes the arm;
@@ -65,7 +95,9 @@ struct ProfilePostGrid: View {
                 } label: {
                     ProfilePostTile(post: post, tint: tint)
                         .modulaHeroSource("post", key: post.id)
-                        .overlay(alignment: .topTrailing) {
+                        // Leading: the tile's own video / multi-photo badge sits top-trailing, and the
+                        // two used to draw on top of each other.
+                        .overlay(alignment: .topLeading) {
                             if post.isPinned {
                                 Image(systemName: "pin.fill")
                                     .font(.caption2.weight(.bold))
@@ -96,7 +128,8 @@ struct ProfilePostGrid: View {
                 .accessibilityIdentifier("profile.grid.\(post.id)")
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .modulaMeasureWidth($width)
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
     }
 }
 
@@ -129,6 +162,9 @@ struct ProfilePostTile: View {
                 }
             }
             .clipped()
+            // scaledToFill overflows the tile; without this the overflow still took taps meant
+            // for the neighbouring tile.
+            .contentShape(Rectangle())
             .overlay(alignment: .topTrailing) {
                 if isVideo || post.media.count > 1 {
                     Image(systemName: isVideo ? "play.fill" : "square.on.square")
@@ -198,16 +234,23 @@ struct ProfilePostTile: View {
 /// Shimmering placeholder grid shown while real posts load.
 struct ProfilePostGridSkeleton: View {
     var rows: Int = 2
+    @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
-            ForEach(0..<(rows * 3), id: \.self) { _ in
+        // Same column maths as the real grid, so nothing jumps when posts arrive.
+        let count = ModulaGrid.mediaColumns(width: width, size: ModulaGridSize(rawValue: gridSizeRaw) ?? .standard,
+                                            accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        LazyVGrid(columns: ModulaGrid.columns(count, spacing: ModulaSpacing.mediaGutter), spacing: ModulaSpacing.mediaGutter) {
+            ForEach(0..<(rows * count), id: \.self) { _ in
                 Rectangle()
                     .fill(Color.primary.opacity(0.07))
                     .aspectRatio(1, contentMode: .fit)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .modulaMeasureWidth($width)
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         .modulaShimmer()
         .accessibilityLabel("Loading posts")
         .accessibilityIdentifier("profile.posts.loading")
