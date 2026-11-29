@@ -51,4 +51,17 @@ final class Round29NovTests: XCTestCase {
         let missing = await PostCommentsStore.readOffMain(url)
         XCTAssertNil(missing)
     }
+
+    // MARK: Shared ISO-8601 parsing
+
+    func testSharedISOParsingAcceptsFractionalAndPlainTimestamps() {
+        let plain = GreenfieldTimestamp.parse("2026-11-29T19:47:00Z")
+        let fractional = GreenfieldTimestamp.parse("2026-11-29T19:47:00.250Z")
+        XCTAssertNotNil(plain)
+        XCTAssertNotNil(fractional)
+        XCTAssertEqual(fractional!.timeIntervalSince(plain!), 0.25, accuracy: 0.001)
+        XCTAssertNil(GreenfieldTimestamp.parse("not a date"))
+        XCTAssertNil(GreenfieldTimestamp.parse(nil))
+        XCTAssertEqual(ModulaISODate.string(plain!), "2026-11-29T19:47:00Z")
+    }
 }

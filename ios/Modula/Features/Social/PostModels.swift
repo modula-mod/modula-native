@@ -765,4 +765,9 @@ enum ModulaISODate {
     nonisolated static func parse(_ raw: String) -> Date? {
         fractional.date(from: raw) ?? plain.date(from: raw)
     }
+
+    /// Internet date-time without fractional seconds (request bodies / query strings).
+    nonisolated static func string(_ date: Date) -> String {
+        plain.string(from: date)
+    }
 }

@@ -1143,9 +1143,7 @@ enum ProductUILayout {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         guard path == "updatedAt" || path == "createdAt" || path.hasSuffix("At") else { return trimmed }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = formatter.date(from: trimmed) ?? ISO8601DateFormatter().date(from: trimmed)
+        let date = ModulaISODate.parse(trimmed)
         return date?.formatted(.relative(presentation: .named)) ?? trimmed
     }
 
