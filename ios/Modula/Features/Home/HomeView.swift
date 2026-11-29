@@ -717,6 +717,12 @@ struct HomeView: View {
                     friendIDs: mode == .following ? [] : app.home.followingAuthorIDs(),
                     ownID: app.auth.account?.accountId
                 )
+                // Speed: `prefetchAhead` used to run an O(n) `firstIndex` per row
+                // appearance (O(n²) over a fling). One index map per body pass.
+                let postIndexByID = Dictionary(
+                    visiblePosts.enumerated().map { ($0.element.id, $0.offset) },
+                    uniquingKeysWith: { first, _ in first }
+                )
                 if visiblePosts.isEmpty {
                     ModulaEmptyState(title: "No \(feedFilter.title.lowercased()) yet", message: "Try another filter or pull to refresh.", symbol: feedFilter.symbol)
                         .padding(.horizontal, ModulaLayout.contentInset)
@@ -790,8 +796,12 @@ struct HomeView: View {
                     }
                     .onAppear {
                         ModulaPerf.mark("firstFeedRow")
-                        prefetchAhead(after: post, in: visiblePosts)
-                        if post.id == state.items.suffix(3).first?.id || post.id == state.items.last?.id {
+                        prefetchAhead(after: post, in: visiblePosts, indexByID: postIndexByID)
+                        // Compare against the filtered list the user actually sees:
+                        // the trigger rows used to come from raw `state.items`, so
+                        // with a filter on they could be hidden and `loadMore`
+                        // never fired at the end of the feed.
+                        if post.id == visiblePosts.suffix(3).first?.id || post.id == visiblePosts.last?.id {
                             Task { await app.home.loadMore(mode) }
                         }
                     }
@@ -1165,8 +1175,9 @@ struct HomeView: View {
 extension HomeView {
     /// Uses the list the ForEach already built: recomputing `visiblePosts` (filter + resolve
     /// over the whole feed) on every row appearance was O(n²) while scrolling.
-    fileprivate func prefetchAhead(after post: SocialPost, in items: [SocialPost]) {
-        guard let index = items.firstIndex(where: { $0.id == post.id }) else { return }
+    /// The caller passes a per-body-pass index map instead of scanning the list.
+    fileprivate func prefetchAhead(after post: SocialPost, in items: [SocialPost], indexByID: [SocialPostID: Int]) {
+        guard let index = indexByID[post.id] else { return }
         for next in items.dropFirst(index + 1).prefix(4) {
             // Speed: author avatars too (160 px matches ModulaAvatar's minimum decode), so the
             // header of the next card is ready before it scrolls in.

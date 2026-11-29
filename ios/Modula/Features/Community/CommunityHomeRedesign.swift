@@ -58,6 +58,9 @@ struct CommunityHomeRedesignView: View {
 
     @Environment(AppEnvironment.self) private var app
     @State private var query = ""
+    /// A `refreshAll` pull-to-refresh in flight. Without this, a double pull
+    /// doubled the whole four-way fan-out below.
+    @State private var isRefreshingHome = false
     @State private var topic: String?
     @State private var feedSort: CommunityHomeRedesignFeedSort = .top
     @AppStorage("community.directory.sort") private var sortRaw = CommunityDirectorySort.relevant.rawValue
@@ -637,16 +640,24 @@ struct CommunityHomeRedesignView: View {
     // MARK: - Loading and navigation
 
     private func loadHome() async {
-        await app.discover.loadIfNeeded(.trending)
-        await app.discover.loadIfNeeded(.posts)
-        await app.stories.loadIfNeeded()
+        // Speed: these three loads are independent — they used to run one after
+        // another on every Community home open.
+        async let trending: Void = app.discover.loadIfNeeded(.trending)
+        async let posts: Void = app.discover.loadIfNeeded(.posts)
+        async let stories: Void = app.stories.loadIfNeeded()
+        _ = await (trending, posts, stories)
     }
 
     private func refreshAll() async {
-        await load(reset: true)
-        await app.discover.refresh(.trending)
-        await app.discover.refresh(.posts)
-        await app.stories.refresh()
+        guard !isRefreshingHome else { return }
+        isRefreshingHome = true
+        defer { isRefreshingHome = false }
+        // Speed: four sequential refreshes became one parallel fan-out.
+        async let directory: Void = load(reset: true)
+        async let trending: Void = app.discover.refresh(.trending)
+        async let posts: Void = app.discover.refresh(.posts)
+        async let stories: Void = app.stories.refresh()
+        _ = await (directory, trending, posts, stories)
     }
 
     private func load(reset: Bool) async {

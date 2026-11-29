@@ -63,6 +63,11 @@ struct InMailInboxView: View {
                 }
                 .buttonStyle(.plain)
                 .listRowBackground(Color.clear)
+                .onAppear {
+                    if thread.id == items.last?.id {
+                        Task { await app.inMail.loadMore() }
+                    }
+                }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button {
                         app.navigation.push(.messages(.inMail(.thread(thread.id))))
