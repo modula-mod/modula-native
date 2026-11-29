@@ -339,4 +339,30 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(MessageAttachmentTiles.aspect(items[1])!, 0.5625, accuracy: 1e-6)
         XCTAssertNil(MessageAttachmentTiles.aspect(items[3]))
     }
+
+    // MARK: Round 3 · call quality
+
+    func testCallLinkQualityThresholds() {
+        XCTAssertNil(CallLinkQuality.from(rttMs: nil, lossFraction: nil))
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 80, lossFraction: 0.01), .good)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 320, lossFraction: nil), .fair)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 90, lossFraction: 0.05), .fair)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: 700, lossFraction: 0), .poor)
+        XCTAssertEqual(CallLinkQuality.from(rttMs: nil, lossFraction: 0.2), .poor)
+        XCTAssertTrue(CallLinkQuality.poor < .good)
+    }
+
+    func testCallStatsSampleReadsNominatedPairAndAudioCounters() {
+        let sample = CallStatsSample([
+            (type: "candidate-pair", values: ["state": "failed" as NSString, "currentRoundTripTime": NSNumber(value: 2.0)]),
+            (type: "candidate-pair", values: ["state": "succeeded" as NSString, "nominated": NSNumber(value: true),
+                                              "currentRoundTripTime": NSNumber(value: 0.12)]),
+            (type: "inbound-rtp", values: ["kind": "video" as NSString, "packetsLost": NSNumber(value: 99)]),
+            (type: "inbound-rtp", values: ["kind": "audio" as NSString, "packetsLost": NSNumber(value: 3),
+                                           "packetsReceived": NSNumber(value: 297)]),
+        ])
+        XCTAssertEqual(sample.rttMs ?? 0, 120, accuracy: 0.001)
+        XCTAssertEqual(sample.audioLost, 3)
+        XCTAssertEqual(sample.audioReceived, 297)
+    }
 }

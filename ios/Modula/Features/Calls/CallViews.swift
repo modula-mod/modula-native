@@ -255,7 +255,12 @@ struct CallScreen: View {
             if showsRemoteVideo {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    CallStatusText(session: session).font(.caption)
+                    HStack(spacing: 6) {
+                        if session.phase == .active, let quality = media?.linkQuality {
+                            CallQualityBadge(quality: quality, compact: true)
+                        }
+                        CallStatusText(session: session).font(.caption)
+                    }
                 }
             }
         }
@@ -285,8 +290,13 @@ struct CallScreen: View {
             CallStatusText(session: session)
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.75))
+            if session.phase == .active, let quality = media?.linkQuality {
+                CallQualityBadge(quality: quality)
+                    .transition(.opacity)
+            }
         }
         .foregroundStyle(.white)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: media?.linkQuality)
         .accessibilityElement(children: .combine)
     }
 
@@ -465,6 +475,32 @@ private enum CallSelfViewCorner: Equatable {
             let db = (point.x - cb.x) * (point.x - cb.x) + (point.y - cb.y) * (point.y - cb.y)
             return da < db
         }) ?? .topTrailing
+    }
+}
+
+/// Signal bars for the live link quality. The full badge spells out the state only when it isn't good, so a
+/// healthy call stays quiet; `compact` is just the bars (video top bar).
+struct CallQualityBadge: View {
+    let quality: CallLinkQuality
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "cellularbars", variableValue: quality.bars)
+                .font(compact ? .caption : .footnote)
+                .symbolRenderingMode(.hierarchical)
+            if !compact, quality != .good {
+                Text(quality.label).font(.footnote.weight(.semibold))
+            }
+        }
+        .foregroundStyle(.white.opacity(quality == .poor ? 1 : 0.8))
+        .padding(.horizontal, compact || quality == .good ? 0 : 10)
+        .padding(.vertical, compact || quality == .good ? 0 : 5)
+        .background {
+            if !compact, quality != .good { Capsule().fill(.ultraThinMaterial) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(quality.label)
     }
 }
 
