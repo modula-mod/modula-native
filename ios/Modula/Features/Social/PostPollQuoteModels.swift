@@ -41,9 +41,9 @@ struct SocialPostPoll: Hashable, Sendable {
     /// bars never read 33 + 33 + 33.
     func percentages() -> [String: Int] {
         let total = totalVotes
-        guard total > 0 else { return Dictionary(uniqueKeysWithValues: options.map { ($0.id, 0) }) }
+        guard total > 0 else { return Dictionary(options.map { ($0.id, 0) }, uniquingKeysWith: { a, _ in a }) }
         let exact = options.map { (id: $0.id, value: Double(max($0.votes, 0)) * 100 / Double(total)) }
-        var result = Dictionary(uniqueKeysWithValues: exact.map { ($0.id, Int($0.value.rounded(.down))) })
+        var result = Dictionary(exact.map { ($0.id, Int($0.value.rounded(.down))) }, uniquingKeysWith: { a, _ in a })
         var remaining = 100 - result.values.reduce(0, +)
         for entry in exact.sorted(by: { ($0.value - $0.value.rounded(.down)) > ($1.value - $1.value.rounded(.down)) }) where remaining > 0 {
             result[entry.id, default: 0] += 1
@@ -85,13 +85,16 @@ struct SocialPostPoll: Hashable, Sendable {
 
     init?(json value: JSONValue) {
         let rawOptions = value["options"]?.array ?? value["choices"]?.array ?? []
-        let options: [Option] = rawOptions.enumerated().compactMap { index, item in
+        let parsed: [Option] = rawOptions.enumerated().compactMap { index, item in
             if let text = item.string, !text.isEmpty { return Option(id: "\(index)", text: text, votes: 0) }
             let text = item["text"]?.string ?? item["label"]?.string ?? item["title"]?.string
             guard let text, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
             let id = item["id"]?.string ?? (item["id"]?.int).map(String.init) ?? "\(index)"
             return Option(id: id, text: text, votes: item["votes"]?.int ?? item["voteCount"]?.int ?? item["vote_count"]?.int ?? item["count"]?.int ?? 0)
         }
+        // Duplicate ids would break ForEach and the tallies: keep the first of each.
+        var seen = Set<String>()
+        let options = parsed.filter { seen.insert($0.id).inserted }
         guard options.count >= 2 else { return nil }
         var votes = Set<String>()
         for key in ["viewerVotes", "viewer_votes", "myVotes"] {
