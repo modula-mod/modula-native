@@ -908,9 +908,35 @@ enum ProfileTabAvatarRenderer {
         image(photo: nil, initials: initials, accent: accent, pointSize: pointSize)
     }
 
+    /// Speed audit #11: the tab avatar fallback was re-drawn with Core Graphics
+    /// on every RootView body pass. Cache it by (initials, accent, pointSize,
+    /// symbol) — the inputs that fully determine the drawn image.
+    private static let fallbackCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 32
+        return cache
+    }()
+
+    private static func fallbackCacheKey(initials: String, accent: UIColor, pointSize: CGFloat, symbol: String?) -> NSString {
+        let components = (accent.cgColor.components ?? []).map { String(format: "%.3f", $0) }.joined(separator: ",")
+        let space = accent.cgColor.colorSpace.map { String(describing: $0.name) } ?? ""
+        return "\(initials)|\(space)|\(components)|\(pointSize)|\(symbol ?? "")" as NSString
+    }
+
     static func fallback(profile: ModulaProfile?, account: GreenfieldAccount?, accent: UIColor, pointSize: CGFloat = 26) -> UIImage {
-        guard profile?.avatarURL == nil else { return status(symbol: "person.crop.circle", accent: accent, pointSize: pointSize) }
-        return placeholder(initials: initials(profile: profile, account: account), accent: accent, pointSize: pointSize)
+        if profile?.avatarURL != nil {
+            let key = fallbackCacheKey(initials: "", accent: accent, pointSize: pointSize, symbol: "person.crop.circle")
+            if let cached = fallbackCache.object(forKey: key) { return cached }
+            let image = status(symbol: "person.crop.circle", accent: accent, pointSize: pointSize)
+            fallbackCache.setObject(image, forKey: key)
+            return image
+        }
+        let initialsValue = initials(profile: profile, account: account)
+        let key = fallbackCacheKey(initials: initialsValue, accent: accent, pointSize: pointSize, symbol: nil)
+        if let cached = fallbackCache.object(forKey: key) { return cached }
+        let image = placeholder(initials: initialsValue, accent: accent, pointSize: pointSize)
+        fallbackCache.setObject(image, forKey: key)
+        return image
     }
 
     static func status(symbol: String, accent: UIColor, pointSize: CGFloat = 26) -> UIImage {
