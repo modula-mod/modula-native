@@ -946,6 +946,9 @@ struct ModulaTabBar: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(ModulaPreferences.Key.focusFilterActive) private var focusFilterActive = false
+    @AppStorage(ModulaPreferences.Key.focusHideBadges) private var focusHideBadges = false
+    @AppStorage(ModulaPreferences.Key.focusAllowMentions) private var focusAllowMentions = true
     /// Blob edges in tab units. The leading edge of travel moves first and the
     /// trailing edge follows, so the glass stretches across and settles (liquid morph).
     @State private var blobLead: CGFloat = -1
@@ -953,29 +956,40 @@ struct ModulaTabBar: View {
 
     var body: some View {
         @Bindable var navigation = app.navigation
+        // Observe Focus keys so badge counts refresh when Quiet Hours / Focus change.
+        _ = (focusFilterActive, focusHideBadges, focusAllowMentions)
+        let custom = TabBarCustomization.shared
+        let compact = custom.size == .compact
+        let badgeStyle = custom.badgeStyle
+        let badgeCounts = ModulaTabBarCounts.snapshot(app: app)
         HStack(spacing: 2) {
             ForEach(navigation.visibleTabs) { tab in
                 let selected = navigation.selectedTab == tab
-                let custom = TabBarCustomization.shared
                 let tint = custom.tint(for: tab).color
-                let compact = custom.size == .compact
                 Button {
                     navigation.select(tab)
                     if custom.haptics { HapticEngine.shared.play(.navigation) }
                 } label: {
                     VStack(spacing: 2) {
-                        if tab == .profile {
-                            ProfileTabIcon(selected: selected, size: 26)
-                                .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
-                                .animation(.spring(duration: 0.34, bounce: 0.28), value: selected)
-                        } else {
-                            Image(systemName: custom.symbol(for: tab, selected: selected))
-                                .font(.system(size: custom.showLabels ? 16 : 19, weight: selected ? .semibold : .medium))
-                                .symbolEffect(.bounce, value: selected)
-                                .contentTransition(.symbolEffect(.replace))
-                                .foregroundStyle(tint ?? (selected ? app.appearance.liveAccent : .secondary))
-                                .opacity(tint != nil && !selected ? 0.75 : 1)
+                        ZStack(alignment: .topTrailing) {
+                            if tab == .profile {
+                                ProfileTabIcon(selected: selected, size: 26)
+                            } else {
+                                Image(systemName: custom.symbol(for: tab, selected: selected))
+                                    .font(.system(size: custom.showLabels ? 16 : 19, weight: selected ? .semibold : .medium))
+                                    .symbolEffect(.bounce, value: reduceMotion ? false : selected)
+                                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                                    .foregroundStyle(tint ?? (selected ? app.appearance.liveAccent : .secondary))
+                                    .opacity(tint != nil && !selected ? 0.75 : 1)
+                            }
+                            ModulaTabBarBadge(
+                                kind: ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: badgeStyle),
+                                selected: selected
+                            )
+                            .offset(x: 10, y: -8)
                         }
+                        .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.28), value: selected)
                         if custom.showLabels && !compact {
                             Text(tab.title)
                                 .font(.caption2.weight(selected ? .semibold : .medium))
