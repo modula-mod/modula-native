@@ -2149,6 +2149,12 @@ struct ConversationView: View {
                     } else {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { unseenCount += 1 }
                     }
+                    // Screen effects also play for a fresh incoming 🎉 / "happy birthday" / ❤️ while the chat is open
+                    // (never for history, the first page, or old messages arriving late). Overlay is skipped under Reduce Motion.
+                    if didInitialScroll,
+                       let kind = ChatScreenEffect.incoming(text: last.body.text, isOwn: last.isOwn, isDeleted: last.isDeleted, sentAt: last.sentAt) {
+                        ChatScreenEffectCenter.shared.play(kind)
+                    }
                 }
                 // The typing dots join the end of the thread; follow them only if the reader is there.
                 .onChange(of: app.messaging.typingPeople[conversationID]?.isEmpty == false) { _, typing in
@@ -7106,6 +7112,12 @@ enum ChatScreenEffect: String, CaseIterable, Sendable {
         if t.contains("love you") || t.contains("❤️") || t.contains("😍") || t.contains("🥰") { return .hearts }
         if t.contains("happy new year") || t.contains("✨") || t.contains("🎆") { return .sparkles }
         return nil
+    }
+
+    /// Incoming messages: only live ones (sent in the last 2 minutes), not your own, not unsent.
+    static func incoming(text: String, isOwn: Bool, isDeleted: Bool, sentAt: Date, now: Date = Date()) -> ChatScreenEffect? {
+        guard !isOwn, !isDeleted, !text.isEmpty, abs(now.timeIntervalSince(sentAt)) < 120 else { return nil }
+        return match(text)
     }
 }
 

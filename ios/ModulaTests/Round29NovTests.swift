@@ -125,4 +125,22 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(store.layout.pages.count, 1)
         XCTAssertEqual(store.layout.pages[0].widgets.map(\.id), ["r29-x"])
     }
+
+    // MARK: Incoming chat screen effects
+
+    func testIncomingScreenEffectsOnlyForFreshMessagesFromOthers() {
+        let key = "chat.screenEffects"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        UserDefaults.standard.set(true, forKey: key)
+        let now = Date()
+        XCTAssertEqual(ChatScreenEffect.incoming(text: "Happy birthday!", isOwn: false, isDeleted: false, sentAt: now, now: now), .balloons)
+        XCTAssertEqual(ChatScreenEffect.incoming(text: "well done 🎉", isOwn: false, isDeleted: false, sentAt: now.addingTimeInterval(-30), now: now), .confetti)
+        XCTAssertNil(ChatScreenEffect.incoming(text: "Happy birthday!", isOwn: true, isDeleted: false, sentAt: now, now: now))
+        XCTAssertNil(ChatScreenEffect.incoming(text: "Happy birthday!", isOwn: false, isDeleted: true, sentAt: now, now: now))
+        XCTAssertNil(ChatScreenEffect.incoming(text: "Happy birthday!", isOwn: false, isDeleted: false, sentAt: now.addingTimeInterval(-600), now: now))
+        XCTAssertNil(ChatScreenEffect.incoming(text: "see you later", isOwn: false, isDeleted: false, sentAt: now, now: now))
+        UserDefaults.standard.set(false, forKey: key)
+        XCTAssertNil(ChatScreenEffect.incoming(text: "Happy birthday!", isOwn: false, isDeleted: false, sentAt: now, now: now))
+    }
 }
