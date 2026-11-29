@@ -25,6 +25,7 @@ struct ModuleDetailV2View: View {
     @State private var versionPackagePlan: PackageInstallPlan?
     @State private var installFeedback: String?
     @State private var isSaved = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var product: CatalogueProduct? { app.catalogue.product(moduleID) }
     private var manifest: ModuleManifest? { app.runtime.manifests.first { $0.id == moduleID } }
@@ -257,7 +258,7 @@ struct ModuleDetailV2View: View {
             .task(id: section) {
                 guard let anchor = anchor(for: section) else { return }
                 try? await Task.sleep(for: .milliseconds(250))
-                withAnimation { proxy.scrollTo(anchor, anchor: .top) }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(anchor, anchor: .top) }
             }
         }
         .modulaCanvas()
@@ -434,7 +435,7 @@ struct ModuleDetailV2View: View {
         .buttonStyle(.plain)
         .modulaPrimaryCTA()
         .disabled(!action.isEnabled)
-        .animation(.snappy, value: action)
+        .animation(reduceMotion ? nil : .snappy, value: action)
         .accessibilityLabel(action.title)
         .accessibilityHint(action == .install ? "Installs to your Modula account" : "")
         .accessibilityIdentifier("module.primary")
@@ -468,7 +469,7 @@ struct ModuleDetailV2View: View {
             .accessibilityLabel(state.primaryAction.title)
             .accessibilityIdentifier("module.bottom.primary")
             Button {
-                withAnimation { scroll.scrollTo("module.ratings", anchor: .top) }
+                withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("module.ratings", anchor: .top) }
                 HapticEngine.shared.play(.selection)
             } label: {
                 VStack(spacing: 2) {
@@ -578,7 +579,7 @@ struct ModuleDetailV2View: View {
                 // pushing a second copy of this page (open() would stack it).
                 if installed {
                     Button("Version History") {
-                        withAnimation { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
+                        withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
                         HapticEngine.shared.play(.selection)
                     }
                     .font(.subheadline.weight(.semibold))
@@ -682,7 +683,7 @@ struct ModuleDetailV2View: View {
             Text(text)
                 .lineLimit(expandedDescription ? nil : 3)
             if text.count > 140 {
-                Button(expandedDescription ? "less" : "more") { withAnimation { expandedDescription.toggle() } }
+                Button(expandedDescription ? "less" : "more") { withAnimation(reduceMotion ? nil : .default) { expandedDescription.toggle() } }
                     .font(.subheadline.weight(.semibold))
             }
             // Feature chips, each backed by a real fact — never a claim the listing
@@ -824,7 +825,7 @@ struct ModuleDetailV2View: View {
                         }
                         if declared.count > 4 {
                             Button(showAllPermissions ? "Show fewer" : "Show all \(declared.count) permissions") {
-                                withAnimation { showAllPermissions.toggle() }
+                                withAnimation(reduceMotion ? nil : .default) { showAllPermissions.toggle() }
                             }
                             .font(.subheadline.weight(.semibold))
                             .accessibilityIdentifier("module.permissions.toggle")
