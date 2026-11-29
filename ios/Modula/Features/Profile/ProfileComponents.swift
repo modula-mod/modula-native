@@ -699,7 +699,7 @@ struct ProfileActionsRow: View {
     }
 
     private var metricRow: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 2 : (showsModules ? 4 : 3)), spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ModulaSpacing.xs), count: dynamicTypeSize.isAccessibilitySize ? 2 : (showsModules ? 4 : 3)), spacing: ModulaSpacing.xs) {
             metric(
                 value: profile.postCount,
                 label: "Posts",
@@ -887,12 +887,12 @@ struct ProfileAboutGrid: View {
         if dynamicTypeSize.isAccessibilitySize {
             return [GridItem(.flexible())]
         }
-        return [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return ModulaGrid.columns(2, spacing: ModulaSpacing.gutter)
     }
 
     var body: some View {
         if !rows.isEmpty {
-            LazyVGrid(columns: columns, spacing: 14) {
+            LazyVGrid(columns: columns, spacing: ModulaSpacing.gutter) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.0)
