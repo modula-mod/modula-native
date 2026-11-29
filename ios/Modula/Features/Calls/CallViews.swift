@@ -1368,8 +1368,10 @@ struct CallsRecentsList: View {
         .refreshable { await app.calls.loadRecents() }
         .confirmationDialog("Clear all recents on this iPhone?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear All Recents", role: .destructive) {
-                for record in app.calls.recents { app.calls.hideRecent(record.id) }
-                editing = false
+                withAnimation(reduceMotion ? nil : .snappy) {
+                    app.calls.hideRecents(app.calls.recents.map(\.id))
+                    editing = false
+                }
             }
         }
         .sheet(item: $detail) { contact in CallsContactCard(contact: contact) }
@@ -1394,7 +1396,7 @@ struct CallsRecentsList: View {
     }
 
     private func hide(_ group: CallsRecentGroup) {
-        for record in group.records { app.calls.hideRecent(record.id) }
+        withAnimation(reduceMotion ? nil : .snappy) { app.calls.hideRecents(group.records.map(\.id)) }
     }
 
     private func row(_ group: CallsRecentGroup) -> some View {

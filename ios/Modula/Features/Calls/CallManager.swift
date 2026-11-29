@@ -347,9 +347,17 @@ final class CallManager {
 
     /// Swipe-to-delete in Recents: hides the row on this device (no server delete endpoint).
     func hideRecent(_ id: CallID) {
-        hiddenRecents.insert(id)
+        hideRecents([id])
+    }
+
+    /// Speed: hides many recents with one defaults write and one observable mutation (Clear All and
+    /// grouped rows used to write UserDefaults and re-filter the list once per call).
+    func hideRecents<S: Sequence>(_ ids: S) where S.Element == CallID {
+        let set = Set(ids)
+        guard !set.isEmpty else { return }
+        hiddenRecents.formUnion(set)
         defaults.set(Array(hiddenRecents), forKey: "calls.recents.hidden.v1")
-        recents.removeAll { $0.id == id }
+        recents.removeAll { set.contains($0.id) }
     }
 
     func isFavourite(_ conversationID: String) -> Bool { favourites.contains(conversationID) }
