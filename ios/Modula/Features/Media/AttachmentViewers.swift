@@ -72,6 +72,7 @@ struct AttachmentViewerRouter: View {
 }
 
 struct ModulaVideoViewer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: ModulaAttachment
     var onDismiss: () -> Void
     @State private var controller = ModulaVideoPlaybackController()
@@ -108,7 +109,7 @@ struct ModulaVideoViewer: View {
                         HapticEngine.shared.play(.selection)
                     }
                     .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.18)) { chromeHidden.toggle() }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { chromeHidden.toggle() }
                     }
                     .overlay(alignment: .bottom) {
                         if !chromeHidden { ModulaFullscreenVideoControls(controller: controller, title: attachment.displayName, onDocked: onDismiss) }
@@ -390,6 +391,7 @@ final class ModulaAudioPlayerState {
 }
 
 struct ModulaAudioViewer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: ModulaAttachment
     var onDismiss: () -> Void
     @State private var audio = ModulaAudioPlayerState()
@@ -405,7 +407,7 @@ struct ModulaAudioViewer: View {
                 Text(attachment.metadata.title ?? attachment.displayName).font(.title2.bold())
                 if let creator = attachment.metadata.creator { Text(creator).foregroundStyle(.secondary) }
                 ProgressView(value: audio.progress).tint(.primary)
-                    .animation(.linear(duration: 0.25), value: audio.progress)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.25), value: audio.progress)
                 if case .failed(let message) = download.state {
                     ContentUnavailableView("Audio unavailable", systemImage: "waveform.badge.exclamationmark", description: Text(message))
                     Button("Retry", systemImage: "arrow.clockwise") { download.retry(attachment, manager: app.attachmentDownloads) }

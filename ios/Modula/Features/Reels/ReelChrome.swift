@@ -76,9 +76,9 @@ struct ReelTikTokRail: View {
                         followBusy = false
                         guard ok else { return }
                         HapticEngine.shared.play(.followComplete)
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { justFollowed = true }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6)) { justFollowed = true }
                         try? await Task.sleep(for: .milliseconds(reduceMotion ? 300 : 850))
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { following = true }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { following = true }
                     }
                 } label: {
                     // White badge, black glyph (never accent/coral). Hit area padded to 44 pt.

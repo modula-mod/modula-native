@@ -193,7 +193,7 @@ struct ConversationListView: View {
                     Text("Messages")
                         .font(.headline)
                         .opacity(titleCollapsed ? 1 : 0)
-                        .animation(.easeOut(duration: 0.15), value: titleCollapsed)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
                         .accessibilityHidden(!titleCollapsed)
                 }
                 ToolbarItem(placement: .topBarLeading) {
@@ -1640,7 +1640,7 @@ struct ConversationView: View {
                         .transition(.opacity)
                 }
             }
-            .animation(.smooth(duration: 0.25), value: chatLock.needsUnlock(conversationID))
+            .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: chatLock.needsUnlock(conversationID))
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { chatLock.relockAll() }
             }
@@ -2069,7 +2069,7 @@ struct ConversationView: View {
                         floatingDayHide = Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(1400))
                             guard !Task.isCancelled else { return }
-                            withAnimation(.easeOut(duration: 0.25)) { showsFloatingDay = false }
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { showsFloatingDay = false }
                         }
                     }
                 }
@@ -2335,7 +2335,7 @@ struct ConversationView: View {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { highlightedID = id }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.6))
-            withAnimation(.easeOut(duration: 0.4)) { if highlightedID == id { highlightedID = nil } }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) { if highlightedID == id { highlightedID = nil } }
         }
         AccessibilityNotification.Announcement("Showing the original message from \(original.isOwn ? "you" : original.sender.displayName)").post()
     }
@@ -3195,7 +3195,7 @@ struct MessageBubble: View {
                         if long {
                             Button(textExpanded ? "Show less" : "Read more") {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(.snappy(duration: 0.25)) { textExpanded.toggle() }
+                                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { textExpanded.toggle() }
                             }
                             .font(.footnote.weight(.semibold))
                             .buttonStyle(.plain)
@@ -4370,6 +4370,7 @@ struct MessageStarterView: View {
 /// there, and the first send creates the conversation (`POST /v1/conversations` with the text), then
 /// swaps in the live thread. Failed first sends stay as a red bubble with tap-to-retry.
 struct DirectMessageView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let person: String
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -4421,7 +4422,7 @@ struct DirectMessageView: View {
         // Older threads may sit beyond the first page; one refresh before showing a new chat.
         await app.messaging.refreshInbox()
         if let found = app.messaging.directConversation(with: person) { open(found); return }
-        withAnimation(.smooth(duration: 0.2)) { resolving = false }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) { resolving = false }
     }
 
     private func open(_ conversation: Conversation) {
@@ -5641,6 +5642,7 @@ struct ChatWallpaperPhoto: View {
 
 /// The thread background for a chat (or the global default when `conversationID` is nil).
 struct MessagesWallpaper: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let conversationID: ConversationID?
     @Environment(AppEnvironment.self) private var app
 
@@ -5657,7 +5659,7 @@ struct MessagesWallpaper: View {
             }
         }
         // Crossfade when you switch wallpapers (a dissolve, which suits Reduce Motion too).
-        .animation(.easeInOut(duration: 0.35), value: theme)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: theme)
         .ignoresSafeArea()
         .allowsHitTesting(false)
     }
@@ -5671,6 +5673,7 @@ extension EnvironmentValues {
 /// Wallpaper picker: stills (mesh art, light/dark), the animated Spectral Drape, or your own photo
 /// with dim/blur, previewed live behind sample bubbles. `conversationID == nil` edits the default.
 struct ChatWallpaperPickerSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let conversationID: ConversationID?
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -5854,7 +5857,7 @@ struct ChatWallpaperPickerSheet: View {
             }
             .contentShape(Rectangle())
             .scaleEffect(on ? 1 : 0.97)
-            .animation(.spring(response: 0.32, dampingFraction: 0.7), value: on)
+            .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.7), value: on)
         }
         .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
         .accessibilityLabel(theme.title)

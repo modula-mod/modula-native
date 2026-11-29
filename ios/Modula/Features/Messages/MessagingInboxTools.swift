@@ -590,6 +590,7 @@ final class ChatLockStore {
 
 /// Glass cover over a locked chat until Face ID / passcode succeeds.
 struct ChatLockOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let conversationID: ConversationID
     let title: String
     @State private var failed = false
@@ -626,7 +627,7 @@ struct ChatLockOverlay: View {
     private func attempt() {
         Task {
             let ok = await ChatLockStore.shared.unlock(conversationID)
-            withAnimation(.snappy) { failed = !ok }
+            withAnimation(reduceMotion ? nil : .snappy) { failed = !ok }
             if !ok { bounce += 1; HapticEngine.shared.play(.warning) } else { HapticEngine.shared.play(.success) }
         }
     }
@@ -703,6 +704,7 @@ enum QuickReactionPrefs {
 }
 
 struct QuickReactionsEditor: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @State private var picks = QuickReactionPrefs.current
     @State private var slot = 0
@@ -718,7 +720,7 @@ struct QuickReactionsEditor: View {
                         ForEach(0..<6, id: \.self) { i in
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(.snappy) { slot = i }
+                                withAnimation(reduceMotion ? nil : .snappy) { slot = i }
                             } label: {
                                 Text(picks[i]).font(.system(size: 30))
                                     .scaleEffect(slot == i ? 1.12 : 1)
@@ -739,7 +741,7 @@ struct QuickReactionsEditor: View {
                         ForEach(Self.palette, id: \.self) { emoji in
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(.snappy) {
+                                withAnimation(reduceMotion ? nil : .snappy) {
                                     if let existing = picks.firstIndex(of: emoji) { picks.swapAt(existing, slot) } else { picks[slot] = emoji }
                                     slot = (slot + 1) % 6
                                 }
@@ -749,7 +751,7 @@ struct QuickReactionsEditor: View {
                             .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
                         }
                     }
-                    Button("Restore default") { withAnimation(.snappy) { picks = QuickReactionPrefs.defaults } }
+                    Button("Restore default") { withAnimation(reduceMotion ? nil : .snappy) { picks = QuickReactionPrefs.defaults } }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         .padding(.horizontal, 16).frame(minHeight: 44)
                         .modulaGlass(in: Capsule(), interactive: true)

@@ -96,7 +96,7 @@ struct ReelFeedView: View {
                     .accessibilityLabel("Refreshing")
             }
         }
-        .animation(.easeOut(duration: 0.2), value: app.reels.loadState == .refreshing)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.reels.loadState == .refreshing)
         .safeAreaInset(edge: .top) {
             // Floating glass chrome over a soft scrim instead of a solid band.
             HStack(spacing: 12) {
@@ -224,7 +224,7 @@ struct ReelFeedView: View {
                         },
                         onExpand: { expandedVideo = reel.attachment },
                         onFinished: {
-                            withAnimation(.easeOut(duration: 0.25)) { move(1) }
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { move(1) }
                         }
                     )
                     .containerRelativeFrame(.vertical)
@@ -503,7 +503,7 @@ struct ReelPageView: View {
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: holdPaused)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: holdPaused)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.82), value: showsQuickMenu)
         .onReceive(NotificationCenter.default.publisher(for: .modulaReelSleep)) { _ in
             guard isActive else { return }
@@ -648,7 +648,7 @@ struct ReelPageView: View {
     }
 
     private func closeReactions() {
-        withAnimation(.easeOut(duration: 0.16)) { reactionAnchor = nil }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { reactionAnchor = nil }
     }
 
     private func react(_ emoji: String) {

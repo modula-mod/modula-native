@@ -313,6 +313,7 @@ final class MessageVoiceTranscripts {
 /// Compact voice bubble: play · scrubbable neutral waveform · time · speed, with a small
 /// "Transcript" control that expands the on-device transcript underneath.
 struct MessageVoicePlayer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: MessageAttachment
     var accent: Color
     /// Glyph on the play circle (the inverse of `accent`).
@@ -398,7 +399,7 @@ struct MessageVoicePlayer: View {
     private var transcriptArea: some View {
         let open = transcripts.expanded.contains(attachment.id)
         Button {
-            withAnimation(.snappy(duration: 0.22)) { transcripts.toggle(attachment, client: app.client) }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { transcripts.toggle(attachment, client: app.client) }
         } label: {
             Label(open ? "Hide transcript" : "View transcript", systemImage: "text.quote")
                 .font(.caption2.weight(.semibold))

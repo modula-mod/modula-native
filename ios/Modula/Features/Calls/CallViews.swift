@@ -213,7 +213,7 @@ struct CallScreen: View {
                 if reduceMotion {
                     snap()
                 } else {
-                    withAnimation(.smooth(duration: 0.25)) { snap() }
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { snap() }
                 }
             }
     }
@@ -899,6 +899,7 @@ struct CallHistoryRow: View {
 /// hidden recents, recent dials, contacts — works locally. Modula call IDs are app IDs, not
 /// phone numbers.
 struct CallsHomeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     enum Tab: String, CaseIterable, Identifiable {
         case favourites, recents, contacts, keypad
         var id: String { rawValue }
@@ -953,7 +954,7 @@ struct CallsHomeView: View {
         .modifier(CallsScrollEdges())
         .navigationTitle(tab == .keypad ? "" : tab.title)
         .navigationBarTitleDisplayMode(tab == .contacts ? .large : .inline)
-        .animation(.snappy(duration: 0.22), value: tab)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: tab)
         .task {
             await app.messaging.probeCapabilities()
             await app.messaging.loadInboxIfNeeded()
@@ -1219,6 +1220,7 @@ enum CallsRecentGrouping {
 }
 
 struct CallsRecentsList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @State private var missedOnly = false
     /// Voice / video filter (nil = both), remembered across launches.
@@ -1240,7 +1242,7 @@ struct CallsRecentsList: View {
                                        segments: [(false, "All"), (true, "Missed")], identifier: { $0 ? "calls.recents.missed" : "calls.recents.all" })
                 if !app.calls.recents.isEmpty {
                     Menu {
-                        Picker("Call type", selection: Binding(get: { kindFilterRaw }, set: { v in withAnimation(.snappy) { kindFilterRaw = v } })) {
+                        Picker("Call type", selection: Binding(get: { kindFilterRaw }, set: { v in withAnimation(reduceMotion ? nil : .snappy) { kindFilterRaw = v } })) {
                             Label("Voice and video", systemImage: "phone.and.waveform").tag("")
                             Label("Voice", systemImage: "phone.fill").tag(CallMediaKind.audio.rawValue)
                             Label("Video", systemImage: "video.fill").tag(CallMediaKind.video.rawValue)
@@ -1255,7 +1257,7 @@ struct CallsRecentsList: View {
                     .accessibilityLabel("Call type filter")
                     .accessibilityValue(kindFilter == .video ? "Video" : (kindFilter == .audio ? "Voice" : "Voice and video"))
                     .accessibilityIdentifier("calls.recents.kind")
-                    Button(editing ? "Done" : "Edit") { withAnimation(.snappy) { editing.toggle() } }
+                    Button(editing ? "Done" : "Edit") { withAnimation(reduceMotion ? nil : .snappy) { editing.toggle() } }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 14).frame(minHeight: 36)
@@ -1324,7 +1326,7 @@ struct CallsRecentsList: View {
         .alert("Call Note", isPresented: Binding(get: { noteFor != nil }, set: { if !$0 { noteFor = nil } }), presenting: noteFor) { record in
             TextField("What was it about?", text: $noteText, axis: .vertical)
             Button("Save") {
-                withAnimation(.snappy) { notes.set(noteText, for: record.id) }
+                withAnimation(reduceMotion ? nil : .snappy) { notes.set(noteText, for: record.id) }
                 HapticEngine.shared.play(.success)
             }
             if notes.note(for: record.id) != nil {
@@ -1426,6 +1428,7 @@ struct CallsRecentsList: View {
 // MARK: Favourites
 
 struct CallsFavouritesList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @State private var picking = false
     @State private var editing = false
@@ -1437,7 +1440,7 @@ struct CallsFavouritesList: View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 if !favourites.isEmpty {
-                    Button(editing ? "Done" : "Edit") { withAnimation(.snappy) { editing.toggle() } }
+                    Button(editing ? "Done" : "Edit") { withAnimation(reduceMotion ? nil : .snappy) { editing.toggle() } }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         .padding(.horizontal, 14).frame(minHeight: 36)
                         .modulaGlass(in: Capsule(), interactive: true)
@@ -2342,6 +2345,7 @@ struct CallsGreenCallButton: View {
 /// Apple Phone-style full-screen keypad. The field takes a numeric Modula call ID or, via the "@"
 /// key (or holding *), an @handle typed with the system keyboard with live search and avatars.
 struct CallsKeypad: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @AppStorage("calls.keypad.tones") private var tones = true
     @Environment(\.accessibilityReduceMotion) private var keypadReduceMotion
@@ -2396,8 +2400,8 @@ struct CallsKeypad: View {
         }
         .sheet(item: $speedDialDigit) { CallsSpeedDialPicker(digit: $0.id) }
         .sheet(isPresented: $showsPreferences) { CallsPreferencesSheet() }
-        .animation(.snappy(duration: 0.2), value: handleMode)
-        .animation(.snappy(duration: 0.15), value: entry.isEmpty)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: handleMode)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: entry.isEmpty)
         .accessibilityIdentifier("calls.keypad")
     }
 
@@ -2938,7 +2942,7 @@ struct ModulaConnectMark: View {
         .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
         .onAppear {
             guard animated, !reduceMotion else { return }
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.1)) { lit = true }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.7, dampingFraction: 0.8).delay(0.1)) { lit = true }
         }
         .accessibilityHidden(true)
     }
@@ -3946,9 +3950,9 @@ struct ModulaNumberSheet: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 650))
             HapticEngine.shared.play(.success)
-            withAnimation(.easeOut(duration: 0.25)) { glow = true }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { glow = true }
             try? await Task.sleep(for: .milliseconds(700))
-            withAnimation(.easeOut(duration: 0.6)) { glow = false }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.6)) { glow = false }
         }
         app.navigation.flash("New number: \(ModulaNumberStore.grouped(number))", symbol: "arrow.clockwise")
     }
@@ -4004,10 +4008,10 @@ struct ModulaNumberSheet: View {
             actionButton(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc", bounce: 0) {
                 UIPasteboard.general.string = store.number
                 app.navigation.flash("Number copied", symbol: "doc.on.doc")
-                withAnimation(.snappy) { copied = true }
+                withAnimation(reduceMotion ? nil : .snappy) { copied = true }
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.6))
-                    withAnimation(.snappy) { copied = false }
+                    withAnimation(reduceMotion ? nil : .snappy) { copied = false }
                 }
             }
             ShareLink(item: store.shareLink, subject: Text("My Modula Number"),
@@ -4117,7 +4121,7 @@ struct ModulaNumberSheet: View {
                 .keyboardType(model.secretKind == .code ? .numberPad : .default)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                Button { withAnimation(.snappy) { revealSecret.toggle() } } label: {
+                Button { withAnimation(reduceMotion ? nil : .snappy) { revealSecret.toggle() } } label: {
                     Image(systemName: revealSecret ? "eye.slash" : "eye")
                         .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(.secondary)
@@ -4136,7 +4140,7 @@ struct ModulaNumberSheet: View {
                         .frame(height: 4)
                 }
             }
-            .animation(.snappy, value: hint.level)
+            .animation(reduceMotion ? nil : .snappy, value: hint.level)
             Text(hint.text).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
@@ -4334,7 +4338,7 @@ struct ModulaNumberDigits: View {
                         .contentTransition(reduceMotion || hidden ? .opacity : .numericText(value: Double(char.wholeNumberValue ?? 0)))
                         .animation(reduceMotion ? .easeInOut(duration: 0.2)
                                    : .spring(response: 0.55, dampingFraction: 0.78).delay(Double(index) * 0.045), value: shown)
-                        .animation(.easeInOut(duration: 0.25), value: hidden)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: hidden)
                 }
             }
         }
@@ -4386,6 +4390,7 @@ enum ModulaNumberSecretStrength {
 
 /// Temporary number as a glass card with a countdown ring (time or uses left).
 struct ModulaTemporaryNumberCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let temp: ModulaNumberStore.Temporary
     let onCopy: () -> Void
     let onDelete: () -> Void
@@ -4400,7 +4405,7 @@ struct ModulaTemporaryNumberCard: View {
                     Circle().trim(from: 0, to: left)
                         .stroke(Color.primary, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(.easeInOut(duration: 0.6), value: left)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: left)
                     Image(systemName: temp.expires != nil ? "clock" : "number")
                         .font(.caption.weight(.semibold))
                 }
@@ -4417,10 +4422,10 @@ struct ModulaTemporaryNumberCard: View {
                 if temp.isActive {
                     Button {
                         onCopy()
-                        withAnimation(.snappy) { copied = true }
+                        withAnimation(reduceMotion ? nil : .snappy) { copied = true }
                         Task { @MainActor in
                             try? await Task.sleep(for: .seconds(1.4))
-                            withAnimation(.snappy) { copied = false }
+                            withAnimation(reduceMotion ? nil : .snappy) { copied = false }
                         }
                     } label: {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")

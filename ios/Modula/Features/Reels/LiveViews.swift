@@ -97,8 +97,8 @@ struct LiveSetupView: View {
                     }
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
-                    .animation(.easeInOut(duration: 0.25), value: look)
-                    .animation(.easeInOut(duration: 0.25), value: beauty)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: look)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: beauty)
                 }
                 .overlay { if !camera.authorized { cameraDenied } }
             // Lighter scrims so the camera preview reads bright, not dim.
