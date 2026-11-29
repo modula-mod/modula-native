@@ -13,6 +13,7 @@
 		CA1200000000000000000004 /* CallMediaEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100000000000000000004 /* CallMediaEngine.swift */; };
 		CA1200000000000000000005 /* CallManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100000000000000000005 /* CallManager.swift */; };
 		CA1200000000000000000006 /* CallViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100000000000000000006 /* CallViews.swift */; };
+		96C1D13ADD9DF9980E8FD92F /* CallSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7D47BF96C1D13ADD9DF998 /* CallSurfaces.swift */; };
 		484376FAF7AC4AE690742862 /* CallPiPController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CA63F46E0574836B1A632F5 /* CallPiPController.swift */; };
 		CA1200000000000000000100 /* CallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100000000000000000100 /* CallTests.swift */; };
 		9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */; };
@@ -580,6 +581,7 @@
 		CA1100000000000000000004 /* CallMediaEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallMediaEngine.swift; path = Features/Calls/CallMediaEngine.swift; sourceTree = "<group>"; };
 		CA1100000000000000000005 /* CallManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallManager.swift; path = Features/Calls/CallManager.swift; sourceTree = "<group>"; };
 		CA1100000000000000000006 /* CallViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallViews.swift; path = Features/Calls/CallViews.swift; sourceTree = "<group>"; };
+		0E7D47BF96C1D13ADD9DF998 /* CallSurfaces.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallSurfaces.swift; path = Features/Calls/CallSurfaces.swift; sourceTree = "<group>"; };
 		3CA63F46E0574836B1A632F5 /* CallPiPController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallPiPController.swift; path = Features/Calls/CallPiPController.swift; sourceTree = "<group>"; };
 		CA1100000000000000000100 /* CallTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CallTests.swift; sourceTree = "<group>"; };
 		F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessagingExtrasTests.swift; sourceTree = "<group>"; };
@@ -1371,6 +1373,7 @@
 				CA1100000000000000000004 /* CallMediaEngine.swift */,
 				CA1100000000000000000005 /* CallManager.swift */,
 				CA1100000000000000000006 /* CallViews.swift */,
+				0E7D47BF96C1D13ADD9DF998 /* CallSurfaces.swift */,
 				3CA63F46E0574836B1A632F5 /* CallPiPController.swift */,
 				C0MSGV3100000000000002 /* MessagingV3Views.swift */,
 				N40100000000000000000008 /* InMailModels.swift */,
@@ -2238,6 +2241,7 @@
 				CA1200000000000000000004 /* CallMediaEngine.swift in Sources */,
 				CA1200000000000000000005 /* CallManager.swift in Sources */,
 				CA1200000000000000000006 /* CallViews.swift in Sources */,
+				96C1D13ADD9DF9980E8FD92F /* CallSurfaces.swift in Sources */,
 				484376FAF7AC4AE690742862 /* CallPiPController.swift in Sources */,
 				C0MSGV3100000000000012 /* MessagingV3Views.swift in Sources */,
 				N50100000000000000000008 /* InMailModels.swift in Sources */,

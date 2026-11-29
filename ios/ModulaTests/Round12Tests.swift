@@ -30,4 +30,55 @@ final class Round12Tests: XCTestCase {
         XCTAssertTrue(ModuleRuntimeController.manifestJSONByID(nil).isEmpty)
         XCTAssertTrue(ModuleRuntimeController.manifestJSONByID(Data("{}".utf8)).isEmpty)
     }
+
+    // MARK: Calls
+
+    func testReconnectCountdownUsesServerGraceWindow() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertEqual(CallReconnect.remainingSeconds(startedAt: start, graceMs: 30_000, now: start), 30)
+        XCTAssertEqual(CallReconnect.remainingSeconds(startedAt: start, graceMs: 30_000, now: start.addingTimeInterval(12.4)), 18)
+        XCTAssertEqual(CallReconnect.remainingSeconds(startedAt: start, graceMs: 30_000, now: start.addingTimeInterval(45)), 0)
+        XCTAssertEqual(CallReconnect.fractionUsed(startedAt: start, graceMs: 30_000, now: start.addingTimeInterval(15)), 0.5, accuracy: 0.001)
+        XCTAssertEqual(CallReconnect.fractionUsed(startedAt: start, graceMs: 0, now: start), 1)
+        XCTAssertTrue(CallReconnect.detail(remaining: 5).contains("5s"))
+        XCTAssertFalse(CallReconnect.detail(remaining: 0).contains("0s"))
+    }
+
+    private func call(_ state: CallState, _ direction: CallDirection, kind: CallMediaKind = .audio, durationMs: Int? = nil) -> CallRecord {
+        let party = CallParty(id: "p", handle: "alex", displayName: "Alex", avatarURL: nil)
+        var record = CallRecord(id: UUID().uuidString, conversationID: "c", mediaKind: kind, state: state, revision: 1,
+                                initiatorActorID: "a", recipientActorID: "b", direction: direction, other: party,
+                                ringDeadlineAt: nil, createdAt: Date(timeIntervalSince1970: 1_800_000_000))
+        record.durationMs = durationMs
+        return record
+    }
+
+    func testCallDetailTitlesAndOutcomes() {
+        XCTAssertEqual(CallDetailCopy.title(call(.missed, .incoming)), "Missed voice call")
+        XCTAssertEqual(CallDetailCopy.title(call(.cancelled, .incoming, kind: .video)), "Missed video call")
+        XCTAssertEqual(CallDetailCopy.title(call(.missed, .outgoing)), "Outgoing voice call")
+        XCTAssertEqual(CallDetailCopy.outcome(call(.missed, .outgoing)), "No answer")
+        XCTAssertEqual(CallDetailCopy.title(call(.declined, .incoming)), "Declined voice call")
+        XCTAssertEqual(CallDetailCopy.title(call(.declined, .outgoing, kind: .video)), "Video call declined")
+        XCTAssertEqual(CallDetailCopy.title(call(.ended, .outgoing, durationMs: 65_000)), "Outgoing voice call")
+        XCTAssertEqual(CallDetailCopy.outcome(call(.ended, .outgoing, durationMs: 65_000)), "1:05")
+        XCTAssertEqual(CallDetailCopy.title(call(.failed, .outgoing)), "Voice call failed")
+    }
+
+    func testCallBackOfferedOnlyForCallsThatNeverConnected() {
+        XCTAssertTrue(CallDetailCopy.needsCallBack(call(.missed, .incoming)))
+        XCTAssertTrue(CallDetailCopy.needsCallBack(call(.missed, .outgoing)))
+        XCTAssertFalse(CallDetailCopy.needsCallBack(call(.ended, .incoming, durationMs: 4_000)))
+        XCTAssertFalse(CallDetailCopy.needsCallBack(call(.active, .incoming)))
+    }
+
+    func testPictureInPicturePreferenceDefaultsOn() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: CallPictureInPicturePreference.key)
+        defer { defaults.set(saved, forKey: CallPictureInPicturePreference.key) }
+        defaults.removeObject(forKey: CallPictureInPicturePreference.key)
+        XCTAssertTrue(CallPictureInPicturePreference.isEnabled)
+        defaults.set(false, forKey: CallPictureInPicturePreference.key)
+        XCTAssertFalse(CallPictureInPicturePreference.isEnabled)
+    }
 }
