@@ -382,4 +382,23 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(CallCopy.historySummary([call("1", .ended, .outgoing, ms: 3_600_000), call("2", .ended, .incoming, ms: 300_000),
                                                 call("3", .missed, .incoming, ms: nil)]), "3 calls · 1 h 5 min talked · 1 missed")
     }
+
+    // MARK: Round 3 · video mute memory and quality
+
+    func testVideoMutePreferenceFollowsLastChoice() {
+        let defaults = UserDefaults(suiteName: "round29.mute.\(UUID().uuidString)")!
+        XCTAssertEqual(ModulaVideoPlaybackController.mutePreference(defaults), ModulaPreferences.videoStartsMuted)
+        defaults.set(false, forKey: "modula.video.lastMuted")
+        XCTAssertFalse(ModulaVideoPlaybackController.mutePreference(defaults))
+        defaults.set(true, forKey: "modula.video.lastMuted")
+        XCTAssertTrue(ModulaVideoPlaybackController.mutePreference(defaults))
+    }
+
+    func testStreamPeakBitRateFollowsPlaybackQuality() {
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .high, expensiveNetwork: true, dataSaver: false), 0)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .auto, expensiveNetwork: false, dataSaver: false), 0)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .auto, expensiveNetwork: true, dataSaver: false), 2_500_000)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .saver, expensiveNetwork: false, dataSaver: false), 800_000)
+        XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .high, expensiveNetwork: false, dataSaver: true), 800_000)
+    }
 }

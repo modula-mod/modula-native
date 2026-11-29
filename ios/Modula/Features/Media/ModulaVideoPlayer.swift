@@ -26,11 +26,15 @@ final class ModulaVideoPlaybackController {
     private(set) var lastURL: URL?
 
     init() {
-        if UserDefaults.standard.object(forKey: "modula.video.lastMuted") != nil {
-            isMuted = UserDefaults.standard.bool(forKey: "modula.video.lastMuted")
-        } else {
-            isMuted = ModulaPreferences.videoStartsMuted
+        isMuted = Self.mutePreference()
+    }
+
+    /// The last mute choice anywhere in the app (falls back to Settings → "Start muted").
+    nonisolated static func mutePreference(_ defaults: UserDefaults = .standard) -> Bool {
+        if defaults.object(forKey: "modula.video.lastMuted") != nil {
+            return defaults.bool(forKey: "modula.video.lastMuted")
         }
+        return ModulaPreferences.videoStartsMuted
     }
 
     func attach(url: URL) {
@@ -46,6 +50,9 @@ final class ModulaVideoPlaybackController {
         // Local files start immediately; streams keep stall protection.
         next.automaticallyWaitsToMinimizeStalling = !url.isFileURL
         next.actionAtItemEnd = .pause
+        // Fix: neighbour reels/cards were created before you unmuted, so swiping to the next one
+        // started it muted again. Every attach picks up the latest app-wide choice.
+        isMuted = Self.mutePreference()
         next.isMuted = isMuted
         // Bug fix: assigning `rate` here *started* playback on attach (AVPlayer.rate > 0 == playing), so
         // pages that only attached (off-screen neighbours, autoplay disabled) played audio/decoded video
@@ -578,7 +585,24 @@ final class ModulaPlayerPool {
         let item = AVPlayerItem(asset: asset, automaticallyLoadedAssetKeys: [.isPlayable, .duration, .tracks])
         // Speed: start on a short buffer (remote streams) instead of AVFoundation's large default.
         item.preferredForwardBufferDuration = url.isFileURL ? 0 : 2.5
+        // Settings → Media → Video → Playback quality now applies to adaptive streams: Data saver caps the
+        // bitrate, Auto caps it on cellular / Low Data Mode, High is uncapped. Local files are unaffected.
+        if !url.isFileURL {
+            item.preferredPeakBitRate = peakBitRate(quality: ModulaPreferences.videoQuality,
+                                                    expensiveNetwork: NetworkConditions.shared.isExpensive,
+                                                    dataSaver: ModulaPreferences.dataSaver)
+        }
         return item
+    }
+
+    /// Bits per second for `preferredPeakBitRate` (0 = no cap).
+    nonisolated static func peakBitRate(quality: ModulaPreferences.VideoQuality, expensiveNetwork: Bool, dataSaver: Bool) -> Double {
+        if dataSaver { return 800_000 }
+        switch quality {
+        case .high: return 0
+        case .saver: return 800_000
+        case .auto: return expensiveNetwork ? 2_500_000 : 0
+        }
     }
 }
 
