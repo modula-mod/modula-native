@@ -919,6 +919,7 @@ struct ActivityClusterFeed: View {
                     onAccept: { onAccept(lead) }, onDecline: { onDecline(lead) },
                     onViewPost: { open(lead, cluster: cluster) }
                 )
+                .equatable()
                 .modulaHeroSource("activity", key: lead.id)
             }
             .buttonStyle(ModulaPressStyle(scale: 0.985, haptic: nil))
@@ -1161,5 +1162,14 @@ struct ActivityDaySummary: View {
             .accessibilityLabel("Last 24 hours")
             .accessibilityIdentifier("activity.daySummary")
         }
+    }
+}
+
+// Round 11 speed: Activity rows skip re-rendering unless their own data changes. Callbacks are
+// excluded on purpose — they only capture the row's lead event, which `cluster` already covers.
+extension ActivityClusterCard: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.cluster == rhs.cluster && lhs.showRequestActions == rhs.showRequestActions
+            && lhs.busy == rhs.busy && lhs.expanded == rhs.expanded
     }
 }
