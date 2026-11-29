@@ -158,7 +158,26 @@ struct ModulaVideoViewer: View {
                             .buttonStyle(.modulaPrimary).padding(.bottom, 32)
                         }
                 } else {
-                    ProgressView("Preparing video…").tint(.white).foregroundStyle(.white)
+                    // Polish: while the video downloads, show its poster (the chat thumbnail is usually already
+                    // cached at this key and size) instead of a bare spinner on black.
+                    if let poster = attachment.bestPreviewURL {
+                        ModulaRemoteImage(url: poster, cacheKey: "message-inline:\(poster.absoluteString)", maximumPixelSize: 600) { phase in
+                            if case .success(let image) = phase {
+                                Image(uiImage: image).resizable().scaledToFit().opacity(0.55)
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                    }
+                    ProgressView("Preparing video…")
+                        .tint(.white)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 14)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
             }
             .navigationTitle(attachment.displayName)
