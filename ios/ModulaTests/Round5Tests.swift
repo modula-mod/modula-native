@@ -125,4 +125,31 @@ final class Round5Tests: XCTestCase {
         XCTAssertTrue(store.unlock(withPasscode: "135790"))
         XCTAssertFalse(store.requiresUnlock)
     }
+
+    // MARK: Moliboo inventory search & sort
+
+    private func entry(_ name: String, rarity: String, status: String, slot: MolibooWearableSlot = .headwear, family: String? = nil) -> MolibooInventoryEntry {
+        MolibooInventoryEntry(
+            item: MolibooGameItem(itemId: name, name: name, slot: slot, rarity: rarity, access: "free", family: family, setId: nil, iconKey: name),
+            status: status, source: nil, acquiredAt: nil, unlockQuestId: nil)
+    }
+
+    @MainActor
+    func testMolibooInventoryArrangeFiltersSearchesAndSorts() {
+        let all = [
+            entry("Zest Cap", rarity: "common", status: "earnable_locked"),
+            entry("Aurora Halo", rarity: "legendary", status: "premium_locked", slot: .aura, family: "Sky"),
+            entry("Berry Beanie", rarity: "rare", status: "owned"),
+            entry("Moss Boots", rarity: "epic", status: "free", slot: .footwear)
+        ]
+        typealias S = MolibooInventorySort
+        XCTAssertEqual(S.arrange(all, slot: nil, ownedOnly: false, query: "", sort: .wearableFirst).map(\.id),
+                       ["Berry Beanie", "Moss Boots", "Zest Cap", "Aurora Halo"])
+        XCTAssertEqual(S.arrange(all, slot: nil, ownedOnly: false, query: "", sort: .rarity).map(\.id),
+                       ["Aurora Halo", "Moss Boots", "Berry Beanie", "Zest Cap"])
+        XCTAssertEqual(S.arrange(all, slot: nil, ownedOnly: false, query: "", sort: .name).first?.id, "Aurora Halo")
+        XCTAssertEqual(S.arrange(all, slot: .headwear, ownedOnly: true, query: "", sort: .name).map(\.id), ["Berry Beanie"])
+        XCTAssertEqual(S.arrange(all, slot: nil, ownedOnly: false, query: "sky", sort: .name).map(\.id), ["Aurora Halo"])
+        XCTAssertEqual(S.arrange(all, slot: nil, ownedOnly: false, query: "  boots ", sort: .name).map(\.id), ["Moss Boots"])
+    }
 }
