@@ -2063,7 +2063,7 @@ struct ConversationView: View {
                 .onScrollPhaseChange { _, phase in
                     if phase.isScrolling {
                         floatingDayHide?.cancel()
-                        if !showsFloatingDay, !isAtBottom { withAnimation(.easeOut(duration: 0.15)) { showsFloatingDay = true } }
+                        if !showsFloatingDay, !isAtBottom { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { showsFloatingDay = true } }
                     } else if showsFloatingDay {
                         floatingDayHide?.cancel()
                         floatingDayHide = Task { @MainActor in

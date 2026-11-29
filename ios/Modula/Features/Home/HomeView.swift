@@ -109,7 +109,7 @@ struct HomeView: View {
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > 2_400
             } action: { _, far in
-                withAnimation(.easeOut(duration: 0.2)) { showsBackToTop = far }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsBackToTop = far }
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { HomeMascotCompanion.noteActivity() }
@@ -240,7 +240,7 @@ struct HomeView: View {
                 CommentsFloatingBubble(post: app.posts.resolved(bubble), accent: app.appearance.liveAccent) {
                     reopenComments(bubble)
                 } onClose: {
-                    withAnimation(.spring(duration: 0.3)) { commentsBubble = nil }
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { commentsBubble = nil }
                 }
                 .padding(.trailing, 16 + trailingInteractionInset)
                 .padding(.bottom, 70)
@@ -1011,7 +1011,7 @@ struct HomeView: View {
 
     private func openComments(_ post: SocialPost) {
         bubbleExpiry?.cancel()
-        withAnimation(.spring(duration: 0.3)) { commentsBubble = nil }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { commentsBubble = nil }
         lastCommentsPost = post
         commentsPost = post
         HapticEngine.shared.play(.contextOpen)
@@ -1032,7 +1032,7 @@ struct HomeView: View {
         bubbleExpiry = Task { @MainActor in
             try? await Task.sleep(for: .seconds(25))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.3)) { commentsBubble = nil }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { commentsBubble = nil }
         }
     }
 
@@ -1046,12 +1046,12 @@ struct HomeView: View {
         guard !Task.isCancelled else { return }
         let media = app.posts.resolved(post).media.first
         guard let media, let url = media.thumbnailURL ?? media.previewURL ?? (media.isVideo ? nil : media.url) else {
-            withAnimation(.easeInOut(duration: 0.9)) { ambient.color = nil }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = nil }
             return
         }
         let colour = await ModulaImageTint.tint(for: url, cacheKey: "ambient:\(url.path)", client: app.client)
         guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.9)) { ambient.color = colour }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = colour }
     }
 
     private func openPost(_ post: SocialPost) {
@@ -2150,7 +2150,7 @@ struct HomeSectionEditor: View {
                             ForEach(HomePreset.allCases) { preset in
                                 let on = activePreset == preset
                                 Button {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                    withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                                         entries = HomeSectionLayout.decode(preset.raw)
                                     }
                                     HapticEngine.shared.play(.success)
@@ -2189,7 +2189,7 @@ struct HomeSectionEditor: View {
                                 Spacer(minLength: 8)
                                 if entry.section.hasOptions && entry.visible {
                                     Button {
-                                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
                                             expanded = expanded == entry.section ? nil : entry.section
                                         }
                                         HapticEngine.shared.play(.selection)
@@ -2214,7 +2214,7 @@ struct HomeSectionEditor: View {
                         .accessibilityIdentifier("home.edit.\(entry.section.rawValue)")
                     }
                     .onMove { from, to in
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { entries.move(fromOffsets: from, toOffset: to) }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82)) { entries.move(fromOffsets: from, toOffset: to) }
                         HapticEngine.shared.play(.success)
                     }
                 } header: {
