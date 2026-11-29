@@ -163,9 +163,10 @@ final class Round11Tests: XCTestCase {
             "Issue #42 fixed, see https://x.com/#anchor",
             "#solo"
         ])
-        XCTAssertEqual(tags.map(\.id), ["swiftui", "ios"])
-        XCTAssertEqual(tags.first?.count, 2)
-        XCTAssertEqual(tags.first?.label, "SwiftUI")
+        // Equal counts sort alphabetically; the first spelling seen is kept.
+        XCTAssertEqual(tags.map(\.id), ["ios", "swiftui"])
+        XCTAssertEqual(tags.map(\.count), [2, 2])
+        XCTAssertEqual(tags.last?.label, "SwiftUI")
     }
 
     func testTrendingTagsRespectLimitAndMinimum() {
