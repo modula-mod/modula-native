@@ -123,4 +123,18 @@ final class Round4SocialTests: XCTestCase {
             [.posts, .replies, .media, .reels, .modules, .liked, .saved]
         )
     }
+
+    // MARK: Search highlight
+
+    func testSearchHighlightFindsEveryCaseInsensitiveMatch() {
+        let text = "Design for designers"
+        let ranges = SearchHighlight.ranges(of: "DESIGN", in: text)
+        XCTAssertEqual(ranges.map { String(text[$0]) }, ["Design", "design"])
+        XCTAssertEqual(SearchHighlight.ranges(of: "cafe", in: "Café club").count, 1, "diacritics ignored")
+        XCTAssertTrue(SearchHighlight.ranges(of: "  ", in: text).isEmpty)
+        let attributed = SearchHighlight.attributed(text, query: "design")
+        let bold = attributed.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.count
+        XCTAssertEqual(bold, 2)
+        XCTAssertEqual(String(attributed.characters), text, "text is never changed or cut")
+    }
 }

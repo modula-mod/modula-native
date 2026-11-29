@@ -317,9 +317,9 @@ struct SearchScreen: View {
         } else {
             Button { open(hit) } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(hit.title).font(.body.weight(.semibold))
+                    Text(SearchHighlight.attributed(hit.title, query: query)).font(.body)
                     if let excerpt = hit.excerpt {
-                        Text(excerpt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(SearchHighlight.attributed(excerpt, query: query)).font(.caption).foregroundStyle(.secondary)
                     }
                     Text(hit.entityType.capitalized).font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -526,8 +526,12 @@ struct SearchScreen: View {
                         DiscoverSearchRecents.record(item)
                         HapticEngine.shared.play(.selection)
                     } label: {
-                        Label(item, systemImage: "arrow.up.left")
-                            .font(.footnote.weight(.semibold))
+                        Label {
+                            Text(SearchHighlight.attributed(item, query: query))
+                        } icon: {
+                            Image(systemName: "arrow.up.left")
+                        }
+                            .font(.footnote)
                             .padding(.horizontal, 12).frame(height: 30)
                             .modulaGlass(in: Capsule(), interactive: true)
                     }
@@ -643,5 +647,32 @@ enum SearchRecentPeople {
 
     private static func save(_ list: [SearchRecentPerson], defaults: UserDefaults) {
         if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: key) }
+    }
+}
+
+/// New: the part of a suggestion or result that matches what you typed is shown in bold
+/// (case- and diacritic-insensitive, every occurrence).
+enum SearchHighlight {
+    static func attributed(_ text: String, query: String) -> AttributedString {
+        var result = AttributedString(text)
+        for range in ranges(of: query, in: text) {
+            guard let lower = AttributedString.Index(range.lowerBound, within: result),
+                  let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
+            result[lower..<upper].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return result
+    }
+
+    static func ranges(of query: String, in text: String) -> [Range<String.Index>] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+        var found: [Range<String.Index>] = []
+        var start = text.startIndex
+        while start < text.endIndex,
+              let range = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: start..<text.endIndex) {
+            found.append(range)
+            start = range.upperBound
+        }
+        return found
     }
 }
