@@ -478,7 +478,7 @@ struct AppLockView: View {
             finishUnlock()
         } else {
             lock.haptic(.failure)
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { digits = "" }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { digits = "" }
             withAnimation(effects ? .linear(duration: 0.45) : nil) { shakes += 1 }
         }
     }
@@ -543,6 +543,7 @@ struct PasscodeDots: View {
     var shakes: Int = 0
     var error: Bool = false
     var ripple: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         HStack(spacing: 16) {
             ForEach(0..<6, id: \.self) { index in
@@ -559,7 +560,7 @@ struct PasscodeDots: View {
                     .frame(width: 14, height: 14)
                     .overlay {
                         // Ripple ring as each dot fills.
-                        if ripple {
+                        if ripple, !reduceMotion {
                             Circle()
                                 .stroke(Color.primary.opacity(0.5), lineWidth: 1)
                                 .keyframeAnimator(initialValue: 1.0, trigger: on) { view, t in
@@ -571,7 +572,7 @@ struct PasscodeDots: View {
                                 .allowsHitTesting(false)
                         }
                     }
-                    .animation(.spring(response: 0.28, dampingFraction: 0.55), value: on)
+                    .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.55), value: on)
             }
         }
         .modifier(ShakeEffect(animatableData: CGFloat(shakes)))
@@ -597,6 +598,7 @@ private struct LockKeyGlass: ViewModifier {
 }
 
 private struct GlassKeyStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             // Local feedback only: a highlight inside the key circle plus a small scale. No shader,
@@ -606,8 +608,8 @@ private struct GlassKeyStyle: ButtonStyle {
                     .allowsHitTesting(false)
             }
             .clipShape(Circle())
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
@@ -621,6 +623,7 @@ struct PasscodeKeypad: View {
     var biometricLabel: String = "Unlock with biometrics"
     var onBiometrics: (() -> Void)? = nil
     var onComplete: (String) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The bottom row hosts the biometric key when one is provided, so the Face ID button
     /// never sits below the keypad as a separate control.
@@ -669,7 +672,7 @@ struct PasscodeKeypad: View {
             Button {
                 guard !value.isEmpty else { return }
                 HapticEngine.shared.play(.lightImpact)
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) { _ = value.removeLast() }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.7)) { _ = value.removeLast() }
             } label: {
                 Image(systemName: "delete.left")
                     .font(.title3.weight(.medium))
@@ -684,7 +687,7 @@ struct PasscodeKeypad: View {
             Button {
                 guard value.count < 6 else { return }
                 HapticEngine.shared.play(.selection)
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) { value.append(key) }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.7)) { value.append(key) }
                 if value.count == 6 {
                     onComplete(value)
                 }
@@ -754,19 +757,24 @@ struct PasscodeSetupView: View {
     @State private var second = ""
     @State private var stage = 0
     @State private var error: String?
+    @State private var shakes = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 24) {
             Text(stage == 0 ? "Create a 6-digit passcode" : "Confirm passcode")
                 .font(.title2.bold())
-            PasscodeDots(filled: (stage == 0 ? first : second).count)
+                .contentTransition(.opacity)
+            PasscodeDots(filled: (stage == 0 ? first : second).count, shakes: shakes, error: error != nil)
             PasscodeKeypad(value: Binding(
                 get: { stage == 0 ? first : second },
                 set: { if stage == 0 { first = $0 } else { second = $0 } }
             )) { value in
                 if stage == 0 {
                     first = value
-                    stage = 1
+                    error = nil
+                    HapticEngine.shared.play(.selection)
+                    withAnimation(reduceMotion ? nil : .snappy) { stage = 1 }
                     second = ""
                 } else {
                     if value == first {
@@ -777,12 +785,14 @@ struct PasscodeSetupView: View {
                             dismiss()
                         } catch {
                             self.error = "Could not store the passcode."
+                            rejectSetup()
                             stage = 0
                             first = ""
                             second = ""
                         }
                     } else {
-                        error = "Passcodes didn’t match."
+                        error = "Passcodes didn’t match. Start again."
+                        rejectSetup()
                         stage = 0
                         first = ""
                         second = ""
@@ -799,6 +809,12 @@ struct PasscodeSetupView: View {
         .modulaSoftScrollEdge()
         .navigationTitle(title)
         .accessibilityIdentifier("applock.setup")
+    }
+
+    /// Mismatch / store failure: failure haptic and the dots shake (a no-op under Reduce Motion).
+    private func rejectSetup() {
+        HapticEngine.shared.play(.failure)
+        withAnimation(reduceMotion ? nil : .linear(duration: 0.45)) { shakes += 1 }
     }
 }
 
@@ -838,7 +854,7 @@ struct PatternPad: View {
                         .frame(width: cell * 0.5, height: cell * 0.5)
                         .modulaGlass(in: Circle(), interactive: false, specular: true)
                         .scaleEffect(on && !reduceMotion ? 1.1 : 1)
-                        .animation(.spring(response: 0.25, dampingFraction: 0.55), value: on)
+                        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.55), value: on)
                         .position(centers[index])
                 }
             }
@@ -858,7 +874,7 @@ struct PatternPad: View {
                     .onEnded { _ in
                         let result = nodes
                         finger = nil
-                        withAnimation(.easeOut(duration: 0.2)) { nodes = [] }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { nodes = [] }
                         if !result.isEmpty, !disabled { onComplete(result) }
                     }
             )
@@ -1013,6 +1029,7 @@ struct LockSecretSetupView: View {
     @State private var error: String?
     @State private var shakes = 0
     @State private var round = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 20) {
@@ -1067,7 +1084,7 @@ struct LockSecretSetupView: View {
     private func fail(_ message: String) {
         error = message
         HapticEngine.shared.play(.failure)
-        withAnimation(.linear(duration: 0.45)) { shakes += 1 }
+        withAnimation(reduceMotion ? nil : .linear(duration: 0.45)) { shakes += 1 }
     }
 
     private func submit(_ value: String) {
