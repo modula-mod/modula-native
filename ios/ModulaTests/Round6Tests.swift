@@ -23,4 +23,11 @@ final class Round6Tests: XCTestCase {
         XCTAssertFalse(MessagingOrdering.contains(nil, "x"))
         XCTAssertFalse(MessagingOrdering.contains("Marcus", "sophia"))
     }
+
+    func testReadSwipeHonoursLocalUnreadMark() {
+        XCTAssertEqual(MessageInboxReadSwipe.choice(serverUnread: true, locallyMarkedUnread: false, canMarkRead: true, canMarkUnreadOnServer: true), .markRead(server: true))
+        XCTAssertEqual(MessageInboxReadSwipe.choice(serverUnread: false, locallyMarkedUnread: true, canMarkRead: true, canMarkUnreadOnServer: true), .markRead(server: false))
+        XCTAssertEqual(MessageInboxReadSwipe.choice(serverUnread: false, locallyMarkedUnread: false, canMarkRead: true, canMarkUnreadOnServer: false), .markUnread(server: false))
+        XCTAssertEqual(MessageInboxReadSwipe.choice(serverUnread: true, locallyMarkedUnread: false, canMarkRead: false, canMarkUnreadOnServer: false), .none)
+    }
 }

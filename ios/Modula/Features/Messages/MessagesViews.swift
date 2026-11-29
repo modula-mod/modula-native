@@ -1010,7 +1010,7 @@ struct ConversationListView: View {
                         .tint(.primary)
                         if app.messaging.capabilities.archive {
                             Button {
-                                Task { await app.messaging.archive(conversation.id) }
+                                archiveWithUndo(conversation)
                             } label: { Label("Archive", systemImage: "archivebox.fill") }
                             .tint(.indigo)
                         }
@@ -1050,21 +1050,46 @@ struct ConversationListView: View {
             }
             .tint(.gray)
         case .archive where app.messaging.capabilities.archive:
-            Button { Task { await app.messaging.archive(conversation.id) } } label: { Label("Archive", systemImage: "archivebox.fill") }
+            Button { archiveWithUndo(conversation) } label: { Label("Archive", systemImage: "archivebox.fill") }
                 .tint(.indigo)
         default:
-                    if conversation.isUnread, app.messaging.capabilities.markRead {
-                        Button {
-                            Task { await app.messaging.markConversationRead(conversation.id) }
-                        } label: { Label("Read", systemImage: "checkmark.message.fill") }
-                        .tint(.primary)
-                    } else if !conversation.isUnread, app.messaging.capabilities.markUnread {
-                        Button {
-                            Task { await app.messaging.markConversationUnread(conversation.id) }
-                        } label: { Label("Unread", systemImage: "message.badge.filled.fill") }
-                        .tint(.blue)
-                    }
-                
+            // Fix: the swipe ignored the on-device "marked unread" flag (the row showed a dot but the swipe
+            // offered "Unread" again), and offered nothing when the server can't mark unread. It now
+            // mirrors the context menu: read clears the local mark too; unread falls back to the local mark.
+            switch MessageInboxReadSwipe.choice(serverUnread: conversation.isUnread,
+                                                locallyMarkedUnread: MessagingExtras.shared.isMarkedUnread(conversation.id),
+                                                canMarkRead: app.messaging.capabilities.markRead,
+                                                canMarkUnreadOnServer: app.messaging.capabilities.markUnread) {
+            case .markRead(let server):
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    MessagingExtras.shared.clearUnreadMark(conversation.id)
+                    if server { Task { await app.messaging.markConversationRead(conversation.id) } }
+                } label: { Label("Read", systemImage: "checkmark.message.fill") }
+                .tint(.primary)
+            case .markUnread(let server):
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    if server { Task { await app.messaging.markConversationUnread(conversation.id) } }
+                    else { MessagingExtras.shared.markUnread(conversation.id) }
+                } label: { Label("Unread", systemImage: "message.badge.filled.fill") }
+                .tint(.blue)
+            case .none:
+                EmptyView()
+            }
+        }
+    }
+
+    /// Archive from a swipe, then offer Undo in a toast (only when the archive actually took).
+    private func archiveWithUndo(_ conversation: Conversation) {
+        let id = conversation.id
+        let title = app.messaging.title(for: conversation)
+        Task {
+            await app.messaging.archive(id)
+            guard app.messaging.isArchived(id) else { return }
+            ModulaToastCenter.shared.show("Archived \(title)", symbol: "archivebox", actionTitle: "Undo") {
+                Task { await app.messaging.unarchive(id) }
+            }
         }
     }
 
@@ -1087,9 +1112,12 @@ struct ConversationListView: View {
 
     @ViewBuilder
     private var inboxLibraryRows: some View {
-        if !app.messaging.archivedConversations.isEmpty {
+        // Speed: each of these rebuilds and sorts a list, so read them once.
+        let archivedCount = app.messaging.archivedConversations.count
+        let hiddenCount = app.messaging.hiddenConversations.count
+        if archivedCount > 0 {
             Button { inboxDestination = .archived } label: {
-                libraryRow(title: "Archived", symbol: "archivebox", count: app.messaging.archivedConversations.count)
+                libraryRow(title: "Archived", symbol: "archivebox", count: archivedCount)
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: 4, leading: ModulaLayout.contentInset, bottom: 4, trailing: ModulaLayout.contentInset))
@@ -1097,9 +1125,9 @@ struct ConversationListView: View {
             .listRowSeparator(.hidden)
             .accessibilityIdentifier("messages.inbox.archived")
         }
-        if !app.messaging.hiddenConversations.isEmpty {
+        if hiddenCount > 0 {
             Button { Task { await openHidden() } } label: {
-                libraryRow(title: "Hidden", symbol: "eye.slash", count: app.messaging.hiddenConversations.count)
+                libraryRow(title: "Hidden", symbol: "eye.slash", count: hiddenCount)
             }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: 4, leading: ModulaLayout.contentInset, bottom: 4, trailing: ModulaLayout.contentInset))
@@ -6817,6 +6845,20 @@ struct SavedMessagesView: View {
 
 
 /// Inputs that change a conversation row's rendering (nicknames / search query are observed inside).
+/// What the Read/Unread swipe offers for a chat.
+enum MessageInboxReadSwipe: Equatable {
+    /// `server`: also tell the server (otherwise only the on-device mark changes).
+    case markRead(server: Bool)
+    case markUnread(server: Bool)
+    case none
+
+    static func choice(serverUnread: Bool, locallyMarkedUnread: Bool, canMarkRead: Bool, canMarkUnreadOnServer: Bool) -> Self {
+        if serverUnread { return canMarkRead ? .markRead(server: true) : (locallyMarkedUnread ? .markRead(server: false) : .none) }
+        if locallyMarkedUnread { return .markRead(server: false) }
+        return .markUnread(server: canMarkUnreadOnServer)
+    }
+}
+
 struct InboxRowKey: Equatable, Sendable {
     let conversation: Conversation
     let viewerID: String?
