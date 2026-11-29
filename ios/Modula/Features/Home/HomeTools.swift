@@ -1507,6 +1507,7 @@ struct BoardNotesFace: View {
 }
 
 struct BoardMolibooFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: BoardWidgetSize
     @State private var pets = 0
     @State private var bounce = false
@@ -1516,7 +1517,7 @@ struct BoardMolibooFace: View {
     var body: some View {
         face
             .scaleEffect(bounce ? 1.08 : 1, anchor: .bottom)
-            .animation(.spring(response: 0.22, dampingFraction: 0.42), value: bounce)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.42), value: bounce)
             .overlay(alignment: .top) {
                 if let reaction {
                     Text(reaction)
@@ -1536,13 +1537,13 @@ struct BoardMolibooFace: View {
                 bounce = true
                 HapticEngine.shared.play(.lightImpact)
                 let line = Self.reactions.randomElement() ?? "♥"
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { reaction = line }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) { reaction = line }
                 let count = pets
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(140))
                     bounce = false
                     try? await Task.sleep(for: .milliseconds(1000))
-                    if pets == count { withAnimation(.easeOut(duration: 0.25)) { reaction = nil } }
+                    if pets == count { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { reaction = nil } }
                 }
             }
             .accessibilityAction(named: "Pet Moliboo") { pets += 1; HapticEngine.shared.play(.lightImpact) }
@@ -1650,6 +1651,7 @@ struct BoardGatedFace: View {
 // MARK: Battery
 
 struct BoardBatteryFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: BoardWidgetSize
     @State private var level: Float = UIDevice.current.batteryLevel
     @State private var charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
@@ -1703,7 +1705,7 @@ struct BoardBatteryFace: View {
             Circle().trim(from: 0, to: CGFloat(max(0, level)))
                 .stroke(tint, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.spring(response: 0.6, dampingFraction: 0.8), value: level)
+                .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.8), value: level)
             VStack(spacing: 2) {
                 Image(systemName: charging ? "bolt.fill" : "iphone").font(.system(size: 16, weight: .bold))
                     .symbolEffect(.pulse, options: .repeating, isActive: charging)
@@ -1965,6 +1967,7 @@ struct BoardCountdownFace: View {
 }
 
 struct BoardStopwatchFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: BoardWidgetSize
     var widgetID: String = ""
     private var state: BoardStopwatchState { BoardStore.shared.stopwatch(widgetID) }
@@ -1974,7 +1977,7 @@ struct BoardStopwatchFace: View {
     private func update(_ change: (inout BoardStopwatchState) -> Void) {
         var next = state
         change(&next)
-        withAnimation(.snappy) { BoardStore.shared.setStopwatch(widgetID, next) }
+        withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(widgetID, next) }
     }
 
     var body: some View {
@@ -2018,7 +2021,7 @@ struct BoardStopwatchFace: View {
                     .padding(BoardMetrics.padding)
                 }
             }
-            .animation(.snappy, value: laps)
+            .animation(reduceMotion ? nil : .snappy, value: laps)
         }
     }
 
@@ -2210,7 +2213,7 @@ struct BoardView: View {
                     Divider()
                     Button("New Page", systemImage: "plus.rectangle.on.rectangle") {
                         store.mutate { $0.pages.append(BoardPage(name: "Page \($0.pages.count + 1)", widgets: [])) }
-                        withAnimation(.snappy) { page = store.layout.pages.count - 1 }
+                        withAnimation(reduceMotion ? nil : .snappy) { page = store.layout.pages.count - 1 }
                     }
                     Button("Rename Page", systemImage: "character.cursor.ibeam") {
                         pageName = store.layout.pages.indices.contains(page) ? store.layout.pages[page].name : ""
@@ -2219,13 +2222,13 @@ struct BoardView: View {
                     if store.layout.pages.count > 1 {
                         Button("Delete Page", systemImage: "trash", role: .destructive) {
                             let index = page
-                            withAnimation(.snappy) { page = max(0, index - 1) }
+                            withAnimation(reduceMotion ? nil : .snappy) { page = max(0, index - 1) }
                             store.mutate { if $0.pages.indices.contains(index) { $0.pages.remove(at: index) } }
                         }
                     }
                     Divider()
                     Menu("Wallpaper", systemImage: "photo.artframe") {
-                        Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(.easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
+                        Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
                             Text("Spectral").tag("spectral")
                             ForEach(NatureWallpaperView.Kind.allCases, id: \.rawValue) { kind in
                                 Text(MessagesWallpaperTheme(rawValue: kind.rawValue)?.title ?? kind.rawValue.capitalized).tag(kind.rawValue)
@@ -2237,7 +2240,7 @@ struct BoardView: View {
                     Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
                         dragID = nil
                         page = 0
-                        withAnimation(.spring) { store.reset() }
+                        withAnimation(reduceMotion ? nil : .spring) { store.reset() }
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.body.weight(.semibold))
@@ -2256,12 +2259,12 @@ struct BoardView: View {
     private func startEditing() {
         guard !editing else { return }
         HapticEngine.shared.play(.success)
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { editing = true }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.72)) { editing = true }
     }
 
     private func stopEditing() {
         dragID = nil
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { editing = false }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { editing = false }
     }
 
     private func pageView(_ boardPage: BoardPage, bottomClearance: CGFloat) -> some View {
@@ -2338,12 +2341,12 @@ struct BoardView: View {
                 guard Date().timeIntervalSince(lastSwap) > 0.22,
                       let target = frames.first(where: { $0.key != id && $0.value.insetBy(dx: 10, dy: 10).contains(center) })?.key else { return }
                 lastSwap = Date()
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) { store.reorder(id, onto: target, page: pageID) }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.78)) { store.reorder(id, onto: target, page: pageID) }
                 HapticEngine.shared.play(.selection)
             }
             .onEnded { _ in
                 guard dragID != nil else { return }
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.8)) {
                     dragID = nil
                     dragTranslation = .zero
                 }
@@ -2354,7 +2357,7 @@ struct BoardView: View {
         var copy = widget
         copy.id = UUID().uuidString
         HapticEngine.shared.play(.success)
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78)) {
             store.mutate { layout in
                 guard let p = layout.pages.firstIndex(where: { $0.id == pageID }),
                       let i = layout.pages[p].widgets.firstIndex(where: { $0.id == widget.id }) else { return }
@@ -2465,7 +2468,7 @@ struct BoardWidgetTile: View {
                             }
                         }
                         .padding(.trailing, 7)
-                        .animation(.snappy, value: stackIndex)
+                        .animation(reduceMotion ? nil : .snappy, value: stackIndex)
                     }
                     .onChange(of: kinds.count) { _, count in if stackIndex >= count { stackIndex = 0 } }
                     // Auto-rotate (Edit Widget › Smart Stack): flips every 8 s while visible and not editing; a manual
@@ -2491,7 +2494,8 @@ struct BoardWidgetTile: View {
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    // No truncation: long names ("Calls favourites" on a small tile) shrink to fit instead.
+                    .minimumScaleFactor(0.6)
                     .frame(height: labelRoom - 6)
                     .opacity(lifted ? 0 : 1)
             }
@@ -2707,13 +2711,13 @@ struct BoardWidgetGallery: View {
                 .frame(width: CGFloat(w) * unit + CGFloat(w - 1) * 8, height: CGFloat(h) * unit * 0.85)
                 .frame(maxWidth: .infinity)
                 .allowsHitTesting(false)
-                .animation(.spring(response: 0.4, dampingFraction: 0.78), value: size)
+                .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.78), value: size)
             ModulaSegmentedControl(segments: kind.sizes.map { .init(id: $0, title: $0.title) },
                                    selection: Binding(get: { size }, set: { sizes[kind] = $0 }),
                                    accessibilityLabel: "\(kind.title) size",
                                    identifier: { "board.gallery.\(kind.rawValue).\($0.rawValue)" })
             Button {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.75)) {
                     BoardStore.shared.add(BoardWidget(kind: kind, size: size), page: page)
                     added = kind
                 }
@@ -2732,6 +2736,7 @@ struct BoardWidgetGallery: View {
 }
 
 struct BoardWidgetSettingsSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let widgetID: String
     @Environment(\.dismiss) private var dismiss
     private var store: BoardStore { BoardStore.shared }
@@ -2745,7 +2750,7 @@ struct BoardWidgetSettingsSheet: View {
                         BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) { BoardWidgetView(widget: widget) }
                             .frame(width: CGFloat(w) * 78 + CGFloat(w - 1) * 8, height: CGFloat(h) * 70)
                             .frame(maxWidth: .infinity)
-                            .animation(.spring(response: 0.45, dampingFraction: 0.78), value: widget)
+                            .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.78), value: widget)
                         group("Size and shape") {
                             ModulaSegmentedControl(segments: widget.kind.sizes.map { .init(id: $0, title: $0.title) },
                                                    selection: Binding(get: { widget.size }, set: { v in var copy = widget; copy.size = v; store.update(copy) }),
@@ -2757,7 +2762,7 @@ struct BoardWidgetSettingsSheet: View {
                                     ForEach(BoardTint.allCases) { t in
                                         let on = widget.setting("tint", "glass") == t.rawValue
                                         Button {
-                                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { set(widget, "tint", t.rawValue) }
+                                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { set(widget, "tint", t.rawValue) }
                                             HapticEngine.shared.play(.selection)
                                         } label: {
                                             VStack(spacing: 6) {
@@ -3143,7 +3148,7 @@ struct CallScreenPreview: View {
                             .frame(width: 112, height: 112)
                             .scaleEffect(pulse ? 1.9 : 1)
                             .opacity(pulse ? 0 : 0.8)
-                            .animation(.easeOut(duration: 2.2).repeatForever(autoreverses: false).delay(Double(i) * 0.7), value: pulse)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 2.2).repeatForever(autoreverses: false).delay(Double(i) * 0.7), value: pulse)
                     }
                 }
                 CallAvatar(party: party, size: 112)
@@ -3365,7 +3370,7 @@ struct BoardFocusFace: View {
             if done { next = BoardStopwatchState() }
             else if let s = next.started { next.elapsed += Date().timeIntervalSince(s); next.started = nil }
             else { next.started = Date() }
-            withAnimation(.snappy) { BoardStore.shared.setStopwatch(key, next) }
+            withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(key, next) }
             HapticEngine.shared.play(running ? .selection : .mediumImpact)
         } label: {
             Image(systemName: done ? "arrow.counterclockwise" : running ? "pause.fill" : "play.fill")
@@ -3379,7 +3384,7 @@ struct BoardFocusFace: View {
         .accessibilityLabel(done ? "Restart" : running ? "Pause" : "Start")
         if !done, state.elapsed > 0 || state.started != nil, size != .circle {
             Button {
-                withAnimation(.snappy) { BoardStore.shared.setStopwatch(key, BoardStopwatchState()) }
+                withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(key, BoardStopwatchState()) }
                 HapticEngine.shared.play(.selection)
             } label: {
                 Image(systemName: "xmark").font(.system(size: d * 0.32, weight: .bold))
@@ -3506,7 +3511,7 @@ struct BoardBreatheFace: View {
                 Text(running ? (inhale ? "Breathe in" : "Breathe out") : "Tap to breathe")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.4), value: inhale)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: inhale)
                 Spacer(minLength: 0)
             }
             .padding(size == .circle ? 24 : BoardMetrics.padding)
@@ -3789,6 +3794,7 @@ struct BoardCalculatorFace: View {
     @State private var stored: Double?
     @State private var op: String?
     @State private var fresh = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let rows: [[String]] = [["C", "±", "%", "÷"], ["7", "8", "9", "×"], ["4", "5", "6", "−"], ["1", "2", "3", "+"], ["0", ".", "⌫", "="]]
 
@@ -3799,7 +3805,7 @@ struct BoardCalculatorFace: View {
                 .lineLimit(1).minimumScaleFactor(0.4)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .contentTransition(.numericText())
-                .animation(.snappy(duration: 0.15), value: display)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: display)
                 .textSelection(.enabled)
                 .accessibilityLabel("Result \(display)")
             ForEach(Self.rows, id: \.self) { row in
@@ -3915,7 +3921,7 @@ struct BoardConverterFace: View {
                         .accessibilityIdentifier("board.converter.done")
                 }
             }
-            .animation(.snappy(duration: 0.2), value: focused)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: focused)
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("0", text: $input)
@@ -4064,6 +4070,7 @@ struct BoardPhotoPickerButton: View {
 }
 
 struct BoardPhotoFrameFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: BoardWidgetSize
     let widgetID: String
     @AppStorage(BoardPhotoStore.versionKey) private var raw = ""
@@ -4086,7 +4093,7 @@ struct BoardPhotoFrameFace: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .animation(.easeOut(duration: 0.3), value: image != nil)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: image != nil)
             .task(id: "\(token ?? "")|\(Int(max(g.size.width, g.size.height)))") {
                 guard let token, g.size.width > 0 else { image = nil; return }
                 image = await BoardPhotoStore.image(widgetID, token: token, maxPixels: max(g.size.width, g.size.height) * scale)
