@@ -2406,6 +2406,9 @@ struct BoardView: View {
         }
         .padding(28)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        // Round 8: hero glass catches the light and tilts with the iPhone (budgeted by Settings › Effects).
+        .modulaGlassShimmer(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .modulaMotionTilt()
         .padding(.horizontal, ModulaLayout.contentInset)
         .modulaAppear()
     }

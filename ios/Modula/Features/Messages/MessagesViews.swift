@@ -5936,6 +5936,9 @@ struct ChatWallpaperPickerSheet: View {
         .frame(height: 220)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+        // Round 8: the preview card shimmers and tilts like the glass it previews.
+        .modulaGlassShimmer(shape)
+        .modulaMotionTilt(maxDegrees: 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview: \(current.title)")
     }
@@ -6973,9 +6976,11 @@ struct NatureWallpaperView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var visible = false
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// Round 8: Settings › Effects (Off freezes the scene) and the app-wide Low Power monitor.
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var effectsRaw = ModulaEffectsIntensity.fallback.rawValue
 
-    private var running: Bool { animated && !reduceMotion && !lowPower && phase == .active && visible }
+    private var running: Bool { animated && !ModulaEffectGate.reduceMotion(reduceMotion) && !ModulaPowerMonitor.shared.lowPower
+        && ModulaEffectsIntensity.stored(effectsRaw) != .off && phase == .active && visible }
 
     var body: some View {
         let dark = scheme == .dark
@@ -6995,9 +7000,6 @@ struct NatureWallpaperView: View {
         .clipped()
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

@@ -210,9 +210,11 @@ struct SpectralRibbonsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var visible = false
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// Round 8: Settings › Effects (Off freezes the scene) and the app-wide Low Power monitor.
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var effectsRaw = ModulaEffectsIntensity.fallback.rawValue
 
-    private var running: Bool { animated && !reduceMotion && !lowPower && phase == .active && visible }
+    private var running: Bool { animated && !ModulaEffectGate.reduceMotion(reduceMotion) && !ModulaPowerMonitor.shared.lowPower
+        && ModulaEffectsIntensity.stored(effectsRaw) != .off && phase == .active && visible }
 
     var body: some View {
         let dark = scheme == .dark
@@ -240,9 +242,6 @@ struct SpectralRibbonsView: View {
         .clipped()
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
-            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
