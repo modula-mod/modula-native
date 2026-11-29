@@ -176,8 +176,17 @@ struct SearchScreen: View {
                     searchRow(hit)
                         // Light stagger for the first screenful; Reduce Motion shows them at once.
                         .modulaAppear(delay: Double(min(index, 8)) * 0.035)
+                        .onAppear {
+                            if DiscoverAutoPaging.shouldLoadMore(at: hit.id, in: visible.map(\.id), hasMore: state.nextCursor != nil) {
+                                Task { await app.discover.loadMoreSearch(section: chromeScope.section) }
+                            }
+                        }
                 }
-                if state.nextCursor != nil {
+                if state.loadState == .loadingMore {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityLabel("Loading more results")
+                } else if state.nextCursor != nil {
                     Button("Load more") {
                         Task { await app.discover.loadMoreSearch(section: chromeScope.section) }
                     }

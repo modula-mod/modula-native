@@ -99,4 +99,17 @@ final class Round4SocialTests: XCTestCase {
         let junk = await StoryPhotoDecoder.decode(Data([0, 1, 2, 3]), maxPixel: 1440)
         XCTAssertNil(junk)
     }
+
+    // MARK: Discover / Search infinite scroll
+
+    func testAutoPagingFiresOnlyNearTheEndAndWhenMoreExists() {
+        let ids = (0..<10).map { "p\($0)" }
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "p0", in: ids, hasMore: true))
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "p6", in: ids, hasMore: true))
+        XCTAssertTrue(DiscoverAutoPaging.shouldLoadMore(at: "p7", in: ids, hasMore: true))
+        XCTAssertTrue(DiscoverAutoPaging.shouldLoadMore(at: "p9", in: ids, hasMore: true))
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "p9", in: ids, hasMore: false), "no cursor, no request")
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "missing", in: ids, hasMore: true))
+        XCTAssertTrue(DiscoverAutoPaging.shouldLoadMore(at: "p0", in: ["p0"], hasMore: true), "a one-row page still pages")
+    }
 }

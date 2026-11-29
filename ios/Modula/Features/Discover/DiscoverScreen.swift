@@ -325,13 +325,23 @@ struct DiscoverScreen: View {
                     SharedFeedPostCard(post: post.asSocialPost(), identifierPrefix: "discover")
                         .padding(.horizontal, -ModulaLayout.contentInset)
                         .padding(.horizontal, ModulaLayout.postBleedGutter)
+                        .onAppear {
+                            // New: keeps paging as you near the end (the store ignores repeats
+                            // while a page is in flight). The button stays as a fallback.
+                            if DiscoverAutoPaging.shouldLoadMore(at: post.id, in: items.map(\.id), hasMore: state.nextCursor != nil) {
+                                Task { await app.discover.loadMore(.posts) }
+                            }
+                        }
                 }
-                if state.nextCursor != nil {
+                if state.loadState == .loadingMore {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityLabel("Loading more posts")
+                } else if state.nextCursor != nil {
                     Button("Load more") {
                         Task { await app.discover.loadMore(.posts) }
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .disabled(state.loadState == .loadingMore)
                     .accessibilityIdentifier("discover.posts.load-more")
                 }
             }
@@ -447,6 +457,15 @@ struct DiscoverScreen: View {
                 _ = await app.discover.follow(person, signedIn: true)
             }
         }
+    }
+}
+
+/// Infinite scroll for Discover posts and Search results: load the next page once one of the
+/// last `lead` rows appears.
+enum DiscoverAutoPaging {
+    static func shouldLoadMore(at id: String, in ids: [String], hasMore: Bool, lead: Int = 3) -> Bool {
+        guard hasMore, let index = ids.lastIndex(of: id) else { return false }
+        return index >= ids.count - lead
     }
 }
 
