@@ -616,13 +616,35 @@ final class BoardStore {
     }
 
     private func save() {
+        pendingSave?.cancel()
+        pendingSave = nil
         if let data = try? JSONEncoder().encode(layout) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+
+    /// Speed: a live drag reorders on every slot crossing, and each step used to JSON-encode the whole Board
+    /// into UserDefaults on the main thread. Saves are now coalesced (one write ~0.35 s after the last change)
+    /// and flushed when the app leaves the foreground, so nothing is lost.
+    private var pendingSave: Task<Void, Never>?
+
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        pendingSave = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            self?.save()
+        }
+    }
+
+    /// Writes any coalesced change now (background / scene phase changes, tests).
+    func flush() {
+        guard pendingSave != nil else { return }
+        save()
     }
 
     func mutate(_ change: (inout BoardLayout) -> Void) {
         change(&layout)
         if layout.pages.isEmpty { layout.pages = [BoardPage(name: "Board", widgets: [])] }
-        save()
+        scheduleSave()
     }
 
     func add(_ widget: BoardWidget, page: Int) {
@@ -720,6 +742,7 @@ final class BoardStore {
     }
 
     func appResigned() {
+        flush()
         guard let since = activeSince else { return }
         activeSince = nil
         let key = "board.activity.\(Self.dayKey(Date()))"
@@ -763,16 +786,27 @@ enum BoardGridPacker {
         return result
     }
 
+    /// Occupancy is one bitmask per row (no `Set<[Int]>` heap allocations per cell). A widget wider than the
+    /// grid is clamped to the grid width instead of trapping on an empty `0...(columns - w)` range.
     static func pack(_ widgets: [BoardWidget], columns: Int = 4) -> (slots: [String: Slot], rows: Int) {
-        var occupied = Set<[Int]>()
+        let columns = min(max(columns, 1), 63)
+        var occupied: [UInt64] = []
         var slots: [String: Slot] = [:]
+        slots.reserveCapacity(widgets.count)
         var rows = 0
         for widget in widgets {
-            let (w, h) = widget.size.span
+            let w = min(max(widget.size.span.0, 1), columns)
+            let h = max(widget.size.span.1, 1)
+            let rowMask: UInt64 = (UInt64(1) << UInt64(w)) - 1
             var y = 0
             search: while true {
-                for x in 0...(columns - w) where fits(x, y, w, h, occupied) {
-                    for dx in 0..<w { for dy in 0..<h { occupied.insert([x + dx, y + dy]) } }
+                if occupied.count < y + h { occupied.append(contentsOf: repeatElement(0, count: y + h - occupied.count)) }
+                for x in 0...(columns - w) {
+                    let mask = rowMask << UInt64(x)
+                    var free = true
+                    for dy in 0..<h where occupied[y + dy] & mask != 0 { free = false; break }
+                    guard free else { continue }
+                    for dy in 0..<h { occupied[y + dy] |= mask }
                     slots[widget.id] = Slot(x: x, y: y, w: w, h: h)
                     rows = max(rows, y + h)
                     break search
@@ -781,11 +815,6 @@ enum BoardGridPacker {
             }
         }
         return (slots, rows)
-    }
-
-    private static func fits(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ occupied: Set<[Int]>) -> Bool {
-        for dx in 0..<w { for dy in 0..<h where occupied.contains([x + dx, y + dy]) { return false } }
-        return true
     }
 }
 
@@ -2072,6 +2101,7 @@ struct BoardView: View {
             if page >= store.layout.pages.count { page = 0 }
             store.appBecameActive()
         }
+        .onDisappear { store.flush() }
         .onChange(of: phase) { _, p in
             if p == .active { store.appBecameActive() } else if p == .background { store.appResigned() }
         }
