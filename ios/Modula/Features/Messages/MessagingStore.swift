@@ -499,21 +499,24 @@ final class MessagingStore {
         }
         let allowed = Set(pool.map(\.id))
         let newest = pool.count == conversations.count ? sortedAll : sortedAll.filter { allowed.contains($0.id) }
-        let pinned = pinnedIDs.compactMap { id in newest.first { $0.id == id } }
-        let ordered = pinned + newest.filter { !pinnedIDs.contains($0.id) }
-        let query = conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Speed: one pass with a lookup table instead of a linear search per pin (O(n·p) → O(n)).
+        let ordered = MessagingOrdering.pinnedFirst(newest, pinnedIDs: pinnedIDs)
+        let query = conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return ordered }
         return ordered.filter { matchesInboxQuery($0, query: query) }
     }
 
+    /// Case- and accent-insensitive ("jose" finds "José"). Speed: `range(of:options:)` compares in place;
+    /// the old version lower-cased a copy of every title and every loaded message on each keystroke.
     func matchesInboxQuery(_ conversation: Conversation, query: String) -> Bool {
-        conversation.title.lowercased().contains(query)
-            || ((nicknames[conversation.id] ?? "").lowercased().contains(query))
-            || (conversation.handleLabel?.lowercased().contains(query) ?? false)
-            || (conversation.lastMessage?.body.lowercased().contains(query) ?? false)
+        func has(_ text: String?) -> Bool { MessagingOrdering.contains(text, query) }
+        return has(conversation.title)
+            || has(nicknames[conversation.id])
+            || has(conversation.handleLabel)
+            || has(conversation.lastMessage?.body)
             // Content search, not just the last message: any message already loaded
             // for this conversation counts. (Full history goes through searchHistory.)
-            || (threads[conversation.id] ?? []).contains { $0.body.text.lowercased().contains(query) }
+            || (threads[conversation.id] ?? []).contains { has($0.body.text) }
     }
 
     var searchIsLocalOnly: Bool { true }

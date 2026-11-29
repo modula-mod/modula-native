@@ -664,6 +664,25 @@ enum MessagingOrdering {
         items.sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// Pinned chats first, in pin order (pins not in `items` are skipped), then the rest in their existing order.
+    static func pinnedFirst(_ items: [Conversation], pinnedIDs: [ConversationID]) -> [Conversation] {
+        guard !pinnedIDs.isEmpty else { return items }
+        let pinRank = Dictionary(pinnedIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        var pinned: [(Int, Conversation)] = []
+        var rest: [Conversation] = []
+        rest.reserveCapacity(items.count)
+        for item in items {
+            if let rank = pinRank[item.id] { pinned.append((rank, item)) } else { rest.append(item) }
+        }
+        return pinned.sorted { $0.0 < $1.0 }.map(\.1) + rest
+    }
+
+    /// Case- and diacritic-insensitive substring test without allocating lower-cased copies.
+    static func contains(_ text: String?, _ query: String) -> Bool {
+        guard let text, !text.isEmpty else { return false }
+        return text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
     static func messagesChronological(_ items: [Message]) -> [Message] {
         // Usually already in order (pages arrive sorted): skip the O(n log n) sort then.
         if zip(items, items.dropFirst()).allSatisfy({ $0.sentAt <= $1.sentAt }) { return items }
