@@ -1011,6 +1011,7 @@ struct AppearanceSettingsView: View {
                 accentSection(store)
                 brandingSection(store)
                 navigationSection(store)
+                effectsSection
                 ChatWallpaperSettingsRow()
                 CallIDSettingsRow()
                 CallsPreferencesRow()
@@ -1224,6 +1225,19 @@ struct AppearanceSettingsView: View {
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityHint("Choose the tabs in your bottom bar")
         .accessibilityIdentifier("appearance.custom-navigation")
+    }
+
+    /// App-wide Effects intensity (Off / Subtle / Full): the same single control the wallpaper picker uses.
+    private var effectsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Effects", systemImage: "sparkles")
+                .font(.headline)
+            ModulaEffectsIntensityPicker()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .accessibilityIdentifier("appearance.effects")
     }
 
     private func advancedSection(_ store: AppearanceStore) -> some View {
