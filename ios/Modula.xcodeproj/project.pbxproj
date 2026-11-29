@@ -472,6 +472,7 @@
 		H50100000000000000000005 /* SettingsExtraPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = H40100000000000000000005 /* SettingsExtraPages.swift */; };
 		N50100000000000000000001 /* MediaModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000001 /* MediaModels.swift */; };
 		N50100000000000000000002 /* ModulaVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000002 /* ModulaVideoPlayer.swift */; };
+		7C5D751421475B7CB4410053 /* ModulaVideoPlaybackExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B0098D67C5D751421475B7C /* ModulaVideoPlaybackExtras.swift */; };
 		N50100000000000000000003 /* MessageModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000003 /* MessageModels.swift */; };
 		N50100000000000000000004 /* MessagingRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000004 /* MessagingRepository.swift */; };
 		N50100000000000000000005 /* MessagingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000005 /* MessagingStore.swift */; };
@@ -1043,6 +1044,7 @@
 		H40100000000000000000005 /* SettingsExtraPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsExtraPages.swift; path = Features/Settings/SettingsExtraPages.swift; sourceTree = "<group>"; };
 		N40100000000000000000001 /* MediaModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaModels.swift; path = Features/Media/MediaModels.swift; sourceTree = "<group>"; };
 		N40100000000000000000002 /* ModulaVideoPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaVideoPlayer.swift; path = Features/Media/ModulaVideoPlayer.swift; sourceTree = "<group>"; };
+		3B0098D67C5D751421475B7C /* ModulaVideoPlaybackExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaVideoPlaybackExtras.swift; path = Features/Media/ModulaVideoPlaybackExtras.swift; sourceTree = "<group>"; };
 		N40100000000000000000003 /* MessageModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageModels.swift; path = Features/Messages/MessageModels.swift; sourceTree = "<group>"; };
 		N40100000000000000000004 /* MessagingRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingRepository.swift; path = Features/Messages/MessagingRepository.swift; sourceTree = "<group>"; };
 		N40100000000000000000005 /* MessagingStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingStore.swift; path = Features/Messages/MessagingStore.swift; sourceTree = "<group>"; };
@@ -1355,6 +1357,7 @@
 				E30100000000000000000018 /* PostCommentsView.swift */,
 				N40100000000000000000001 /* MediaModels.swift */,
 				N40100000000000000000002 /* ModulaVideoPlayer.swift */,
+				3B0098D67C5D751421475B7C /* ModulaVideoPlaybackExtras.swift */,
 				N40100000000000000000003 /* MessageModels.swift */,
 				N40100000000000000000004 /* MessagingRepository.swift */,
 				N40100000000000000000005 /* MessagingStore.swift */,
@@ -2223,6 +2226,7 @@
 				E40100000000000000000018 /* PostCommentsView.swift in Sources */,
 				N50100000000000000000001 /* MediaModels.swift in Sources */,
 				N50100000000000000000002 /* ModulaVideoPlayer.swift in Sources */,
+				7C5D751421475B7CB4410053 /* ModulaVideoPlaybackExtras.swift in Sources */,
 				N50100000000000000000003 /* MessageModels.swift in Sources */,
 				N50100000000000000000004 /* MessagingRepository.swift in Sources */,
 				N50100000000000000000005 /* MessagingStore.swift in Sources */,

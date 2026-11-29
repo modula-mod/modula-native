@@ -108,6 +108,7 @@ final class ModulaVideoPlaybackController {
 
     func play() {
         guard let player else { return }
+        applyRememberedPreferencesIfNeeded()
         // Sound on → a `.playback` session so audio survives the silent switch and PiP is possible.
         if !isMuted {
             ModulaPiP.activatePlaybackSession(mixing: false)
@@ -159,6 +160,11 @@ final class ModulaVideoPlaybackController {
 
     private var scrubWasPlaying: Bool?
     private var scrubInFlight = false
+    // Round 12 (see ModulaVideoPlaybackExtras): remembered speed (feed) and captions, applied once per video.
+    @ObservationIgnored var preferencesApplied = false
+    @ObservationIgnored var remembersRate = false
+    /// Whether the current video has a captions track (nil until known).
+    var hasCaptions: Bool?
     private var pendingScrub: Double?
     var isScrubbing: Bool { scrubWasPlaying != nil }
 
@@ -247,6 +253,8 @@ final class ModulaVideoPlaybackController {
         progress = 0
         duration = 0
         buffered = 0   // bug fix: the next video showed the previous one's buffer bar
+        preferencesApplied = false
+        hasCaptions = nil
         scrubWasPlaying = nil
         pendingScrub = nil
         scrubInFlight = false
@@ -261,6 +269,9 @@ struct ModulaVideoPlayer: View {
     var onToggle: (() -> Void)? = nil
     /// Built-in play glyph + progress capsule (immersive cards draw their own).
     var showsChrome = true
+    /// Round 12 memory: hand the player back to the pool when the cell scrolls away (feed cells that
+    /// own their controller); the position is kept in memory so scrolling back carries on.
+    var releasesOffscreen = false
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -290,10 +301,8 @@ struct ModulaVideoPlayer: View {
                 VStack {
                     Spacer()
                     HStack(spacing: 8) {
-                        ProgressView(value: controller.progress)
-                            .tint(.white)
-                            .accessibilityLabel("Video progress")
-                            .accessibilityValue("\(Int(controller.progress * 100)) percent")
+                        // Round 12: drag to scrub (live frame + time bubble) instead of a read-only bar.
+                        ModulaVideoScrubBar(controller: controller)
                         Text(timeLabel)
                             .font(.caption2.monospacedDigit().weight(.semibold))
                             .foregroundStyle(.white)
@@ -307,6 +316,24 @@ struct ModulaVideoPlayer: View {
                         .foregroundStyle(.white)
                         .accessibilityLabel(controller.isMuted ? "Unmute video" : "Mute video")
                         Menu {
+                            // Round 12: speed and captions, remembered for the next video.
+                            Picker(selection: Binding(get: { controller.rate }, set: { rate in
+                                controller.setRememberedRate(rate)
+                                HapticEngine.shared.play(.selection)
+                            })) {
+                                ForEach(ModulaVideoRateMemory.rates, id: \.self) { rate in
+                                    Text(ModulaVideoRateMemory.label(rate)).tag(rate)
+                                }
+                            } label: {
+                                Label("Speed · \(ModulaVideoRateMemory.label(controller.rate))", systemImage: "gauge.with.needle")
+                            }
+                            .pickerStyle(.menu)
+                            if controller.hasCaptions != false {
+                                Toggle(isOn: Binding(get: { ModulaVideoCaptions.choice ?? false }, set: { controller.setCaptions($0) })) {
+                                    Label("Captions", systemImage: "captions.bubble")
+                                }
+                            }
+                            Divider()
                             Button("Mini player", systemImage: "rectangle.inset.bottomright.filled") {
                                 ModulaVideoDock.shared.dock(from: controller, title: resource.altText ?? "Video", aspect: resourceAspect)
                             }
@@ -314,11 +341,11 @@ struct ModulaVideoPlayer: View {
                                 Button("Picture in Picture", systemImage: "pip.enter") { ModulaPiP.shared.start(controller.player) }
                             }
                         } label: {
-                            Image(systemName: "pip.enter").frame(width: 36, height: 36)
+                            Image(systemName: "ellipsis").frame(width: 36, height: 36)
                         }
                         .foregroundStyle(.white)
-                        .accessibilityLabel("Keep watching")
-                        .accessibilityHint("Mini player or Picture in Picture")
+                        .accessibilityLabel("Video options")
+                        .accessibilityHint("Speed, captions, mini player or Picture in Picture")
                     }
                     .padding(.horizontal, 10)
                     .background(.black.opacity(0.35), in: Capsule())
@@ -356,7 +383,15 @@ struct ModulaVideoPlayer: View {
                 controller.pause()
             }
         }
-        .onDisappear { if !ModulaPiP.shared.isActive(controller.player) { controller.pause() } }
+        .onDisappear {
+            guard !ModulaPiP.shared.isActive(controller.player) else { return }
+            controller.pause()
+            // Round 12 memory: off-screen feed cells give their player and decoded buffers back.
+            if releasesOffscreen, let url = controller.currentURL {
+                ModulaFeedVideoResume.remember(controller.currentSeconds, duration: controller.duration, for: url)
+                controller.release()
+            }
+        }
         .onAppear { if isActive { activate() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
@@ -393,7 +428,11 @@ struct ModulaVideoPlayer: View {
 
     private func activate() {
         guard resource.canPlayVideo, let url = resource.url else { return }
+        controller.remembersRate = releasesOffscreen
         controller.attach(url: url)
+        if releasesOffscreen, let current = controller.currentURL, let seconds = ModulaFeedVideoResume.take(current) {
+            controller.seek(seconds: seconds)
+        }
         if controller.autoplayAllowed {
             // Reduce Motion, Settings → Battery & Data (Low Power / Data saver / extra
             // motion reduction) decide whether feed video starts on its own.

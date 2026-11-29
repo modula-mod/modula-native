@@ -90,4 +90,52 @@ final class Round12Tests: XCTestCase {
         XCTAssertEqual(CallAudioRoute.symbol(for: .builtInReceiver), "iphone")
         XCTAssertEqual(CallAudioRoute.symbol(for: nil), "iphone")
     }
+
+    // MARK: Video
+
+    func testAutoplayHandoffKeepsThePlayingVideoUntilAnotherIsClearlyMoreVisible() {
+        // Nothing playing: the most visible above the threshold wins.
+        XCTAssertEqual(FeedVideoHandoff.pick(visibility: ["a": 0.6, "b": 0.8], current: nil, threshold: 0.55), "b")
+        // Playing "a" at 0.6; "b" at 0.7 is not clearly more visible → keep "a".
+        XCTAssertEqual(FeedVideoHandoff.pick(visibility: ["a": 0.6, "b": 0.7], current: "a", threshold: 0.55), "a")
+        // "b" at 0.85 is → hand off.
+        XCTAssertEqual(FeedVideoHandoff.pick(visibility: ["a": 0.6, "b": 0.85], current: "a", threshold: 0.55), "b")
+        // "a" dips just under the threshold but within the hysteresis → keeps playing.
+        XCTAssertEqual(FeedVideoHandoff.pick(visibility: ["a": 0.5], current: "a", threshold: 0.55), "a")
+        // "a" scrolls mostly away → stops (nothing else qualifies).
+        XCTAssertNil(FeedVideoHandoff.pick(visibility: ["a": 0.3, "b": 0.4], current: "a", threshold: 0.55))
+    }
+
+    func testRememberedVideoRate() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: ModulaVideoRateMemory.key)
+        defer { defaults.set(saved, forKey: ModulaVideoRateMemory.key) }
+        defaults.removeObject(forKey: ModulaVideoRateMemory.key)
+        XCTAssertEqual(ModulaVideoRateMemory.saved, 1)
+        ModulaVideoRateMemory.save(1.5)
+        XCTAssertEqual(ModulaVideoRateMemory.saved, 1.5)
+        ModulaVideoRateMemory.save(3.7)   // not offered → normal speed
+        XCTAssertEqual(ModulaVideoRateMemory.saved, 1)
+        XCTAssertEqual(ModulaVideoRateMemory.label(1), "Normal")
+        XCTAssertEqual(ModulaVideoRateMemory.label(1.25), "1.25×")
+    }
+
+    @MainActor
+    func testReleasedFeedVideoResumesWhereYouLeftOff() {
+        ModulaFeedVideoResume.reset()
+        let url = URL(string: "https://example.invalid/v.mp4")!
+        ModulaFeedVideoResume.remember(12, duration: 60, for: url)
+        XCTAssertEqual(ModulaFeedVideoResume.take(url), 12)
+        XCTAssertNil(ModulaFeedVideoResume.take(url), "a position is used once")
+        ModulaFeedVideoResume.remember(0.4, duration: 60, for: url)
+        XCTAssertNil(ModulaFeedVideoResume.take(url), "the first second isn't worth resuming")
+        ModulaFeedVideoResume.remember(59, duration: 60, for: url)
+        XCTAssertNil(ModulaFeedVideoResume.take(url), "a finished video starts over")
+        for i in 0..<(ModulaFeedVideoResume.capacity + 5) {
+            ModulaFeedVideoResume.remember(10, duration: 60, for: URL(string: "https://example.invalid/\(i).mp4")!)
+        }
+        XCTAssertNil(ModulaFeedVideoResume.take(URL(string: "https://example.invalid/0.mp4")!), "oldest evicted")
+        XCTAssertEqual(ModulaFeedVideoResume.take(URL(string: "https://example.invalid/44.mp4")!), 10)
+        ModulaFeedVideoResume.reset()
+    }
 }
