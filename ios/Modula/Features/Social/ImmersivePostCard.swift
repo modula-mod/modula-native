@@ -524,6 +524,7 @@ struct ImmersivePostCard: View {
                 .font(.system(.caption, design: font))
                 .foregroundStyle(onMedia ? Color.white.opacity(0.9) : Color.primary.opacity(0.62))
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .layoutPriority(-1)
                 // Pointer hover (iPad) and VoiceOver get the exact date.
                 .help(ModulaPostDateText.complete(post.createdAt))
@@ -538,12 +539,14 @@ struct ImmersivePostCard: View {
                 .font(.system(.caption2, design: font, weight: .medium))
                 .foregroundStyle(onMedia ? Color.white.opacity(0.85) : Color.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .labelStyle(TightLabelStyle())
         } else if let handle = post.author?.handle, !onMedia {
             Text("@\(handle)")
                 .font(.system(.caption2, design: font))
                 .foregroundStyle(Color.secondary.opacity(0.7))
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
     }
 
@@ -636,6 +639,7 @@ struct ImmersivePostCard: View {
                             Label(chip.1, systemImage: chip.0)
                                 .font(.system(.caption2, design: font, weight: .semibold))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                                 .labelStyle(TightLabelStyle())
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -1445,6 +1449,7 @@ struct ImmersivePostContextPanel: View {
 struct ReactionGridSheet: View {
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
 
     private var results: [(String, String)] {
@@ -1480,7 +1485,7 @@ struct ReactionGridSheet: View {
                             }
                         }
                         .padding(16)
-                        .animation(.snappy, value: query)
+                        .animation(reduceMotion ? nil : .snappy, value: query)
                     }
                 }
                 .scrollDismissesKeyboard(.immediately)

@@ -1258,6 +1258,7 @@ struct ProfileHighlightsRow: View {
     var reorderable = false
     var orderKey = ""
     @AppStorage("profile.highlightOrder.v1") private var orderRaw = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var savedOrder: [String] {
         guard !orderKey.isEmpty,
@@ -1288,7 +1289,7 @@ struct ProfileHighlightsRow: View {
         var map = (orderRaw.data(using: .utf8)).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
         map[orderKey] = ids
         if let data = try? JSONEncoder().encode(map), let text = String(data: data, encoding: .utf8) {
-            withAnimation(.snappy) { orderRaw = text }
+            withAnimation(reduceMotion ? nil : .snappy) { orderRaw = text }
         }
         HapticEngine.shared.play(.selection)
     }

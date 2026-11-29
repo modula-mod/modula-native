@@ -495,6 +495,7 @@ struct DiscoverSearchIdle: View {
     var onPickRecent: (String) -> Void
     var onPickSuggestion: (String) -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recentsVersion = 0
     private var recents: [String] { _ = recentsVersion; return DiscoverSearchRecents.load() }
     private var suggestions: [String] {
@@ -508,7 +509,7 @@ struct DiscoverSearchIdle: View {
                     Text("Recent").font(.title3.bold()); Spacer()
                     Button("Clear") {
                         DiscoverSearchRecents.clear()
-                        withAnimation(.snappy) { recentsVersion += 1 }
+                        withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                         HapticEngine.shared.play(.selection)
                     }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -526,7 +527,7 @@ struct DiscoverSearchIdle: View {
                     .overlay(alignment: .trailing) {
                         Button {
                             DiscoverSearchRecents.remove(item)
-                            withAnimation(.snappy) { recentsVersion += 1 }
+                            withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Image(systemName: "xmark")
@@ -542,7 +543,7 @@ struct DiscoverSearchIdle: View {
                     .contextMenu {
                         Button("Remove", systemImage: "trash", role: .destructive) {
                             DiscoverSearchRecents.remove(item)
-                            withAnimation(.snappy) { recentsVersion += 1 }
+                            withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                         }
                     }
                 }

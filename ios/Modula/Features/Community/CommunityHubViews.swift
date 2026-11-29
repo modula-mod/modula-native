@@ -64,6 +64,7 @@ struct CommunityRootView: View {
 struct CommunityHubView: View {
     let route: CommunityRoute
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var topic: String?
     @AppStorage("community.directory.sort") private var sortRaw = CommunityDirectorySort.relevant.rawValue
@@ -210,7 +211,7 @@ struct CommunityHubView: View {
                 .contentTransition(.numericText())
             Spacer(minLength: 8)
             Menu {
-                Picker("Sort", selection: Binding(get: { sort }, set: { v in withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { sortRaw = v.rawValue } })) {
+                Picker("Sort", selection: Binding(get: { sort }, set: { v in withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85)) { sortRaw = v.rawValue } })) {
                     ForEach(CommunityDirectorySort.allCases) { option in
                         Label(option.title, systemImage: option.symbol).tag(option)
                     }
@@ -226,7 +227,7 @@ struct CommunityHubView: View {
             .accessibilityLabel("Sort communities, \(sort.title)")
             .accessibilityIdentifier("community.sort")
         }
-        .animation(.snappy, value: count)
+        .animation(reduceMotion ? nil : .snappy, value: count)
     }
 
     private var categoryRail: some View {
@@ -236,11 +237,11 @@ struct CommunityHubView: View {
                 ForEach(categories, id: \.self) { category in
                     let on = topic == category
                     Button {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { topic = on ? nil : category }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { topic = on ? nil : category }
                         HapticEngine.shared.play(.selection)
                     } label: {
                         HStack(spacing: 5) {
-                            if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).transition(.scale.combined(with: .opacity)) }
+                            if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).transition(reduceMotion ? .opacity : .scale.combined(with: .opacity)) }
                             Text(category).font(.subheadline.weight(.semibold)).fixedSize()
                         }
                         .foregroundStyle(on ? Color.modulaOnPrimary : .primary)
@@ -326,6 +327,7 @@ private struct CommunityDirectoryCard: View {
 
 struct CommunityBuildersView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: CommunityBuildersTab = .feed
     @State private var postText = ""
     @State private var postIdempotencyKey = "community-post-\(UUID().uuidString.lowercased())"
@@ -497,7 +499,7 @@ struct CommunityBuildersView: View {
                     ForEach(CommunityMemberFilter.allCases) { f in
                         ModulaChip(title: f.title(count: CommunityMemberFilter.apply(app.communities.members, filter: f, query: "").count),
                                    selected: memberFilter == f) {
-                            withAnimation(.snappy(duration: 0.22)) { memberFilter = f }
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { memberFilter = f }
                         }
                     }
                     Spacer(minLength: 0)
@@ -596,7 +598,7 @@ struct CommunityBuildersView: View {
                 .modulaPrimaryCTA()
             }
         }
-        .animation(.snappy, value: isMember)
+        .animation(reduceMotion ? nil : .snappy, value: isMember)
         .confirmationDialog("Leave \(community.summary.name)?", isPresented: $confirmLeave, titleVisibility: .visible) {
             Button("Leave community", role: .destructive) {
                 Task {

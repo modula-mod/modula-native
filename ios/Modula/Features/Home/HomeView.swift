@@ -125,13 +125,13 @@ struct HomeView: View {
             }
 
             if state.newerAvailable {
-                newerPill
+                newerPill(state.newer)
                     .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             } else if showsBackToTop {
                 backToTopPill
                     .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
@@ -664,19 +664,42 @@ struct HomeView: View {
             .accessibilityIdentifier("home.backToTop")
     }
 
-    private var newerPill: some View {
-        Button {
+    /// New: the pill says how many posts arrived and shows up to three of their authors.
+    /// Tapping now also scrolls to the top (it used to only hide itself). Glass like Back to top,
+    /// never the accent fill.
+    private func newerPill(_ summary: HomeNewerSummary?) -> some View {
+        let summary = summary ?? HomeNewerSummary(count: nil, authors: [])
+        return Button {
             app.home.acknowledgeNewer(mode)
+            ModulaTabReselect.post(.home)
             HapticEngine.shared.play(.selection)
         } label: {
-            Text("New posts")
-                .font(.caption.weight(.bold))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(app.appearance.liveAccent, in: Capsule())
-                .foregroundStyle(.white)
+            HStack(spacing: 8) {
+                if !summary.authors.isEmpty {
+                    HStack(spacing: -8) {
+                        ForEach(summary.authors) { author in
+                            ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 22)
+                                .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                        }
+                    }
+                    .accessibilityHidden(true)
+                } else {
+                    Image(systemName: "arrow.up").font(.caption.weight(.bold))
+                }
+                Text(summary.title)
+                    .font(.caption.weight(.bold))
+                    .contentTransition(.numericText())
+            }
+            .foregroundStyle(.primary)
+            .padding(.leading, summary.authors.isEmpty ? 14 : 6)
+            .padding(.trailing, 14)
+            .frame(minHeight: 34)
+            .modulaGlass(in: Capsule(), interactive: true)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+        .accessibilityLabel(summary.authors.isEmpty ? summary.title : "\(summary.title) from \(summary.authors.map(\.displayName).joined(separator: ", "))")
+        .accessibilityHint("Scrolls to the top")
         .accessibilityIdentifier("home.newer")
     }
 
@@ -1353,6 +1376,7 @@ struct CommentsFloatingBubble: View {
     var accent: Color
     var onOpen: () -> Void
     var onClose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: CGSize = .zero
 
     var body: some View {
@@ -1386,7 +1410,7 @@ struct CommentsFloatingBubble: View {
                     if abs(value.translation.width) > 90 || value.translation.height > 90 {
                         onClose()
                     }
-                    withAnimation(.spring(duration: 0.3)) { drag = .zero }
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { drag = .zero }
                 }
         )
         .contextMenu {

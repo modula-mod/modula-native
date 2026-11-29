@@ -253,6 +253,7 @@ struct PostHeader: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                             }
                         } else {
                             ModulaWordmark(height: 15)
@@ -768,7 +769,7 @@ struct DoubleTapHeartBurst: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(calm ? 400 : 780))
                 if let idx = hearts.firstIndex(where: { $0.id == heart.id }) {
-                    withAnimation(.easeOut(duration: 0.28)) { hearts[idx].alive = false }
+                    withAnimation(calm ? nil : .easeOut(duration: 0.28)) { hearts[idx].alive = false }
                 }
                 try? await Task.sleep(for: .milliseconds(320))
                 hearts.removeAll { $0.id == heart.id }

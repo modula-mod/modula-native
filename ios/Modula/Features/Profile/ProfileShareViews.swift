@@ -606,10 +606,10 @@ struct ModulaCodeView: View {
         UIPasteboard.general.string = subject.url.absoluteString
         HapticEngine.shared.play(.confirmation)
         ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
-        withAnimation(.snappy) { copied = true }
+        withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy) { copied = true }
         Task {
             try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(.snappy) { copied = false }
+            withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy) { copied = false }
         }
     }
 
@@ -762,7 +762,7 @@ struct ModulaCodeScanner: View {
                 if let result {
                     resultCard(result)
                         .padding(12)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 }
             }
 
