@@ -2834,6 +2834,29 @@ enum MessageGroupPosition: Sendable {
 }
 
 
+/// Emoji-only messages (1–3 emoji, nothing else) render large and bubble-free, iMessage style.
+enum MessageJumboEmoji {
+    /// 48 / 40 / 34 pt for one / two / three emoji; nil for anything else.
+    static func pointSize(for text: String) -> CGFloat? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 12 else { return nil }
+        let glyphs = trimmed.filter { !$0.isWhitespace }
+        guard (1...3).contains(glyphs.count), glyphs.allSatisfy(isEmoji) else { return nil }
+        switch glyphs.count {
+        case 1: return 48
+        case 2: return 40
+        default: return 34
+        }
+    }
+
+    /// A character that shows as an emoji: emoji presentation by default, or an emoji scalar with a modifier /
+    /// variation selector / ZWJ sequence (so "1" or "#" alone don't count, but "❤️" and "👍🏽" do).
+    static func isEmoji(_ character: Character) -> Bool {
+        guard let first = character.unicodeScalars.first, first.properties.isEmoji else { return false }
+        return first.properties.isEmojiPresentation || character.unicodeScalars.count > 1
+    }
+}
+
 /// Which message attachments draw as tiles in the bubble.
 enum MessageAttachmentTiles {
     static func visible(_ attachments: [MessageAttachment]) -> [MessageAttachment] {
@@ -3219,7 +3242,14 @@ struct MessageBubble: View {
                         .background { bubbleBackground }
                 }
                 let parsed = ModulaLocalSticker.extract(split.body)
-                if !parsed.text.isEmpty && message.kind != .voice {
+                if message.kind != .voice, !message.isDeleted, let jumbo = MessageJumboEmoji.pointSize(for: parsed.text) {
+                    // Delight: one to three emoji on their own are drawn big, without a bubble.
+                    Text(parsed.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                        .font(.system(size: jumbo))
+                        .fixedSize()
+                        .padding(.horizontal, 4)
+                        .accessibilityIdentifier("messages.bubble.jumboEmoji")
+                } else if !parsed.text.isEmpty && message.kind != .voice {
                     // Very long messages fold to 14 lines with Read more / Show less.
                     let long = !isPreview && parsed.text.count > 700
                     VStack(alignment: .leading, spacing: 6) {

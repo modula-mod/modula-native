@@ -401,4 +401,17 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .saver, expensiveNetwork: false, dataSaver: false), 800_000)
         XCTAssertEqual(ModulaPlayerPool.peakBitRate(quality: .high, expensiveNetwork: false, dataSaver: true), 800_000)
     }
+
+    // MARK: Round 3 · jumbo emoji
+
+    func testJumboEmojiSizing() {
+        XCTAssertEqual(MessageJumboEmoji.pointSize(for: "👍"), 48)
+        XCTAssertEqual(MessageJumboEmoji.pointSize(for: " ❤️🔥 "), 40)
+        XCTAssertEqual(MessageJumboEmoji.pointSize(for: "👍🏽 🎉 👨‍👩‍👧"), 34)
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "🎉🎉🎉🎉"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "ok 👍"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "1"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: "#"))
+        XCTAssertNil(MessageJumboEmoji.pointSize(for: ""))
+    }
 }
