@@ -775,6 +775,11 @@ struct StoryViewer: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("settings.personalisation.storyAutoAdvance") private var storyAutoAdvance = true
+    @AppStorage(StoryQuickReactionOrder.storageKey) private var recentReactionsRaw = ""
+    /// Fixed for the life of the viewer so buttons never jump under your finger.
+    @State private var reactionRowOrder: [String]?
+    /// Round 14: paused on purpose (space bar / VoiceOver), so a Paused chip says why nothing moves.
+    @State private var manuallyPaused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var replyFocused: Bool
     @State private var engine: StoryProgressEngine
@@ -853,6 +858,9 @@ struct StoryViewer: View {
                 .accessibilityIdentifier("story.failed")
             }
             chrome(item)
+            if manuallyPaused && engine.isPaused && !holding {
+                pausedChip
+            }
         }
         .scaleEffect(1 - min(dismissDrag, 500) / 500 * 0.2)
         .offset(y: dismissDrag * 0.5)
@@ -980,16 +988,17 @@ struct StoryViewer: View {
         .onKeyPress(.rightArrow) { guard !replyFocused else { return .ignored }; goNext(); return .handled }
         .onKeyPress(.space) {
             guard !replyFocused else { return .ignored }
-            if engine.isPaused { engine.resume() } else { engine.pause() }
+            togglePause()
             return .handled
+        }
+        .onChange(of: engine.isPaused) { _, paused in
+            if !paused { manuallyPaused = false }
         }
         .onKeyPress(.escape) { guard !replyFocused else { return .ignored }; app.navigation.close(); return .handled }
         .accessibilityActions {
             Button("Previous") { goPrevious() }
             Button("Next") { goNext() }
-            Button(engine.isPaused ? "Resume" : "Pause") {
-                if engine.isPaused { engine.resume() } else { engine.pause() }
-            }
+            Button(engine.isPaused ? "Resume" : "Pause") { togglePause() }
             Button("Close") { app.navigation.close() }
             if canReply, let item {
                 Button("Reply") { reply(item) }
@@ -1037,6 +1046,37 @@ struct StoryViewer: View {
 
     private var currentItem: StoryItem? {
         group.items.indices.contains(engine.index) ? group.items[engine.index] : nil
+    }
+
+    private func togglePause() {
+        if engine.isPaused {
+            engine.resume()
+            manuallyPaused = false
+        } else {
+            engine.pause()
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { manuallyPaused = true }
+        }
+        HapticEngine.shared.play(.selection)
+    }
+
+    /// Round 14: shown only for a deliberate pause; tap to play again.
+    private var pausedChip: some View {
+        Button { togglePause() } label: {
+            Label("Paused", systemImage: "pause.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .fixedSize()
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(minHeight: 44)
+                .modulaGlass(in: Capsule(), interactive: true)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+        .transition(.opacity)
+        .accessibilityLabel("Paused")
+        .accessibilityHint("Plays the story again")
+        .accessibilityIdentifier("story.paused")
     }
 
     private func goPrevious() {
@@ -1286,9 +1326,11 @@ struct StoryViewer: View {
     /// Quick reactions: shown on the story locally and sent to the author as a reply when replies are available.
     private func quickReactions(_ item: StoryItem) -> some View {
         HStack(spacing: 4) {
-            ForEach(Self.quickEmoji, id: \.self) { emoji in
+            // Round 14: your recent quick reactions lead the row.
+            ForEach(reactionRowOrder ?? Self.quickEmoji, id: \.self) { emoji in
                 Button {
                     LocalEmojiReactionStore.shared.set(emoji, for: "story:\(item.id)")
+                    recentReactionsRaw = StoryQuickReactionOrder.recording(emoji, into: recentReactionsRaw)
                     reactedLocally = true
                     if app.stories.capabilities.react, !item.isOwn {
                         Task { _ = await app.stories.setReaction(itemID: item.id, emoji: emoji) }
@@ -1318,6 +1360,11 @@ struct StoryViewer: View {
             }
         }
         .padding(.horizontal, 12)
+        .onAppear {
+            if reactionRowOrder == nil {
+                reactionRowOrder = StoryQuickReactionOrder.ordered(Self.quickEmoji, recentRaw: recentReactionsRaw)
+            }
+        }
     }
 
     private func reactButton(_ item: StoryItem?) -> some View {
