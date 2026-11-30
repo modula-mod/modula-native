@@ -318,6 +318,8 @@ struct MessageVoicePlayer: View {
     var accent: Color
     /// Glyph on the play circle (the inverse of `accent`).
     var glyph: Color = .modulaOnPrimary
+    /// Someone else's note: shows the unplayed dot until you play it (Round 17).
+    var incoming: Bool = false
     @StateObject private var player = MessageAudioPlayer()
     @Environment(AppEnvironment.self) private var app
     private var transcripts: MessageVoiceTranscripts { .shared }
@@ -328,6 +330,9 @@ struct MessageVoicePlayer: View {
             HStack(spacing: ModulaSpacing.xs) {
                 Button {
                     guard let url = attachment.url else { return }
+                    if incoming {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { MessageVoicePlayedStore.shared.markPlayed(attachment.id) }
+                    }
                     Task { await player.toggle(url: url, client: app.client) }
                 } label: {
                     Group {
@@ -371,10 +376,15 @@ struct MessageVoicePlayer: View {
                     let step: CGFloat = direction == .increment ? 0.1 : -0.1
                     Task { await player.seek(to: player.progress + step, url: url, client: app.client) }
                 }
-                Text(String(format: "%d:%02d", duration / 60_000, (duration / 1000) % 60))
+                // Counts up while playing (or paused part-way), shows the full length otherwise.
+                Text(verbatim: MessageVoiceClock.label(durationMs: duration, progress: player.progress, active: player.isPlaying || player.progress > 0))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(accent.opacity(0.7))
+                    .contentTransition(.numericText())
                     .fixedSize()
+                if incoming && !MessageVoicePlayedStore.shared.isPlayed(attachment.id) {
+                    MessageVoiceUnplayedDot(tint: accent)
+                }
                 Button { player.cycleRate() } label: {
                     Text(player.rate == 1 ? "1×" : (player.rate == 1.5 ? "1.5×" : "2×"))
                         .font(.caption2.weight(.bold).monospacedDigit())

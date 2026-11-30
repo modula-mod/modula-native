@@ -856,15 +856,7 @@ struct ModulaInAppBrowserView: View {
     }
 
     private var progressBar: some View {
-        GeometryReader { proxy in
-            Capsule()
-                .fill(Color.primary)
-                .frame(width: proxy.size.width * page.progress, height: 2.5)
-                .opacity(page.isLoading && page.progress < 1 ? 1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: page.progress)
-        }
-        .frame(height: 2.5)
-        .accessibilityHidden(true)
+        ModulaBrowserProgressBar(progress: page.progress, isLoading: page.isLoading)
     }
 
     /// Pull down from the top edge to dismiss (the page keeps its own scroll).
