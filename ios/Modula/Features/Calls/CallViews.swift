@@ -1355,6 +1355,9 @@ struct CallsRecentsList: View {
                 CallsStatsCard(records: app.calls.recents)
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .modulaAppear()
+                // Round 24: the people you call most, one tap to call again.
+                CallsFrequentStrip(records: app.calls.recents)
+                    .padding(.horizontal, ModulaLayout.contentInset)
             }
             if groups.isEmpty {
                 ModulaEmptyState(
