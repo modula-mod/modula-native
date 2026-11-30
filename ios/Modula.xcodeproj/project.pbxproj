@@ -85,6 +85,7 @@
 		A9C8944DC7FA9B1A14A3C93A /* MolibooAmbientBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF571B2F180AD7B3704B18E0 /* MolibooAmbientBackground.swift */; };
 		38AE6942919F29E720DDC06F /* MolibooShaderKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 372E9BE321ED1B53CDDC96D4 /* MolibooShaderKit.swift */; };
 		5BB6F34B08412046241B4B64 /* MolibooEmptyArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1FB6F34B08412046241B4B /* MolibooEmptyArt.swift */; };
+		9A777F5382141AEEF549EA12 /* MolibooQuips.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF1309D29A777F5382141AEE /* MolibooQuips.swift */; };
 		36529D3158094916D003470A /* MolibooSettingsHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E1EAEFFDEB08BE920109B5A /* MolibooSettingsHub.swift */; };
 		16D8D9F92EB4431EA055F602 /* MolibooCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D6B6F8530D8427FA49C358F /* MolibooCards.swift */; };
 		C1D14E8B7A1C4F6E9B20C331 /* MolibooCardGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0D14E8B7A1C4F6E9B20C331 /* MolibooCardGallery.swift */; };
@@ -427,6 +428,7 @@
 		E20100000000000000000008 /* DiscoverScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000008 /* DiscoverScreen.swift */; };
 		E20100000000000000000009 /* SearchScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000009 /* SearchScreen.swift */; };
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
+		53680A38BB8EBF86D6D3B24A /* Round25Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3691CD8353680A38BB8EBF86 /* Round25Tests.swift */; };
 		E40100000000000000000001 /* PostModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000001 /* PostModels.swift */; };
 		B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */; };
 		F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */; };
@@ -513,6 +515,7 @@
 		721D6C996305A2484CD20C59 /* ChatAmbientWallpapers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25C84028721D6C996305A248 /* ChatAmbientWallpapers.swift */; };
 		600E909F2CB633800868C1DF /* PostCollapsedFade.swift in Sources */ = {isa = PBXBuildFile; fileRef = 085FB675600E909F2CB63380 /* PostCollapsedFade.swift */; };
 		D545CE5171885BD62D4B96DE /* SettingsHapticsPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A351ACD3D545CE5171885BD6 /* SettingsHapticsPreview.swift */; };
+		B218FC359FCA42CCF23EBFA2 /* SettingsSearchExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A6B653B218FC359FCA42CC /* SettingsSearchExtras.swift */; };
 		8C30B31F8337CE11B32EFDF4 /* BoardRound16Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E87255B8C30B31F8337CE11 /* BoardRound16Widgets.swift */; };
 		N50100000000000000000004 /* MessagingRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000004 /* MessagingRepository.swift */; };
 		N50100000000000000000005 /* MessagingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000005 /* MessagingStore.swift */; };
@@ -705,6 +708,7 @@
 		AF571B2F180AD7B3704B18E0 /* MolibooAmbientBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooAmbientBackground.swift; path = DesignSystem/Moliboo/MolibooAmbientBackground.swift; sourceTree = "<group>"; };
 		372E9BE321ED1B53CDDC96D4 /* MolibooShaderKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooShaderKit.swift; path = DesignSystem/Moliboo/MolibooShaderKit.swift; sourceTree = "<group>"; };
 		5F1FB6F34B08412046241B4B /* MolibooEmptyArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooEmptyArt.swift; path = DesignSystem/Moliboo/MolibooEmptyArt.swift; sourceTree = "<group>"; };
+		FF1309D29A777F5382141AEE /* MolibooQuips.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooQuips.swift; path = DesignSystem/Moliboo/MolibooQuips.swift; sourceTree = "<group>"; };
 		6E1EAEFFDEB08BE920109B5A /* MolibooSettingsHub.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSettingsHub.swift; path = Features/Moliboo3D/MolibooSettingsHub.swift; sourceTree = "<group>"; };
 		9D6B6F8530D8427FA49C358F /* MolibooCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCards.swift; path = Features/Moliboo3D/MolibooCards.swift; sourceTree = "<group>"; };
 		C0D14E8B7A1C4F6E9B20C331 /* MolibooCardGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCardGallery.swift; path = Features/Moliboo3D/MolibooCardGallery.swift; sourceTree = "<group>"; };
@@ -1042,6 +1046,7 @@
 		E10100000000000000000008 /* DiscoverScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverScreen.swift; path = Features/Discover/DiscoverScreen.swift; sourceTree = "<group>"; };
 		E10100000000000000000009 /* SearchScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchScreen.swift; path = Features/Search/SearchScreen.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
+		3691CD8353680A38BB8EBF86 /* Round25Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round25Tests.swift; path = Round25Tests.swift; sourceTree = "<group>"; };
 		E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeFoundationTests.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A1 /* AppearanceExperienceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppearanceExperienceTests.swift; sourceTree = "<group>"; };
 		E30100000000000000000001 /* PostModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostModels.swift; path = Features/Social/PostModels.swift; sourceTree = "<group>"; };
@@ -1138,6 +1143,7 @@
 		25C84028721D6C996305A248 /* ChatAmbientWallpapers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChatAmbientWallpapers.swift; path = Features/Messages/ChatAmbientWallpapers.swift; sourceTree = "<group>"; };
 		085FB675600E909F2CB63380 /* PostCollapsedFade.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostCollapsedFade.swift; path = Features/Social/PostCollapsedFade.swift; sourceTree = "<group>"; };
 		A351ACD3D545CE5171885BD6 /* SettingsHapticsPreview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsHapticsPreview.swift; path = Features/Settings/SettingsHapticsPreview.swift; sourceTree = "<group>"; };
+		D8A6B653B218FC359FCA42CC /* SettingsSearchExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsSearchExtras.swift; path = Features/Settings/SettingsSearchExtras.swift; sourceTree = "<group>"; };
 		1E87255B8C30B31F8337CE11 /* BoardRound16Widgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardRound16Widgets.swift; path = Features/Home/BoardRound16Widgets.swift; sourceTree = "<group>"; };
 		N40100000000000000000004 /* MessagingRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingRepository.swift; path = Features/Messages/MessagingRepository.swift; sourceTree = "<group>"; };
 		N40100000000000000000005 /* MessagingStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingStore.swift; path = Features/Messages/MessagingStore.swift; sourceTree = "<group>"; };
@@ -1365,6 +1371,7 @@
 				F57B2A43C30D9E11DB0A81E8 /* NodusReleaseTests.swift */,
 				61D2937B9B9CC1B7AFB8EA18 /* ActivityAuthTests.swift */,
 				E1010000000000000000000A /* DiscoverTests.swift */,
+				3691CD8353680A38BB8EBF86 /* Round25Tests.swift */,
 				E30100000000000000000009 /* HomeFeedTests.swift */,
 				F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */,
 				PU5H00000000000000000003 /* PushNotificationTests.swift */,
@@ -1490,6 +1497,7 @@
 				25C84028721D6C996305A248 /* ChatAmbientWallpapers.swift */,
 				085FB675600E909F2CB63380 /* PostCollapsedFade.swift */,
 				A351ACD3D545CE5171885BD6 /* SettingsHapticsPreview.swift */,
+				D8A6B653B218FC359FCA42CC /* SettingsSearchExtras.swift */,
 				1E87255B8C30B31F8337CE11 /* BoardRound16Widgets.swift */,
 				N40100000000000000000004 /* MessagingRepository.swift */,
 				N40100000000000000000005 /* MessagingStore.swift */,
@@ -1644,6 +1652,7 @@
 				AF571B2F180AD7B3704B18E0 /* MolibooAmbientBackground.swift */,
 				372E9BE321ED1B53CDDC96D4 /* MolibooShaderKit.swift */,
 				5F1FB6F34B08412046241B4B /* MolibooEmptyArt.swift */,
+				FF1309D29A777F5382141AEE /* MolibooQuips.swift */,
 				6E1EAEFFDEB08BE920109B5A /* MolibooSettingsHub.swift */,
 				9D6B6F8530D8427FA49C358F /* MolibooCards.swift */,
 				C0D14E8B7A1C4F6E9B20C331 /* MolibooCardGallery.swift */,
@@ -2299,6 +2308,7 @@
 				7BAF35FDD6A2DF05EC5CC919 /* NodusReleaseTests.swift in Sources */,
 				FF6331D9D3CC375EF0B825BF /* ActivityAuthTests.swift in Sources */,
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
+				53680A38BB8EBF86D6D3B24A /* Round25Tests.swift in Sources */,
 				E40100000000000000000009 /* HomeFeedTests.swift in Sources */,
 				005F5B884E7B73108C9B5D2E /* Round23Tests.swift in Sources */,
 				PU5H00000000000000000013 /* PushNotificationTests.swift in Sources */,
@@ -2415,6 +2425,7 @@
 				721D6C996305A2484CD20C59 /* ChatAmbientWallpapers.swift in Sources */,
 				600E909F2CB633800868C1DF /* PostCollapsedFade.swift in Sources */,
 				D545CE5171885BD62D4B96DE /* SettingsHapticsPreview.swift in Sources */,
+				B218FC359FCA42CCF23EBFA2 /* SettingsSearchExtras.swift in Sources */,
 				8C30B31F8337CE11B32EFDF4 /* BoardRound16Widgets.swift in Sources */,
 				N50100000000000000000004 /* MessagingRepository.swift in Sources */,
 				N50100000000000000000005 /* MessagingStore.swift in Sources */,
@@ -2504,6 +2515,7 @@
 				A9C8944DC7FA9B1A14A3C93A /* MolibooAmbientBackground.swift in Sources */,
 				38AE6942919F29E720DDC06F /* MolibooShaderKit.swift in Sources */,
 				5BB6F34B08412046241B4B64 /* MolibooEmptyArt.swift in Sources */,
+				9A777F5382141AEEF549EA12 /* MolibooQuips.swift in Sources */,
 				36529D3158094916D003470A /* MolibooSettingsHub.swift in Sources */,
 				16D8D9F92EB4431EA055F602 /* MolibooCards.swift in Sources */,
 				C1D14E8B7A1C4F6E9B20C331 /* MolibooCardGallery.swift in Sources */,
