@@ -105,8 +105,9 @@ struct SearchScreen: View {
                         toggleSaved(query)
                     } label: {
                         Image(systemName: saved ? "bookmark.fill" : "bookmark")
-                            .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.bounce, value: saved)
+                            // Round 13: no bounce / symbol morph with Reduce Motion.
+                            .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? ContentTransition.identity : ContentTransition.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : saved)
                     }
                     .tint(.primary)
                     .accessibilityLabel(saved ? "Remove saved search" : "Save search")
@@ -389,7 +390,8 @@ struct SearchScreen: View {
         guard q.count >= 1 else { return [] }
         let topics = app.discover.trending.dashboard?.topics.map(\.label) ?? []
         var seen = Set<String>()
-        return (DiscoverSearchRecents.load() + topics)
+        // Round 13: your saved searches come first, then recents, then trending topics.
+        return (savedSearches + DiscoverSearchRecents.load() + topics)
             .filter { $0.lowercased().hasPrefix(q) && $0.lowercased() != q }
             .filter { seen.insert($0.lowercased()).inserted }
             .prefix(5)

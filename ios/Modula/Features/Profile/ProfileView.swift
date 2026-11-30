@@ -250,6 +250,8 @@ struct ProfileView: View {
             .modulaScrollProgressTracking(collapseDistance: 96, progress: $headerProgress)
             .modulaSoftScrollEdge()
             .modulaFreezesScrollDuringReactions()
+            // Round 13: Back to top once you're a couple of screens into the posts.
+            .modulaBackToTop(.profile, identifier: "profile.backToTop")
             .modifier(ProfileTopEdgeEffectHidden())
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
