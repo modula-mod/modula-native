@@ -370,13 +370,8 @@ struct ActivityClusterCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let t = lead.preview?.text, !t.isEmpty {
                         if isConversation {
-                            Text(t)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.primary.opacity(0.88))
-                                .lineLimit(3)
-                                .padding(.horizontal, 12).padding(.vertical, 9)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+                            // Round 34: long previews expand in place instead of cutting off.
+                            ActivityPreviewText(text: t)
                         } else if cluster.thumbnails.isEmpty {
                             Text(t).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         }
@@ -408,6 +403,12 @@ struct ActivityClusterCard: View {
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Round 34: soft wash behind unread rows.
+        .background {
+            if !cluster.isRead {
+                ActivityUnreadWash().transition(.opacity)
+            }
+        }
         .overlay(alignment: .topLeading) {
             if !cluster.isRead {
                 ActivityUnreadIndicator().offset(x: -12, y: 29)
@@ -855,6 +856,13 @@ struct ActivityClusterFeed: View {
 
     @ViewBuilder private func contextMenu(_ cluster: ActivityCluster) -> some View {
         if !cluster.isRead { Button("Mark as Read", systemImage: "checkmark.circle") { onMarkRead(cluster.events) } }
+        // Round 34: copy a mention / comment preview.
+        if let text = cluster.lead.preview?.text, !text.isEmpty {
+            Button("Copy Text", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = text
+                HapticEngine.shared.play(.confirmation)
+            }
+        }
         if let a = cluster.actors.first {
             Button("View \(a.displayName)", systemImage: "person.crop.circle") { app.navigation.push(.profile(a.id, .overview)) }
             Button("Mute \(a.displayName)", systemImage: "speaker.slash") { onMute(cluster) }
@@ -907,7 +915,12 @@ struct ActivityClusterFeed: View {
         .padding(.bottom, 6)
     }
 
+    /// Round 34 speed: memoised (see ActivitySectionsCache).
     private var sections: [(section: ActivityTimelineSection, clusters: [ActivityCluster])] {
+        ActivitySectionsCache.sections(events: events, newIDs: newIDs) { buildSections() }
+    }
+
+    private func buildSections() -> [(section: ActivityTimelineSection, clusters: [ActivityCluster])] {
         var buckets: [ActivityTimelineSection: [ActivityEvent]] = [:]
         for e in events {
             let sec: ActivityTimelineSection
