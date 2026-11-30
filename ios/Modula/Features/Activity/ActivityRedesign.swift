@@ -720,8 +720,12 @@ struct ActivityClusterFeed: View {
         return out
     }
 
+    /// Round 18 speed: the groups are built once per pass. Each header used to call `typeGroups` again
+    /// (to check whether it was first), re-bucketing and re-clustering the whole feed once per group.
     @ViewBuilder private var typeGroupedRows: some View {
-        ForEach(typeGroups) { group in
+        let groups = typeGroups
+        let firstChip = groups.first?.chip
+        ForEach(groups) { group in
             HStack(spacing: 8) {
                 Image(systemName: group.chip == .all ? "ellipsis.circle.fill" : group.chip.symbol)
                     .font(.subheadline.weight(.semibold))
@@ -731,7 +735,7 @@ struct ActivityClusterFeed: View {
                     .font(.caption.weight(.bold)).monospacedDigit().foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
-            .padding(.top, group.chip == typeGroups.first?.chip ? 6 : 22)
+            .padding(.top, group.chip == firstChip ? 6 : 22)
             .padding(.bottom, 4)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -748,6 +752,7 @@ struct ActivityClusterFeed: View {
             let all = sections
             let firstSection = all.first?.section
             ActivityDaySummary(events: events)
+            ActivityWeekSparkline(events: events)
             ForEach(all, id: \.section) { group in
                 sectionHeader(group.section, clusters: group.clusters, isFirst: group.section == firstSection)
                 if !foldedSections.contains(group.section) {
