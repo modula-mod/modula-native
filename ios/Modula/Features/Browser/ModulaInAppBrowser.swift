@@ -922,7 +922,7 @@ struct ModulaInAppBrowserView: View {
 
     private func drawer(post: SocialPost, source: ModulaBrowserSource, layout: BrowserDrawerLayout, top: CGFloat, progress p: CGFloat, safeBottom: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 36, height: 5)
+            ModulaSheetHandle(topPadding: 0, bottomPadding: 0)
                 .frame(maxWidth: .infinity)
                 .opacity(Double(p))
                 // Once docked under the page: swipe down to a slim bar, up to expand.
@@ -1024,8 +1024,7 @@ struct ModulaInAppBrowserView: View {
     private var bottomBar: some View {
         ModulaGlassGroup(spacing: 10) {
             HStack(spacing: 10) {
-                ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 46) { close() }
-                    .accessibilityIdentifier("browser.close")
+                ModulaCloseButton(size: 46, identifier: "browser.close") { close() }
                 domainPill
                 ModulaGlassIconButton(
                     title: page.isLoading ? "Stop loading" : "Reload",

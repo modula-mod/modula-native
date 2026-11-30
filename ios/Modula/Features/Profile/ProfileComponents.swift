@@ -2834,15 +2834,7 @@ struct ProfileAvatarOverlayEditor: View {
                     .onChange(of: building) { _, value in
                         if value.count > 60 { building = String(value.prefix(60)) }
                     }
-                if !building.isEmpty {
-                    Button {
-                        building = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear status")
-                }
+                ModulaClearFieldButton(isVisible: !building.isEmpty, title: "Clear status") { building = "" }
             }
             .padding(.horizontal, 16)
             .frame(height: 46)

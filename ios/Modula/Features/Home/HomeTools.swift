@@ -28,16 +28,7 @@ struct ModulaGlassSheetScaffold<Content: View>: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 38, height: 38)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .modulaGlass(in: Circle(), interactive: true, specular: true)
-                    .accessibilityLabel("Close")
+                    ModulaCloseButton(size: 38)
                     .accessibilityIdentifier("\(identifier).close")
                 }
                 content()
@@ -3311,7 +3302,7 @@ struct CallScreenPreview: View {
                 // Same ripple component as the real call screen (one component per type).
                 CallRingingPulse(active: isRinging, diameter: 112)
                     .frame(width: 112, height: 112)
-                CallAvatar(party: party, size: 112)
+                ModulaAvatar(initials: party.initials, url: party.avatarURL, size: 112, name: party.name)
                     .overlay(alignment: .bottomTrailing) {
                         if state == .onHold {
                             Image(systemName: "pause.fill").font(.caption.weight(.bold)).foregroundStyle(.black)
@@ -3403,7 +3394,7 @@ struct CallScreenPreview: View {
     private var bannerScene: some View {
         VStack {
             HStack(spacing: 12) {
-                CallAvatar(party: party, size: 44)
+                ModulaAvatar(initials: party.initials, url: party.avatarURL, size: 44, name: party.name)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(party.name).font(.subheadline.weight(.semibold))
                     Text("Modula voice call").font(.caption).foregroundStyle(.white.opacity(0.7))

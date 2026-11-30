@@ -1298,17 +1298,7 @@ struct MessagesGlassSearchField: View {
                 .focused($focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
-            if showsClear, !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
+            ModulaClearFieldButton(isVisible: showsClear && !text.isEmpty) { text = "" }
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
@@ -1546,15 +1536,6 @@ struct ConversationAvatar: View {
                     .accessibilityHidden(true)
             }
         }
-    }
-}
-
-struct UnreadBadge: View {
-    let count: Int
-
-    var body: some View {
-        ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9)
-            .accessibilityHidden(true)
     }
 }
 
@@ -2390,37 +2371,16 @@ struct ConversationView: View {
     @ViewBuilder
     private func jumpControl(items: [Message], proxy: ScrollViewProxy) -> some View {
         if !isAtBottom && !composerBusy {
-            Button {
-                HapticEngine.shared.play(.selection)
+            // Round 22: the shared `ModulaFloatingPill` (glass circle, black/white pill with a count).
+            ModulaFloatingPill(title: unseenCount > 0 ? (unseenCount == 1 ? "1 new message" : "\(unseenCount) new messages") : nil,
+                               symbol: "arrow.down", prominent: unseenCount > 0, identifier: "messages.jumpToLatest") {
                 unseenCount = 0
                 scrollToLatest(items, proxy: proxy)
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.down")
-                    if unseenCount > 0 {
-                        Text(unseenCount == 1 ? "1 new message" : "\(unseenCount) new messages")
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, unseenCount > 0 ? 16 : 0)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Capsule())
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-            .foregroundStyle(unseenCount > 0 ? Color.modulaOnPrimary : Color.primary)
-            .background {
-                if unseenCount > 0 {
-                    Capsule().fill(Color.modulaPrimaryFill)
-                } else {
-                    Circle().fill(.clear).modulaGlass(in: Circle(), interactive: true)
-                }
-            }
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
             .padding(.trailing, ModulaLayout.contentInset)
             .padding(.bottom, 6)
             .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
             .accessibilityLabel(unseenCount > 0 ? "\(unseenCount) new messages. Jump to latest" : "Jump to latest message")
-            .accessibilityIdentifier("messages.jumpToLatest")
         }
     }
 

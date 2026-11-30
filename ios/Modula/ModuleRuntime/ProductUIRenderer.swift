@@ -683,14 +683,8 @@ struct ProductUINode: View {
                     .focused($searchFocused)
                     .layoutPriority(1)
                     .accessibilityIdentifier("product-ui.search")
-                if !runtime.query.isEmpty {
-                    Button {
-                        runtime.query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .accessibilityLabel("Clear search")
-                    .accessibilityIdentifier("product-ui.search.clear")
+                ModulaClearFieldButton(isVisible: !runtime.query.isEmpty, identifier: "product-ui.search.clear") {
+                    runtime.query = ""
                 }
             }
             .padding(.horizontal, ModulaSpacing.sm)

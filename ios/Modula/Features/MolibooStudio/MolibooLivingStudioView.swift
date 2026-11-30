@@ -331,14 +331,8 @@ struct MolibooLivingStudioView: View {
     private var photoChrome: some View {
         VStack {
             HStack {
-                Button { photoMode = false } label: {
-                    Image(systemName: "xmark").font(.headline)
-                        .foregroundStyle(environment.isDark ? .white : .black)
-                        .frame(width: 44, height: 44)
-                }
-                .modulaGlass(in: Circle(), interactive: true, specular: true)
-                .accessibilityLabel("Close photo mode")
-                .accessibilityIdentifier("studio.photo.close")
+                ModulaCloseButton(title: "Close photo mode", foreground: environment.isDark ? .white : .black,
+                                  identifier: "studio.photo.close") { photoMode = false }
                 Spacer()
                 Button("Done") { photoMode = false }
                     .buttonStyle(.modulaPrimary)

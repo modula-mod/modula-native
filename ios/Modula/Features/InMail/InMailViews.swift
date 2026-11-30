@@ -85,7 +85,7 @@ struct InMailRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 if thread.unread {
-                    UnreadBadge(count: 1)
+                    ModulaUnreadIndicator(count: 1, tone: .accent, maximum: 9).accessibilityHidden(true)
                 }
                 Text(thread.participants.first?.displayName ?? "In-Mail")
                     .font(.subheadline.weight(thread.unread ? .semibold : .regular))

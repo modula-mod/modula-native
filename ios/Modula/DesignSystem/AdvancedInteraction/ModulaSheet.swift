@@ -57,13 +57,29 @@ struct ModulaMorphSource: Hashable, Sendable {
     init(_ id: String) { self.id = id }
 }
 
+/// THE sheet grabber (Round 22 folded the five hand-drawn `Capsule().frame(width: 36, height: 5)`
+/// copies into it). It stretches once when the sheet lands, a quiet "you can drag me" cue,
+/// and stays still under Reduce Motion.
 struct ModulaSheetHandle: View {
+    var topPadding: CGFloat = ModulaSpacing.xs
+    var bottomPadding: CGFloat = ModulaSpacing.xs
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var stretched = false
+
     var body: some View {
         Capsule()
             .fill(.secondary.opacity(0.45))
-            .frame(width: 36, height: 5)
-            .padding(.vertical, ModulaSpacing.xs)
+            .frame(width: stretched ? 46 : 36, height: 5)
+            .padding(.top, topPadding)
+            .padding(.bottom, bottomPadding)
             .accessibilityHidden(true)
+            .task {
+                guard !ModulaEffectGate.reduceMotion(reduceMotion) else { return }
+                try? await Task.sleep(for: .milliseconds(320))
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.55)) { stretched = true }
+                try? await Task.sleep(for: .milliseconds(220))
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.7)) { stretched = false }
+            }
     }
 }
 

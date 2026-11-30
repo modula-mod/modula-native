@@ -245,10 +245,7 @@ struct MolibooMarketplaceView: View {
                 TextField("Search Moliboos…", text: $search)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("moliboo.marketplace.search")
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain).accessibilityLabel("Clear search")
-                }
+                ModulaClearFieldButton(isVisible: !search.isEmpty) { search = "" }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .modulaGlass(in: Capsule(), interactive: false)

@@ -190,7 +190,7 @@ struct HomeView: View {
                     Image(systemName: "bell")
                         .overlay(alignment: .topTrailing) {
                             if let count = app.activity.state(for: .all).unreadCount, count > 0 {
-                                UnreadBadge(count: count)
+                                ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
                                     .scaleEffect(0.7)
                                     .offset(x: 6, y: -6)
                             }
@@ -205,7 +205,7 @@ struct HomeView: View {
                     Image(systemName: "message")
                         .overlay(alignment: .topTrailing) {
                             if let count = app.messaging.accountUnreadCount, count > 0 {
-                                UnreadBadge(count: count)
+                                ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
                                     .scaleEffect(0.7)
                                     .offset(x: 6, y: -6)
                             }
@@ -637,31 +637,21 @@ struct HomeView: View {
             .accessibilityIdentifier("home.offline")
     }
 
+    /// Round 22: the shared `ModulaFloatingPill`; long-press still also refreshes.
     private var backToTopPill: some View {
-        Label("Back to top", systemImage: "arrow.up")
-            .font(.caption.weight(.bold))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .contentShape(Capsule())
-            .onTapGesture {
-                ModulaTabReselect.post(.home)
-                HapticEngine.shared.play(.selection)
-            }
-            .onLongPressGesture(minimumDuration: 0.45) {
-                // Long-press: back to top and refresh.
-                ModulaTabReselect.post(.home)
-                HapticEngine.shared.play(.lightImpact)
-                Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Long-press to also refresh")
-            .accessibilityAction(named: "Back to top and refresh") {
-                ModulaTabReselect.post(.home)
-                Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
-            }
-            .accessibilityIdentifier("home.backToTop")
+        ModulaFloatingPill(title: "Back to top", symbol: "arrow.up", identifier: "home.backToTop") {
+            ModulaTabReselect.post(.home)
+        }
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+            ModulaTabReselect.post(.home)
+            HapticEngine.shared.play(.lightImpact)
+            Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+        })
+        .accessibilityHint("Long-press to also refresh")
+        .accessibilityAction(named: "Back to top and refresh") {
+            ModulaTabReselect.post(.home)
+            Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+        }
     }
 
     /// New: the pill says how many posts arrived and shows up to three of their authors.
@@ -669,38 +659,22 @@ struct HomeView: View {
     /// never the accent fill.
     private func newerPill(_ summary: HomeNewerSummary?) -> some View {
         let summary = summary ?? HomeNewerSummary(count: nil, authors: [])
-        return Button {
+        return ModulaFloatingPill(title: summary.title, symbol: summary.authors.isEmpty ? "arrow.up" : nil, identifier: "home.newer") {
             app.home.acknowledgeNewer(mode)
             ModulaTabReselect.post(.home)
-            HapticEngine.shared.play(.selection)
-        } label: {
-            HStack(spacing: 8) {
-                if !summary.authors.isEmpty {
-                    HStack(spacing: -8) {
-                        ForEach(summary.authors) { author in
-                            ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 22)
-                                .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
-                        }
+        } leading: {
+            if !summary.authors.isEmpty {
+                HStack(spacing: -8) {
+                    ForEach(summary.authors) { author in
+                        ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 22)
+                            .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
                     }
-                    .accessibilityHidden(true)
-                } else {
-                    Image(systemName: "arrow.up").font(.caption.weight(.bold))
                 }
-                Text(summary.title)
-                    .font(.caption.weight(.bold))
-                    .contentTransition(.numericText())
+                .accessibilityHidden(true)
             }
-            .foregroundStyle(.primary)
-            .padding(.leading, summary.authors.isEmpty ? 14 : 6)
-            .padding(.trailing, 14)
-            .frame(minHeight: 34)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .contentShape(Capsule())
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
         .accessibilityLabel(summary.authors.isEmpty ? summary.title : "\(summary.title) from \(summary.authors.map(\.displayName).joined(separator: ", "))")
         .accessibilityHint("Scrolls to the top")
-        .accessibilityIdentifier("home.newer")
     }
 
     @ViewBuilder

@@ -295,7 +295,7 @@ struct CallScreen: View {
 
     private var identity: some View {
         VStack(spacing: 14) {
-            CallAvatar(party: record.other, size: 112)
+            ModulaAvatar(initials: record.other.initials, url: record.other.avatarURL, size: 112, name: record.other.name)
                 // Background, so the ripple never changes the screen's layout.
                 .background {
                     CallRingingPulse(active: session.phase == .incomingRinging || session.phase == .outgoingRinging, diameter: 112)
@@ -600,32 +600,6 @@ struct CallStatusText: View {
     }
 }
 
-struct CallAvatar: View {
-    let party: CallParty
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            Circle().fill(.white.opacity(0.12))
-            if let url = party.avatarURL {
-                // Same cache key as ModulaAvatar, so a face already seen in chats shows instantly on the call screen.
-                ModulaRemoteImage(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: max(160, size * 3)) { phase in
-                    if case .success(let image) = phase {
-                        Image(uiImage: image).resizable().scaledToFill()
-                    } else {
-                        Text(party.initials).font(.system(size: size * 0.36, weight: .semibold))
-                    }
-                }
-            } else {
-                Text(party.initials).font(.system(size: size * 0.36, weight: .semibold))
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .accessibilityHidden(true)
-    }
-}
-
 struct CallControlButton: View {
     enum Style: Equatable {
         case toggle(Bool)
@@ -692,31 +666,6 @@ struct CallPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-struct CallReturnPill: View {
-    let session: CallManager.Session
-
-    var body: some View {
-        Button {
-            CallManager.shared.isMinimized = false
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: session.record.mediaKind == .video ? "video.fill" : "phone.fill")
-                Text(session.record.other.name).lineLimit(1)
-                Text("·")
-                CallStatusText(session: session)
-            }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(Color.green.opacity(0.92), in: Capsule())
-        }
-        .buttonStyle(CallPressStyle())
-        .padding(.top, 4)
-        .accessibilityLabel("Return to call with \(session.record.other.name)")
     }
 }
 

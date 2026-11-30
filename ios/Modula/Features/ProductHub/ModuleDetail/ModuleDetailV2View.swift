@@ -520,10 +520,9 @@ struct ModuleDetailV2View: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             Text(message).font(.subheadline)
             Spacer(minLength: 0)
-            Button {
+            ModulaCloseButton(title: "Dismiss", size: 28, style: .inline) {
                 app.catalogue.lifecycleErrors[moduleID] = nil
-            } label: { Image(systemName: "xmark").font(.caption.bold()) }
-            .accessibilityLabel("Dismiss")
+            }
         }
         .padding(ModulaSpacing.sm)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))

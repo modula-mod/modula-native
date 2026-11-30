@@ -506,6 +506,7 @@ struct ModulaAvatar: View {
     var name: String? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaSuppressOwnFrame) private var suppressOwnFrame
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The signed-in user's own photo carries their "open to" arc frame everywhere.
     /// Reads only the small overlay store (not ProfileStore sessions), so avatars don't
@@ -565,10 +566,20 @@ struct ModulaAvatar: View {
             )
     }
 
+    /// "Ada Lovelace" -> "AL", "pip" -> "P". One initials rule for every avatar built from a name.
+    static func initials(from name: String) -> String {
+        let words = name.split(whereSeparator: { $0 == " " || $0 == "@" || $0 == "." }).prefix(2)
+        let letters = words.compactMap(\.first).map { String($0).uppercased() }.joined()
+        return letters.isEmpty ? "?" : letters
+    }
+
+    /// Round 22 polish: while the photo loads the monogram breathes softly instead of a spinner
+    /// (a spinner in a 22pt avatar read as an error). Still under Reduce Motion.
     private var loadingView: some View {
-        Circle()
-            .fill(Color.secondary.opacity(0.12))
-            .overlay(ProgressView().controlSize(.small))
+        initialsView
+            .phaseAnimator(ModulaEffectGate.reduceMotion(reduceMotion) ? [1.0] : [1.0, 0.55]) { view, value in
+                view.opacity(value)
+            } animation: { _ in .easeInOut(duration: 0.9) }
             .accessibilityLabel("Loading profile avatar")
     }
 

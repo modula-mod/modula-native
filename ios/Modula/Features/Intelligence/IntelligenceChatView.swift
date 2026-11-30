@@ -115,12 +115,7 @@ struct IntelligenceChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
-                    }
-                    .accessibilityLabel("Close")
-                    .accessibilityIdentifier("intelligence.chat.close")
+                    ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                 }
             }
             .task { await refreshAvailability() }

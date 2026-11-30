@@ -107,7 +107,7 @@ struct LiveSetupView: View {
 
             VStack(spacing: ModulaSpacing.md) {
                 HStack {
-                    ModulaGlassIconButton(title: "Close", systemImage: "xmark", foreground: .white, action: onCancel)
+                    ModulaCloseButton(foreground: .white, action: onCancel)
                     Spacer()
                     PreviewBadge()
                     Spacer()
@@ -320,10 +320,9 @@ struct LiveRoomView: View {
             PreviewBadge()
             Spacer()
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
-            ModulaGlassIconButton(title: isHost ? "End live" : "Close", systemImage: "xmark", foreground: .white) {
+            ModulaCloseButton(title: isHost ? "End live" : "Close", foreground: .white, identifier: "live.end") {
                 if isHost { confirmEnd = true } else { onEnd(stats) }
             }
-            .accessibilityIdentifier("live.end")
         }
         .padding(.horizontal, ModulaSpacing.sm)
         .padding(.top, ModulaSpacing.xs)

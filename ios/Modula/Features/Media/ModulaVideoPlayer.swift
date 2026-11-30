@@ -1015,7 +1015,7 @@ struct ModulaVideoDockExpanded: View {
                             ModulaPiP.shared.start(dock.controller.player)
                         }
                     }
-                    ModulaGlassIconButton(title: "Close", systemImage: "xmark", foreground: .white) {
+                    ModulaCloseButton(foreground: .white) {
                         dock.close()
                     }
                 }

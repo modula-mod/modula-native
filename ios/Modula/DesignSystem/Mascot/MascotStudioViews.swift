@@ -1028,7 +1028,7 @@ struct MascotItemDetailSheet: View {
         }()
         ScrollView {
             VStack(spacing: 14) {
-                Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, ModulaSpacing.xs)
+                ModulaSheetHandle(bottomPadding: 0)
                 ZStack {
                     if let bg = preview.background {
                         MascotSceneView(item: bg, dye: preview.color(for: .background), animated: true)

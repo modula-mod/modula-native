@@ -443,7 +443,7 @@ struct Lab30PeekCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: ModulaSpacing.sm) {
-                Lab30Avatar(name: profile.name, url: profile.avatarURL, size: 52)
+                ModulaAvatar(initials: ModulaAvatar.initials(from: profile.name), url: profile.avatarURL, size: 52, name: profile.name)
                 VStack(alignment: .leading) {
                     Text(profile.name).font(.headline)
                     Text("@\(profile.handle)").font(.subheadline).foregroundStyle(.secondary)
@@ -457,22 +457,6 @@ struct Lab30PeekCard: View {
         }
         .padding(ModulaSpacing.md)
         .frame(width: 280, alignment: .leading)
-    }
-}
-
-struct Lab30Avatar: View {
-    var name: String
-    var url: URL? = nil
-    var size: CGFloat = 32
-    var body: some View {
-        AsyncImage(url: url) { img in img.resizable().scaledToFill() } placeholder: {
-            Text(String(name.prefix(1)).uppercased()).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(hue: Double(abs(name.hashValue % 360)) / 360, saturation: 0.45, brightness: 0.75))
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .accessibilityLabel(name)
     }
 }
 
@@ -546,9 +530,7 @@ struct Lab30FocusReader: View {
         }) { _, new in progress = new }
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
-                Button { dismiss() } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
-                    .frame(width: 36, height: 36).modulaGlass(in: Circle())
-                    .accessibilityLabel("Close")
+                ModulaCloseButton(size: 36)
                 Spacer()
                 ProgressView(value: progress).frame(width: 120)
                 Spacer()
@@ -620,7 +602,7 @@ struct Lab30SharedMediaGrid: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
                 .overlay(alignment: .topTrailing) {
-                    ModulaGlassIconButton(title: "Close", systemImage: "xmark") { selected = nil }.padding()
+                    ModulaCloseButton { selected = nil }.padding()
                 }
                 .navigationTransition(.zoom(sourceID: item.id, in: ns))
         }
@@ -959,7 +941,7 @@ struct Lab30AccountSwitcher: View {
     }
     private func row(_ a: Lab30LocalAccount, selected: Bool) -> some View {
         HStack(spacing: ModulaSpacing.sm) {
-            Lab30Avatar(name: a.name, size: 36)
+            ModulaAvatar(initials: ModulaAvatar.initials(from: a.name), size: 36, name: a.name)
             VStack(alignment: .leading) { Text(a.name).font(.subheadline.weight(.semibold)); Text("@\(a.handle)").font(.caption).foregroundStyle(.secondary) }
             Spacer()
             if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) }
@@ -1007,7 +989,7 @@ struct Lab30MentionField: View {
                     VStack(spacing: 0) {
                         ForEach(Array(matches)) { p in
                             Button { complete(p) } label: {
-                                HStack(spacing: 10) { Lab30Avatar(name: p.name, url: p.avatarURL, size: 28); Text(p.name).font(.subheadline); Text("@\(p.handle)").font(.caption).foregroundStyle(.secondary); Spacer() }
+                                HStack(spacing: 10) { ModulaAvatar(initials: ModulaAvatar.initials(from: p.name), url: p.avatarURL, size: 28, name: p.name); Text(p.name).font(.subheadline); Text("@\(p.handle)").font(.caption).foregroundStyle(.secondary); Spacer() }
                                     .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xs).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
@@ -1161,11 +1143,11 @@ struct Lab30GlassShareSheet: View {
     @State private var copied = false
     var body: some View {
         VStack(spacing: 18) {
-            Capsule().fill(.secondary.opacity(0.4)).frame(width: 36, height: 5).padding(.top, ModulaSpacing.xs)
+            ModulaSheetHandle(bottomPadding: 0)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: ModulaSpacing.md) {
                     ForEach(people) { p in
-                        Button { onSendTo(p) } label: { VStack { Lab30Avatar(name: p.name, url: p.avatarURL, size: 56); Text(p.name).font(.caption).lineLimit(1) }.frame(width: 64) }
+                        Button { onSendTo(p) } label: { VStack { ModulaAvatar(initials: ModulaAvatar.initials(from: p.name), url: p.avatarURL, size: 56, name: p.name); Text(p.name).font(.caption).lineLimit(1) }.frame(width: 64) }
                             .buttonStyle(.plain)
                     }
                 }.padding(.horizontal, 20)
@@ -1198,7 +1180,7 @@ struct Lab30SeenBy: View {
         if !viewers.isEmpty {
             HStack(spacing: 6) {
                 HStack(spacing: -8) {
-                    ForEach(viewers.prefix(3)) { v in Lab30Avatar(name: v.name, url: v.avatarURL, size: 18).overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5)) }
+                    ForEach(viewers.prefix(3)) { v in ModulaAvatar(initials: ModulaAvatar.initials(from: v.name), url: v.avatarURL, size: 18, name: v.name).overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5)) }
                 }
                 Text(viewers.count == 1 ? "Seen by \(viewers[0].name)" : "Seen by \(viewers[0].name) and \(viewers.count - 1) other\(viewers.count == 2 ? "" : "s")")
                     .font(.caption2).foregroundStyle(.secondary)
@@ -1290,7 +1272,7 @@ struct Lab30GalleryView: View {
             Section("Feed") {
                 HStack { Text("Odometer"); Spacer(); Lab30Odometer(value: counter).font(.title3.bold()); Button("+", action: { counter += Int.random(in: 1...900) }) }
                 HStack(spacing: ModulaSpacing.sm) {
-                    ForEach(people) { p in Lab30Avatar(name: p.name, size: 40).lab30ProfilePeek(p) {} }
+                    ForEach(people) { p in ModulaAvatar(initials: ModulaAvatar.initials(from: p.name), size: 40, name: p.name).lab30ProfilePeek(p) {} }
                     Text("Long-press").font(.caption).foregroundStyle(.secondary)
                 }
                 Lab30InlinePoll(pollID: "demo-poll", question: "Best Moliboo?", options: ["Pip", "Pebble", "Bolt"], seedVotes: [12, 30, 9])

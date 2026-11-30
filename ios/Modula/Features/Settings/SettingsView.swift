@@ -2106,19 +2106,7 @@ private struct SettingsGlassSearchBar: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .accessibilityIdentifier("settings.search")
-                    if !text.isEmpty {
-                        Button {
-                            text = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear search")
-                        .transition(.opacity)
-                    }
+                    ModulaClearFieldButton(isVisible: !text.isEmpty) { text = "" }
                 }
                 .padding(.leading, 14)
                 .padding(.trailing, text.isEmpty ? 14 : 8)
