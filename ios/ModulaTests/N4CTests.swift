@@ -3601,6 +3601,91 @@ final class ProductHubInstalledStateTests: XCTestCase {
         XCTAssertTrue(store.installedIDs.isEmpty, "Signed out must not show another account's modules as installed")
     }
 }
+@MainActor
+final class GreenfieldSignOutRetryTests: XCTestCase {
+    /// How the mock DELETE /v1/sessions/current behaves. These are statics
+    /// because SessionRouterProtocol runs its handler on a CFNetwork thread:
+    /// a closure created on the MainActor that captures MainActor state (even
+    /// a nested `.filter { }` over the protocol log) traps with an executor
+    /// assertion when the protocol invokes it off the main thread. The handler
+    /// below only touches these nonisolated statics, so it is safe anywhere.
+    nonisolated(unsafe) static var deleteFailureBudget = 0
+    nonisolated(unsafe) static var deleteFailureResponse: (Int, String) = (0, "")
+    nonisolated(unsafe) static var deleteRequestsSeen = 0
+
+    /// Client signed in against SessionRouterProtocol. The DELETE fails
+    /// `failures` times with `failure` (status 0 = URLError(.notConnectedToInternet))
+    /// and then succeeds with `{revoked:true}`.
+    private func signedInClient(
+        failures: Int = 0,
+        failure: (Int, String) = (0, "")
+    ) async throws -> GreenfieldClient {
+        Self.deleteFailureBudget = failures
+        Self.deleteFailureResponse = failure
+        Self.deleteRequestsSeen = 0
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SessionRouterProtocol.self]
+        let client = GreenfieldClient(baseURL: URL(string: "https://signout-\(UUID().uuidString.prefix(8)).modula.test")!,
+                                      transport: URLSession(configuration: config))
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let tokens = #"{"ok":true,"data":{"accessToken":"a","refreshToken":"r","sessionId":"s","accessExpiresAt":"\#(f.string(from: Date().addingTimeInterval(900)))","refreshExpiresAt":"\#(f.string(from: Date().addingTimeInterval(86_400)))"}}"#
+        SessionRouterProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("POST", "/v1/sessions"): return (201, tokens)
+            case ("GET", "/v1/accounts/me"): return (200, #"{"ok":true,"data":{"accountId":"acct","primaryHandle":"me","status":"active"}}"#)
+            case ("DELETE", "/v1/sessions/current"):
+                GreenfieldSignOutRetryTests.deleteRequestsSeen += 1
+                if GreenfieldSignOutRetryTests.deleteFailureBudget > 0 {
+                    GreenfieldSignOutRetryTests.deleteFailureBudget -= 1
+                    return GreenfieldSignOutRetryTests.deleteFailureResponse
+                }
+                return (200, #"{"ok":true,"data":{"revoked":true}}"#)
+            default: return (404, "{}")
+            }
+        }
+        _ = try await client.signIn(email: "a@b.c", password: "pw")
+        return client
+    }
+
+    private func deleteAttempts() -> Int { Self.deleteRequestsSeen }
+
+    func testSignOutRetriesDeleteAfterConnectivityFailures() async throws {
+        defer { SessionRouterProtocol.handler = nil }
+        let client = try await signedInClient(failures: 2)
+        try await client.signOut()
+        XCTAssertEqual(deleteAttempts(), 3, "sign-out must retry the revocation DELETE while the bearer is still held")
+        let restored = try await client.restore()
+        XCTAssertNil(restored, "local tokens must be cleared after sign-out")
+    }
+
+    func testSignOutStillSignsOutLocallyWhenRevocationKeepsFailing() async throws {
+        defer { SessionRouterProtocol.handler = nil }
+        let client = try await signedInClient(failures: 99)
+        do {
+            try await client.signOut()
+            XCTFail("Expected sign-out to report the unconfirmed revocation")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .notConnectedToInternet)
+        }
+        XCTAssertEqual(deleteAttempts(), 3, "sign-out must make all bounded revocation attempts before giving up")
+        let restored = try await client.restore()
+        XCTAssertNil(restored, "local sign-out must complete even when revocation never confirms")
+    }
+
+    func testSignOutDoesNotRetryDefinitiveRejections() async throws {
+        defer { SessionRouterProtocol.handler = nil }
+        let client = try await signedInClient(failures: 99, failure: (401, #"{"ok":false,"error":{"code":"UNAUTHENTICATED"}}"#))
+        do {
+            try await client.signOut()
+            XCTFail("Expected sign-out to report the rejected revocation")
+        } catch let error as APIError {
+            XCTAssertEqual(error, .rejected(401, "UNAUTHENTICATED"))
+        }
+        XCTAssertEqual(deleteAttempts(), 1, "a definitive rejection can never succeed with the same bearer, so it must not be retried")
+        let restored = try await client.restore()
+        XCTAssertNil(restored, "local sign-out must complete even when revocation is rejected")
+    }
+}
 
 final class ModuleHostAvailabilityTests: XCTestCase {
     private func manifest(_ id: String, runtime: String = "react-native", bridge: String = "0.1.0") throws -> ModuleManifest {
