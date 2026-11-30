@@ -1197,17 +1197,19 @@ struct PostCommentsView: View {
             matchesSearch(comment, query: q)
                 || (memo.repliesByParent[comment.id] ?? []).contains { matchesSearch($0, query: q) }
         }
-        let keep: ((SocialComment) -> Bool)? = switch commentFilter {
-        case .everyone: nil
-        case .author: { isOP($0) }
-        case .mine: { isOwn($0) }
-        }
-        if let keep {
-            memo.roots = searched.filter { comment in
-                keep(comment) || (memo.repliesByParent[comment.id] ?? []).contains(where: keep)
-            }
-        } else {
+        if commentFilter == .everyone {
             memo.roots = searched
+        } else {
+            let wantsAuthor = commentFilter == .author
+            var kept: [SocialComment] = []
+            for comment in searched {
+                let replies = memo.repliesByParent[comment.id] ?? []
+                let matches = wantsAuthor
+                    ? (isOP(comment) || replies.contains { isOP($0) })
+                    : (isOwn(comment) || replies.contains { isOwn($0) })
+                if matches { kept.append(comment) }
+            }
+            memo.roots = kept
         }
         memo.items = store.items
         memo.filter = commentFilter

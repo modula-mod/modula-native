@@ -12,6 +12,8 @@ struct DiscoverScreen: View {
     /// scroll view's top inset (which used to shift the offset back across the threshold
     /// and flip collapsed on/off forever, hanging the main thread).
     @State private var expandedHeaderHeight: CGFloat = 0
+    /// Round 52: people you marked "Not interested" (on this iPhone).
+    @AppStorage(DiscoverHiddenPeople.storageKey) private var hiddenPeopleRaw = ""
     @Namespace private var glassNS
 
     private var section: DiscoverRoute {
@@ -253,7 +255,10 @@ struct DiscoverScreen: View {
 
     @ViewBuilder private var peopleContent: some View {
         let state = app.discover.people
-        let items = app.discover.visiblePeople()
+        let hidden = DiscoverHiddenPeople.ids(hiddenPeopleRaw)
+        let all = app.discover.visiblePeople()
+        let items = hidden.isEmpty ? all : all.filter { !hidden.contains($0.id) }
+        let hiddenHere = all.count - items.count
         switch state.loadState {
         case .loading where state.items.isEmpty:
             ForEach(0..<6, id: \.self) { _ in DiscoverSkeleton(kind: .person) }
@@ -261,7 +266,9 @@ struct DiscoverScreen: View {
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.people) } }
                 .padding(.top, 40)
         case _ where items.isEmpty:
-            ModulaEmptyState(title: "No people found.", message: "Try another filter.", symbol: "person.2")
+            ModulaEmptyState(title: "No people found.", message: "Try another filter.", symbol: "person.2",
+                             primaryTitle: hiddenHere > 0 ? "Show \(hiddenHere) Hidden" : nil,
+                             primaryAction: hiddenHere > 0 ? { showHiddenPeople() } : nil)
                 .padding(.top, 28)
         default:
             LazyVStack(spacing: 0) {
@@ -272,7 +279,17 @@ struct DiscoverScreen: View {
                         onOpen: { openPerson(person) },
                         onFollow: { handleFollow(person) }
                     )
+                    .contextMenu {
+                        Button("Not Interested", systemImage: "hand.thumbsdown") { hidePerson(person) }
+                    }
                     Divider().padding(.leading, 56)
+                }
+                if hiddenHere > 0 {
+                    ModulaChip(title: "\(hiddenHere) hidden · Show", selected: false, symbol: "eye", size: .small) {
+                        showHiddenPeople()
+                    }
+                    .padding(.top, 14)
+                    .accessibilityIdentifier("discover.people.hidden.show")
                 }
             }
         }
@@ -313,6 +330,8 @@ struct DiscoverScreen: View {
     @ViewBuilder private var postsContent: some View {
         let state = app.discover.posts
         let items = app.discover.visiblePosts()
+        // Round 52 speed: ids mapped once per render (each row's onAppear re-mapped the whole list).
+        let ids = items.map(\.id)
         switch state.loadState {
         case .loading where state.items.isEmpty:
             ForEach(0..<3, id: \.self) { _ in DiscoverSkeleton(kind: .post) }
@@ -332,7 +351,7 @@ struct DiscoverScreen: View {
                         .onAppear {
                             // New: keeps paging as you near the end (the store ignores repeats
                             // while a page is in flight). The button stays as a fallback.
-                            if DiscoverAutoPaging.shouldLoadMore(at: post.id, in: items.map(\.id), hasMore: state.nextCursor != nil) {
+                            if DiscoverAutoPaging.shouldLoadMore(at: post.id, in: ids, hasMore: state.nextCursor != nil) {
                                 Task { await app.discover.loadMore(.posts) }
                             }
                         }
@@ -429,6 +448,23 @@ struct DiscoverScreen: View {
         if !resolved.isEmpty { return resolved }
         if !app.discover.modules.featured.isEmpty { return app.discover.modules.featured }
         return Array(app.catalogue.products.prefix(3))
+    }
+
+    private func hidePerson(_ person: DiscoverPerson) {
+        withAnimation(reduceMotion ? nil : .snappy) {
+            hiddenPeopleRaw = DiscoverHiddenPeople.adding(person.id, to: hiddenPeopleRaw)
+        }
+        HapticEngine.shared.play(.selection)
+        app.navigation.flash("You'll see less of \(person.displayName)", symbol: "hand.thumbsdown", actionTitle: "Undo") {
+            withAnimation(reduceMotion ? nil : .snappy) {
+                hiddenPeopleRaw = DiscoverHiddenPeople.removing(person.id, from: hiddenPeopleRaw)
+            }
+        }
+    }
+
+    private func showHiddenPeople() {
+        withAnimation(reduceMotion ? nil : .snappy) { hiddenPeopleRaw = "" }
+        HapticEngine.shared.play(.selection)
     }
 
     private func openTopic(_ topic: DiscoverTopic) {

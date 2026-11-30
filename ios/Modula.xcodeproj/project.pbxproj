@@ -438,6 +438,7 @@
 		BE57FDD054568CBF1D134CCD /* SocialSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */; };
 		E20100000000000000000004 /* DiscoverScopePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000004 /* DiscoverScopePicker.swift */; };
 		9A8FE1763A187CDC1D32828D /* DiscoverJumpBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59C2C1699A8FE1763A187CDC /* DiscoverJumpBar.swift */; };
+		25C6E3924925D4743FF986AD /* DiscoverHiddenPeople.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B6E56BE25C6E3924925D474 /* DiscoverHiddenPeople.swift */; };
 		E20100000000000000000005 /* DiscoverComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000005 /* DiscoverComponents.swift */; };
 		E20100000000000000000006 /* DiscoverDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000006 /* DiscoverDashboard.swift */; };
 		E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000007 /* DiscoverFilterSheet.swift */; };
@@ -594,6 +595,7 @@
 		6D1856F7CDE52A3B7AAF58CF /* Round49Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */; };
 		BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */; };
 		74E35883D76A33984167C780 /* Round51Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A673473074E35883D76A3398 /* Round51Tests.swift */; };
+		90C7382C64769C634B667E69 /* Round52Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE4C640E90C7382C64769C63 /* Round52Tests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
@@ -1107,6 +1109,7 @@
 		468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SocialSuggestions.swift; path = Features/Discover/SocialSuggestions.swift; sourceTree = "<group>"; };
 		E10100000000000000000004 /* DiscoverScopePicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverScopePicker.swift; path = Features/Discover/DiscoverScopePicker.swift; sourceTree = "<group>"; };
 		59C2C1699A8FE1763A187CDC /* DiscoverJumpBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverJumpBar.swift; path = Features/Discover/DiscoverJumpBar.swift; sourceTree = "<group>"; };
+		4B6E56BE25C6E3924925D474 /* DiscoverHiddenPeople.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverHiddenPeople.swift; path = Features/Discover/DiscoverHiddenPeople.swift; sourceTree = "<group>"; };
 		E10100000000000000000005 /* DiscoverComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverComponents.swift; path = Features/Discover/DiscoverComponents.swift; sourceTree = "<group>"; };
 		E10100000000000000000006 /* DiscoverDashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverDashboard.swift; path = Features/Discover/DiscoverDashboard.swift; sourceTree = "<group>"; };
 		E10100000000000000000007 /* DiscoverFilterSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverFilterSheet.swift; path = Features/Discover/DiscoverFilterSheet.swift; sourceTree = "<group>"; };
@@ -1273,6 +1276,7 @@
 		BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round49Tests.swift; path = Round49Tests.swift; sourceTree = "<group>"; };
 		F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round50Tests.swift; path = Round50Tests.swift; sourceTree = "<group>"; };
 		A673473074E35883D76A3398 /* Round51Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round51Tests.swift; path = Round51Tests.swift; sourceTree = "<group>"; };
+		BE4C640E90C7382C64769C63 /* Round52Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round52Tests.swift; path = Round52Tests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
@@ -1433,6 +1437,7 @@
 				BE839CA46D1856F7CDE52A3B /* Round49Tests.swift */,
 				F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */,
 				A673473074E35883D76A3398 /* Round51Tests.swift */,
+				BE4C640E90C7382C64769C63 /* Round52Tests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
@@ -2020,6 +2025,7 @@
 				468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */,
 				E10100000000000000000004 /* DiscoverScopePicker.swift */,
 				59C2C1699A8FE1763A187CDC /* DiscoverJumpBar.swift */,
+				4B6E56BE25C6E3924925D474 /* DiscoverHiddenPeople.swift */,
 				E10100000000000000000005 /* DiscoverComponents.swift */,
 				E10100000000000000000006 /* DiscoverDashboard.swift */,
 				E10100000000000000000007 /* DiscoverFilterSheet.swift */,
@@ -2435,6 +2441,7 @@
 				6D1856F7CDE52A3B7AAF58CF /* Round49Tests.swift in Sources */,
 				BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */,
 				74E35883D76A33984167C780 /* Round51Tests.swift in Sources */,
+				90C7382C64769C634B667E69 /* Round52Tests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
@@ -2923,6 +2930,7 @@
 				BE57FDD054568CBF1D134CCD /* SocialSuggestions.swift in Sources */,
 				E20100000000000000000004 /* DiscoverScopePicker.swift in Sources */,
 				9A8FE1763A187CDC1D32828D /* DiscoverJumpBar.swift in Sources */,
+				25C6E3924925D4743FF986AD /* DiscoverHiddenPeople.swift in Sources */,
 				E20100000000000000000005 /* DiscoverComponents.swift in Sources */,
 				E20100000000000000000006 /* DiscoverDashboard.swift in Sources */,
 				E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */,

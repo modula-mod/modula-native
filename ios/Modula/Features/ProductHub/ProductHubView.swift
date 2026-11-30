@@ -1970,7 +1970,9 @@ struct ProductShelf: View {
     var action: (CatalogueProduct) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Round 52 speed: lazy, so a long "All Modules" shelf builds cards as they scroll in (it built
+        // every ProductCard up front). Outside a scroll view this lays out like the old VStack.
+        LazyVStack(alignment: .leading, spacing: 12) {
             ModulaSectionHeader(title: title, subtitle: subtitle)
             ForEach(Array(products.enumerated()), id: \.element.id) { index, product in
                 ProductCard(product: product, installed: installedIDs.contains(product.id)) { action(product) }
