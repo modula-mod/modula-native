@@ -578,9 +578,11 @@
 		B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802844A3 /* ReelChrome.swift */; };
 		C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */; };
 		B34580D3CE7F4E9799B1B4AA /* LiveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802845AA /* LiveViews.swift */; };
+		5BCA3A4E4B08D20E4BE533D8 /* ReelSoundPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */; };
 		N50100000000000000000010 /* ProfilePresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000010 /* ProfilePresentation.swift */; };
 		N50100000000000000000011 /* ProfileCustomizationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000011 /* ProfileCustomizationViews.swift */; };
 		N50100000000000000000012 /* N4CTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000012 /* N4CTests.swift */; };
+		F819299357BABB5D1CC25EE9 /* Round37Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D504633F819299357BABB5D /* Round37Tests.swift */; };
 		2CC9F912C03E2C5D13014849 /* Round12Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2406CEF2CC9F912C03E2C5D /* Round12Tests.swift */; };
 		F9B8FBEA52BF017096D27859 /* Round13Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F40E35F9B8FBEA52BF0170 /* Round13Tests.swift */; };
 		E181D2F76109BFD4CF391A0A /* Round11Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */; };
@@ -1231,9 +1233,11 @@
 		A44422B2509D46A6802844A3 /* ReelChrome.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelChrome.swift; path = Features/Reels/ReelChrome.swift; sourceTree = "<group>"; };
 		579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelGestureExtras.swift; path = Features/Reels/ReelGestureExtras.swift; sourceTree = "<group>"; };
 		A44422B2509D46A6802845AA /* LiveViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveViews.swift; path = Features/Reels/LiveViews.swift; sourceTree = "<group>"; };
+		4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelSoundPill.swift; path = Features/Reels/ReelSoundPill.swift; sourceTree = "<group>"; };
 		N40100000000000000000010 /* ProfilePresentation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfilePresentation.swift; path = Features/Profile/Customization/ProfilePresentation.swift; sourceTree = "<group>"; };
 		N40100000000000000000011 /* ProfileCustomizationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileCustomizationViews.swift; path = Features/Profile/Customization/ProfileCustomizationViews.swift; sourceTree = "<group>"; };
 		N40100000000000000000012 /* N4CTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = N4CTests.swift; sourceTree = "<group>"; };
+		3D504633F819299357BABB5D /* Round37Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round37Tests.swift; path = Round37Tests.swift; sourceTree = "<group>"; };
 		C2406CEF2CC9F912C03E2C5D /* Round12Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round12Tests.swift; path = Round12Tests.swift; sourceTree = "<group>"; };
 		71F40E35F9B8FBEA52BF0170 /* Round13Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round13Tests.swift; path = Round13Tests.swift; sourceTree = "<group>"; };
 		4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round11Tests.swift; path = Round11Tests.swift; sourceTree = "<group>"; };
@@ -1401,6 +1405,7 @@
 				R40100000000000000000050 /* SettingsRealFeaturesTests.swift */,
 				Q40100000000000000000006 /* SettingsServiceTests.swift */,
 				N40100000000000000000012 /* N4CTests.swift */,
+				3D504633F819299357BABB5D /* Round37Tests.swift */,
 				C2406CEF2CC9F912C03E2C5D /* Round12Tests.swift */,
 				71F40E35F9B8FBEA52BF0170 /* Round13Tests.swift */,
 				4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */,
@@ -1610,6 +1615,7 @@
 				A44422B2509D46A6802844A3 /* ReelChrome.swift */,
 				579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */,
 				A44422B2509D46A6802845AA /* LiveViews.swift */,
+				4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */,
 				N40100000000000000000010 /* ProfilePresentation.swift */,
 				N40100000000000000000011 /* ProfileCustomizationViews.swift */,
 				D40100000000000000000001 /* PrivateFileStore.swift */,
@@ -2400,6 +2406,7 @@
 				647C9C0055154B72875252C7 /* PDFInlineCarouselTests.swift in Sources */,
 				87FB5D4511AF4A7D9FCA8B8E /* PDFReaderV2Tests.swift in Sources */,
 				N50100000000000000000012 /* N4CTests.swift in Sources */,
+				F819299357BABB5D1CC25EE9 /* Round37Tests.swift in Sources */,
 				2CC9F912C03E2C5D13014849 /* Round12Tests.swift in Sources */,
 				F9B8FBEA52BF017096D27859 /* Round13Tests.swift in Sources */,
 				E181D2F76109BFD4CF391A0A /* Round11Tests.swift in Sources */,
@@ -2563,6 +2570,7 @@
 				B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */,
 				C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */,
 				B34580D3CE7F4E9799B1B4AA /* LiveViews.swift in Sources */,
+				5BCA3A4E4B08D20E4BE533D8 /* ReelSoundPill.swift in Sources */,
 				N50100000000000000000010 /* ProfilePresentation.swift in Sources */,
 				N50100000000000000000011 /* ProfileCustomizationViews.swift in Sources */,
 				F50100000000000000000001 /* ModulaImmersiveSurfaces.swift in Sources */,

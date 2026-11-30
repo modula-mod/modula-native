@@ -152,6 +152,8 @@ struct ReelTikTokRail: View {
 struct ReelCaptionBlock: View {
     let reel: Reel
     var showsCaption = true
+    /// Round 37: drives the sound pill's equalizer and the marquee (active, playing reel only).
+    var isPlaying = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
@@ -220,19 +222,27 @@ struct ReelCaptionBlock: View {
             }
             if showsCaption, !hashtags.isEmpty {
                 // Tappable hashtags → Search (was static text).
+                // Round 37: glass chips, "+N" for the rest.
+                let chips = ReelSoundPillText.chips(hashtags)
                 HStack(spacing: 6) {
-                    ForEach(Array(hashtags.prefix(4)), id: \.self) { tag in
+                    ForEach(chips.shown, id: \.self) { tag in
                         Button {
                             app.navigation.push(.search(.root(tag)))
                             HapticEngine.shared.play(.navigation)
                         } label: {
-                            Text(tag)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .lineLimit(1)
+                            ReelTagChip(title: tag)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
                         .accessibilityLabel("Search \(tag)")
+                    }
+                    if chips.more > 0 {
+                        Button {
+                            withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { expanded = true }
+                        } label: {
+                            ReelTagChip(title: "+\(chips.more)")
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .accessibilityLabel("\(chips.more) more hashtags in the caption")
                     }
                 }
             }
@@ -247,14 +257,11 @@ struct ReelCaptionBlock: View {
         HapticEngine.shared.play(.navigation)
     }
 
+    /// Round 37: glass sound pill (was a bare marquee line).
     private var musicMarquee: some View {
-        let title = reel.audio.map { a in a.artist.map { "\($0) · \(a.title)" } ?? a.title } ?? "Original audio · \(reel.creator.displayName)"
-        return HStack(spacing: 6) {
-            Image(systemName: "music.note").font(.caption.weight(.bold))
-            ReelMarqueeText(text: title, reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion))
-                .frame(width: 180, alignment: .leading)
-        }
-        .foregroundStyle(.white.opacity(0.9))
+        ReelSoundPill(title: ReelSoundPillText.title(audio: reel.audio, creator: reel.creator.displayName),
+                      isPlaying: isPlaying,
+                      reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion))
     }
 }
 
@@ -477,6 +484,8 @@ private struct DiscSpin: ViewModifier {
 struct ReelMarqueeText: View {
     let text: String
     var reduceMotion: Bool
+    /// Round 37 speed: only the active, playing reel scrolls.
+    var active = true
     @State private var textWidth: CGFloat = 0
     @State private var boxWidth: CGFloat = 0
     private let gap: CGFloat = 36
@@ -484,9 +493,9 @@ struct ReelMarqueeText: View {
 
     var body: some View {
         let overflow = textWidth > boxWidth && boxWidth > 0 && !reduceMotion
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !overflow)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !overflow || !active)) { context in
             let cycle = Double(textWidth + gap)
-            let offset = overflow ? (context.date.timeIntervalSinceReferenceDate * speed).truncatingRemainder(dividingBy: max(cycle, 1)) : 0
+            let offset = overflow && active ? (context.date.timeIntervalSinceReferenceDate * speed).truncatingRemainder(dividingBy: max(cycle, 1)) : 0
             HStack(spacing: gap) {
                 label
                 if overflow { label }
