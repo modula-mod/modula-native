@@ -17,6 +17,9 @@ struct ProfileView: View {
     @State private var editingHighlight: StoryHighlightRef?
     /// Raw content offset: drives the top-bar title so it only appears once the big name is under it.
     @State private var scrollOffset: CGFloat = 0
+    /// Round 15: the own-profile checklist card, hidden for good once dismissed.
+    @AppStorage("profile.strength.dismissed.v1") private var strengthDismissed = false
+    @State private var mutualsMemo = ProfileMutualsMemo()
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
@@ -566,6 +569,25 @@ struct ProfileView: View {
                 heroActions(profile)
                     .modulaPageEntrance(delay: 0.1)
 
+                if isOwnProfile, !app.profile.visitorPreviewActive, !strengthDismissed {
+                    let strength = ProfileStrength.evaluate(profile)
+                    if !strength.isComplete {
+                        ProfileStrengthCard(strength: strength, onAction: { step in
+                            HapticEngine.shared.play(.selection)
+                            if step == .firstPost {
+                                app.navigation.flash("Tap + to share your first post", symbol: "square.and.pencil")
+                            } else {
+                                openSection(.edit)
+                            }
+                        }, onDismiss: {
+                            withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy) { strengthDismissed = true }
+                            HapticEngine.shared.play(.selection)
+                        })
+                        .transition(.opacity)
+                        .modulaPageEntrance(delay: 0.11)
+                    }
+                }
+
                 highlights(profile)
                     .modulaPageEntrance(delay: 0.12)
 
@@ -791,10 +813,16 @@ struct ProfileView: View {
         let mine = app.profile.session(for: .me, handleHint: accountHandle).following.items
         let theirs = session.followers.items
         guard !mine.isEmpty, !theirs.isEmpty else { return [] }
-        let followed = Set(mine.map { $0.handle.lowercased() })
-        return theirs.filter {
-            followed.contains($0.handle.lowercased())
-                && $0.handle.caseInsensitiveCompare(accountHandle) != .orderedSame
+        // Speed (round 15): this ran on every body pass — and scrolling the header re-runs the body —
+        // lower-casing and hashing both lists each time. Memoised on the lists' identity.
+        let key = ProfileMutualsMemo.Key(mine: mine.count, mineLast: mine.last?.id, theirs: theirs.count,
+                                         theirsFirst: theirs.first?.id, theirsLast: theirs.last?.id, viewer: accountHandle)
+        return mutualsMemo.value(for: key) {
+            let followed = Set(mine.map { $0.handle.lowercased() })
+            return theirs.filter {
+                followed.contains($0.handle.lowercased())
+                    && $0.handle.caseInsensitiveCompare(accountHandle) != .orderedSame
+            }
         }
     }
 

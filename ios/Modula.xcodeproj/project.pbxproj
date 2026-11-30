@@ -287,6 +287,7 @@
 		F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3427042EF308FB884AB67F5B /* Round8Tests.swift */; };
 		C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */; };
 		ED646B76B3D4C6D32A2453CE /* Round10Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38D20066ED646B76B3D4C6D3 /* Round10Tests.swift */; };
+		31D7E058C3A0880F54737510 /* Round15Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3BEFE2C31D7E058C3A0880F /* Round15Tests.swift */; };
 		B7E4A91C2D6F4A18B0C3E504 /* SproutIllustrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */; };
 		A50100000000000000000006 /* FirstRunModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000006 /* FirstRunModels.swift */; };
 		A50100000000000000000007 /* FirstRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000007 /* FirstRunView.swift */; };
@@ -553,6 +554,8 @@
 		22F41E46142661E88D6AB00B /* ModulaRefreshEffect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1275683C22F41E46142661E8 /* ModulaRefreshEffect.swift */; };
 		C031590B49952EC7402495EA /* ModulaParticleBursts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AB9B268C031590B49952EC7 /* ModulaParticleBursts.swift */; };
 		D1490FFDDB94488ADDE948AF /* ModulaAmbientEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */; };
+		0C90DE63A44659A5DD09E5D7 /* MessagesPinnedGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = F33903D80C90DE63A44659A5 /* MessagesPinnedGrid.swift */; };
+		F478D1BD9880A829558EE292 /* ProfileStrengthCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350297BEF478D1BD9880A829 /* ProfileStrengthCard.swift */; };
 		5B54E113B340B04A3A738180 /* ModulaSurfaceMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */; };
 		R50100000000000000000020 /* SettingsDecisionPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000020 /* SettingsDecisionPages.swift */; };
 		R50100000000000000000012 /* DownloadedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000012 /* DownloadedMedia.swift */; };
@@ -859,6 +862,7 @@
 		3427042EF308FB884AB67F5B /* Round8Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round8Tests.swift; sourceTree = "<group>"; };
 		C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round9Tests.swift; sourceTree = "<group>"; };
 		38D20066ED646B76B3D4C6D3 /* Round10Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round10Tests.swift; sourceTree = "<group>"; };
+		E3BEFE2C31D7E058C3A0880F /* Round15Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round15Tests.swift; path = Round15Tests.swift; sourceTree = "<group>"; };
 		B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SproutIllustrationTests.swift; sourceTree = "<group>"; };
 		A40100000000000000000006 /* FirstRunModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FirstRunModels.swift; path = Features/FirstRun/FirstRunModels.swift; sourceTree = "<group>"; };
 		A40100000000000000000007 /* FirstRunView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FirstRunView.swift; path = Features/FirstRun/FirstRunView.swift; sourceTree = "<group>"; };
@@ -1148,6 +1152,8 @@
 		1275683C22F41E46142661E8 /* ModulaRefreshEffect.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaRefreshEffect.swift; path = DesignSystem/Effects/ModulaRefreshEffect.swift; sourceTree = "<group>"; };
 		9AB9B268C031590B49952EC7 /* ModulaParticleBursts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaParticleBursts.swift; path = DesignSystem/Effects/ModulaParticleBursts.swift; sourceTree = "<group>"; };
 		219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAmbientEffects.swift; path = DesignSystem/Effects/ModulaAmbientEffects.swift; sourceTree = "<group>"; };
+		F33903D80C90DE63A44659A5 /* MessagesPinnedGrid.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagesPinnedGrid.swift; path = Features/Messages/MessagesPinnedGrid.swift; sourceTree = "<group>"; };
+		350297BEF478D1BD9880A829 /* ProfileStrengthCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileStrengthCard.swift; path = Features/Profile/ProfileStrengthCard.swift; sourceTree = "<group>"; };
 		5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaSurfaceMotion.swift; path = DesignSystem/Effects/ModulaSurfaceMotion.swift; sourceTree = "<group>"; };
 		R40100000000000000000020 /* SettingsDecisionPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsDecisionPages.swift; path = Features/Settings/Real/SettingsDecisionPages.swift; sourceTree = "<group>"; };
 		R40100000000000000000012 /* DownloadedMedia.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadedMedia.swift; path = Features/Media/DownloadedMedia.swift; sourceTree = "<group>"; };
@@ -1241,6 +1247,7 @@
 				3427042EF308FB884AB67F5B /* Round8Tests.swift */,
 				C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */,
 				38D20066ED646B76B3D4C6D3 /* Round10Tests.swift */,
+				E3BEFE2C31D7E058C3A0880F /* Round15Tests.swift */,
 				D91AB23E4F5C6D7E8091A013 /* SproutStickerPackTests.swift */,
 				F70100000000000000000004 /* EffectKitTests.swift */,
 				C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */,
@@ -1541,6 +1548,8 @@
 				1275683C22F41E46142661E8 /* ModulaRefreshEffect.swift */,
 				9AB9B268C031590B49952EC7 /* ModulaParticleBursts.swift */,
 				219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */,
+				F33903D80C90DE63A44659A5 /* MessagesPinnedGrid.swift */,
+				350297BEF478D1BD9880A829 /* ProfileStrengthCard.swift */,
 				5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */,
 				C0DDDBBFF25F6EC36A7764B8 /* CommentAttachExtras.swift */,
 				C02F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift */,
@@ -2159,6 +2168,7 @@
 				F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */,
 				C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */,
 				ED646B76B3D4C6D32A2453CE /* Round10Tests.swift in Sources */,
+				31D7E058C3A0880F54737510 /* Round15Tests.swift in Sources */,
 				D91AB23E4F5C6D7E8091A014 /* SproutStickerPackTests.swift in Sources */,
 				F70200000000000000000004 /* EffectKitTests.swift in Sources */,
 				C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */,
@@ -2371,6 +2381,8 @@
 				22F41E46142661E88D6AB00B /* ModulaRefreshEffect.swift in Sources */,
 				C031590B49952EC7402495EA /* ModulaParticleBursts.swift in Sources */,
 				D1490FFDDB94488ADDE948AF /* ModulaAmbientEffects.swift in Sources */,
+				0C90DE63A44659A5DD09E5D7 /* MessagesPinnedGrid.swift in Sources */,
+				F478D1BD9880A829558EE292 /* ProfileStrengthCard.swift in Sources */,
 				5B54E113B340B04A3A738180 /* ModulaSurfaceMotion.swift in Sources */,
 				C1DDDBBFF25F6EC36A7764B8 /* CommentAttachExtras.swift in Sources */,
 				C12F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift in Sources */,

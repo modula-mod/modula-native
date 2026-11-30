@@ -512,6 +512,7 @@ struct ChatsSettingsHost: View {
     @AppStorage("settings.links.inspectChatLinks") private var inspectChatLinks = false
     @AppStorage("settings.chats.spellCheck") private var spellCheck = true
     @AppStorage("settings.chats.readReceiptsDisplay") private var readReceiptsDisplay = true
+    @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
     @State private var showsQuickReplies = false
     @State private var browserExtensions = ModulaBrowserExtensions.shared
     @State private var showsBrowserExtensions = false
@@ -549,6 +550,12 @@ struct ChatsSettingsHost: View {
                     }
                 }
                 .sheet(isPresented: $showsQuickReplies) { QuickRepliesManageSheet().modulaSheetStyle() }
+                // Round 15: pinned chats as a grid of avatars at the top of the inbox.
+                SettingsGroup(title: "Inbox") {
+                    ModulaGlassToggleRow(title: "Pinned chats as avatars", detail: "Big avatars at the top, with unread messages above them",
+                                         symbol: "pin.circle", isOn: $pinnedAsGrid)
+                        .accessibilityIdentifier("settings.chats.pinnedGrid")
+                }
                 SettingsAPIFootnote(text: "These change how chats look and behave on this iPhone.")
             }
             .navigationTitle("Chats")
