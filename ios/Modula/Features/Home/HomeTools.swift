@@ -544,12 +544,14 @@ struct BoardLayout: Codable, Equatable, Sendable {
             BoardWidget(kind: .messages, size: .small),
             BoardWidget(kind: .streak, size: .circle),
             BoardWidget(kind: .activity, size: .medium),
-            BoardWidget(kind: .notes, size: .medium, settings: ["text": "Long-press the Board to edit. Tap a widget in edit mode to change its size and settings."])
+            BoardWidget(kind: .notes, size: .medium, settings: ["text": "Long-press the Board to edit. Tap a widget in edit mode to change its size and settings."]),
+            BoardWidget(kind: .drafts, size: .medium)
         ]),
         BoardPage(name: "Life", widgets: [
             BoardWidget(kind: .worldClock, size: .medium),
             BoardWidget(kind: .battery, size: .small),
             BoardWidget(kind: .moliboo, size: .small),
+            BoardWidget(kind: .molibooCare, size: .medium),
             BoardWidget(kind: .countdown, size: .medium),
             BoardWidget(kind: .stopwatch, size: .pill),
             BoardWidget(kind: .connectNumber, size: .small),
@@ -604,15 +606,42 @@ struct BoardStopwatchState: Codable, Equatable, Sendable {
 final class BoardStore {
     static let shared = BoardStore()
     private static let key = "board.layout.v1"
+    /// Set once the one-time Care/Drafts migration has run (see below).
+    private static let migratedWidgetsKey = "board.migratedWidgets.v1"
     private(set) var layout: BoardLayout
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(BoardLayout.self, from: data), !saved.pages.isEmpty {
             layout = saved
+            migrateMissingWidgets()
         } else {
             layout = .default
         }
+    }
+
+    /// One-time: saved layouts predate the Care + Drafts widgets, so add them
+    /// once (Care beside the Moliboo widget, Drafts on the first page). Runs
+    /// exactly once per device — a user who removes them is never re-added.
+    private func migrateMissingWidgets() {
+        guard !UserDefaults.standard.bool(forKey: Self.migratedWidgetsKey) else { return }
+        UserDefaults.standard.set(true, forKey: Self.migratedWidgetsKey)
+        var changed = false
+        let kinds = layout.pages.flatMap(\.widgets).map(\.kind)
+        if !kinds.contains(.molibooCare) {
+            let widget = BoardWidget(kind: .molibooCare, size: .medium)
+            if let i = layout.pages.firstIndex(where: { $0.widgets.contains { $0.kind == .moliboo } }) {
+                layout.pages[i].widgets.append(widget)
+            } else if !layout.pages.isEmpty {
+                layout.pages[0].widgets.append(widget)
+            }
+            changed = true
+        }
+        if !kinds.contains(.drafts), !layout.pages.isEmpty {
+            layout.pages[0].widgets.append(BoardWidget(kind: .drafts, size: .medium))
+            changed = true
+        }
+        if changed { save() }
     }
 
     private func save() {
@@ -2001,10 +2030,13 @@ struct BoardStopwatchFace: View {
 struct BoardView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var systemScheme
     private var store: BoardStore { BoardStore.shared }
     @State private var editing = false
+    // Scroll offset of the visible page (0 at rest) — drives the top blur.
+    @State private var topScroll: CGFloat = 0
     // Reopens on the page you last looked at.
     @AppStorage("board.lastPage") private var page = 0
     @State private var showsGallery = false
@@ -2020,6 +2052,9 @@ struct BoardView: View {
     static let gap: CGFloat = 14
     static let labelRoom: CGFloat = 22
 
+    /// 0 at rest, 1 once the visible page has scrolled ~24pt.
+    private var topBlurOpacity: CGFloat { min(1, max(0, topScroll / 24)) }
+
     var body: some View {
         let layout = store.layout
         GeometryReader { outer in
@@ -2028,12 +2063,26 @@ struct BoardView: View {
                 BoardWallpaper(name: layout.wallpaper).ignoresSafeArea()
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
-                        pageView(boardPage, bottomClearance: bottomClearance).tag(index)
+                        pageView(boardPage, at: index, bottomClearance: bottomClearance).tag(index)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 // Widgets scroll under the floating glass tab bar (so it reads as glass, not a slab).
                 .ignoresSafeArea(.container, edges: .bottom)
+            }
+            .overlay(alignment: .top) {
+                // Progressive blur under the inline nav bar (same component as
+                // Discover/Profile): fades in as the page scrolls, so content
+                // never collides with the bar. At rest nothing sits behind it.
+                ModulaTopProgressiveBlur(
+                    tint: ModulaPalette.resolve(app.appearance, scheme: layout.wallpaper == "none" ? systemScheme : .dark).canvas,
+                    reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
+                )
+                .frame(height: outer.safeAreaInsets.top + 44 + ModulaTopProgressiveBlur.restingFade)
+                .ignoresSafeArea(edges: .top)
+                .opacity(topBlurOpacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
+                .allowsHitTesting(false)
             }
             .overlay(alignment: .bottom) {
                 if layout.pages.count > 1 {
@@ -2164,7 +2213,7 @@ struct BoardView: View {
         withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { editing = false }
     }
 
-    private func pageView(_ boardPage: BoardPage, bottomClearance: CGFloat) -> some View {
+    private func pageView(_ boardPage: BoardPage, at index: Int, bottomClearance: CGFloat) -> some View {
         GeometryReader { geo in
             let inset = ModulaLayout.contentInset
             let cell = max(40, (geo.size.width - inset * 2 - Self.gap * 3) / 4)
@@ -2205,6 +2254,12 @@ struct BoardView: View {
                 Color.clear.frame(height: bottomClearance)
             }
             .scrollIndicators(.hidden)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                min(max(geo.contentOffset.y + geo.contentInsets.top, 0), 130)
+            } action: { _, offset in
+                // Only the visible page drives the top blur.
+                if index == page { topScroll = offset }
+            }
             .modulaSoftScrollEdge()
             .scrollDismissesKeyboard(.interactively)
             .scrollDisabled(dragID != nil)
