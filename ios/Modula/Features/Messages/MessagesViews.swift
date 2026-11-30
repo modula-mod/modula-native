@@ -1801,6 +1801,7 @@ struct ConversationAvatar: View {
 struct ConversationView: View {
     let conversationID: ConversationID
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reply: ModulaComposerReply?
@@ -2065,7 +2066,7 @@ struct ConversationView: View {
                 showSchedule: $showSchedule
             ))
             .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(selectingMessages)
+            .navigationBarBackButtonHidden(true)
             .modulaSoftScrollEdge()
             .navigationTitle(selectingMessages
                              ? (selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
@@ -2084,7 +2085,24 @@ struct ConversationView: View {
                 }
             }
             .messagesLeadingToolbar(isPresented: !selectingMessages) {
-                header
+                // One leading item: custom Back + avatar + name. A name sitting in a
+                // *second* leading item next to the system Back was clipped to nothing
+                // by the iOS 26 toolbar width.
+                HStack(spacing: 4) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
+                            .modulaGlass(in: Circle(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Back")
+                    header
+                }
             }
             .toolbar {
                 if selectingMessages {
@@ -2100,11 +2118,14 @@ struct ConversationView: View {
                     if selectingMessages {
                         EmptyView()
                     } else {
-                        // Call, Video Call and Options are three separate glass buttons.
-                        // Video Call is not inside the options menu.
-                        HStack(spacing: 8) {
+                        // One Liquid Glass capsule: Call, Video, Options (thin dividers, no separate circles).
+                        HStack(spacing: 0) {
                             if showsCallButtons {
                                 CallHeaderButtons(conversationID: conversationID, showsVideo: true)
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.14))
+                                    .frame(width: 1, height: 16)
+                                    .accessibilityHidden(true)
                             }
                             Menu {
                                 Section {
@@ -2134,13 +2155,13 @@ struct ConversationView: View {
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(Color.primary)
                                     .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
-                                    .contentShape(Circle())
-                                    .modulaGlass(in: Circle(), interactive: true)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Chat options")
                             .accessibilityIdentifier("messages.conversation.info")
                         }
+                        .modifier(ChatHeaderGlassGroup())
                     }
                 }
             }
@@ -2241,7 +2262,7 @@ struct ConversationView: View {
 
     /// Name and avatar in the navigation bar; a direct chat's header opens that profile.
     private var header: some View {
-        // Round 60: tapping the name opens Chat Settings (the profile is one tap further, inside).
+        // Tapping the avatar or name opens Chat Settings.
         Button {
             HapticEngine.shared.play(.navigation)
             showInfo = true
@@ -2249,35 +2270,36 @@ struct ConversationView: View {
             HStack(spacing: 8) {
                 ModulaAvatar(initials: conversation?.participants.first?.initials ?? "?",
                              url: conversation?.participants.first?.avatarURL, size: 32)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(conversation.map { app.messaging.title(for: $0) } ?? "Conversation")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.primary)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if conversation?.kind == .direct, app.messaging.capabilities.presence {
-                        MessagePresenceLabel(
-                            item: conversation?.participants.first.flatMap { app.messaging.presence(for: $0.id) },
-                            hiddenByPrivacy: app.messaging.capabilities.privacyControls && app.messaging.privacy.presenceVisibility == .nobody
-                        )
-                    } else if let handle = conversation?.handleLabel {
-                        Text(handle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .layoutPriority(1)
+                Text(headerTitle)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
             }
-            .padding(.trailing, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(headerTitle)
         .accessibilityHint("Opens chat settings")
         .accessibilityIdentifier("messages.conversation.header")
+    }
+
+    /// Display name (or nickname), then the username/handle if the name is missing.
+    private var headerTitle: String {
+        if let conversation {
+            let titled = app.messaging.title(for: conversation).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !titled.isEmpty, titled != "Conversation" { return titled }
+            if let person = conversation.participants.first {
+                let name = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { return name }
+                let handle = person.handle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !handle.isEmpty { return handle.hasPrefix("@") ? handle : "@\(handle)" }
+            }
+        }
+        return "Conversation"
     }
 
     @ViewBuilder
