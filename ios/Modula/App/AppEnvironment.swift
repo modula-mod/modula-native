@@ -17,6 +17,7 @@ final class AppEnvironment {
     let activity: ActivityStore
     let discover: DiscoverStore
     let communities: CommunityStore
+    let governedMissions: IntelligenceMissionsStore
     let posts: PostStateStore
     let postActions: PostActionController
     let home: HomeStore
@@ -114,6 +115,7 @@ final class AppEnvironment {
         activity = ActivityStore(client: client)
         discover = DiscoverStore(client: client)
         communities = CommunityStore(client: client)
+        governedMissions = IntelligenceMissionsStore(client: client)
         posts = PostStateStore()
         postActions = PostActionController(client: client, state: posts)
         home = HomeStore(client: client, posts: posts, postActions: postActions)

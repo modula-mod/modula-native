@@ -16,6 +16,8 @@ struct IntelligenceSettingsHost: View {
             IntelligencePrivacySettingsView()
         case .tools:
             IntelligenceToolsSettingsView()
+        case .missions:
+            IntelligenceMissionsView()
         }
     }
 }
@@ -120,6 +122,10 @@ struct IntelligenceSettingsRootView: View {
                     SettingsDivider()
                     SettingsNavigationRow(title: "Tools", subtitle: "Registered tool descriptors", symbol: "wrench.and.screwdriver") {
                         app.navigation.open(.settings(.intelligence(.tools)))
+                    }
+                    SettingsDivider()
+                    SettingsNavigationRow(title: "Missions & approvals", subtitle: "Governed missions and approval queue", symbol: "checkmark.seal") {
+                        PresentationCoordinator.present(.intelligenceMissions, in: app.navigation)
                     }
                 }
             }

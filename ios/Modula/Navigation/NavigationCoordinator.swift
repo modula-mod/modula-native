@@ -301,6 +301,7 @@ enum AppPresentation: Identifiable, Hashable {
     case installedModules
     case commandCenter
     case intelligenceChat
+    case intelligenceMissions
     case createPicker
     case universalShare(SharePayload)
     case collectionPicker(postID: String)
