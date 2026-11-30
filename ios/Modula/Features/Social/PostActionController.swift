@@ -262,4 +262,16 @@ final class PostActionController {
     }
 
     func clearError() { lastError = nil }
+
+    /// Sign-out / account switch: drop in-flight generations and errors from the
+    /// previous account. Any toggle still in flight after this no longer touches
+    /// state: its generation guard fails and it returns without applying.
+    func resetForAccountChange() {
+        likeGeneration = [:]
+        saveGeneration = [:]
+        repostGeneration = [:]
+        savesInFlight = []
+        reactionsInFlight = []
+        lastError = nil
+    }
 }
