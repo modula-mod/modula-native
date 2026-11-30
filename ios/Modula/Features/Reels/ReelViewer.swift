@@ -1056,7 +1056,9 @@ struct ReelProgressBar: View {
                         .font(.caption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.black.opacity(0.55), in: Capsule())
+                        // Round 42: Liquid Glass time bubble (was a flat black capsule), kept dark over video.
+                        .modulaGlass(in: Capsule(), interactive: false)
+                        .environment(\.colorScheme, .dark)
                         .fixedSize()
                         .offset(x: min(max(width * scrubbing - 46, 0), max(width - 92, 0)), y: -30)
                         .transition(.opacity)

@@ -20,6 +20,8 @@ struct HomeView: View {
     /// Ambient colour: the post most on screen tints the page background.
     /// Isolated in its own observable so ambient changes never re-run this (large) body mid-scroll.
     @State private var ambient = HomeAmbientModel()
+    /// Round 42: read once per screen life, so the divider doesn't jump while you scroll.
+    @State private var lastVisitCutoff: Date? = HomeLastVisit.previous()
     /// Comments pulled down collapse into this floating bubble; tap it to reopen.
     @State private var commentsBubble: SocialPost?
     @State private var lastCommentsPost: SocialPost?
@@ -722,7 +724,15 @@ struct HomeView: View {
                 // Round 12 speed: row positions computed once per pass; each row's onAppear used to
                 // scan the whole feed (firstIndex) to find what to prefetch next — O(n²) on long feeds.
                 let rowIndex = Dictionary(visiblePosts.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+                // Round 42: one scan per pass for the "Since your last visit" divider (Following only:
+                // For You is ranked, not chronological).
+                let lastVisitID = mode == .following
+                    ? HomeLastVisit.dividerID(in: visiblePosts.map { (id: $0.id, createdAt: $0.createdAt) }, cutoff: lastVisitCutoff)
+                    : nil
                 ForEach(visiblePosts) { post in
+                    if post.id == lastVisitID, let lastVisitCutoff {
+                        HomeLastVisitDivider(since: lastVisitCutoff)
+                    }
                     let resolved = app.posts.resolved(post)
                     // Speed: the card's body only re-runs when this row's inputs change (post state,
                     // ownership, mode) — not on every unrelated feed body pass (ambient, chips, pills).
@@ -1468,7 +1478,10 @@ private struct HomeCatchUpSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // Round 42 speed: `posts` filters the whole For You feed; it used to run twice per pass
+        // (isEmpty + ForEach). Evaluated once now.
+        let posts = self.posts
+        return VStack(alignment: .leading, spacing: 10) {
             ModulaSectionHeader(title: "Catch up", subtitle: "Suggested for you")
             if posts.isEmpty {
                 Text("You're all caught up.")

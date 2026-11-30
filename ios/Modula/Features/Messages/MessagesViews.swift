@@ -1262,20 +1262,8 @@ struct ConversationListView: View {
 struct MessageUnreadSeparator: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        // Round 28: glass capsule with fading rules (was two flat lines).
-        HStack(spacing: 8) {
-            MessageSeparatorRule(leading: true, opacity: 0.5)
-            Label("New messages", systemImage: "sparkles")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.primary)
-                .fixedSize()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5)
-                .modulaGlass(in: Capsule(), interactive: false)
-            MessageSeparatorRule(leading: false, opacity: 0.5)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("New messages start here")
+        // Round 28: glass capsule with fading rules; Round 42: the shared ModulaLabeledDivider.
+        ModulaLabeledDivider(title: "New messages", symbol: "sparkles", accessibilityText: "New messages start here")
         .accessibilityIdentifier("messages.unreadSeparator")
     }
 }
@@ -4559,23 +4547,10 @@ struct MessageTimeSeparator: View {
     let label: String
 
     var body: some View {
-        // Round 28: fading hairlines either side and a small day symbol in the glass capsule.
-        HStack(spacing: 10) {
-            MessageSeparatorRule(leading: true)
-            Label(label, systemImage: MessageDaySymbol.symbol(for: label))
-                .labelStyle(.titleAndIcon)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .fixedSize()
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .modulaGlass(in: Capsule(), interactive: false)
-            MessageSeparatorRule(leading: false)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(.isHeader)
+        // Round 28: fading hairlines + day symbol; Round 42: the shared ModulaLabeledDivider.
+        ModulaLabeledDivider(title: label, symbol: MessageDaySymbol.symbol(for: label), style: .quiet, accessibilityText: label)
+            .frame(maxWidth: .infinity)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

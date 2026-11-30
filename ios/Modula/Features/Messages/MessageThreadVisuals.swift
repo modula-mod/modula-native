@@ -14,19 +14,8 @@ enum MessageDaySymbol {
 }
 
 /// Hairline that fades out away from the centred label.
-struct MessageSeparatorRule: View {
-    var leading: Bool
-    var opacity: Double = 0.22
-
-    var body: some View {
-        LinearGradient(
-            colors: leading ? [Color.primary.opacity(0), Color.primary.opacity(opacity)] : [Color.primary.opacity(opacity), Color.primary.opacity(0)],
-            startPoint: .leading, endPoint: .trailing
-        )
-        .frame(height: 1)
-        .accessibilityHidden(true)
-    }
-}
+/// Round 42: the rule moved to the shared ModulaDividerRule; this name stays for existing call sites.
+typealias MessageSeparatorRule = ModulaDividerRule
 
 /// Two small glass dots trailing off the typing pill (bottom-leading), like a thought tail.
 struct MessageTypingTail: View {
