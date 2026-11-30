@@ -369,6 +369,8 @@ struct PostBody: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(ModulaRichText.plainText(text))
+                    // Round 16: the collapsed tail fades out (Show more brings it back).
+                    .postCollapsedFade(allowsCollapse && !expanded && text.count > collapseThreshold)
                     .tint(.primary)
                     .environment(\.openURL, OpenURLAction { url in
                         if let route = PostTextLinks.route(for: url) {

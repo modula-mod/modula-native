@@ -1012,6 +1012,7 @@ struct AppearanceSettingsView: View {
                 brandingSection(store)
                 navigationSection(store)
                 effectsSection
+                SettingsHapticsPreview()
                 ChatWallpaperSettingsRow()
                 CallIDSettingsRow()
                 CallsPreferencesRow()

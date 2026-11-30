@@ -377,6 +377,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case habit, calculator, converter, photoFrame
     case molibooCare, drafts
     case trending
+    /// Round 16: on-device Mood journal and Tally counter (BoardRound16Widgets.swift).
+    case mood, tally
     var id: Self { self }
 
     var title: String {
@@ -412,6 +414,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: "Moliboo Care"
         case .drafts: "Drafts"
         case .trending: "Trending"
+        case .mood: "Mood"
+        case .tally: "Tally"
         }
     }
 
@@ -448,6 +452,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: "heart.fill"
         case .drafts: "doc.text.fill"
         case .trending: "number"
+        case .mood: "face.smiling"
+        case .tally: "plus.forwardslash.minus"
         }
     }
 
@@ -484,6 +490,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: "Streak, coins and your next achievement"
         case .drafts: "Unfinished posts — pick up where you left off"
         case .trending: "Top tags people are posting right now"
+        case .mood: "Log how today feels, see your week"
+        case .tally: "Count anything — tap +, hold to reset"
         }
     }
 
@@ -508,6 +516,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: [.small, .medium]
         case .drafts: [.medium]
         case .trending: [.medium, .large]
+        case .mood: [.medium, .small, .large, .circle, .pill]
+        case .tally: [.small, .circle, .medium, .pill]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -1018,6 +1028,8 @@ struct BoardWidgetView: View {
             case .molibooCare: BoardMolibooCareFace(size: size)
             case .drafts: BoardDraftsFace(size: size)
             case .trending: BoardTrendingFace(size: size)
+            case .mood: BoardMoodFace(size: size)
+            case .tally: BoardTallyFace(size: size, widgetID: widget.id, title: widget.setting("title", "Tally"))
             case .weather, .nowPlaying, .photos: BoardGatedFace(kind: shownKind, size: size)
             }
         }
@@ -2480,7 +2492,7 @@ struct BoardView: View {
         case .molibooCare: app.navigation.push(.settings(.moliboo))
         case .drafts: resumeLatestDraft()
         case .trending: app.navigation.push(.discover(.topics))
-        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter: break
+        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
     }
@@ -2993,6 +3005,11 @@ struct BoardWidgetSettingsSheet: View {
         case .habit:
             group("Habit") {
                 TextField("What do you want to do daily?", text: binding(widget, "title", "Read 10 pages"))
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+        case .tally:
+            group("What are you counting?") {
+                TextField("Tally", text: binding(widget, "title", "Tally"))
                     .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         case .converter:
@@ -4264,8 +4281,8 @@ extension BoardWidgetKind {
     var category: BoardWidgetCategory {
         switch self {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
-        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts: .productivity
-        case .activity, .streak, .breathe, .water, .habit: .wellbeing
+        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally: .productivity
+        case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
         case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
         case .trending: .people
