@@ -261,17 +261,17 @@ struct ReelFeedView: View {
             ModulaImagePrefetcher.prefetch(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 160, client: app.client)
         }
         guard ModulaPreferences.prefetchesVideo() else { return }
-        let manager = app.attachmentDownloads
-        for offset in [1, -1, 2] {
+        // Speed (#3): pre-roll a streaming item instead of downloading the whole
+        // neighbour video. `ModulaPlayerPool.prepare` loads only the asset keys and
+        // the player buffers ~2.5 s ahead, the pool caps prepared items at 3, and
+        // there is no detached download task left to cancel — swiping on just
+        // drops the pre-rolled item. ±1 neighbours only (was +1/-1/+2 whole files,
+        // uncancellable, even on cellular).
+        for offset in [1, -1] {
             let i = index + offset
-            guard app.reels.items.indices.contains(i), let attachment = app.reels.items[i].attachment else { continue }
-            if let local = attachment.localFileURL { ModulaPlayerPool.shared.prepare(local) }
-            Task.detached(priority: .utility) {
-                // Downloaded neighbours are pre-rolled so the swipe lands on a ready item.
-                if let url = try? await manager.download(attachment) {
-                    await MainActor.run { ModulaPlayerPool.shared.prepare(url) }
-                }
-            }
+            guard app.reels.items.indices.contains(i),
+                  let url = app.reels.items[i].attachment?.playableURL else { continue }
+            ModulaPlayerPool.shared.prepare(url)
         }
     }
 

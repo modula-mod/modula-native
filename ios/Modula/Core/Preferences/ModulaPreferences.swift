@@ -143,7 +143,9 @@ enum ModulaPreferences {
     static func prefetchesVideo(expensiveNetwork: Bool = NetworkConditions.shared.isExpensive) -> Bool {
         if dataSaver { return false }
         switch videoQuality {
-        case .high: return true
+        // Speed (#3): even "High" does not prefetch on an expensive network —
+        // prefetching whole videos on cellular was the Reels data burn.
+        case .high: return !expensiveNetwork
         case .saver: return false
         case .auto: return !expensiveNetwork && preloadMedia
         }

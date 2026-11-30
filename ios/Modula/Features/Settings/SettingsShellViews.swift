@@ -211,7 +211,7 @@ struct MediaSettingsHost: View {
                     }
                     Toggle("Start muted", isOn: $muteStart)
                 } footer: {
-                    Text("Auto downloads feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Load video. High always downloads ahead. Streamed videos also play at a lower bitrate in Data saver, and in Auto on cellular.")
+                    Text("Auto streams feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Play video. High streams ahead except on expensive networks. Streamed videos also play at a lower bitrate in Data saver, and in Auto on cellular.")
                 }
                 if ModulaPiP.isSupported {
                     Section {
