@@ -207,7 +207,7 @@ struct PremiumManageView: View {
     var body: some View {
         SettingsScrollCanvas {
             PremiumSceneHeader(scene: .sunrise)
-            Text("Manage subscription").font(.largeTitle.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading)
+            ModulaPageTitle(title: "Manage subscription")
             VStack(alignment: .leading, spacing: 6) {
                 Text("Your plan").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Text(store.plan.title).font(.title3.weight(.semibold))
@@ -424,12 +424,7 @@ struct PremiumStorageView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                    Text("Storage & Files").font(.largeTitle.weight(.bold)).accessibilityAddTraits(.isHeader)
-                    Text("More room for what matters.").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
+            ModulaPageTitle(title: "Storage & Files", subtitle: "More room for what matters.", spacing: ModulaSpacing.xxs) {
                 Image("SceneStorageCloud").resizable().scaledToFit().frame(width: 120, height: 96).accessibilityHidden(true)
             }
 

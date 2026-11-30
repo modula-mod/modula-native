@@ -460,7 +460,7 @@ struct CommunityDetailRedesignView: View {
                 tab = .about
                 HapticEngine.shared.play(.selection)
             } label: {
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "doc.text",
                     tint: accent,
                     title: "Getting started",
@@ -474,7 +474,7 @@ struct CommunityDetailRedesignView: View {
                 app.navigation.push(.community(.settings))
                 HapticEngine.shared.play(.navigation)
             } label: {
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "gearshape",
                     tint: accent,
                     title: "Community settings",
@@ -609,21 +609,21 @@ struct CommunityDetailRedesignView: View {
                 }
             }
             VStack(spacing: 0) {
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: community.summary.visibility == .private ? "lock.fill" : "globe",
                     tint: accent,
                     title: visibilityLabel(community.summary.visibility),
                     subtitle: community.membershipPolicy == .approval ? "Membership requires approval" : "Open membership"
                 )
                 Divider().padding(.leading, 64)
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "person.3",
                     tint: accent,
                     title: "\(community.summary.memberCount) members",
                     subtitle: memberSubtitle(community.summary.membership)
                 )
                 Divider().padding(.leading, 64)
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "calendar",
                     tint: accent,
                     title: "\(app.communities.events.count) events",
@@ -631,7 +631,7 @@ struct CommunityDetailRedesignView: View {
                 )
                 if let role = community.summary.viewerRole {
                     Divider().padding(.leading, 64)
-                    CommunityInfoRow(
+                    ModulaInfoRow(
                         symbol: "person.crop.circle",
                         tint: accent,
                         title: "Your role: \(role.rawValue.capitalized)",
@@ -640,7 +640,7 @@ struct CommunityDetailRedesignView: View {
                 }
                 if let createdAt = community.createdAt {
                     Divider().padding(.leading, 64)
-                    CommunityInfoRow(
+                    ModulaInfoRow(
                         symbol: "clock",
                         tint: accent,
                         title: "Created \(createdAt.formatted(date: .abbreviated, time: .omitted))",

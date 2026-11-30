@@ -503,8 +503,7 @@ struct PremiumMemberSettingsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            Text("Premium settings").font(.largeTitle.weight(.bold))
-            Text(store.plan.title).font(.headline).foregroundStyle(.secondary)
+            ModulaPageTitle(title: "Premium settings", subtitle: store.plan.title)
             TelegramSettingsCard {
                 TelegramRow(title: "Badge", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.badgeVisible ? "Shown" : "Hidden") {
                     app.navigation.open(.settings(.premium(.badge)))

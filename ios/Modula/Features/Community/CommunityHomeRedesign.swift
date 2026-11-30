@@ -99,22 +99,9 @@ struct CommunityHomeRedesignView: View {
     // MARK: - Header and search
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ModulaWordmark(height: 22)
-            Text(CommunityCopy.title)
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text(CommunityCopy.subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            if !apiLive {
-                Text(CommunityLocalCopy.preview)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+        ModulaPageTitle(title: CommunityCopy.title, subtitle: CommunityCopy.subtitle,
+                        note: apiLive ? nil : CommunityLocalCopy.preview, showsWordmark: true, spacing: 8)
+            .padding(.top, 4)
     }
 
     @ViewBuilder

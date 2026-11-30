@@ -281,36 +281,10 @@ struct ActivityInlineReply: View {
     }
 }
 
-/// Small glass capsule used for in-row actions (Reply, View post).
-struct ActivityPillButton: View {
-    let title: String; let symbol: String
-    var prominent = false
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(prominent ? Color.modulaOnPrimary : Color.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .modifier(ActivityPillChrome(prominent: prominent))
-        }
-        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: .selection))
-    }
-}
-
 struct ActivityTypeGroup: Identifiable {
     let chip: ActivityChip
     let clusters: [ActivityCluster]
     var id: ActivityChip { chip }
-}
-
-/// Prominent pills use the one accent CTA; quiet pills are accent-labelled glass.
-private struct ActivityPillChrome: ViewModifier {
-    let prominent: Bool
-    func body(content: Content) -> some View {
-        if prominent { content.modulaPrimaryCTA() } else { content.modulaGlass(in: Capsule(), interactive: true) }
-    }
 }
 
 /// "Like back": likes the actor's most recent post through real routes
@@ -411,10 +385,10 @@ struct ActivityClusterCard: View {
                         ActivityRequestActions(busy: busy, onAccept: onAccept, onDecline: onDecline).padding(.top, 2)
                     } else if isConversation, let postID = replyPostID, !replying {
                         HStack(spacing: 8) {
-                            ActivityPillButton(title: "Reply", symbol: "arrowshape.turn.up.left.fill", prominent: true) {
+                            ModulaChip(title: "Reply", selected: true, symbol: "arrowshape.turn.up.left.fill", size: .small) {
                                 withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { replying = true }
                             }
-                            ActivityPillButton(title: "View post", symbol: "arrow.up.right") {
+                            ModulaChip(title: "View post", symbol: "arrow.up.right", size: .small) {
                                 if let onViewPost { onViewPost() } else { app.navigation.push(.post(postID, .root)) }
                             }
                         }
@@ -686,20 +660,13 @@ struct ActivityClusterFeed: View {
     private var groupingToggle: some View {
         HStack {
             Spacer(minLength: 0)
-            Button {
-                HapticEngine.shared.play(.selection)
+            // Round 23: the shared ModulaChip (was a hand-built pill with an accent label).
+            ModulaChip(title: groupByType ? "Grouped by type" : "Group by type",
+                       selected: groupByType,
+                       symbol: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up",
+                       size: .small) {
                 groupByType.toggle()
-            } label: {
-                Label(groupByType ? "Grouped by type" : "Group by type",
-                      systemImage: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(groupByType ? Color.white : app.appearance.liveAccent)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .modifier(ActivityPillChrome(prominent: groupByType))
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-            .accessibilityAddTraits(groupByType ? .isSelected : [])
             .accessibilityIdentifier("activity.group-by-type")
         }
         .padding(.top, 4)

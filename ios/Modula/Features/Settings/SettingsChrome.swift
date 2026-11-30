@@ -697,9 +697,10 @@ struct SettingsTileRow: View {
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: symbol)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
+                    // Round 23: wraps instead of shrinking / truncating.
+                    Text(title).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                     if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 8)
@@ -714,7 +715,7 @@ struct SettingsTileRow: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaRowPressStyle(nudgesChevron: showsChevron))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
@@ -1266,7 +1267,7 @@ struct TelegramRow: View {
                     .accessibilityHidden(true)
                 Text(title)
                     .foregroundStyle(titleColor ?? .primary)
-                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if let badge, badge > 0 {
                     Text(badge > 99 ? "99+" : "\(badge)")
@@ -1289,7 +1290,7 @@ struct TelegramRow: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(TelegramRowPressStyle())
+        .buttonStyle(ModulaRowPressStyle(nudgesChevron: titleColor == nil))
         .accessibilityElement(children: .combine)
         .accessibilityValue([value, badge.map { "\($0) new" }].compactMap { $0 }.joined(separator: ", "))
     }
@@ -1312,12 +1313,17 @@ struct SettingsQRModal: View {
 
 
 /// Row press: a soft highlight inside the glass card instead of no feedback.
-private struct TelegramRowPressStyle: ButtonStyle {
+/// The one press style for list rows (Settings tiles, Telegram-style rows, `ModulaListRow`):
+/// a soft highlight, and an optional 3 pt nudge of the whole row toward its chevron.
+struct ModulaRowPressStyle: ButtonStyle {
+    var nudgesChevron = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
+        let calm = ModulaEffectGate.reduceMotion(reduceMotion)
         configuration.label
+            .offset(x: nudgesChevron && configuration.isPressed && !calm ? 3 : 0)
             .background(Color.primary.opacity(configuration.isPressed ? 0.08 : 0))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(calm ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

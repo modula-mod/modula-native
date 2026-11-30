@@ -531,6 +531,8 @@ struct CallRingingPulse: View {
     let active: Bool
     let diameter: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 23 speed: no ripple frames while the app is in the background (CallKit shows its own UI).
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -539,7 +541,7 @@ struct CallRingingPulse: View {
             } else if reduceMotion {
                 Circle().stroke(.white.opacity(0.28), lineWidth: 1.5).frame(width: diameter * 1.25, height: diameter * 1.25)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { context in
                     let t = context.date.timeIntervalSinceReferenceDate
                     ZStack {
                         ForEach(0..<3, id: \.self) { i in

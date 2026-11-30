@@ -28,21 +28,10 @@ struct CommunityLocalHubView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            ModulaWordmark(height: 22)
-            Text(CommunityLocalCopy.title)
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text(CommunityLocalCopy.subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(CommunityLocalCopy.preview)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(accent)
-        }
-        .task { await app.discover.loadIfNeeded(.trending) }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, ModulaSpacing.xxs)
+        ModulaPageTitle(title: CommunityLocalCopy.title, subtitle: CommunityLocalCopy.subtitle,
+                        note: CommunityLocalCopy.preview, showsWordmark: true)
+            .task { await app.discover.loadIfNeeded(.trending) }
+            .padding(.top, ModulaSpacing.xxs)
     }
 
     private var search: some View {
@@ -265,11 +254,11 @@ struct CommunityLocalBuildersView: View {
                 hero
                 identity
                 VStack(spacing: 0) {
-                    CommunityLocalInfoRow(symbol: settings.isPrivate ? "lock.fill" : "globe", tint: accent, title: settings.isPrivate ? "Private community" : "Public community", subtitle: "Your setting on this iPhone")
+                    ModulaInfoRow(symbol: settings.isPrivate ? "lock.fill" : "globe", tint: accent, title: settings.isPrivate ? "Private community" : "Public community", subtitle: "Your setting on this iPhone")
                     Divider().padding(.leading, 64)
-                    CommunityLocalInfoRow(symbol: "person.3", tint: .purple, title: "Members", subtitle: "No member list until communities are on the server")
+                    ModulaInfoRow(symbol: "person.3", tint: .purple, title: "Members", subtitle: "No member list until communities are on the server")
                     Divider().padding(.leading, 64)
-                    CommunityLocalInfoRow(symbol: "calendar", tint: .blue, title: "Events", subtitle: "None scheduled")
+                    ModulaInfoRow(symbol: "calendar", tint: .blue, title: "Events", subtitle: "None scheduled")
                 }
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
                 tabs
@@ -869,11 +858,11 @@ struct CommunityLocalEventView: View {
                     .accessibilityIdentifier("community.event.interest")
                 }
                 VStack(spacing: 0) {
-                    CommunityLocalInfoRow(symbol: "clock", tint: accent, title: "Time isn’t set", subtitle: "Shown in your time zone once scheduled")
+                    ModulaInfoRow(symbol: "clock", tint: accent, title: "Time isn’t set", subtitle: "Shown in your time zone once scheduled")
                     Divider().padding(.leading, 64)
-                    CommunityLocalInfoRow(symbol: "globe", tint: .blue, title: "No place or link yet", subtitle: "Access details arrive with community events")
+                    ModulaInfoRow(symbol: "globe", tint: .blue, title: "No place or link yet", subtitle: "Access details arrive with community events")
                     Divider().padding(.leading, 64)
-                    CommunityLocalInfoRow(symbol: "person.2", tint: .purple, title: settings.interestedOnDevice ? "You’re interested on this device" : "Headcount isn’t available", subtitle: "No attendee route yet")
+                    ModulaInfoRow(symbol: "person.2", tint: .purple, title: settings.interestedOnDevice ? "You’re interested on this device" : "Headcount isn’t available", subtitle: "No attendee route yet")
                 }
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
                 VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
@@ -897,26 +886,3 @@ struct CommunityLocalEventView: View {
 
 
 /// Reference event info row: tinted icon tile, bold title, secondary detail.
-struct CommunityLocalInfoRow: View {
-    let symbol: String
-    let tint: Color
-    let title: String
-    let subtitle: String
-    var body: some View {
-        HStack(spacing: ModulaSpacing.sm) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: 40, height: 40)
-                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, ModulaSpacing.sm)
-        .frame(minHeight: 64)
-        .accessibilityElement(children: .combine)
-    }
-}
