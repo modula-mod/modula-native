@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct SavedView: View {
     var section: SavedSection = .root
@@ -9,6 +10,8 @@ struct SavedView: View {
     @State private var newFolderName = ""
     @State private var renaming: String?
     @AppStorage("saved.sort.oldestFirst") private var oldestFirst = false
+    /// Round 51: only saved posts with photos or videos.
+    @AppStorage("saved.mediaOnly") private var mediaOnly = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var folders: SavedFolderStore { SavedFolderStore.shared }
     /// Reduce Motion: every Saved animation goes through these.
@@ -124,6 +127,13 @@ struct SavedView: View {
                     // Speed: all folder counts in one pass over the saved posts (was one pass per folder).
                     let counts = SavedFolderStore.counts(of: app.saved.posts.map(\.id), assignments: folders.assignments)
                     folderChip(nil, title: "All", count: app.saved.posts.count)
+                    // Round 51: a media filter that combines with any folder.
+                    ModulaChip(title: "Media", selected: mediaOnly, symbol: "photo.on.rectangle", size: .regular) {
+                        withAnimation(chipSpring) { mediaOnly.toggle() }
+                        HapticEngine.shared.play(.selection)
+                    }
+                    .accessibilityHint("Shows only saved posts with photos or videos")
+                    .accessibilityIdentifier("saved.filter.media")
                     ForEach(folders.folders, id: \.self) { name in
                         folderChip(name, title: name, count: counts[name] ?? 0)
                             .contextMenu {
@@ -153,39 +163,32 @@ struct SavedView: View {
         }
     }
 
+    /// Round 51: the shared ModulaChip (this was a hand-built copy of it), count in the title.
     private func folderChip(_ name: String?, title: String, count: Int) -> some View {
         let on = folder == name
-        return Button {
+        return ModulaChip(title: "\(title) \(count)", selected: on,
+                          symbol: name == nil ? "bookmark.fill" : (on ? "folder.fill" : "folder"), size: .regular) {
             withAnimation(chipSpring) { folder = name }
             HapticEngine.shared.play(.selection)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: name == nil ? "bookmark.fill" : (on ? "folder.fill" : "folder"))
-                    .contentTransition(.symbolEffect(.replace))
-                Text(title).lineLimit(1)
-                Text("\(count)").monospacedDigit().foregroundStyle(on ? Color.modulaOnPrimary.opacity(0.7) : .secondary)
-                    .contentTransition(.numericText(value: Double(count)))
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(on ? Color.modulaOnPrimary : .primary)
-            .padding(.horizontal, 12).frame(minHeight: 36)
-            .background { if on { Capsule().fill(Color.modulaPrimaryFill) } }
-            .modulaGlass(in: Capsule(), interactive: true)
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityLabel("\(title), \(count) \(count == 1 ? "post" : "posts")")
         .accessibilityIdentifier("saved.folder.\(name ?? "all")")
     }
 
+    /// Round 51 speed: each post is resolved once here (search resolved every post, then the list
+    /// resolved each again); rows receive the resolved post.
     private var filteredPosts: [SocialPost] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var base = folder.map { f in app.saved.posts.filter { folders.folder(of: $0.id) == f } } ?? app.saved.posts
         if oldestFirst { base.reverse() }
-        guard !q.isEmpty else { return base }
-        return base.filter { post in
-            let p = app.posts.resolved(post)
-            return (p.text ?? "").localizedCaseInsensitiveContains(q)
+        var resolved = base.map { app.posts.resolved($0) }
+        if mediaOnly { resolved = resolved.filter { !$0.media.isEmpty } }
+        guard !q.isEmpty else { return resolved }
+        let handleQuery = q.hasPrefix("@") ? String(q.dropFirst()) : q
+        return resolved.filter { p in
+            (p.text ?? "").localizedCaseInsensitiveContains(q)
                 || (p.author?.displayName ?? "").localizedCaseInsensitiveContains(q)
+                || (!handleQuery.isEmpty && (p.author?.handle ?? "").localizedCaseInsensitiveContains(handleQuery))
         }
     }
 
@@ -197,11 +200,11 @@ struct SavedView: View {
             } else {
                 let shown = filteredPosts
                 if shown.isEmpty {
-                    Text(query.isEmpty ? "Nothing in “\(folder ?? "")” yet. Long-press a saved post to move it here." : "No saved posts match “\(query)”.")
+                    Text(emptyFilteredMessage)
                         .foregroundStyle(.secondary)
                 }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, post in
-                    SavedPostRow(post: app.posts.resolved(post), folder: folders.folder(of: post.id), folders: folders.folders, onMove: { target in
+                    SavedPostRow(post: post, folder: folders.folder(of: post.id), folders: folders.folders, onMove: { target in
                         withAnimation(snappy) { folders.assign(post.id, to: target) }
                         HapticEngine.shared.play(.success)
                     }, onNewFolder: {
@@ -225,6 +228,18 @@ struct SavedView: View {
                 Text(app.saved.posts.isEmpty ? "None yet" : "\(app.saved.posts.count) \(app.saved.posts.count == 1 ? "item" : "items")")
             }
         }
+    }
+
+    private var emptyFilteredMessage: String {
+        Self.emptyMessage(query: query, mediaOnly: mediaOnly, folder: folder)
+    }
+
+    static func emptyMessage(query: String, mediaOnly: Bool, folder: String?) -> String {
+        if !query.isEmpty { return "No saved posts match “\(query)”." }
+        if mediaOnly {
+            return folder.map { "No photos or videos in “\($0)” yet." } ?? "No saved posts with photos or videos yet."
+        }
+        return "Nothing in “\(folder ?? "")” yet. Long-press a saved post to move it here."
     }
 
     /// Unsave, then offer Undo (puts the post back in the same spot, and in the same folder).
@@ -284,7 +299,7 @@ private struct SavedPostRow: View {
                     HStack(spacing: 6) {
                         Text(post.author?.displayName ?? "Post")
                             .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(ActivityRelativeTime.string(from: post.createdAt))
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -293,7 +308,7 @@ private struct SavedPostRow: View {
                             Label(folder, systemImage: "folder.fill")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Image(systemName: "bookmark.fill")
                             .foregroundStyle(.primary)
@@ -319,6 +334,15 @@ private struct SavedPostRow: View {
                 if folder != nil {
                     Button("Remove from Folder", systemImage: "folder.badge.minus") { onMove(nil) }
                 }
+            }
+            // Round 51: share or copy the post's link from Saved.
+            ShareLink(item: ModulaShareLink.post(post.id)) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            Button("Copy Link", systemImage: "link") {
+                UIPasteboard.general.string = ModulaShareLink.post(post.id).absoluteString
+                HapticEngine.shared.play(.success)
+                app.navigation.flash("Link copied", symbol: "link")
             }
             Button("Unsave", systemImage: "bookmark.slash", role: .destructive, action: onUnsave)
         }
