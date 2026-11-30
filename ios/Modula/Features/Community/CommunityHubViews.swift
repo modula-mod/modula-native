@@ -479,15 +479,17 @@ struct CommunityBuildersView: View {
                 let shown = CommunityMemberFilter.apply(app.communities.members, filter: memberFilter, query: memberQuery)
                 ModulaSearchField(text: $memberQuery, prompt: "Search members")
                     .accessibilityIdentifier("community.members.search")
-                HStack(spacing: 8) {
-                    ForEach(CommunityMemberFilter.allCases) { f in
-                        ModulaChip(title: f.title(count: CommunityMemberFilter.apply(app.communities.members, filter: f, query: "").count),
-                                   selected: memberFilter == f) {
-                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { memberFilter = f }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
+                ModulaSegmentedControl(
+                    segments: CommunityMemberFilter.allCases.map { f in
+                        let count = CommunityMemberFilter.apply(app.communities.members, filter: f, query: "").count
+                        return .init(id: f, title: f.title, systemImage: f.symbol,
+                                     badgeCount: count > 0 ? count : nil)
+                    },
+                    selection: $memberFilter,
+                    accessibilityLabel: "Member filter",
+                    identifier: { "community.members.filter.\($0.rawValue)" }
+                )
+                .accessibilityIdentifier("community.members.filters")
                 if shown.isEmpty {
                     Text(memberQuery.isEmpty ? "No one in this group yet." : "No loaded members match “\(memberQuery)”.")
                         .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 20)
@@ -843,13 +845,21 @@ enum CommunityDirectorySort: String, CaseIterable, Identifiable {
 enum CommunityMemberFilter: String, CaseIterable, Identifiable {
     case all, staff, members
     var id: String { rawValue }
-    func title(count: Int) -> String {
+    var title: String {
         switch self {
-        case .all: "All \(count)"
-        case .staff: "Staff \(count)"
-        case .members: "Members \(count)"
+        case .all: "All"
+        case .staff: "Staff"
+        case .members: "Members"
         }
     }
+    var symbol: String {
+        switch self {
+        case .all: "person.2"
+        case .staff: "shield"
+        case .members: "person"
+        }
+    }
+    func title(count: Int) -> String { "\(title) \(count)" }
     /// Filters the loaded page(s) of members; staff (owner, admins, moderators) sort first.
     static func apply(_ members: [CommunityMember], filter: CommunityMemberFilter, query: String) -> [CommunityMember] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()

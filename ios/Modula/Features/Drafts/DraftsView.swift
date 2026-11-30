@@ -12,10 +12,20 @@ private enum DraftLibraryFilter: String, CaseIterable, Identifiable {
         case .reels: "Reels"
         }
     }
+    var symbol: String {
+        switch self {
+        case .all: "square.stack"
+        case .posts: "square.and.pencil"
+        case .stories: "circle.dashed"
+        case .inMail: "envelope"
+        case .reels: "film"
+        }
+    }
 }
 
 struct DraftsView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingDiscard: (DraftKind, String)?
     @State private var filter: DraftLibraryFilter = .all
 
@@ -57,21 +67,6 @@ struct DraftsView: View {
                         .foregroundStyle(.secondary)
                     Button("Retry Sync") { Task { await app.drafts.refresh() } }
                 }
-            }
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: ModulaSpacing.xs) {
-                        // Round 23: the shared ModulaChip (Dynamic Type height, press spring, checkmark).
-                        ForEach(DraftLibraryFilter.allCases) { option in
-                            ModulaChip(title: option.title, selected: filter == option) {
-                                filter = option
-                            }
-                        }
-                    }
-                    .padding(.vertical, ModulaSpacing.xxs)
-                }
-                .modulaHorizontalRail()
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
             if filter == .reels {
                 Section {
@@ -137,6 +132,8 @@ struct DraftsView: View {
         .navigationTitle("Drafts")
         // Inline like the rest of the app: an inherited large title stuck over the first row.
         .navigationBarTitleDisplayMode(.inline)
+        .modulaPinnedTopBar { draftsFilterBar }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: filter)
         .accessibilityIdentifier("drafts.root")
         .confirmationDialog(
             "Discard draft?",
@@ -176,6 +173,49 @@ struct DraftsView: View {
             } else {
                 // Was a silent no-op.
                 app.navigation.flash("Stories can’t be published yet. Your draft is kept.", symbol: "exclamationmark.circle")
+            }
+        }
+    }
+
+
+    /// Same shared segmented control as Activity: icon + label, counts as badges, edge-faded when it scrolls.
+    private var draftsFilterBar: some View {
+        let items = app.drafts.libraryItems
+        let counts: [DraftLibraryFilter: Int] = [
+            .all: items.count,
+            .posts: items.filter { $0.kind == .post }.count,
+            .stories: items.filter { $0.kind == .story }.count,
+            .inMail: items.filter { $0.kind == .inMail }.count,
+            .reels: 0
+        ]
+        return ModulaSegmentedControl(
+            segments: DraftLibraryFilter.allCases.map { option in
+                let count = counts[option] ?? 0
+                return .init(id: option, title: option.title, systemImage: option.symbol,
+                             badgeCount: option == .all ? nil : (count > 0 ? count : nil))
+            },
+            selection: $filter,
+            accessibilityLabel: "Drafts filter",
+            identifier: { "drafts.filter.\($0.rawValue)" }
+        )
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("drafts.filters")
+    }
+}
+
+private extension View {
+    /// Pins the shared segmented control under the navigation bar, matching Activity.
+    @ViewBuilder
+    func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            let content = bar()
+            self.safeAreaBar(edge: .top, spacing: 0) { content }
+        } else {
+            let content = bar()
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
             }
         }
     }

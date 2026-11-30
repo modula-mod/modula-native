@@ -1294,9 +1294,16 @@ final class MessagingStore {
         if let cached = chronologicalCache[id] { sorted = cached }
         else { sorted = MessagingOrdering.messagesChronological(raw); chronologicalCache[id] = sorted }
         // Disappearing messages: hide anything past `expiresAt` even before `message.expired` lands.
-        guard capabilities.features4.disappearing, sorted.contains(where: { $0.expiresAt != nil }) else { return sorted }
-        let now = Date()
-        return sorted.filter { ($0.expiresAt ?? .distantFuture) > now }
+        let visible: [Message]
+        if capabilities.features4.disappearing, sorted.contains(where: { $0.expiresAt != nil }) {
+            let now = Date()
+            visible = sorted.filter { ($0.expiresAt ?? .distantFuture) > now }
+        } else {
+            visible = sorted
+        }
+        // Keep the long-press preview snapshot current whenever a thread is in memory.
+        if !visible.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: visible) }
+        return visible
     }
 
     /// Sign-out / account switch: drop the previous account's in-memory data so the next
@@ -1326,6 +1333,7 @@ final class MessagingStore {
         threadCursors = [:]
         threadHasMore = [:]
         threadState = [:]
+        InboxChatPreviewCache.clear()
         typingPeople = [:]
         requests = []
         requestState = .idle
