@@ -1259,13 +1259,17 @@ struct ConversationListView: View {
 struct MessageUnreadSeparator: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
+        // Round 28: glass capsule with fading rules (was two flat lines).
         HStack(spacing: 8) {
-            Rectangle().fill(Color.primary.opacity(0.5)).frame(height: 1)
-            Text("New messages")
+            MessageSeparatorRule(leading: true, opacity: 0.5)
+            Label("New messages", systemImage: "sparkles")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.primary)
                 .fixedSize()
-            Rectangle().fill(Color.primary.opacity(0.5)).frame(height: 1)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .modulaGlass(in: Capsule(), interactive: false)
+            MessageSeparatorRule(leading: false, opacity: 0.5)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("New messages start here")
@@ -4528,14 +4532,23 @@ struct MessageTimeSeparator: View {
     let label: String
 
     var body: some View {
-        Text(label)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .modulaGlass(in: Capsule(), interactive: false)
-            .frame(maxWidth: .infinity)
-            .accessibilityAddTraits(.isHeader)
+        // Round 28: fading hairlines either side and a small day symbol in the glass capsule.
+        HStack(spacing: 10) {
+            MessageSeparatorRule(leading: true)
+            Label(label, systemImage: MessageDaySymbol.symbol(for: label))
+                .labelStyle(.titleAndIcon)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .modulaGlass(in: Capsule(), interactive: false)
+            MessageSeparatorRule(leading: false)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -5658,6 +5671,8 @@ struct MessageReactionsRow: View {
 struct MessagesTypingBubble: View {
     let people: [ConversationParticipant]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 28 speed: the dot wave stops while the app isn't active.
+    @Environment(\.scenePhase) private var scenePhase
 
     /// "Ana is typing", "Ana and Ben are typing", "Ana and 3 others are typing".
     private var caption: String {
@@ -5680,11 +5695,12 @@ struct MessagesTypingBubble: View {
             }
             .frame(width: people.count > 1 ? 38 : 28, height: 28, alignment: .leading)
             VStack(alignment: .leading, spacing: 3) {
-                if people.count > 1 {
-                    Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                // Round 28: the caption shows in 1:1 chats too.
+                if !people.isEmpty {
+                    Text(caption).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 // One phase-driven wave (cheaper than three repeatForever animations).
-                PhaseAnimator(reduceMotion ? [0] : [0, 1, 2]) { phase in
+                PhaseAnimator(reduceMotion || scenePhase != .active ? [0] : [0, 1, 2]) { phase in
                     HStack(spacing: 5) {
                         ForEach(0..<3, id: \.self) { index in
                             Circle()
@@ -5698,6 +5714,9 @@ struct MessagesTypingBubble: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 13)
                 .modulaGlass(in: Capsule(), interactive: false)
+                .overlay(alignment: .bottomLeading) {
+                    MessageTypingTail().offset(x: -6, y: 8)
+                }
             }
             Spacer(minLength: 48)
         }
