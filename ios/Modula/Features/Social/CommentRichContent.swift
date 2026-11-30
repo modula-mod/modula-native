@@ -438,7 +438,7 @@ struct CommentActionOverlay<Actions: View>: View {
 
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 // Shared glass emoji strip (same component as posts and Reels), server reaction set.
-                ModulaEmojiReactionStrip(
+                ModulaReactionPicker(
                     options: CommentReactionCount.allTypes.map {
                         ModulaEmojiReactionOption(id: $0, emoji: CommentReactionCount(type: $0, count: 0).emoji, title: $0.capitalized)
                     },

@@ -165,21 +165,23 @@ struct ModulaEmojiReactionOption: Identifiable, Hashable, Sendable {
     let title: String
 }
 
-/// The shared glass emoji reaction strip: post cards (long-press the heart), the comments sheet
-/// (long-press a comment) and Reels (long-press the like button) all use this one component.
+/// Round 62: THE reaction picker. Post cards (long-press the heart), the comments sheet
+/// (long-press a comment), Reels (long-press Like) and chat (hold a message) all use this one
+/// component, with the same Apple emoji rendering (`MessageEmojiLabel`, proper size, soft shadow).
 ///
-/// Every emoji is a plain Button (instant tap). Callers that drive a press-and-slide scrub pass
-/// `hoveredID`, `magnification` and `onFrame`, and the strip renders the hover lift + name label.
-struct ModulaEmojiReactionStrip: View {
+/// Motion: one entrance stagger, a press scale, and a small lift on the hovered emoji. Nothing
+/// is tied to the finger's continuous position any more (the old dock magnification fed the
+/// measured slot frames back into its own scale, so every emoji jittered while the bar was
+/// held). Reduce Motion: no stagger, no lift; the hovered emoji only gets a fill.
+struct ModulaReactionPicker: View {
     let options: [ModulaEmojiReactionOption]
     var selectedID: String? = nil
     var hoveredID: String? = nil
-    var emojiSize: CGFloat = 27
-    var slotWidth: CGFloat = 42
+    var emojiSize: CGFloat = 28
+    var slotWidth: CGFloat = 44
     /// Named coordinate space used for `onFrame` (scrub hit-testing); nil skips measuring.
     var coordinateSpace: String? = nil
     var onFrame: ((String, CGRect) -> Void)? = nil
-    var magnification: (String) -> CGFloat = { _ in 1 }
     var onPick: (ModulaEmojiReactionOption) -> Void
     /// Shows the trailing "+" (full emoji grid). Nil hides it.
     var onMore: (() -> Void)? = nil
@@ -188,28 +190,30 @@ struct ModulaEmojiReactionStrip: View {
     @State private var appeared = false
 
     static let moreID = "+"
+    /// Height of the glass pill (slots + padding), for presenters that position it.
+    static let height: CGFloat = 52
 
     private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
     var body: some View {
-        HStack(spacing: ModulaSpacing.hairline) {
+        HStack(spacing: 0) {
             ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                 slot(id: option.id, index: index, title: option.title) {
                     Button {
                         HapticEngine.shared.play(.reactionSelect)
                         onPick(option)
                     } label: {
-                        Text(option.emoji)
-                            .font(.system(size: emojiSize))
+                        MessageEmojiLabel(emoji: option.emoji, fontSize: emojiSize)
+                            .shadow(color: .black.opacity(0.14), radius: 1.5, y: 1)
                             .frame(width: slotWidth, height: 44)
                             .background {
-                                if selectedID == option.id {
-                                    Circle().fill(Color.primary.opacity(0.14)).frame(width: 38, height: 38)
+                                if selectedID == option.id || (calm && hoveredID == option.id) {
+                                    Circle().fill(Color.primary.opacity(0.14)).frame(width: 40, height: 40)
                                 }
                             }
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ModulaPressStyle(scale: 0.86, haptic: nil))
                     .accessibilityLabel(option.title)
                     .accessibilityAddTraits(selectedID == option.id ? .isSelected : [])
                 }
@@ -223,22 +227,22 @@ struct ModulaEmojiReactionStrip: View {
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(.primary)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 34, height: 34)
                             .background(Color.primary.opacity(0.1), in: Circle())
                             .frame(width: slotWidth, height: 44)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ModulaPressStyle(scale: 0.86, haptic: nil))
                     .accessibilityLabel("More reactions")
                 }
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, ModulaSpacing.hairline)
-        .modulaGlass(in: Capsule(), specular: true)
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+        .padding(.vertical, 4)
+        .modulaGlass(in: Capsule())
+        .shadow(color: .black.opacity(0.16), radius: 12, y: 5)
         // The presenter plays the open haptic (once); picks play `.reactionSelect`.
-        .onAppear { withAnimation { appeared = true } }
+        .onAppear { appeared = true }
         .onDisappear { appeared = false }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Reactions")
@@ -247,35 +251,33 @@ struct ModulaEmojiReactionStrip: View {
     @ViewBuilder
     private func slot<Content: View>(id: String, index: Int, title: String, @ViewBuilder content: () -> Content) -> some View {
         let hovered = hoveredID == id
-        let scale = magnification(id)
         content()
-            .scaleEffect(scale, anchor: .bottom)
-            .offset(y: hovered && !calm ? -12 : 0)
-            .scaleEffect(appeared || calm ? 1 : 0.3)
-            .opacity(appeared || calm ? 1 : 0)
-            .animation(calm ? nil : .spring(response: 0.34, dampingFraction: 0.62).delay(Double(index) * 0.03), value: appeared)
-            .animation(calm ? nil : .interactiveSpring(response: 0.2, dampingFraction: 0.62), value: scale)
+            // Measured BEFORE any transform, so hit-testing never moves with the visuals.
             .background {
                 if let coordinateSpace, let onFrame {
-                    // The fixed slot is measured (not the scaled glyph) so scrub hit-testing is stable.
                     Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(coordinateSpace)) } action: { onFrame(id, $0) }
                 }
             }
+            .scaleEffect(hovered && !calm ? 1.22 : 1, anchor: .bottom)
+            .offset(y: hovered && !calm ? -8 : 0)
+            .animation(calm ? nil : .snappy(duration: 0.16), value: hovered)
+            // One entrance stagger, then nothing moves on its own.
+            .scaleEffect(appeared || calm ? 1 : 0.4)
+            .opacity(appeared || calm ? 1 : 0)
+            .animation(calm ? nil : .spring(response: 0.32, dampingFraction: 0.72).delay(Double(index) * 0.025), value: appeared)
             .overlay(alignment: .top) {
                 if hovered {
                     Text(title)
                         .font(.caption2.weight(.semibold))
-                        .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, ModulaSpacing.xs)
                         .padding(.vertical, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), interactive: false)
-                        .offset(y: calm ? -30 : -62)
-                        .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
+                        .offset(y: calm ? -30 : -46)
+                        .transition(.opacity)
                         .allowsHitTesting(false)
                 }
             }
-            .animation(calm ? nil : .snappy(duration: 0.18), value: hovered)
             .zIndex(hovered ? 2 : 0)
     }
 }

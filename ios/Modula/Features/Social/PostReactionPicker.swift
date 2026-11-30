@@ -19,7 +19,9 @@ final class LocalEmojiReactionStore {
     }
 }
 
-/// Compact floating glass reaction bar anchored near Like. Selection stays local until release.
+/// Floating reaction picker anchored near Like on standard post cards and the action rail.
+/// Round 62: a thin wrapper over the shared ModulaReactionPicker (same emoji, same look as
+/// the Home feed card, comments, Reels and chat); it maps emoji to the server's reactions.
 struct PostReactionPicker: View {
     let current: SocialReaction?
     var multiEnabled: Bool
@@ -28,89 +30,53 @@ struct PostReactionPicker: View {
     var onCancel: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var store = LocalEmojiReactionStore.shared
     @State private var showsEmojiPanel = false
     @State private var burst: String?
     @State private var burstTrigger = 0
 
-    private var candidates: [SocialReaction] {
-        multiEnabled ? SocialReaction.allCases : [.like]
+    private var options: [PostEmojiReaction] {
+        multiEnabled ? PostEmojiReaction.quick : [PostEmojiReaction.heart]
     }
 
-    private var customEmoji: String? { postID.flatMap { store.emoji(for: $0) } }
+    private var selectedEmoji: String? {
+        guard current != nil else { return nil }
+        return postID.flatMap { PostEmojiReactionStore.shared.emoji(for: $0) } ?? current?.emoji ?? PostEmojiReaction.heart.emoji
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("React")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, ModulaSpacing.xxs)
-            ModulaGlassGroup(spacing: 8) {
-                HStack(spacing: 6) {
-                    ModulaReactionBar(
-                        items: candidates.map {
-                            ModulaReactionItem(id: $0, title: $0.accessibilityName, systemImage: $0.systemImage)
-                        },
-                        selectedID: current,
-                        compact: false,
-                        maximumVisibleItems: 8,
-                        onSelect: { reaction in fire(symbol: reaction?.systemImage) { onSelect(reaction) } },
-                        onOverflow: nil
-                    )
-                    if let customEmoji {
-                        Button { setCustom(nil) } label: {
-                            Text(customEmoji).font(.system(size: 24)).frame(width: 46, height: 52)
-                        }
-                        .buttonStyle(.plain)
-                        .modulaGlass(in: Capsule(), interactive: true)
-                        .accessibilityLabel("Remove \(customEmoji) reaction")
-                    }
-                    if postID != nil {
-                        Button {
-                            HapticEngine.shared.play(.selection)
-                            showsEmojiPanel = true
-                        } label: {
-                            Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).frame(width: 46, height: 52)
-                        }
-                        .buttonStyle(.plain)
-                        .modulaGlass(in: Circle(), interactive: true)
-                        .accessibilityLabel("Any emoji")
-                    }
-                }
-            }
-            if customEmoji != nil {
-                Text("Emoji reactions stay on this device")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, ModulaSpacing.xxs)
-            }
-        }
-        .padding(ModulaSpacing.xs)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
+        ModulaReactionPicker(
+            options: options.map { ModulaEmojiReactionOption(id: $0.emoji, emoji: $0.emoji, title: $0.title) },
+            selectedID: selectedEmoji,
+            onPick: { pick($0.emoji) },
+            onMore: postID == nil || !multiEnabled ? nil : { showsEmojiPanel = true }
+        )
         .overlay { PickerReactionBurst(glyph: burst, trigger: burstTrigger).allowsHitTesting(false) }
         .sheet(isPresented: $showsEmojiPanel) {
             ModulaEmojiGrid { emoji in
                 showsEmojiPanel = false
-                setCustom(emoji)
+                pick(emoji)
             }
             .padding(.top, ModulaSpacing.sm)
             .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }
+        .accessibilityAction(.escape) { onCancel() }
         .accessibilityIdentifier("post.reaction.picker")
     }
 
-    private func setCustom(_ emoji: String?) {
-        guard let postID else { return }
-        store.set(emoji, for: postID)
-        if let emoji { fire(glyph: emoji) {} } else { HapticEngine.shared.play(.selection) }
+    private func pick(_ emoji: String) {
+        let removing = selectedEmoji == emoji
+        let option = PostEmojiReaction.custom(emoji)
+        if let postID {
+            PostEmojiReactionStore.shared.set(removing || emoji == PostEmojiReaction.heart.emoji ? nil : emoji, for: postID)
+        }
+        fire(glyph: removing ? nil : emoji) { onSelect(removing ? nil : option.reaction) }
     }
 
     /// Plays the burst, then commits (immediately when Reduce Motion is on).
-    private func fire(symbol: String? = nil, glyph: String? = nil, then commit: @escaping () -> Void) {
-        guard !reduceMotion, symbol != nil || glyph != nil else { commit(); return }
-        burst = glyph ?? symbol.map { "sf:\($0)" }
+    private func fire(glyph: String?, then commit: @escaping () -> Void) {
+        guard !reduceMotion, let glyph else { commit(); return }
+        burst = glyph
         burstTrigger += 1
         // Speed: commit (optimistic update + network) almost immediately; the burst keeps playing.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: commit)

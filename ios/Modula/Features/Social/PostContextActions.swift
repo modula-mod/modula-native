@@ -1014,8 +1014,13 @@ struct PostMenuButton<Label: View>: View {
 /// that control owns long-press for the emoji picker via `exclusiveReactionLongPress`.
 struct PostMenuLongPress: ViewModifier {
     var enabled: Bool = true
+    /// Round 62: which feed card the preview renders (the same component the feed shows).
+    var previewStyle: PostCardStyle = .standard
     var makeRequest: (CGRect) -> PostMenuRequest
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    /// Width of the card chrome, read when the menu opens (a box: no re-render on scroll).
+    @State private var widthBox = ModulaFrameBox()
 
     func body(content: Content) -> some View {
         let sample = makeRequest(.zero)
@@ -1043,8 +1048,18 @@ struct PostMenuLongPress: ViewModifier {
                     onSelect: run
                 )
             } preview: {
-                PostLivePreview(post: app.posts.resolved(sample.post), accent: app.appearance.liveAccent)
+                // Round 62: the SAME post card the feed renders (title, media, header, footer, "…"),
+                // non-interactive, on the feed's own background. Reuses the cached resolved post.
+                PostMenuPreviewCard(
+                    post: app.posts.resolved(sample.post),
+                    isOwn: sample.isOwn,
+                    style: previewStyle,
+                    width: widthBox.frame.width > 0 ? widthBox.frame.width : PostMenuPreviewCard.fallbackWidth,
+                    background: ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
+                )
+                .environment(app)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widthBox.frame.size.width = $0 }
         } else {
             content
         }
@@ -1075,95 +1090,37 @@ struct PostReactionPalette: View {
     }
 }
 
-/// Context-menu preview: a compact glass card of the post (author, text, first image,
-/// engagement). Self-contained — no app environment needed in the preview host.
-struct PostLivePreview: View {
+/// Round 62: the long-press preview IS the feed card: `PostCard` in its feed style with no-op
+/// actions and hit-testing off (the old `PostLivePreview` copy dropped the title, media and
+/// footer and sat on a tinted slab). No video coordinator, so videos show their poster frame.
+struct PostMenuPreviewCard: View {
     let post: SocialPost
-    var accent: Color
+    var isOwn: Bool
+    var style: PostCardStyle
+    var width: CGFloat
+    var background: Color
+
+    @MainActor static var fallbackWidth: CGFloat { UIScreen.main.bounds.width - 2 * ModulaLayout.contentInset }
 
     var body: some View {
-        let media = post.media.first
-        let imageURL = media.flatMap { $0.thumbnailURL ?? $0.previewURL ?? ($0.isVideo ? nil : $0.url) }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(accent.gradient)
-                    .frame(width: 34, height: 34)
-                    .overlay {
-                        Text(String((post.author?.displayName ?? "?").prefix(1)).uppercased())
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                    }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(post.author?.displayName ?? "Post")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let handle = post.author?.handle {
-                        Text("@\(handle) · \(post.createdAt.formatted(.relative(presentation: .named)))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            if let text = post.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                Text(text)
-                    .font(.callout)
-                    .lineLimit(imageURL == nil ? 8 : 3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let imageURL {
-                AsyncImage(url: imageURL) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Rectangle().fill(accent.opacity(0.18))
-                    }
-                }
-                .frame(height: 210)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-                .overlay(alignment: .topTrailing) {
-                    if media?.isVideo == true {
-                        Image(systemName: "play.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(7)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .padding(ModulaSpacing.xs)
-                    }
-                }
-            }
-            HStack(spacing: 14) {
-                Label("\(max(post.likeCount, post.engagement.reactionCount))", systemImage: post.viewerReaction?.systemImage ?? (post.liked ? "heart.fill" : "heart"))
-                    .foregroundStyle(post.liked || post.viewerReaction != nil ? accent : .secondary)
-                Label("\(post.replyCount)", systemImage: "bubble.right")
-                if post.saved { Label("Saved", systemImage: "bookmark.fill") }
-                Spacer(minLength: 0)
-            }
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-        .padding(ModulaSpacing.md)
-        .frame(width: 330)
-        .background {
-            ZStack {
-                Rectangle().fill(.regularMaterial)
-                LinearGradient(colors: [accent.opacity(0.16), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        PostCard(
+            post: post,
+            isOwnPost: isOwn,
+            onOpenPost: {}, onOpenAuthor: {}, onLike: {}, onComment: {}, onRepost: {}, onSave: {},
+            style: style
+        )
+        .padding(.horizontal, style == .standard ? ModulaSpacing.sm : 0)
+        .frame(width: width)
+        .background(background)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
     }
 }
 
 extension View {
-    func postMenuLongPress(enabled: Bool = true, makeRequest: @escaping (CGRect) -> PostMenuRequest) -> some View {
-        modifier(PostMenuLongPress(enabled: enabled, makeRequest: makeRequest))
+    func postMenuLongPress(enabled: Bool = true, previewStyle: PostCardStyle = .standard,
+                           makeRequest: @escaping (CGRect) -> PostMenuRequest) -> some View {
+        modifier(PostMenuLongPress(enabled: enabled, previewStyle: previewStyle, makeRequest: makeRequest))
     }
 
     /// Press-and-hold on the like control: opens the reaction picker and never the post preview.

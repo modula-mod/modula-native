@@ -653,7 +653,7 @@ struct ReelPageView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { closeReactions() }
                     .accessibilityHidden(true)
-                ModulaEmojiReactionStrip(
+                ModulaReactionPicker(
                     options: PostEmojiReaction.quick.map { ModulaEmojiReactionOption(id: $0.emoji, emoji: $0.emoji, title: $0.title) },
                     selectedID: resolved.liked ? (PostEmojiReactionStore.shared.emoji(for: resolved.id) ?? PostEmojiReaction.heart.emoji) : nil,
                     onPick: { option in react(option.emoji) },

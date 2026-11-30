@@ -1440,7 +1440,8 @@ struct HomeMascotCompanion: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var brain = MascotBrain()
-    @State private var x: CGFloat = 0.84
+    @State private var x: CGFloat = 0.88
+    @State private var keyboardUp = false
     @State private var facesLeft = false
     @State private var lift: CGFloat = 0
     @State private var drag: CGSize = .zero
@@ -1448,6 +1449,21 @@ struct HomeMascotCompanion: View {
     @State private var napping = false
     private var wardrobe = MascotWardrobeStore.shared
     private let size: CGFloat = 28
+    /// Round 62: true while Home shows a sheet (comments, editor); the companion steps aside.
+    private let hidden: Bool
+
+    /// Round 62: strip kept clear above the bottom edge so the companion never sits on the
+    /// tab bar, the bottom accessory/dock or a composer.
+    static let bottomReserve: CGFloat = 72
+    /// Round 62: strolling stays docked to the trailing edge instead of crossing the feed.
+    static let strollRange: ClosedRange<CGFloat> = 0.74...0.94
+
+    init(hidden: Bool = false) {
+        self.hidden = hidden
+    }
+
+    /// Hidden whenever a sheet or the keyboard is up.
+    static func concealed(hidden: Bool, keyboardUp: Bool) -> Bool { hidden || keyboardUp }
 
     /// Last time the user did something on Home (scroll, tap, reaction).
     @MainActor static var lastActivity = Date()
@@ -1463,9 +1479,9 @@ struct HomeMascotCompanion: View {
                 let parked = parkX >= 0 && parkY >= 0
                 let base: CGPoint = parked
                     ? CGPoint(x: min(max(parkX * geo.size.width, box.width / 2), geo.size.width - box.width / 2),
-                              y: min(max(parkY * geo.size.height, box.height / 2), geo.size.height - box.height / 2))
+                              y: min(max(parkY * geo.size.height, box.height / 2), geo.size.height - Self.bottomReserve - box.height / 2))
                     : CGPoint(x: min(max(x * geo.size.width, box.width / 2), geo.size.width - box.width / 2),
-                              y: geo.size.height - box.height / 2 + 6 - lift)
+                              y: geo.size.height - Self.bottomReserve - box.height / 2 + 6 - lift)
                 Group {
                     if MolibooPortrait.usesPortrait(kindRaw) {
                         MolibooPortraitCompanion(characterID: kindRaw, size: size, animated: !napping)   // MOL-03: lightweight 3D look
@@ -1500,10 +1516,10 @@ struct HomeMascotCompanion: View {
                                 var t = Transaction(); t.disablesAnimations = true
                                 withTransaction(t) {
                                     drag = .zero
-                                    if end.y > geo.size.height - box.height * 1.1 {
-                                        // Dropped on the bottom edge: back to strolling from here.
+                                    if end.y > geo.size.height - Self.bottomReserve - box.height * 1.1 {
+                                        // Dropped on the bottom edge: back to strolling, docked to the side.
                                         parkX = -1; parkY = -1
-                                        x = max(0, min(1, end.x / max(geo.size.width, 1)))
+                                        x = min(max(end.x / max(geo.size.width, 1), Self.strollRange.lowerBound), Self.strollRange.upperBound)
                                     } else {
                                         parkX = Double(max(0, min(1, end.x / max(geo.size.width, 1))))
                                         parkY = Double(max(0, min(1, end.y / max(geo.size.height, 1))))
@@ -1533,6 +1549,12 @@ struct HomeMascotCompanion: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(named: "Hide Home companion") { enabled = false }
             }
+            .opacity(Self.concealed(hidden: hidden, keyboardUp: keyboardUp) ? 0 : 1)
+            .allowsHitTesting(!Self.concealed(hidden: hidden, keyboardUp: keyboardUp))
+            .accessibilityHidden(Self.concealed(hidden: hidden, keyboardUp: keyboardUp))
+            .animation(calm ? nil : .smooth(duration: 0.2), value: Self.concealed(hidden: hidden, keyboardUp: keyboardUp))
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
             .transition(.opacity)
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
@@ -1562,7 +1584,7 @@ struct HomeMascotCompanion: View {
                 continue
             }
             if napping { wake() }
-            guard !dragging, !calm, parkX < 0 else { continue }
+            guard !dragging, !calm, parkX < 0, !Self.concealed(hidden: hidden, keyboardUp: keyboardUp) else { continue }
             let roll = Double.random(in: 0...1)
             if roll < 0.55 {
                 await walk()
@@ -1575,9 +1597,9 @@ struct HomeMascotCompanion: View {
     }
 
     private func walk() async {
-        let target = CGFloat.random(in: 0.08...0.92)
+        let target = CGFloat.random(in: Self.strollRange)
         let distance = abs(target - x)
-        guard distance > 0.1 else { return }
+        guard distance > 0.06 else { return }
         facesLeft = target < x
         let duration = Double(distance) * 6.5
         withAnimation(.linear(duration: duration)) { x = target }

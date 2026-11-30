@@ -541,6 +541,9 @@ struct PostCommentsView: View {
     var postAuthorID: String? = nil
     /// Bumped by the host (post detail) to scroll to the conversation and focus the composer.
     var focusComposerRequest: Int = 0
+    /// Round 62: tells the hosting sheet the keyboard/composer is active, so it can hold the
+    /// large detent (a medium sheet lifted by the keyboard pushed the header off-screen).
+    var onComposingChange: ((Bool) -> Void)? = nil
 
     @Environment(AppEnvironment.self) private var app
     @State private var store: PostCommentsStore?
@@ -702,9 +705,15 @@ struct PostCommentsView: View {
             guard case .success(let urls) = result, let url = urls.first else { return }
             Task { await store?.addFile(url) }
         }
-        .onChange(of: mediaPanelActive) { _, open in if open { onExpand?() } }
+        .onChange(of: mediaPanelActive) { _, open in
+            if open { onExpand?() }
+            onComposingChange?(open || composerFocused)
+        }
         // Writing a comment gets the full sheet, so the feed never shows behind the composer.
-        .onChange(of: composerFocused) { _, focused in if focused { onExpand?() } }
+        .onChange(of: composerFocused) { _, focused in
+            if focused { onExpand?() }
+            onComposingChange?(focused || mediaPanelActive)
+        }
         .onChange(of: mediaStage) { _, stage in if stage.isExpanded { onExpand?() } }
         .fullScreenCover(isPresented: $showsCamera) {
             CommentCameraPicker { image in Task { await store?.addCameraImage(image) } }
@@ -1244,61 +1253,85 @@ struct PostCommentsView: View {
         return scheme == "http" || scheme == "https"
     }
 
+    /// Round 62: heart over its count in a fixed trailing column, level with the byline.
+    private func commentLikeButton(_ comment: SocialComment, store: PostCommentsStore) -> some View {
+        let liked = comment.viewerReaction == "like"
+        return Button {
+            Task { await store.react(comment, type: "like") }
+            HapticEngine.shared.play(.confirmation)
+        } label: {
+            VStack(spacing: 1) {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(liked ? Color.red : Color.secondary)
+                    .symbolEffect(.bounce, value: liked)
+                Text(comment.likeCount > 0 ? "\(comment.likeCount)" : " ")
+                    .font(.caption2.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+            .frame(width: 36, height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(liked ? "Unlike" : "Like")
+        .accessibilityValue(comment.likeCount > 0 ? "\(comment.likeCount)" : "")
+    }
+
     private func commentRow(_ comment: SocialComment, store: PostCommentsStore, indented: Bool = false) -> some View {
         // Round 38 speed: per-row values computed once (ViewThatFits builds both layouts).
         let stamp = ActivityRelativeTime.string(from: comment.createdAt)
         let hasSpoiler = ModulaRichText.hasSpoiler(comment.text)
+        // Round 62: replies indent so their avatar lines up under the parent's text (no accent
+        // bar); the like button sits in a fixed trailing column level with the name.
+        let avatarSize: CGFloat = indented ? 26 : 34
         return HStack(alignment: .top, spacing: 10) {
             if indented {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(app.appearance.liveAccent.opacity(0.35))
-                    .frame(width: 2)
-                    .padding(.vertical, ModulaSpacing.xxs)
-                Color.clear.frame(width: 8)
+                Color.clear.frame(width: 34)
             }
             if let author = comment.author {
                 Button { openProfile(author.routeID) } label: {
-                    ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 32)
+                    ModulaAvatar(initials: author.initials, url: author.avatarURL, size: avatarSize)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open \(author.displayName)’s profile")
             } else {
-                Circle().fill(Color.primary.opacity(0.08)).frame(width: 32, height: 32)
+                Circle().fill(Color.primary.opacity(0.08)).frame(width: avatarSize, height: avatarSize)
             }
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: ModulaSpacing.xs) {
-                    Text(comment.author?.displayName ?? "Someone")
-                        .font(.subheadline.weight(.semibold))
-                    Text(stamp)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if comment.isEdited {
-                        Text("Edited").font(.caption2).foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: ModulaSpacing.xs) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        CommentRowByline(
+                            name: comment.author?.displayName ?? "Someone",
+                            handle: comment.author?.handle,
+                            stamp: stamp,
+                            edited: comment.isEdited
+                        )
+                        if isOP(comment) || comment.pinned {
+                            HStack(spacing: ModulaSpacing.xxs) {
+                                if isOP(comment) {
+                                    Text("Author")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundStyle(.primary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Color.primary.opacity(0.08), in: Capsule())
+                                        .accessibilityLabel("Original poster")
+                                }
+                                if comment.pinned {
+                                    Label("Pinned", systemImage: "pin.fill")
+                                        .font(.caption2.weight(.bold))
+                                        .labelStyle(.titleAndIcon)
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Color.primary.opacity(0.06), in: Capsule())
+                                }
+                            }
+                        }
                     }
-                    if isOP(comment) {
-                        Text("Author")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(app.appearance.liveAccent)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(app.appearance.liveAccent.opacity(0.14), in: Capsule())
-                            .accessibilityLabel("Original poster")
-                    }
-                    if comment.pinned {
-                        Label("Pinned", systemImage: "pin.fill")
-                            .font(.caption2.weight(.bold))
-                            .labelStyle(.titleAndIcon)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .modulaGlass(in: Capsule(), interactive: false)
-                    }
-                    }
-                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                        Text(comment.author?.displayName ?? "Someone").font(.subheadline.weight(.semibold))
-                        Text(stamp).font(.caption).foregroundStyle(.secondary)
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    commentLikeButton(comment, store: store)
                 }
                 if let quoted = comment.quoted {
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
@@ -1358,58 +1391,33 @@ struct PostCommentsView: View {
                         Task { await store.react(comment, type: type) }
                     }
                 }
-                if indented, let parentID = comment.parentID {
-                    Button {
-                        scrollTarget = parentID
-                        HapticEngine.shared.play(.selection)
-                        flash(parentID)
-                    } label: {
-                        Label("Parent", systemImage: "arrow.up.to.line")
-                    }
-                    .accessibilityLabel("Jump to parent comment")
-                }
-                HStack(spacing: 6) {
+                HStack(spacing: ModulaSpacing.md) {
                     Button {
                         store.quoting = nil
                         store.replyingTo = comment
                         composerFocused = true
                         HapticEngine.shared.play(.selection)
                     } label: {
-                        Label("Reply", systemImage: "arrowshape.turn.up.left")
-                            .labelStyle(.titleAndIcon)
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 30)
-                            .modulaGlass(in: Capsule(), interactive: false)
-                            .frame(minHeight: 44)
+                        Text("Reply")
+                            .frame(minHeight: 32)
                             .contentShape(Rectangle())
                     }
                     .accessibilityIdentifier("comment.reply")
-                    Button {
-                        Task { await store.react(comment, type: "like") }
-                        HapticEngine.shared.play(.confirmation)
-                    } label: {
-                        HStack(spacing: ModulaSpacing.xxs) {
-                            Image(systemName: comment.viewerReaction == "like" ? "heart.fill" : "heart")
-                                .foregroundStyle(comment.viewerReaction == "like" ? Color.red : Color.secondary)
-                                .symbolEffect(.bounce, value: comment.viewerReaction == "like")
-                            if comment.likeCount > 0 {
-                                Text("\(comment.likeCount)")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(comment.viewerReaction == "like" ? Color.red.opacity(0.9) : Color.secondary)
-                                    .contentTransition(.numericText())
-                            }
+                    if indented, let parentID = comment.parentID {
+                        Button {
+                            scrollTarget = parentID
+                            HapticEngine.shared.play(.selection)
+                            flash(parentID)
+                        } label: {
+                            Label("Parent", systemImage: "arrow.up.to.line")
                         }
+                        .accessibilityLabel("Jump to parent comment")
                     }
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-                    .accessibilityLabel(comment.viewerReaction == "like" ? "Unlike" : "Like")
-                    .accessibilityValue(comment.likeCount > 0 ? "\(comment.likeCount)" : "")
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .buttonStyle(.plain)
-                .frame(minHeight: 44, alignment: .leading)
+                .frame(minHeight: 32, alignment: .leading)
             }
         }
         .padding(.vertical, ModulaSpacing.hairline)
@@ -1856,10 +1864,14 @@ struct PostCommentsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedDetent: ModulaSheetDetent = .medium
+    /// Round 62: while writing, the sheet is large-only, so the keyboard never lifts a medium
+    /// sheet (which pushed the header behind the Dynamic Island and hid the composer).
+    @State private var composing = false
 
     /// The 30% compact detent leaves no room for header + composer on small
     /// phones (iPhone SE/mini) or at accessibility text sizes; drop it there.
     private var detents: [ModulaSheetDetent] {
+        if composing { return [.large] }
         let screenHeight = UIScreen.main.bounds.height
         if screenHeight < 750 || dynamicTypeSize.isAccessibilitySize {
             return [.medium, .large]
@@ -1878,19 +1890,33 @@ struct PostCommentsSheet: View {
                     HapticEngine.shared.play(.selection)
                     dismiss()
                 },
-                onExpand: {
-                    if selectedDetent != .large {
-                        // Plain ease alongside the keyboard (no spring fighting the system curve).
-                        withAnimation(.easeOut(duration: 0.25)) { selectedDetent = .large }
-                    }
-                },
+                onExpand: { expand() },
                 commentCount: commentCount,
-                postAuthorID: postAuthorID
+                postAuthorID: postAuthorID,
+                onComposingChange: { active in
+                    if active { expand(instant: true) }
+                    composing = active
+                }
             )
         }
     }
 }
 
+
+extension PostCommentsSheet {
+    /// Grow to the large detent. With the keyboard coming up it snaps (no second animation
+    /// fighting the keyboard's), otherwise a plain ease.
+    fileprivate func expand(instant: Bool = false) {
+        guard selectedDetent != .large else { return }
+        if instant {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { selectedDetent = .large }
+        } else {
+            withAnimation(.easeOut(duration: 0.25)) { selectedDetent = .large }
+        }
+    }
+}
 
 struct PendingCommentMedia: Identifiable, Equatable {
     enum Kind: Equatable { case image, video, gif, sticker, poll, location, voice, file }
@@ -2220,4 +2246,24 @@ final class CommentListMemo {
     var filter: CommentFilter = .everyone
     var roots: [SocialComment] = []
     var repliesByParent: [SocialCommentID: [SocialComment]] = [:]
+}
+
+
+/// Round 62: one wrapping byline for a comment: name, @handle, time and "Edited" flow as a
+/// single Text, so a long name wraps instead of pushing the time off or truncating.
+struct CommentRowByline: View {
+    let name: String
+    var handle: String?
+    let stamp: String
+    var edited = false
+
+    var body: some View {
+        let handleText = (handle?.isEmpty == false) ? "  @\(handle!.hasPrefix("@") ? String(handle!.dropFirst()) : handle!)" : ""
+        (Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+         + Text(handleText).font(.caption).foregroundStyle(.secondary)
+         + Text("  ·  \(stamp)").font(.caption).foregroundStyle(.secondary)
+         + Text(edited ? "  ·  Edited" : "").font(.caption).foregroundStyle(.secondary))
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel([name, handle.map { "@\($0)" }, stamp, edited ? "Edited" : nil].compactMap { $0 }.joined(separator: ", "))
+    }
 }

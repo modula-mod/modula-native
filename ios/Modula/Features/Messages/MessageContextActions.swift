@@ -361,49 +361,19 @@ struct MessageFocusOverlay: View {
         .accessibilityAddTraits(.isButton)
     }
 
+    /// Round 62: the shared ModulaReactionPicker (same component and emoji rendering as posts,
+    /// comments and Reels). Picking your current reaction again removes it.
     private var reactionBar: some View {
-        HStack(spacing: 0) {
-            // Round 60: emoji pop in one after another from the bubble's side; the current
-            // reaction sits in a filled disc with a small dot beneath (plain fade under Reduce Motion).
-            ForEach(Array(Self.quickReactions.enumerated()), id: \.element) { offset, emoji in
-                Button {
-                    select(.init(id: "react:\(emoji)", title: emoji))
-                } label: {
-                    MessageEmojiLabel(emoji: emoji, fontSize: currentReaction == emoji ? 30 : 28)
-                        .frame(width: 44, height: 44)
-                        .background {
-                            if currentReaction == emoji { Circle().fill(Color.primary.opacity(0.16)) }
-                        }
-                        .overlay(alignment: .bottom) {
-                            if currentReaction == emoji {
-                                Circle().fill(Color.primary).frame(width: 4, height: 4).offset(y: 5).accessibilityHidden(true)
-                            }
-                        }
-                        .scaleEffect(shown || reduceMotion ? 1 : 0.4)
-                        .opacity(shown ? 1 : 0)
-                        .animation(reduceMotion ? .easeOut(duration: 0.12)
-                                   : .spring(response: 0.3, dampingFraction: 0.62).delay(0.03 * Double(offset)), value: shown)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(ModulaPressStyle(scale: 0.85, haptic: .selection))
-                .accessibilityLabel(currentReaction == emoji ? "Remove \(emoji) reaction" : "React \(emoji)")
-            }
-            Button {
-                onMoreReactions()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Color.primary.opacity(0.08)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("More reactions")
-        }
-        .padding(.horizontal, ModulaSpacing.xs)
+        ModulaReactionPicker(
+            options: Self.quickReactions.map { emoji in
+                ModulaEmojiReactionOption(id: emoji, emoji: emoji,
+                                          title: currentReaction == emoji ? "Remove \(emoji) reaction" : "React \(emoji)")
+            },
+            selectedID: currentReaction,
+            onPick: { option in select(.init(id: "react:\(option.emoji)", title: option.emoji)) },
+            onMore: { onMoreReactions() }
+        )
         .frame(height: MessageFocusLayout.barHeight)
-        .modulaGlass(in: Capsule(), interactive: true)
         .accessibilityIdentifier("messages.focus.reactions")
     }
 

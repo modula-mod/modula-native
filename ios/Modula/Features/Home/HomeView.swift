@@ -138,9 +138,9 @@ struct HomeView: View {
         }
         .overlay(alignment: .bottom) {
             if visibleSections.contains(.moliboo) {
-                HomeMascotCompanion()
+                HomeMascotCompanion(hidden: commentsPost != nil || editingHome)
                     .padding(.horizontal, 8)
-                    .frame(height: 260)
+                    .frame(height: 260 + HomeMascotCompanion.bottomReserve)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
