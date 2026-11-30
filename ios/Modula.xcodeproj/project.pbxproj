@@ -272,6 +272,9 @@
 		A50100000000000000000004 /* OnboardingModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000004 /* OnboardingModels.swift */; };
 		A50100000000000000000005 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000005 /* OnboardingView.swift */; };
 		5B5F77E631D19C97DDC98933 /* OnboardingMolibooPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FA65F77E631D19C97DDC989 /* OnboardingMolibooPicker.swift */; };
+		BF9F563F50E34305BA4487E0 /* OnboardingFinaleCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 723E29C1BF9F563F50E34305 /* OnboardingFinaleCard.swift */; };
+		5DD345D4610D12DCAF92BEAA /* DiscoverSearchRollingHint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01347DCF5DD345D4610D12DC /* DiscoverSearchRollingHint.swift */; };
+		1219781CBA5DC0E14BCD7652 /* ActivityWeekSparkline.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0A493FF1219781CBA5DC0E1 /* ActivityWeekSparkline.swift */; };
 		L50100000000000000000001 /* OnboardingLandingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000001 /* OnboardingLandingView.swift */; };
 		L50100000000000000000002 /* OnboardingLandingModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000002 /* OnboardingLandingModels.swift */; };
 		L50100000000000000000003 /* OnboardingLandingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000003 /* OnboardingLandingTests.swift */; };
@@ -284,6 +287,7 @@
 		AD4606990CCA5EE8534AC92F /* Round6Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */; };
 		CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 122C4F626DFC4E29DFAA887A /* Round5Tests.swift */; };
 		89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1877A26A89ADFD9EF44A709D /* Round7Tests.swift */; };
+		78D28FAF8F3512A2B86EB876 /* Round18Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 669AA32C78D28FAF8F3512A2 /* Round18Tests.swift */; };
 		F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3427042EF308FB884AB67F5B /* Round8Tests.swift */; };
 		C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */; };
 		ED646B76B3D4C6D32A2453CE /* Round10Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38D20066ED646B76B3D4C6D3 /* Round10Tests.swift */; };
@@ -844,6 +848,9 @@
 		A40100000000000000000004 /* OnboardingModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingModels.swift; path = Features/Onboarding/OnboardingModels.swift; sourceTree = "<group>"; };
 		A40100000000000000000005 /* OnboardingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingView.swift; path = Features/Onboarding/OnboardingView.swift; sourceTree = "<group>"; };
 		5FA65F77E631D19C97DDC989 /* OnboardingMolibooPicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingMolibooPicker.swift; path = Features/Onboarding/OnboardingMolibooPicker.swift; sourceTree = "<group>"; };
+		723E29C1BF9F563F50E34305 /* OnboardingFinaleCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingFinaleCard.swift; path = Features/Onboarding/OnboardingFinaleCard.swift; sourceTree = "<group>"; };
+		01347DCF5DD345D4610D12DC /* DiscoverSearchRollingHint.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverSearchRollingHint.swift; path = Features/Discover/DiscoverSearchRollingHint.swift; sourceTree = "<group>"; };
+		E0A493FF1219781CBA5DC0E1 /* ActivityWeekSparkline.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ActivityWeekSparkline.swift; path = Features/Activity/ActivityWeekSparkline.swift; sourceTree = "<group>"; };
 		L40100000000000000000001 /* OnboardingLandingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingLandingView.swift; path = Features/Onboarding/OnboardingLandingView.swift; sourceTree = "<group>"; };
 		L40100000000000000000002 /* OnboardingLandingModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingLandingModels.swift; path = Features/Onboarding/OnboardingLandingModels.swift; sourceTree = "<group>"; };
 		L40100000000000000000003 /* OnboardingLandingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OnboardingLandingTests.swift; sourceTree = "<group>"; };
@@ -856,6 +863,7 @@
 		2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round6Tests.swift; sourceTree = "<group>"; };
 		122C4F626DFC4E29DFAA887A /* Round5Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round5Tests.swift; sourceTree = "<group>"; };
 		1877A26A89ADFD9EF44A709D /* Round7Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round7Tests.swift; path = Round7Tests.swift; sourceTree = "<group>"; };
+		669AA32C78D28FAF8F3512A2 /* Round18Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round18Tests.swift; path = Round18Tests.swift; sourceTree = "<group>"; };
 		3427042EF308FB884AB67F5B /* Round8Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round8Tests.swift; sourceTree = "<group>"; };
 		C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round9Tests.swift; sourceTree = "<group>"; };
 		38D20066ED646B76B3D4C6D3 /* Round10Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round10Tests.swift; sourceTree = "<group>"; };
@@ -1238,6 +1246,7 @@
 				2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */,
 				122C4F626DFC4E29DFAA887A /* Round5Tests.swift */,
 				1877A26A89ADFD9EF44A709D /* Round7Tests.swift */,
+				669AA32C78D28FAF8F3512A2 /* Round18Tests.swift */,
 				3427042EF308FB884AB67F5B /* Round8Tests.swift */,
 				C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */,
 				38D20066ED646B76B3D4C6D3 /* Round10Tests.swift */,
@@ -1503,6 +1512,9 @@
 				A40100000000000000000004 /* OnboardingModels.swift */,
 				A40100000000000000000005 /* OnboardingView.swift */,
 				5FA65F77E631D19C97DDC989 /* OnboardingMolibooPicker.swift */,
+				723E29C1BF9F563F50E34305 /* OnboardingFinaleCard.swift */,
+				01347DCF5DD345D4610D12DC /* DiscoverSearchRollingHint.swift */,
+				E0A493FF1219781CBA5DC0E1 /* ActivityWeekSparkline.swift */,
 				L40100000000000000000001 /* OnboardingLandingView.swift */,
 				L40100000000000000000002 /* OnboardingLandingModels.swift */,
 				A40100000000000000000006 /* FirstRunModels.swift */,
@@ -2156,6 +2168,7 @@
 				AD4606990CCA5EE8534AC92F /* Round6Tests.swift in Sources */,
 				CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */,
 				89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */,
+				78D28FAF8F3512A2B86EB876 /* Round18Tests.swift in Sources */,
 				F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */,
 				C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */,
 				ED646B76B3D4C6D32A2453CE /* Round10Tests.swift in Sources */,
@@ -2252,6 +2265,9 @@
 				A50100000000000000000004 /* OnboardingModels.swift in Sources */,
 				A50100000000000000000005 /* OnboardingView.swift in Sources */,
 				5B5F77E631D19C97DDC98933 /* OnboardingMolibooPicker.swift in Sources */,
+				BF9F563F50E34305BA4487E0 /* OnboardingFinaleCard.swift in Sources */,
+				5DD345D4610D12DCAF92BEAA /* DiscoverSearchRollingHint.swift in Sources */,
+				1219781CBA5DC0E14BCD7652 /* ActivityWeekSparkline.swift in Sources */,
 				L50100000000000000000001 /* OnboardingLandingView.swift in Sources */,
 				L50100000000000000000002 /* OnboardingLandingModels.swift in Sources */,
 				A50100000000000000000006 /* FirstRunModels.swift in Sources */,

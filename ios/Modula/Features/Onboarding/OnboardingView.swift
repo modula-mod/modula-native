@@ -142,8 +142,10 @@ struct OnboardingView: View {
         case .intro:
             ModulaGlassGroup(spacing: ModulaSpacing.sm) {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    ForEach(step.points, id: \.title) { point in
+                    // Round 18: the intro points arrive one after another.
+                    ForEach(Array(step.points.enumerated()), id: \.element.title) { index, point in
                         OnboardingChip(title: point.title, symbol: point.symbol, selected: false, action: nil)
+                            .modulaAppear(delay: reduceMotion ? 0 : 0.15 + Double(index) * 0.09)
                     }
                 }
             }
@@ -188,7 +190,7 @@ struct OnboardingView: View {
             OnboardingLockScreenPreview()
                 .frame(maxWidth: .infinity)
         case .finale:
-            EmptyView()
+            OnboardingFinaleCard(name: name, answers: answers)
         }
     }
 

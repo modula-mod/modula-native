@@ -18,9 +18,7 @@ struct DiscoverSearchEntry: View {
                     Image(systemName: "magnifyingglass")
                         .font(.subheadline.weight(.semibold))
                     if !compact {
-                        Text("Search people, posts, topics")
-                            .font(.subheadline)
-                            .lineLimit(1)
+                        DiscoverSearchRollingHint()
                         Spacer(minLength: 4)
                     }
                 }
