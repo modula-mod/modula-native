@@ -385,14 +385,24 @@ struct PostBody: View {
                         .environment(\.openURL, OpenURLAction { ModulaLinkRouter.handle($0, source: linkSource) })
                 }
                 if allowsCollapse && text.count > collapseThreshold {
-                    Button(expanded ? "Show less" : "Show more") {
-                        withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                            expanded.toggle()
+                    HStack(spacing: ModulaSpacing.xs) {
+                        Button(expanded ? "Show less" : "Show more") {
+                            withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
+                                expanded.toggle()
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel(expanded ? "Show less" : "Show more")
+                        // Round 13: how long the whole post takes to read, while it's collapsed.
+                        if !expanded, let reading = PostReadingTime.label(for: text) {
+                            Text(reading)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                                .accessibilityIdentifier("post.readingTime")
                         }
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .accessibilityLabel(expanded ? "Show less" : "Show more")
                 }
                 PostTranslationControl(text: text)
             }

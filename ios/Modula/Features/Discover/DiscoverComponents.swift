@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 struct DiscoverSearchEntry: View {
     var compact: Bool = false
@@ -482,18 +483,38 @@ struct DiscoverSkeleton: View {
 
 enum DiscoverSearchRecents {
     private static let key = "discover.search.recents.v1"
-    static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    /// Speed (round 13): Search's typeahead and the idle list read recents on every keystroke and
+    /// body pass; they now come from memory, and UserDefaults is only touched on load and change.
+    private static let cache = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+
+    static func load() -> [String] {
+        if let hit = cache.withLock({ $0 }) { return hit }
+        let stored = UserDefaults.standard.stringArray(forKey: key) ?? []
+        cache.withLock { $0 = stored }
+        return stored
+    }
+
+    private static func store(_ items: [String]) {
+        cache.withLock { $0 = items }
+        UserDefaults.standard.set(items, forKey: key)
+    }
+
     static func record(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return }
         var items = load().filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
         items.insert(trimmed, at: 0)
-        UserDefaults.standard.set(Array(items.prefix(12)), forKey: key)
+        store(Array(items.prefix(12)))
     }
-    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+    static func clear() {
+        cache.withLock { $0 = [] }
+        UserDefaults.standard.removeObject(forKey: key)
+    }
     static func remove(_ query: String) {
-        UserDefaults.standard.set(load().filter { $0 != query }, forKey: key)
+        store(load().filter { $0 != query })
     }
+    /// Tests only: forget the in-memory copy so the next load re-reads UserDefaults.
+    static func resetCacheForTesting() { cache.withLock { $0 = nil } }
 }
 
 struct DiscoverSearchIdle: View {
