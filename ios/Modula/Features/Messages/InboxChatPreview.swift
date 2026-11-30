@@ -1,4 +1,5 @@
 import SwiftUI
+import OSLog
 
 // MARK: - Round 61: chat-row long-press preview (Messenger-style)
 //
@@ -18,12 +19,13 @@ struct InboxChatPreviewLine: Identifiable, Hashable, Sendable {
 /// huge empty white area when only the inbox last-message snippet was available.
 enum InboxChatPreviewLayout {
     static let width: CGFloat = 340
-    static let maxHeight: CGFloat = 420
+    static let maxHeight: CGFloat = 520
     static let headerHeight: CGFloat = 72
     static let rowEstimate: CGFloat = 36
     static let rowSpacing: CGFloat = 6
     static let bodyPadding: CGFloat = 24
     static let emptyBody: CGFloat = 140
+    static let loadingHeight: CGFloat = 320
 
     static func height(lineCount: Int, empty: Bool) -> CGFloat {
         if empty { return min(maxHeight, headerHeight + emptyBody) }
@@ -39,7 +41,7 @@ enum InboxChatPreviewLayout {
 
 @MainActor
 enum InboxChatPreviewCache {
-    static let maxLines = 8
+    static let maxLines = 15
     private static let capacity = 24
     private static let persistKey = "messages.inbox.previewLines.v1"
     private static var entries: [ConversationID: (key: String, lines: [InboxChatPreviewLine])] = [:]
@@ -52,7 +54,9 @@ enum InboxChatPreviewCache {
     /// then the inbox last-message snippet. A newer inbox snippet is appended onto a snapshot
     /// so a message that arrived without opening the chat still appears.
     static func lines(for conversation: Conversation, messages: [Message]) -> [InboxChatPreviewLine] {
-        let key = messages.last?.id ?? conversation.lastMessage?.id ?? "empty"
+        // Key includes the live count so a 1-line inbox snippet cannot shadow a later full thread
+        // that ends on the same last-message id (the bug behind the "only Hey ya" preview).
+        let key = Self.cacheKey(messages: messages, conversation: conversation)
         if let hit = entries[conversation.id], hit.key == key { return hit.lines }
         let lines = build(conversation: conversation, messages: messages)
         remember(conversation.id, key: key, lines: lines, persist: !messages.isEmpty || disk[conversation.id] != nil)
@@ -60,11 +64,17 @@ enum InboxChatPreviewCache {
     }
 
     /// Persist the latest thread so a later long-press can show more than the inbox snippet.
+    static func cacheKey(messages: [Message], conversation: Conversation) -> String {
+        let count = messages.filter { !$0.isDeleted }.count
+        let last = messages.last?.id ?? conversation.lastMessage?.id ?? "empty"
+        return "\(last)#\(count)"
+    }
+
     static func remember(conversationID: ConversationID, messages: [Message]) {
         let recent = messages.filter { !$0.isDeleted }
         guard let last = recent.last else { return }
         let lines = recent.suffix(maxLines).map(line(from:))
-        remember(conversationID, key: last.id, lines: lines, persist: true)
+        remember(conversationID, key: "\(last.id)#\(recent.count)", lines: lines, persist: true)
     }
 
     static func build(conversation: Conversation, messages: [Message]) -> [InboxChatPreviewLine] {
@@ -157,15 +167,30 @@ struct InboxChatPreviewCard: View {
     let conversation: Conversation
     var viewerID: String?
     @Environment(AppEnvironment.self) private var app
+    @State private var loading = false
 
     var body: some View {
         let lines = linesWithOwnership
-        let height = InboxChatPreviewLayout.height(lineCount: lines.count, empty: lines.isEmpty)
-        let scroll = InboxChatPreviewLayout.needsScroll(lineCount: lines.count)
+        let waiting = loading && lines.count <= 1
+        let height = waiting
+            ? InboxChatPreviewLayout.loadingHeight
+            : InboxChatPreviewLayout.height(lineCount: max(lines.count, waiting ? 3 : 0), empty: lines.isEmpty && !waiting)
+        let scroll = InboxChatPreviewLayout.needsScroll(lineCount: lines.count) || waiting
         VStack(spacing: 0) {
             AnyView(header)
             Divider().opacity(0.5)
-            if lines.isEmpty {
+            if waiting {
+                VStack(spacing: 10) {
+                    if !lines.isEmpty { thread(lines).padding(.horizontal, 12).padding(.top, 8) }
+                    Spacer(minLength: 0)
+                    ProgressView()
+                    Text("Loading messages")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if lines.isEmpty {
                 ModulaEmptyState(title: "No messages yet", message: "Say hello when you open the chat.", symbol: "bubble.left")
                     .padding(.vertical, 12)
             } else if scroll {
@@ -176,20 +201,38 @@ struct InboxChatPreviewCard: View {
                     }
                     .defaultScrollAnchor(.bottom)
                     .onAppear { proxy.scrollTo("preview-last", anchor: .bottom) }
+                    .onChange(of: lines.count) { _, _ in
+                        proxy.scrollTo("preview-last", anchor: .bottom)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 thread(lines)
                     .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .bottom)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
         }
         .frame(width: InboxChatPreviewLayout.width)
         .frame(height: height, alignment: .top)
         .background { previewBackdrop }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .task { await loadIfNeeded() }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Preview of \(app.messaging.title(for: conversation))")
+    }
+
+    /// Fetches the real thread without marking it read when we only have the inbox snippet.
+    private func loadIfNeeded() async {
+        let live = app.messaging.messages(for: conversation.id)
+        let snapshotCount = InboxChatPreviewCache.lines(for: conversation, messages: live).count
+        #if DEBUG
+        Logger(subsystem: "digital.modula.app.native", category: "InboxPreview")
+            .debug("preview id=\(self.conversation.id, privacy: .public) live=\(live.count) snapshot=\(snapshotCount) last=\(self.conversation.lastMessage?.id ?? "-", privacy: .public)")
+        #endif
+        guard live.count < 2 else { return }
+        loading = true
+        await app.messaging.loadThreadPreservingReadState(conversation.id)
+        loading = false
     }
 
     /// Thread messages know `isOwn`; the last inbox snippet (when the thread is not loaded)
@@ -250,16 +293,22 @@ struct InboxChatPreviewCard: View {
     }
 
     private func bubble(_ line: InboxChatPreviewLine) -> some View {
-        HStack {
+        let emojiOnly = line.text.unicodeScalars.allSatisfy { $0.properties.isEmoji || $0.properties.isWhitespace } && !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && line.text.count <= 4
+        let fill = line.isOwn ? (app.messaging.bubbleAccent(for: conversation.id) ?? Color.modulaPrimaryFill) : Color.primary.opacity(0.12)
+        let ink: Color = line.isOwn ? (app.messaging.bubbleAccent(for: conversation.id) == nil ? Color.modulaOnPrimary : .white) : Color.primary
+        return HStack {
             if line.isOwn { Spacer(minLength: 48) }
             Text(line.text)
-                .font(.subheadline)
-                .foregroundStyle(line.isOwn ? Color.modulaOnPrimary : Color.primary)
+                .font(emojiOnly ? .system(size: 36) : .subheadline)
+                .foregroundStyle(emojiOnly && !line.isOwn ? Color.primary : ink)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(line.isOwn ? Color.modulaPrimaryFill : Color.primary.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, emojiOnly ? 6 : 12)
+                .padding(.vertical, emojiOnly ? 2 : 7)
+                .background {
+                    if !emojiOnly {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous).fill(fill)
+                    }
+                }
             if !line.isOwn { Spacer(minLength: 48) }
         }
     }

@@ -891,10 +891,11 @@ struct CallHeaderButtons: View {
 
     var body: some View {
         // Always visible in 1:1 chats; disabled ("coming soon") until the server turns calls on.
-        HStack(spacing: 0) {
-            button(symbol: "phone", label: "Voice call", kind: .audio)
+        // Each control is its own glass circle (Call, then Video Call).
+        HStack(spacing: 8) {
+            button(symbol: "phone", label: "Call", kind: .audio)
             if showsVideo {
-                button(symbol: "video", label: "Video call", kind: .video)
+                button(symbol: "video", label: "Video Call", kind: .video)
             }
         }
     }
@@ -906,8 +907,10 @@ struct CallHeaderButtons: View {
         } label: {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
+                .foregroundStyle(Color.primary)
                 .frame(width: Self.cell, height: Self.cell)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
+                .modulaGlass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain)
         .disabled(calls.session != nil || !calls.capabilities.allows(kind))

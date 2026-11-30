@@ -388,6 +388,7 @@ struct ConversationListView: View {
                 await app.messaging.probeCapabilities()
                 await app.messaging.expireTimedMutesIfNeeded()
                 await app.messaging.loadFolders()
+                await app.messaging.prefetchInboxThreads(app.messaging.visibleConversations.map(\.id))
             }
             .sheet(isPresented: $managingFolders) { ManageChatFoldersSheet().modulaSheetStyle() }
             .background { inboxKeyboardShortcuts }
@@ -1857,7 +1858,7 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
             .chatMessageEffects(conversationID)
-            .environment(\.chatThemeAccent, ChatThemePalette.accent(app.messaging.theme(for: conversationID)))
+            .environment(\.chatThemeAccent, app.messaging.bubbleAccent(for: conversationID))
             .background {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
                     ChatThemeBackground(theme: theme)
@@ -2099,11 +2100,11 @@ struct ConversationView: View {
                     if selectingMessages {
                         EmptyView()
                     } else {
-                        // Round 60: phone + options read as ONE Liquid Glass group (same 40 pt
-                        // glyph cells, black/white ink), not a bare icon beside a separate circle.
-                        HStack(spacing: 0) {
+                        // Call, Video Call and Options are three separate glass buttons.
+                        // Video Call is not inside the options menu.
+                        HStack(spacing: 8) {
                             if showsCallButtons {
-                                CallHeaderButtons(conversationID: conversationID, showsVideo: false)
+                                CallHeaderButtons(conversationID: conversationID, showsVideo: true)
                             }
                             Menu {
                                 Section {
@@ -2128,29 +2129,18 @@ struct ConversationView: View {
                                         Label("Select Messages", systemImage: "checkmark.circle")
                                     }
                                 }
-                                if showsCallButtons {
-                                    Section {
-                                        Button {
-                                            HapticEngine.shared.play(.selection)
-                                            Task { await CallManager.shared.startCall(conversationID: conversationID, mediaKind: .video) }
-                                        } label: {
-                                            Label("Video Call", systemImage: "video")
-                                        }
-                                        .disabled(CallManager.shared.session != nil || !CallManager.shared.capabilities.allows(.video))
-                                    }
-                                }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.body.weight(.semibold))
+                                    .foregroundStyle(Color.primary)
                                     .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
-                                    .contentShape(Rectangle())
+                                    .contentShape(Circle())
+                                    .modulaGlass(in: Circle(), interactive: true)
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Chat options")
                             .accessibilityIdentifier("messages.conversation.info")
                         }
-                        .foregroundStyle(Color.primary)
-                        .modifier(ChatHeaderGlassGroup())
                     }
                 }
             }
@@ -2261,8 +2251,12 @@ struct ConversationView: View {
                              url: conversation?.participants.first?.avatarURL, size: 32)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(conversation.map { app.messaging.title(for: $0) } ?? "Conversation")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
                         .multilineTextAlignment(.leading)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
                     if conversation?.kind == .direct, app.messaging.capabilities.presence {
                         MessagePresenceLabel(
                             item: conversation?.participants.first.flatMap { app.messaging.presence(for: $0.id) },
@@ -2274,9 +2268,9 @@ struct ConversationView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                .frame(maxWidth: 210, alignment: .leading)
+                .layoutPriority(1)
             }
-            .padding(.trailing, 6)
+            .padding(.trailing, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
@@ -5347,7 +5341,15 @@ struct ChatInfoSheet: View {
                             .accessibilityIdentifier("messages.chatInfo.lock")
                         }
                     }
-                    infoGroup("Customise", footer: "Only you see your nickname and wallpaper.") {
+                    infoGroup("Customise", footer: "Only you see your nickname, wallpaper and bubble colour.") {
+                        NavigationLink {
+                            ChatCustomiseView(conversationID: conversationID)
+                        } label: {
+                            infoRow("Customise", symbol: "paintpalette", value: "Colour and wallpaper")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("messages.info.customise")
+                        infoDivider
                         // Labelled Nickname row (the bare field used to read as a stray "Hello" row).
                         HStack(spacing: 12) {
                             rowIcon("character.cursor.ibeam")
@@ -5487,6 +5489,7 @@ struct ChatInfoSheet: View {
     }
 
     private var quickActions: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
         HStack(alignment: .top, spacing: 12) {
             if let person = conversation?.participants.first {
                 circleAction("Profile", symbol: "person.fill") {
@@ -5494,6 +5497,25 @@ struct ChatInfoSheet: View {
                     app.navigation.push(.profile(person.handle.isEmpty ? person.id : person.handle, .overview))
                 }
             }
+            NavigationLink {
+                ChatCustomiseView(conversationID: conversationID)
+            } label: {
+                circleActionLabel("Customise", symbol: "paintpalette.fill")
+            }
+            .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .lightImpact))
+            .accessibilityLabel("Customise")
+            .accessibilityIdentifier("messages.chatInfo.customise")
+            circleAction("Search", symbol: "magnifyingglass") {
+                showsSearch = true
+                searchFocused = true
+            }
+            NavigationLink {
+                ChatNicknameEditor(conversationID: conversationID)
+            } label: {
+                circleActionLabel("Nicknames", symbol: "character.cursor.ibeam")
+            }
+            .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .lightImpact))
+            .accessibilityLabel("Nicknames")
             if conversation?.kind == .direct {
                 // Calls: disabled with "coming soon" until the server enables them.
                 ForEach([CallMediaKind.audio, .video], id: \.self) { kind in
@@ -5538,24 +5560,30 @@ struct ChatInfoSheet: View {
             }
             .accessibilityLabel("More actions")
         }
+        }
+        .scrollClipDisabled()
         .frame(maxWidth: .infinity)
     }
 
     private func circleAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .frame(width: 50, height: 50)
-                    .modulaGlass(in: Circle(), interactive: true)
-                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .frame(width: 58)
-            .contentShape(Rectangle())
+            circleActionLabel(title, symbol: symbol)
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .lightImpact))
         .accessibilityLabel(title)
+    }
+
+    private func circleActionLabel(_ title: String, symbol: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 50, height: 50)
+                .modulaGlass(in: Circle(), interactive: true)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .frame(width: 58)
+        .contentShape(Rectangle())
     }
 
     private func infoGroup<Content: View>(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) -> some View {
@@ -6036,11 +6064,14 @@ enum MessagesWallpaperTheme: String, CaseIterable, Identifiable, Sendable {
     case timeOfDay
     /// Round 8: slowly drifting mesh gradients (ModulaAnimatedMeshBackground).
     case lagoon, nebula, lava, sorbet, midnight, citrus
+    /// Original pattern wallpapers drawn in ChatPatternWallpaperView (Customise › Themes).
+    case touchGrass, heartDrive, loFi, bubbleTea, foliage, love
 
     static let defaultKey = "__default"
     static let stills: [MessagesWallpaperTheme] = [.none, .graphite, .dusk, .ocean, .meadow, .sand, .ember]
     static let natureScenes: [MessagesWallpaperTheme] = [.aurora, .waves, .forest, .rain, .snow, .starry, .sunset, .fireflies, .sakura]
     static let meshMotion: [MessagesWallpaperTheme] = [.lagoon, .nebula, .lava, .sorbet, .midnight, .citrus]
+    static let patterns: [MessagesWallpaperTheme] = [.touchGrass, .heartDrive, .loFi, .bubbleTea, .foliage, .love]
 
     /// The animated mesh palette this theme draws, if it's one of the round-8 meshes.
     var meshPalette: ModulaMeshPalette? { ModulaMeshPalette(rawValue: rawValue) }
@@ -6088,6 +6119,12 @@ enum MessagesWallpaperTheme: String, CaseIterable, Identifiable, Sendable {
         case .sakura: "Sakura"
         case .timeOfDay: "Time of Day"
         case .lagoon, .nebula, .lava, .sorbet, .midnight, .citrus: meshPalette?.title ?? rawValue.capitalized
+        case .touchGrass: "Touch grass"
+        case .heartDrive: "Heart drive"
+        case .loFi: "Lo-Fi"
+        case .bubbleTea: "Bubble tea"
+        case .foliage: "Foliage"
+        case .love: "Love"
         }
     }
 
@@ -6209,6 +6246,10 @@ struct MessagesWallpaperSurface: View {
             case _ where theme.natureKind() != nil:
                 if let kind = theme.natureKind() {
                     NatureWallpaperView(kind: kind, animated: animated)
+                }
+            case .touchGrass, .heartDrive, .loFi, .bubbleTea, .foliage, .love:
+                if let kind = ChatPatternWallpaper(rawValue: theme.rawValue) {
+                    ChatPatternWallpaperView(kind: kind)
                 }
             default:
                 MeshGradient(width: 3, height: 3,
