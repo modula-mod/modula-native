@@ -60,7 +60,15 @@ struct BoardTrendingFace: View {
         .task { await app?.discover.loadIfNeeded(.topics) }
         .task(id: app?.posts.revision ?? 0) {
             guard let app, app.discover.topics.items.isEmpty else { return }
-            localTags = TrendingTagCounter.top(from: app.posts.posts.values.compactMap(\.text), limit: 6)
+            // Speed (round 16): every new post bumped the revision and re-ran a regex over every
+            // loaded post on the main thread while the Board scrolled. Now debounced (a burst of
+            // updates costs one scan) and scanned off the main actor.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let texts = app.posts.posts.values.compactMap(\.text)
+            let tags = await Task.detached(priority: .utility) { TrendingTagCounter.top(from: texts, limit: 6) }.value
+            guard !Task.isCancelled, tags != localTags else { return }
+            localTags = tags
         }
     }
 }

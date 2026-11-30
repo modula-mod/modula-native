@@ -8,10 +8,12 @@ struct MascotSceneView: View {
     let item: MascotWardrobeItem?
     var dye: Color? = nil
     var animated = false
+    /// Round 22 speed: wardrobe scenes freeze while the app is not active.
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         if animated {
-            TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
+            TimelineView(.animation(minimumInterval: 1.0 / 20, paused: scenePhase != .active)) { tl in
                 canvas(t: tl.date.timeIntervalSinceReferenceDate)
             }
         } else {

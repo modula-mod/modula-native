@@ -207,13 +207,7 @@ struct ModulaGlassSearchField: View {
                 .submitLabel(.search)
                 .onSubmit(onSubmit)
                 .autocorrectionDisabled()
-            if !text.isEmpty {
-                Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
+            ModulaClearFieldButton(isVisible: !text.isEmpty) { text = "" }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)

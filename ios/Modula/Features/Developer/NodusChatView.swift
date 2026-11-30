@@ -121,12 +121,7 @@ struct NodusChatView: View {
                     }
                     .accessibilityLabel("Export Nodus evaluations")
                 } else {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
-                    }
-                    .accessibilityLabel("Close")
-                    .accessibilityIdentifier("intelligence.chat.close")
+                    ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                 }
             }
         }

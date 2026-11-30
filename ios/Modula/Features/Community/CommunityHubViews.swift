@@ -112,16 +112,9 @@ struct CommunityHubView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { Task { await load(reset: true) } }
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    Task { await load(reset: true) }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear community search")
+            ModulaClearFieldButton(isVisible: !query.isEmpty, title: "Clear community search") {
+                query = ""
+                Task { await load(reset: true) }
             }
         }
         .padding(.leading, 14)

@@ -140,7 +140,7 @@ struct CallMinimisedPill: View {
                         .scaleEffect(pulse && !reduceMotion ? 1.35 : 1)
                         .opacity(pulse && !reduceMotion ? 0.6 : 1)
                         .accessibilityHidden(true)
-                    CallAvatar(party: session.record.other, size: 26)
+                    ModulaAvatar(initials: session.record.other.initials, url: session.record.other.avatarURL, size: 26, name: session.record.other.name)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(session.record.other.name)
                             .font(.footnote.weight(.semibold))

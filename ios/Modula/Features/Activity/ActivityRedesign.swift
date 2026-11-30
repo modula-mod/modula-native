@@ -618,55 +618,6 @@ struct ActivityRequestsEntry: View {
 
 // MARK: - Empty / loading
 
-struct ActivityLivelyEmptyState: View {
-    let title: String; let message: String; let symbol: String
-    var footnote: String? = nil
-    var actionTitle: String? = nil; var action: (() -> Void)? = nil
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
-    var body: some View {
-        let accent = app.appearance.liveAccent
-        let still = ModulaEffectGate.reduceMotion(reduceMotion)
-        VStack(spacing: 16) {
-            TimelineView(.animation(minimumInterval: 1/30, paused: still)) { ctx in
-                let t = still ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                ZStack {
-                    Circle().fill(RadialGradient(colors: [accent.opacity(0.28), .clear], center: .center, startRadius: 4, endRadius: 80))
-                        .frame(width: 160, height: 160).scaleEffect(1 + 0.05 * sin(t * 1.6))
-                    Image(systemName: symbol).font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(LinearGradient(colors: [accent, accent.opacity(0.65)], startPoint: .top, endPoint: .bottom))
-                        .rotationEffect(.degrees(still ? 0 : 6 * sin(t * 2.4) * max(0, sin(t * 0.8))), anchor: .top)
-                        .frame(width: 76, height: 76)
-                        .modulaGlass(in: Circle(), interactive: false, tint: nil, specular: true)
-                }
-            }
-            .frame(height: 140).scaleEffect(appeared ? 1 : 0.8).opacity(appeared ? 1 : 0)
-            VStack(spacing: 6) {
-                Text(title).font(.title3.weight(.semibold))
-                Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                if let footnote {
-                    Text(footnote).font(.caption.weight(.semibold)).foregroundStyle(accent)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Capsule().fill(accent.opacity(0.12)))
-                        .padding(.top, 4)
-                }
-            }
-            if let actionTitle, let action {
-                Button(action: action) {
-                    Text(actionTitle).font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, GeneratedDesignContract.Spacing.lg)
-                        .frame(minHeight: GeneratedDesignContract.Layout.minimumTouchTarget)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(ModulaPressStyle(scale: 0.94))
-                .modulaPrimaryCTA()
-            }
-        }
-        .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 12)
-        .onAppear { withAnimation(still ? .none : .spring(response: 0.6, dampingFraction: 0.75)) { appeared = true } }
-    }
-}
 
 struct ActivityCardSkeleton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

@@ -82,13 +82,7 @@ struct ModulaMediaViewerControls: View {
     var body: some View {
         VStack {
             HStack(spacing: ModulaSpacing.sm) {
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                        .modulaGlass(in: Circle(), interactive: true)
-                }
-                .accessibilityLabel("Close media")
+                ModulaCloseButton(title: "Close media", size: ModulaLayout.minimumTouch, action: onDismiss)
                 Spacer()
                 VStack(spacing: 1) {
                     Text(title).font(.subheadline.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)

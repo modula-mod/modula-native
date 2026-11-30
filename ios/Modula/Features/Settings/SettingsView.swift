@@ -382,11 +382,14 @@ struct SettingsView: View {
         // hidden at rest, fades in once rows start sliding under the search bar.
         .modifier(SettingsTopEdgeEffectHidden())
         .overlay(alignment: .top) {
-            ModulaTopProgressiveBlur(
-                height: ProfileFullBleedMetrics.windowSafeAreaTop + 44 + SettingsTopBlur.searchBarHeight + ModulaTopProgressiveBlur.restingFade,
+            ModulaEdgeBlur(
+                edge: .top,
                 tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                extendsIntoSafeArea: false,
+                solid: 0.45,
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
+            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44 + SettingsTopBlur.searchBarHeight + ModulaEdgeBlur.restingFade)
             .ignoresSafeArea(edges: .top)
             .opacity(Double(min(max(scrollY / 24, 0), 1)))
         }
@@ -709,11 +712,8 @@ struct SettingsView: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
+        ModulaSectionHeader(title: title, style: .caption)
             .padding(.leading, 4)
-            .accessibilityAddTraits(.isHeader)
     }
 
     /// Pinned first-party 2D companion card (Atlas v5 S5-03). Opens the existing Moliboo settings directly.
@@ -1012,6 +1012,7 @@ struct AppearanceSettingsView: View {
                 brandingSection(store)
                 navigationSection(store)
                 effectsSection
+                SettingsHapticsPreview()
                 ChatWallpaperSettingsRow()
                 CallIDSettingsRow()
                 CallsPreferencesRow()
@@ -2105,19 +2106,7 @@ private struct SettingsGlassSearchBar: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .accessibilityIdentifier("settings.search")
-                    if !text.isEmpty {
-                        Button {
-                            text = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear search")
-                        .transition(.opacity)
-                    }
+                    ModulaClearFieldButton(isVisible: !text.isEmpty) { text = "" }
                 }
                 .padding(.leading, 14)
                 .padding(.trailing, text.isEmpty ? 14 : 8)

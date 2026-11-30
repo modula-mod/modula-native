@@ -140,10 +140,8 @@ struct MolibooWardrobeSheet: View {
                 .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
                 .accessibilityIdentifier("wardrobe.search")
                 .overlay(alignment: .trailing) {
-                    if !query.text.isEmpty {
-                        Button { query.text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                            .padding(.trailing, 6).accessibilityIdentifier("wardrobe.search.clear").accessibilityLabel("Clear search")
-                    }
+                    ModulaClearFieldButton(isVisible: !query.text.isEmpty, identifier: "wardrobe.search.clear") { query.text = "" }
+                        .padding(.trailing, 6)
                 }
             filters
             if session.preview.hasCostume {

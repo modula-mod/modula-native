@@ -193,7 +193,7 @@ struct MascotAssistantDraftSheet: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, ModulaSpacing.xs)
+            ModulaSheetHandle(bottomPadding: 0)
             HStack(spacing: 10) {
                 mascotFace
                     .frame(width: 64, height: 56)

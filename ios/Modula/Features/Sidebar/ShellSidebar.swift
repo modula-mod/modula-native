@@ -556,14 +556,7 @@ struct ShellSidebarView: View {
                     if let first = filteredItems.first { onSelect(first.route, first.requiresSignIn) }
                 }
                 .accessibilityIdentifier("shell.sidebar.search.field")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                        .frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
+            ModulaClearFieldButton(isVisible: !query.isEmpty) { query = "" }
         }
         .padding(.horizontal, ModulaSpacing.sm)
         .frame(minHeight: 40)

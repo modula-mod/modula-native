@@ -27,6 +27,8 @@ struct OnboardingLandingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
+    /// Round 22 speed: the landing stage stops rendering frames while the app is not active.
+    @Environment(\.scenePhase) private var scenePhase
     @State private var startDate = Date()
     @State private var entrance = Entrance()
     @State private var drag: CGSize = .zero
@@ -111,7 +113,7 @@ struct OnboardingLandingView: View {
     // MARK: Stage
 
     private var stage: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
+        TimelineView(.animation(paused: reduceMotion || scenePhase != .active)) { context in
             stageFrame(time: time(at: context.date))
         }
         .contentShape(Rectangle())

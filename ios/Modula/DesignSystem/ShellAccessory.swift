@@ -199,12 +199,14 @@ private struct ShellIntelligenceShimmer: ViewModifier {
     var isActive: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
+    /// Round 22 speed: the shimmer stops ticking while the app is in the background / app switcher.
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         if !isActive || reduceMotion {
             content
         } else {
-            TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+            TimelineView(.animation(minimumInterval: 1 / 24, paused: scenePhase != .active)) { timeline in
                 let period = app.appearance.motion == .calm ? 5.2 : 3.8
                 let phase = timeline.date.timeIntervalSinceReferenceDate
                     .truncatingRemainder(dividingBy: period) / period
@@ -1374,8 +1376,7 @@ struct InstalledModulesPanel: View {
             .scrollDismissesKeyboard(.immediately)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { closePanel() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close")
+                    ModulaCloseButton(style: .toolbar) { closePanel() }
                 }
                 if !isHalfDock {
                     ToolbarItem(placement: .primaryAction) {
@@ -1463,13 +1464,7 @@ struct InstalledModulesPanel: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
+            ModulaClearFieldButton(isVisible: !query.isEmpty) { query = "" }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)

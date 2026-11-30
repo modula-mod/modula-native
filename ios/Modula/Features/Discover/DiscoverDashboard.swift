@@ -591,39 +591,13 @@ private final class MosaicPlayerView: UIView {
 // MARK: - Reference-style section header + rails
 
 /// Section header with a leading accent glyph and a "See all →" trailing link (44pt target).
-struct DiscoverRailHeader: View {
-    let title: String
-    let symbol: String
-    var onSeeAll: (() -> Void)? = nil
-    @Environment(AppEnvironment.self) private var app
-    var body: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            Image(systemName: symbol)
-                .font(.headline)
-                .foregroundStyle(.primary)
-            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            Spacer()
-            if let onSeeAll {
-                Button(action: onSeeAll) {
-                    HStack(spacing: ModulaSpacing.xxs) { Text("See all"); Image(systemName: "arrow.right") }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-}
-
 /// Horizontal trending-topic cards: rank, big "#" watermark, real post count, arrow affordance.
 struct DiscoverTopicRail: View {
     let topics: [DiscoverTopic]
     var onOpen: (DiscoverTopic) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            DiscoverRailHeader(title: "Trending topics", symbol: "flame.fill")
+            ModulaSectionHeader(title: "Trending topics", symbol: "flame.fill")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(Array(topics.enumerated()), id: \.element.id) { index, topic in
@@ -677,7 +651,7 @@ struct DiscoverFeaturedModulesRail: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            DiscoverRailHeader(title: "Featured modules", symbol: "shippingbox.fill", onSeeAll: onSeeAll)
+            ModulaSectionHeader(title: "Featured modules", symbol: "shippingbox.fill", action: onSeeAll)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(products) { product in

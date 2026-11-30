@@ -28,16 +28,7 @@ struct ModulaGlassSheetScaffold<Content: View>: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 38, height: 38)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .modulaGlass(in: Circle(), interactive: true, specular: true)
-                    .accessibilityLabel("Close")
+                    ModulaCloseButton(size: 38)
                     .accessibilityIdentifier("\(identifier).close")
                 }
                 content()
@@ -377,6 +368,10 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case habit, calculator, converter, photoFrame
     case molibooCare, drafts
     case trending
+    /// Round 16: on-device Mood journal and Tally counter (BoardRound16Widgets.swift).
+    case mood, tally
+    /// Round 19: Sticky note and Next Event (BoardRound19Widgets.swift).
+    case sticky, nextEvent
     var id: Self { self }
 
     var title: String {
@@ -412,6 +407,10 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: "Moliboo Care"
         case .drafts: "Drafts"
         case .trending: "Trending"
+        case .mood: "Mood"
+        case .tally: "Tally"
+        case .sticky: "Sticky"
+        case .nextEvent: "Next Event"
         }
     }
 
@@ -448,6 +447,10 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: "heart.fill"
         case .drafts: "doc.text.fill"
         case .trending: "number"
+        case .mood: "face.smiling"
+        case .tally: "plus.forwardslash.minus"
+        case .sticky: "note"
+        case .nextEvent: "calendar.badge.clock"
         }
     }
 
@@ -456,7 +459,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .clock: "Analog or digital, with seconds"
         case .worldClock: "Three cities at a glance"
         case .activity: "Your time in Modula today"
-        case .weather: "Forecast (needs location, coming soon)"
+        case .weather: "Forecast (needs a weather service, coming soon)"
         case .today: "Date, week and day progress"
         case .notes: "A note you pin to the Board"
         case .battery: "Battery level and charging"
@@ -465,8 +468,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .streak: "Days in a row"
         case .quickActions: "Write, search, chats, calls"
         case .modules: "Jump into your modules"
-        case .nowPlaying: "Music controls (coming soon)"
-        case .photos: "On this day (coming soon)"
+        case .nowPlaying: "Apple Music: what's playing, with controls"
+        case .photos: "On this day: a photo from past years"
         case .countdown: "Days until something good"
         case .stopwatch: "Start, stop, lap"
         case .callsFavourites: "Call your favourites"
@@ -484,6 +487,10 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: "Streak, coins and your next achievement"
         case .drafts: "Unfinished posts — pick up where you left off"
         case .trending: "Top tags people are posting right now"
+        case .mood: "Log how today feels, see your week"
+        case .tally: "Count anything — tap +, hold to reset"
+        case .sticky: "A coloured sticky note, a little tilted"
+        case .nextEvent: "Your next calendar event and how soon it is"
         }
     }
 
@@ -508,6 +515,12 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .molibooCare: [.small, .medium]
         case .drafts: [.medium]
         case .trending: [.medium, .large]
+        case .mood: [.medium, .small, .large, .circle, .pill]
+        case .tally: [.small, .circle, .medium, .pill]
+        case .sticky: [.small, .medium, .large, .tall]
+        case .nextEvent: [.medium, .small, .large, .pill]
+        case .photos: [.small, .medium, .large, .tall, .circle]
+        case .nowPlaying: [.medium, .small, .large, .pill]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -515,7 +528,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var defaultSize: BoardWidgetSize { sizes[0] }
 
     /// Widgets whose data source isn't available yet show an honest placeholder.
-    var isGated: Bool { self == .weather || self == .nowPlaying || self == .photos }
+    var isGated: Bool { self == .weather }
 }
 
 struct BoardWidget: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -929,6 +942,7 @@ struct BoardWidgetChrome<Content: View>: View {
     let size: BoardWidgetSize
     var tint: String = "glass"
     @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geo in
@@ -941,6 +955,16 @@ struct BoardWidgetChrome<Content: View>: View {
                 .scaleEffect(scale)
                 .frame(width: fitted.width, height: fitted.height)
                 .background { BoardTint(rawValue: tint)?.fill }
+                // Round 19: on wallpapers (forced dark) plain glass gets a smoky tint and a soft top sheen,
+                // so faces read clearly over bright wallpaper patches.
+                .background {
+                    if tint == "glass" && scheme == .dark {
+                        ZStack {
+                            Color.black.opacity(0.22)
+                            LinearGradient(colors: [Color.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
+                        }
+                    }
+                }
                 .clipShape(shape)
                 .modulaGlass(in: shape, interactive: false)
                 .overlay(shape.boardHairline(Color.white.opacity(0.14), lineWidth: 0.7))
@@ -1018,7 +1042,14 @@ struct BoardWidgetView: View {
             case .molibooCare: BoardMolibooCareFace(size: size)
             case .drafts: BoardDraftsFace(size: size)
             case .trending: BoardTrendingFace(size: size)
-            case .weather, .nowPlaying, .photos: BoardGatedFace(kind: shownKind, size: size)
+            case .mood: BoardMoodFace(size: size)
+            case .tally: BoardTallyFace(size: size, widgetID: widget.id, title: widget.setting("title", "Tally"))
+            case .sticky: BoardStickyFace(size: size, widgetID: widget.id, text: widget.setting("text", ""),
+                                          paper: BoardStickyPaper(rawValue: widget.setting("paper", "lemon")) ?? .lemon)
+            case .nextEvent: BoardNextEventFace(size: size)
+            case .photos: BoardMemoriesFace(size: size)
+            case .nowPlaying: BoardNowPlayingFace(size: size)
+            case .weather: BoardGatedFace(kind: shownKind, size: size)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1597,30 +1628,35 @@ struct BoardMolibooFace: View {
         let hour = Calendar.current.component(.hour, from: Date())
         let line = HomeMolibooGreeting.mood(hour: hour, streak: MascotProgressStore.shared.streak)
         switch BoardFamily(size) {
+        // Round 19: figure sizes now fit their tiles. MolibooEmptyArt lays out about 2.6× `size` wide and
+        // 2× tall, so the old 84 / 112 / 150 overflowed and pushed the line of text out of the tile.
         case .round, .inline:
-            MolibooEmptyArt(mood: .happy, size: size == .pill ? 52 : 92)
+            MolibooEmptyArt(mood: .happy, size: size == .pill ? 30 : 64)
         case .square:
-            VStack(spacing: 6) {
-                MolibooEmptyArt(mood: .happy, size: 84)
+            VStack(spacing: 4) {
+                MolibooEmptyArt(mood: .happy, size: 44)
                 Text(line).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
-                    .lineLimit(2).minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(BoardMetrics.padding)
+            .padding(12)
         case .wide:
-            HStack(spacing: 14) {
-                MolibooEmptyArt(mood: .happy, size: 112)
+            HStack(spacing: 10) {
+                MolibooEmptyArt(mood: .happy, size: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Moliboo").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(line).font(.system(size: 17, weight: .semibold)).minimumScaleFactor(0.7)
+                    Text(line).font(.system(size: 17, weight: .semibold)).minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
             .padding(BoardMetrics.padding)
         case .big, .tall:
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Spacer(minLength: 0)
-                MolibooEmptyArt(mood: .happy, size: 150)
-                Text(line).font(.system(size: 19, weight: .semibold)).multilineTextAlignment(.center).minimumScaleFactor(0.7)
+                MolibooEmptyArt(mood: .happy, size: size == .tall ? 64 : 96)
+                Text(line).font(.system(size: 19, weight: .semibold)).multilineTextAlignment(.center).minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("\(MascotProgressStore.shared.streak)-day streak").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
@@ -1649,15 +1685,21 @@ struct BoardConnectFace: View {
                 Text("Connect").font(.system(size: 14, weight: .semibold))
             }
         default:
-            VStack(alignment: .leading, spacing: 4) {
-                ModulaConnectMark(size: 36, animated: false)
-                Spacer(minLength: 0)
+            // Round 19: the number keeps its full line height (it was clipped at the bottom of small tiles).
+            VStack(alignment: .leading, spacing: 2) {
+                ModulaConnectMark(size: size == .small ? 30 : 36, animated: false)
+                Spacer(minLength: 4)
                 Text("Modula Number").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                Text(shown.isEmpty ? "Get yours" : shown).font(.system(size: size == .small ? 24 : 32, weight: .bold, design: .rounded))
-                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                    .minimumScaleFactor(0.7)
+                Text(shown.isEmpty ? "Get yours" : shown).font(.system(size: size == .small ? 22 : 30, weight: .bold, design: .rounded))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.45)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 2)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(BoardMetrics.padding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.horizontal, BoardMetrics.padding)
+            .padding(.top, BoardMetrics.padding)
+            .padding(.bottom, BoardMetrics.padding - 2)
         }
     }
 }
@@ -1860,25 +1902,48 @@ struct BoardQuickActions: View {
                 ForEach(Self.all.prefix(4), id: \.0) { item in button(item, diameter: 60, labelled: false) }
             }
             .padding(size == .circle ? 26 : BoardMetrics.padding)
+        // Round 19: medium / large / tall fill the tile with glass action tiles (no dead space under a row of circles).
         case .wide:
-            VStack(alignment: .leading, spacing: 14) {
-                BoardFaceHeader(title: "Quick Actions", symbol: "bolt.fill")
-                HStack(spacing: 0) {
-                    ForEach(Self.all.prefix(4), id: \.0) { item in button(item, diameter: 52, labelled: true).frame(maxWidth: .infinity) }
-                }
-                Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                ForEach(Self.all.prefix(4), id: \.0) { item in tile(item) }
             }
-            .padding(BoardMetrics.padding)
+            .padding(12)
         case .big, .tall:
-            VStack(alignment: .leading, spacing: 16) {
-                BoardFaceHeader(title: "Quick Actions", symbol: "bolt.fill")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: size == .tall ? 2 : 4), spacing: 18) {
-                    ForEach(Self.all, id: \.0) { item in button(item, diameter: 56, labelled: true) }
+            let columns = size == .tall ? 2 : 4
+            VStack(spacing: 10) {
+                ForEach(0..<(Self.all.count / columns), id: \.self) { row in
+                    HStack(spacing: 10) {
+                        ForEach(Self.all[(row * columns)..<((row + 1) * columns)], id: \.0) { item in tile(item) }
+                    }
                 }
+            }
+            .padding(12)
+        }
+    }
+
+    /// A glass tile with the action's black/white disc and its name; fills its share of the face.
+    private func tile(_ item: (String, String, AppRoute)) -> some View {
+        Button {
+            HapticEngine.shared.play(.navigation)
+            app?.navigation.push(item.2)
+        } label: {
+            VStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Image(systemName: item.1).font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color.modulaOnPrimary)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Color.modulaPrimaryFill))
+                Text(item.0).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
             }
-            .padding(BoardMetrics.padding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+        .accessibilityLabel(item.0)
     }
 
     private func button(_ item: (String, String, AppRoute), diameter: CGFloat, labelled: Bool) -> some View {
@@ -2133,28 +2198,36 @@ struct BoardView: View {
     var body: some View {
         let layout = store.layout
         GeometryReader { outer in
-            let bottomClearance = outer.safeAreaInsets.bottom + 44
+            let topClearance = outer.safeAreaInsets.top
+            let bottomClearance = BoardEdges.bottomClearance(safeBottom: outer.safeAreaInsets.bottom, pages: layout.pages.count)
+            let edgeTint = BoardWallpaper.edgeTint(layout.wallpaper)
             ZStack {
                 BoardWallpaper(name: layout.wallpaper).ignoresSafeArea()
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
-                        pageView(boardPage, bottomClearance: bottomClearance).tag(index)
+                        pageView(boardPage, topClearance: topClearance, bottomClearance: bottomClearance).tag(index)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                // Widgets scroll under the floating glass tab bar (so it reads as glass, not a slab).
-                .ignoresSafeArea(.container, edges: .bottom)
+                // Round 19: widgets scroll under the glass navigation bar and the floating tab bar, and the
+                // shared progressive blur (ModulaEdgeBlur) takes them out gradually at both edges instead of a hard cut.
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+            }
+            .overlay(alignment: .top) {
+                ModulaEdgeBlur(edge: .top, tint: edgeTint)
+                    .frame(height: BoardEdges.topBlurHeight)
             }
             .overlay(alignment: .bottom) {
-                if layout.pages.count > 1 {
-                    ZStack(alignment: .bottom) {
-                        BoardHeaderBlur(edge: .bottom)
-                            .frame(height: 96)
-                        pageDots(count: layout.pages.count).padding(.bottom, 10)
+                ZStack(alignment: .bottom) {
+                    ModulaEdgeBlur(edge: .bottom, tint: edgeTint)
+                        .frame(height: BoardEdges.bottomBlurHeight)
+                    if layout.pages.count > 1 {
+                        BoardPageDots(count: layout.pages.count, page: $page).padding(.bottom, 12)
                     }
                 }
             }
         }
+        .toolbarBackground(.hidden, for: .navigationBar)
         .environment(\.colorScheme, layout.wallpaper == "none" ? systemScheme : .dark)
         .navigationTitle(layout.pages.indices.contains(page) ? layout.pages[page].name : "Board")
         .navigationBarTitleDisplayMode(.inline)
@@ -2222,22 +2295,6 @@ struct BoardView: View {
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .contain)
         }
-    }
-
-    private func pageDots(count: Int) -> some View {
-        HStack(spacing: 7) {
-            ForEach(0..<count, id: \.self) { i in
-                Capsule()
-                    .fill(Color.white.opacity(i == page ? 0.95 : 0.4))
-                    .frame(width: i == page ? 18 : 7, height: 7)
-                    .onTapGesture { withAnimation(reduceMotion ? nil : .snappy) { page = i } }
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .modulaGlass(in: Capsule(), interactive: false)
-        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: page)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Page \(page + 1) of \(count)")
     }
 
     @ToolbarContentBuilder
@@ -2340,7 +2397,7 @@ struct BoardView: View {
         withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { editing = false }
     }
 
-    private func pageView(_ boardPage: BoardPage, bottomClearance: CGFloat) -> some View {
+    private func pageView(_ boardPage: BoardPage, topClearance: CGFloat, bottomClearance: CGFloat) -> some View {
         GeometryReader { geo in
             let inset = ModulaLayout.contentInset
             let cell = max(40, (geo.size.width - inset * 2 - Self.gap * 3) / 4)
@@ -2377,13 +2434,13 @@ struct BoardView: View {
                     }
                 }
                 .padding(.horizontal, inset)
-                .padding(.top, 14)
+                .padding(.top, topClearance + 14)
                 .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8), value: widgets)
                 if widgets.isEmpty { emptyPage }
                 Color.clear.frame(height: bottomClearance)
             }
             .scrollIndicators(.hidden)
-            .modulaSoftScrollEdge()
+            // No system soft edge here: ModulaEdgeBlur draws both Board edges (one component, no double blur).
             .scrollDismissesKeyboard(.interactively)
             .scrollDisabled(dragID != nil)
             .contentShape(Rectangle())
@@ -2480,7 +2537,8 @@ struct BoardView: View {
         case .molibooCare: app.navigation.push(.settings(.moliboo))
         case .drafts: resumeLatestDraft()
         case .trending: app.navigation.push(.discover(.topics))
-        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter: break
+        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
+        case .nowPlaying, .photos, .nextEvent: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
     }
@@ -2574,14 +2632,8 @@ struct BoardWidgetTile: View {
             .scaleEffect(lifted ? 1.06 : 1)
             .shadow(color: .black.opacity(lifted ? 0.35 : 0.12), radius: lifted ? 18 : 6, y: lifted ? 10 : 3)
             if showsLabel {
-                Text(widget.stack.isEmpty ? widget.kind.title : "Smart Stack")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
-                    .lineLimit(1)
-                    // No truncation: long names ("Calls favourites" on a small tile) shrink to fit instead.
-                    .minimumScaleFactor(0.6)
-                    .frame(height: labelRoom - 6)
+                // Round 19: a glass chip instead of faint floating white text (legible on "None" in light mode too).
+                BoardWidgetLabel(title: widget.stack.isEmpty ? widget.kind.title : "Smart Stack", height: labelRoom - 6)
                     .opacity(lifted ? 0 : 1)
             }
         }
@@ -2714,24 +2766,6 @@ struct BoardWallpaper: View {
         return ModulaMeshPalette(rawValue: String(name.dropFirst(5)))
     }
 }
-
-/// Progressive blur for the Board shell — content fades instead of being cut
-/// off under a floating element. A thin rename of the existing
-/// `MolibooProgressiveHeaderBlur` (same module, same masked-material stack,
-/// same Reduce Transparency fallback) — same visuals, Board-appropriate name,
-/// zero duplication. The Board's top edge is a system navigation bar, so only
-/// the bottom fade is applied (behind the page dots); the top fade comes from
-/// `.modulaSoftScrollEdge()` on the page ScrollView.
-struct BoardHeaderBlur: View {
-    /// `.top` for a pinned header, `.bottom` for the page dots / floating
-    /// home button (gradients flip, same as the Moliboo original).
-    var edge: VerticalEdge = .top
-
-    var body: some View {
-        MolibooProgressiveHeaderBlur(edge: edge)
-    }
-}
-
 
 // MARK: Gallery and settings
 
@@ -2995,6 +3029,19 @@ struct BoardWidgetSettingsSheet: View {
                 TextField("What do you want to do daily?", text: binding(widget, "title", "Read 10 pages"))
                     .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+        case .sticky:
+            group("Sticky note") {
+                TextField("Write something", text: binding(widget, "text", ""), axis: .vertical)
+                    .lineLimit(2...6)
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                ModulaSegmentedControl(segments: BoardStickyPaper.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                                       selection: binding(widget, "paper", "lemon"), accessibilityLabel: "Paper colour", identifier: { "board.sticky.\($0)" })
+            }
+        case .tally:
+            group("What are you counting?") {
+                TextField("Tally", text: binding(widget, "title", "Tally"))
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
         case .converter:
             group("Units") {
                 ModulaSegmentedControl(segments: BoardUnitCategory.allCases.map { .init(id: $0.rawValue, title: $0.title) },
@@ -3255,7 +3302,7 @@ struct CallScreenPreview: View {
                 // Same ripple component as the real call screen (one component per type).
                 CallRingingPulse(active: isRinging, diameter: 112)
                     .frame(width: 112, height: 112)
-                CallAvatar(party: party, size: 112)
+                ModulaAvatar(initials: party.initials, url: party.avatarURL, size: 112, name: party.name)
                     .overlay(alignment: .bottomTrailing) {
                         if state == .onHold {
                             Image(systemName: "pause.fill").font(.caption.weight(.bold)).foregroundStyle(.black)
@@ -3347,7 +3394,7 @@ struct CallScreenPreview: View {
     private var bannerScene: some View {
         VStack {
             HStack(spacing: 12) {
-                CallAvatar(party: party, size: 44)
+                ModulaAvatar(initials: party.initials, url: party.avatarURL, size: 44, name: party.name)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(party.name).font(.subheadline.weight(.semibold))
                     Text("Modula voice call").font(.caption).foregroundStyle(.white.opacity(0.7))
@@ -4264,8 +4311,9 @@ extension BoardWidgetKind {
     var category: BoardWidgetCategory {
         switch self {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
-        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts: .productivity
-        case .activity, .streak, .breathe, .water, .habit: .wellbeing
+        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally, .sticky: .productivity
+        case .nextEvent: .time
+        case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
         case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
         case .trending: .people

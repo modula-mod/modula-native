@@ -245,10 +245,7 @@ struct MolibooMarketplaceView: View {
                 TextField("Search Moliboos…", text: $search)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("moliboo.marketplace.search")
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain).accessibilityLabel("Clear search")
-                }
+                ModulaClearFieldButton(isVisible: !search.isEmpty) { search = "" }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
             .modulaGlass(in: Capsule(), interactive: false)
@@ -327,12 +324,8 @@ struct MolibooMarketplaceView: View {
     }
 
     private func sectionHeader(_ title: String, trailing: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.weight(.bold))
-            Spacer()
-            Text(trailing).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, ModulaSpacing.md)
+        ModulaSectionHeader(title: title, trailing: trailing)
+            .padding(.horizontal, ModulaSpacing.md)
     }
 
     private func rangeLabel(_ family: MolibooRegistryFamily) -> String {

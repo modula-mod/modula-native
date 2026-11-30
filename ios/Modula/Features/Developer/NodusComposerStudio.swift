@@ -112,7 +112,7 @@ struct NodusPluginSheet: View {
             .navigationTitle("Plugins")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { NodusStudioClose() }
+                ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) }
             }
         }
         .accessibilityIdentifier("nodus.chat.plugins")
@@ -499,14 +499,7 @@ struct NodusPhotoStage: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.bold))
-                        .frame(width: 28, height: 28)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close preview")
+                ModulaCloseButton(title: "Close preview", size: 28, action: onClose)
             }
         }
         .padding(ModulaSpacing.xs)
@@ -615,18 +608,6 @@ struct NodusStudioGlyph: View {
     }
 }
 
-struct NodusStudioClose: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "xmark")
-                .font(.body.weight(.semibold))
-        }
-        .accessibilityLabel("Close")
-    }
-}
-
 struct NodusThinkBudgetPopover: View {
     var step: NodusThinkStep
     var onChange: (Int) -> Void
@@ -724,7 +705,7 @@ struct NodusModelSheet: View {
             }
             .navigationTitle("Models")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.models")
         }
     }
@@ -766,7 +747,7 @@ struct NodusSystemInfoSheet: View {
             }
             .navigationTitle("System Info")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.system-info")
         }
     }
@@ -809,7 +790,7 @@ struct NodusConnectorsSheet: View {
             }
             .navigationTitle("Attached")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .task { await loadCollections() }
             .accessibilityIdentifier("nodus.chat.connectors")
         }
@@ -983,7 +964,7 @@ struct NodusMarketplaceSheet: View {
             .searchable(text: $query, prompt: "Search the marketplace")
             .navigationTitle("Marketplace")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .navigationDestination(item: $selected) { prompt in
                 marketDetail(prompt)
             }
@@ -1178,7 +1159,7 @@ struct NodusSkillsSheet: View {
             .animation(.spring(duration: 0.32, bounce: 0.28), value: model.activeSkills.map(\.rawValue))
             .navigationTitle("Skills")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.skills")
         }
     }
@@ -1231,7 +1212,7 @@ struct NodusPersonaSheet: View {
             }
             .navigationTitle("Persona")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .onAppear { custom = model.activePersona }
             .animation(.spring(duration: 0.32, bounce: 0.25), value: model.activePersona)
             .accessibilityIdentifier("nodus.chat.persona")
@@ -1299,7 +1280,7 @@ struct NodusCustomiseSheet: View {
             }
             .navigationTitle("Customise")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.customise")
         }
     }
@@ -1350,7 +1331,7 @@ struct NodusRemoteSheet: View {
             }
             .navigationTitle("Remote")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.remote")
         }
     }
@@ -1427,7 +1408,7 @@ struct NodusFunctionsSheet: View {
             }
             .navigationTitle("Reply tools")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.functions")
         }
     }

@@ -979,20 +979,12 @@ struct PostCommentsView: View {
                             }
                         }
                     if store.newCommentCount > 0, searchText.isEmpty {
-                        Button {
-                            HapticEngine.shared.play(.selection)
+                        ModulaFloatingPill(title: store.newCommentCount == 1 ? "1 new comment" : "\(store.newCommentCount) new comments",
+                                           symbol: "arrow.up", identifier: "comments.newPill") {
                             Task { await store.showNewComments() }
-                        } label: {
-                            Label(store.newCommentCount == 1 ? "1 new comment" : "\(store.newCommentCount) new comments", systemImage: "arrow.up")
-                                .font(.footnote.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .frame(height: 34)
-                                .modulaGlass(in: Capsule(), interactive: true, tint: nil, specular: true)
                         }
-                        .buttonStyle(.plain)
                         .frame(maxWidth: .infinity)
                         .transition(.move(edge: .top).combined(with: .opacity))
-                        .accessibilityIdentifier("comments.newPill")
                     }
                     let rootList = filteredRoots(store)
                     ForEach(rootList) { comment in

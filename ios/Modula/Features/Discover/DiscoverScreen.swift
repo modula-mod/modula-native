@@ -139,11 +139,14 @@ struct DiscoverScreen: View {
             // Shared progressive blur (as on Profile): content shows through, strongest at the
             // top and fading out below the bar. Only once the title has scrolled away; at rest
             // nothing sits behind the header.
-            ModulaTopProgressiveBlur(
+            ModulaEdgeBlur(
+                edge: .top,
                 tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                extendsIntoSafeArea: false,
+                solid: 0.45,
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
-            .padding(.bottom, -ModulaTopProgressiveBlur.restingFade)
+            .padding(.bottom, -ModulaEdgeBlur.restingFade)
             .ignoresSafeArea(edges: .top)
             .opacity(collapsed ? 1 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: collapsed)

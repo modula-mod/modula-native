@@ -327,25 +327,9 @@ struct CommunityDetailRedesignView: View {
     }
 
     private func sectionHeader(title: String, seeAll: @escaping () -> Void) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.title3.bold())
-            Spacer(minLength: 8)
-            Button {
-                seeAll()
-                HapticEngine.shared.play(.selection)
-            } label: {
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Text("See all")
-                    Image(systemName: "arrow.right")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(accent)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("community.detail.see-all.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        }
-        .padding(.horizontal, ModulaSpacing.hairline)
+        ModulaSectionHeader(title: title, action: seeAll,
+                            actionIdentifier: "community.detail.see-all.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+            .padding(.horizontal, ModulaSpacing.hairline)
     }
 
     /// The server-featured post, if the server featured one. When nothing is

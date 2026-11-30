@@ -520,10 +520,9 @@ struct ModuleDetailV2View: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             Text(message).font(.subheadline)
             Spacer(minLength: 0)
-            Button {
+            ModulaCloseButton(title: "Dismiss", size: 28, style: .inline) {
                 app.catalogue.lifecycleErrors[moduleID] = nil
-            } label: { Image(systemName: "xmark").font(.caption.bold()) }
-            .accessibilityLabel("Dismiss")
+            }
         }
         .padding(ModulaSpacing.sm)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
@@ -567,7 +566,7 @@ struct ModuleDetailV2View: View {
     // MARK: Sections
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+        ModulaSectionHeader(title: title).fixedSize(horizontal: true, vertical: false)
     }
 
     private func whatsNew(_ product: CatalogueProduct, scroll: ScrollViewProxy) -> some View {
@@ -1248,7 +1247,7 @@ private struct ModulePermissionReviewSheet: View {
                     .modulaPrimaryCTA()
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .background(.bar)
+                    .background { ModulaEdgeBlur(edge: .bottom, solid: 0.5).padding(.top, -24) }
                     .accessibilityIdentifier(operation == .download ? "module.download.confirm" : "module.install.confirm")
                     .disabled(!planLoaded || planError != nil)
             }

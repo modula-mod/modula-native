@@ -125,9 +125,19 @@ struct ModulaAnimatedSticker: View {
     let style: Style
     var size: CGFloat = 96
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 22 speed: a chat full of stickers only animates the ones on screen, and none in the background.
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var onScreen = true
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+        sticker
+            .onScrollVisibilityChange(threshold: 0.05) { visible in
+                if onScreen != visible { onScreen = visible }
+            }
+    }
+
+    @ViewBuilder private var sticker: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !onScreen || scenePhase != .active)) { context in
             let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
             let f = transform(t)
             ZStack {
@@ -190,9 +200,19 @@ struct ModulaMascotSticker: View {
     var size: CGFloat = 96
     var mood: MascotMood = .happy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 22 speed: a chat full of stickers only animates the ones on screen, and none in the background.
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var onScreen = true
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+        sticker
+            .onScrollVisibilityChange(threshold: 0.05) { visible in
+                if onScreen != visible { onScreen = visible }
+            }
+    }
+
+    @ViewBuilder private var sticker: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !onScreen || scenePhase != .active)) { context in
             let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
             ModulaMascotFigure(kind: kind, pose: pose(t), size: size * 0.42)
                 .frame(width: size, height: size)

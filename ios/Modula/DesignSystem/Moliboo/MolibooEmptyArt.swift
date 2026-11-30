@@ -13,6 +13,9 @@ struct MolibooEmptyArt: View {
     var animated = true
     @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    /// Round 21 speed: the idle loop stops ticking when the app is not active or the art is scrolled away.
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var onScreen = true
 
     static func resolvedKind(_ raw: String) -> ModulaMascotKind {
         guard let k = ModulaMascotKind(rawValue: raw), MascotEntitlements.canUse(k) else { return .pip }
@@ -28,7 +31,8 @@ struct MolibooEmptyArt: View {
         let calm = ModulaEffectGate.reduceMotion(systemReduceMotion) || !animated
         let canvas = ModulaMascotFigure.canvas(size)
         let k = shown
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: calm)) { ctx in
+        let paused = calm || scenePhase != .active || !onScreen
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { ctx in
             ModulaMascotFigure(
                 kind: k,
                 pose: calm ? .still(mood) : MascotPose(t: ctx.date.timeIntervalSinceReferenceDate, mood: mood, amp: 0.6),
@@ -36,6 +40,9 @@ struct MolibooEmptyArt: View {
             )
         }
         .frame(width: canvas.width * ModulaMascotFigure.drawOverscan, height: canvas.height * 1.08)
+        .onScrollVisibilityChange(threshold: 0.05) { visible in
+            if onScreen != visible { onScreen = visible }
+        }
         .accessibilityHidden(true)
     }
 }

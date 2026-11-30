@@ -234,10 +234,11 @@ private struct AccountSessionsView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 } else if sessions.isEmpty {
-                    ModulaEmptyScene(
+                    ModulaEmptyState(
                         title: "Just this device",
                         message: "No other signed-in devices are listed.",
-                        symbol: "iphone"
+                        symbol: "iphone",
+                        fillsHeight: false
                     )
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)

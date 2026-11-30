@@ -170,7 +170,9 @@ struct MolibooWorldView: View {
                         .padding(.bottom, ModulaSpacing.xs)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerBottom = $0.maxY; headerHeight = $0.height }
                         .background(alignment: .top) {
-                            MolibooProgressiveHeaderBlur()
+                            // Round 20: the shared edge blur (behind the header, ramping out below it).
+                            ModulaEdgeBlur(edge: .top, solid: 0.55)
+                                .padding(.bottom, -36)
                                 .opacity(min(1, max(0, (scrollY - 8) / 28)))
                         }
                         .overlay(alignment: .top) {
@@ -795,13 +797,8 @@ struct MolibooWorldView: View {
     }
 
     private func sectionTitle(_ t: String, seeAll: @escaping () -> Void) -> some View {
-        HStack {
-            Text(t).font(.headline)
-            Spacer()
-            Button("See all", action: seeAll).font(.footnote.weight(.semibold))
-                .accessibilityIdentifier("world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        }
-        .foregroundStyle(.primary)
+        ModulaSectionHeader(title: t, action: seeAll, style: .compact,
+                            actionIdentifier: "world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
         // Sections bleed edge to edge (padding -24), so the title restores the page margin.
         .padding(.horizontal, ModulaSpacing.lg)
     }

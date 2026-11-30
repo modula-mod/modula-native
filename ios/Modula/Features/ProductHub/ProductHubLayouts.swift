@@ -164,7 +164,7 @@ struct ProductHubVariantView: View {
         }
         if !updates.isEmpty {
             HStack(spacing: 8) {
-                Text("Updates available").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                ModulaSectionHeader(title: "Updates available").fixedSize(horizontal: true, vertical: false)
                 Text("\(updates.count)").font(.caption.weight(.bold)).foregroundStyle(Color.modulaOnPrimary)
                     .padding(.horizontal, 8).frame(height: 22).modulaPrimaryCTA()
                 Spacer()
@@ -238,7 +238,7 @@ struct ProductHubVariantView: View {
         }
         if !installed.isEmpty {
             HStack(spacing: 8) {
-                Text("Installed").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                ModulaSectionHeader(title: "Installed").fixedSize(horizontal: true, vertical: false)
                 Text("\(installed.count)")
                     .font(.caption.weight(.bold).monospacedDigit())
                     .padding(.horizontal, 8).frame(height: 22)
@@ -441,16 +441,7 @@ struct ProductHubVariantView: View {
     }
 
     private func sectionHeader(_ title: String, action: String? = nil, handler: @escaping () -> Void = {}) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.bold())
-            Spacer()
-            if let action {
-                Button(action, action: handler)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityAddTraits(.isHeader)
+        ModulaSectionHeader(title: title, actionTitle: action, action: action == nil ? nil : handler)
     }
 }
 

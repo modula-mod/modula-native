@@ -1034,7 +1034,7 @@ struct MascotPremiumSheet: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, ModulaSpacing.xs)
+            ModulaSheetHandle(bottomPadding: 0)
             ModulaLiveMascot(kind: kind, size: 84, brain: brain)
                 .frame(height: 170)
                 .onAppear { brain.react(.happy) }

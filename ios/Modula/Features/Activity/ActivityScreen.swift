@@ -105,12 +105,13 @@ struct ActivityScreen: View {
                     case .loading where state.events.isEmpty:
                         ActivityCardSkeleton()
                     case .failed(let message) where state.events.isEmpty:
-                        ActivityLivelyEmptyState(
+                        ModulaEmptyState(
                             title: "Couldn't load activity",
                             message: message,
                             symbol: "wifi.exclamationmark",
-                            actionTitle: "Try Again",
-                            action: { Task { await app.activity.refresh(mode, signedIn: true) } }
+                            primaryTitle: "Try Again",
+                            primaryAction: { Task { await app.activity.refresh(mode, signedIn: true) } },
+                            fillsHeight: false
                         )
                         .padding(.top, 40)
                         .accessibilityIdentifier("activity.error")
@@ -232,11 +233,12 @@ struct ActivityScreen: View {
         let isMoliboo = chip == .moliboos
         let offersPeople = chip == .all || chip == .follows
         VStack(alignment: .leading, spacing: 0) {
-            ActivityLivelyEmptyState(
+            ModulaEmptyState(
                 title: copy.0, message: copy.1, symbol: copy.2,
                 footnote: isMoliboo ? "Coming soon" : nil,
-                actionTitle: isMoliboo ? "Visit your Moliboo" : (offersPeople ? "Find people" : nil),
-                action: emptyAction(moliboo: isMoliboo)
+                primaryTitle: isMoliboo ? "Visit your Moliboo" : (offersPeople ? "Find people" : nil),
+                primaryAction: emptyAction(moliboo: isMoliboo),
+                fillsHeight: false
             )
             if chip == .all || chip == .follows { ActivitySuggestedPeople() }
         }
@@ -272,7 +274,10 @@ private extension View {
             self.safeAreaBar(edge: .top, spacing: 0) { content }
         } else {
             let content = bar()
-            self.safeAreaInset(edge: .top, spacing: 0) { content.background(.bar) }
+            // iOS 18: the shared edge blur behind the bar, ramping out below it (was a hard `.bar` slab).
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+            }
         }
     }
 }

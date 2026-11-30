@@ -314,12 +314,15 @@ struct ProfileView: View {
             // One progressive top blur for the whole page: strongest at the very top, fading to
             // clear, identical at rest and while scrolling. When the tabs pin it simply grows to
             // sit under them; the tabs are drawn above it, crisp on their own glass.
-            ProfileTopProgressiveBlur(
-                height: ProfileFullBleedMetrics.windowSafeAreaTop + 44
-                    + (shelfPinned ? ProfileTopProgressiveBlur.pinnedShelfExtent : ProfileTopProgressiveBlur.restingFade),
+            ModulaEdgeBlur(
+                edge: .top,
                 tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                extendsIntoSafeArea: false,
+                solid: 0.45,
                 reduceTransparency: navReduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
+            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44
+                    + (shelfPinned ? ModulaEdgeBlur.pinnedShelfExtent : ModulaEdgeBlur.restingFade))
             // The cover bleeds to the top edge at rest: the blur only fades in once the cover's
             // bottom scrolls up under the header (Andy t195u).
             .opacity(shelfPinned ? 1 : topBlurOpacity)
@@ -2077,8 +2080,6 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
 }
 
 
-/// Profile uses the shared top progressive blur.
-private typealias ProfileTopProgressiveBlur = ModulaTopProgressiveBlur
 
 
 /// The system top scroll-edge blur also covered the pinned tabs (they sit right under the

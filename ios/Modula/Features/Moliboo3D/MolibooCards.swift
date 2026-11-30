@@ -566,10 +566,9 @@ struct MolibooCardInspectView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 44) { dismiss() }
+            ModulaCloseButton(identifier: "cards.inspect.close")
                 .padding(.trailing, 20)
                 .padding(.top, ModulaSpacing.xs)
-                .accessibilityIdentifier("cards.inspect.close")
         }
         .onAppear { if live { tiltSource.start() } }
         .onDisappear { tiltSource.stop() }
@@ -607,8 +606,7 @@ struct MolibooPackOpeningView: View {
             VStack {
                 HStack {
                     Spacer()
-                    ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 44) { onDone() }
-                        .accessibilityIdentifier("pack.close")
+                    ModulaCloseButton(identifier: "pack.close") { onDone() }
                 }
                 Spacer()
                 if phase == .done {

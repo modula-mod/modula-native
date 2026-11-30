@@ -266,14 +266,7 @@ struct SpatialModulesDock: View {
                     .submitLabel(.search)
                     .focused($searchFocused)
                     .accessibilityIdentifier("spatial.dock.search")
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                            .frame(width: 32, height: 32).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
+                ModulaClearFieldButton(isVisible: !query.isEmpty) { query = "" }
             }
             .padding(.horizontal, ModulaSpacing.sm)
             .frame(minHeight: 44)
