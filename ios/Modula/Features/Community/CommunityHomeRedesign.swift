@@ -60,7 +60,12 @@ struct CommunityHomeRedesignView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var topic: String?
-    @State private var feedSort: CommunityHomeRedesignFeedSort = .top
+    /// Round 14: the post order you picked sticks between visits (was reset to Top every time).
+    @AppStorage("community.home.feedSort") private var feedSortRaw = CommunityHomeRedesignFeedSort.top.rawValue
+    private var feedSort: CommunityHomeRedesignFeedSort { CommunityHomeRedesignFeedSort(rawValue: feedSortRaw) ?? .top }
+    private var feedSortBinding: Binding<CommunityHomeRedesignFeedSort> {
+        Binding(get: { CommunityHomeRedesignFeedSort(rawValue: feedSortRaw) ?? .top }, set: { feedSortRaw = $0.rawValue })
+    }
     @AppStorage("community.directory.sort") private var sortRaw = CommunityDirectorySort.relevant.rawValue
 
     private var scope: CommunityHubScope { route.hubScope ?? .forYou }
@@ -442,7 +447,7 @@ struct CommunityHomeRedesignView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("community.home.posts.see-all")
             }
-            ModulaSegmentedControl("Post order", selection: $feedSort,
+            ModulaSegmentedControl("Post order", selection: feedSortBinding,
                                    options: CommunityHomeRedesignFeedSort.allCases, symbol: { $0.symbol },
                                    identifier: { "community.home.feed.\($0.rawValue)" }) { $0.title }
             postsList
@@ -478,6 +483,8 @@ struct CommunityHomeRedesignView: View {
 
     @ViewBuilder
     private var postsList: some View {
+        // Speed (round 14): sort/filter once per pass (the empty check and the list each re-sorted).
+        let feedPosts = self.feedPosts
         if app.discover.posts.loadState == .loading && app.discover.posts.items.isEmpty {
             ProgressView("Loading posts…")
                 .frame(maxWidth: .infinity)
