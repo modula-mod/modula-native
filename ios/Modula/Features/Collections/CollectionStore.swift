@@ -228,11 +228,7 @@ final class CollectionStore {
         if accountID != nil, syncEnabled {
             pendingMutations.append(CollectionMutation(kind: .create, collectionID: collection.id, name: trimmed))
         }
-        guard persist() else {
-            collections.removeAll { $0.id == collection.id }
-            pendingMutations.removeAll { $0.collectionID == collection.id }
-            return nil
-        }
+        persist()
         replaySoon()
         return collection
     }
@@ -285,9 +281,9 @@ final class CollectionStore {
             collections[index].syncState = .pending
             pendingMutations.append(CollectionMutation(kind: .add, collectionID: collectionID, postID: postID))
         }
-        let saved = persist()
+        persist()
         replaySoon()
-        return saved
+        return true
     }
 
     func remove(postID: String, from collectionID: String) {
@@ -506,16 +502,36 @@ final class CollectionStore {
         } else { pendingMutations = [] }
     }
 
-    @discardableResult
-    private func persist() -> Bool {
-        do {
-            try fileStore.saveData(try JSONEncoder().encode(collections), filename: collectionsFilename)
-            try fileStore.saveData(try JSONEncoder().encode(SyncCache(mutations: pendingMutations)), filename: syncFilename)
-            error = nil
-            return true
-        } catch {
-            self.error = "Couldn’t save the collection cache on this iPhone. Free up storage and try again."
-            return false
+    /// Queues the whole-file encode + write on a background task. The write
+    /// used to run synchronously on the main actor on every mutation, and the
+    /// cost grows with the size of the collections file.
+    ///
+    /// Semantics change (deliberate): `persist()` no longer reports success
+    /// synchronously, so `create()` no longer rolls the in-memory collection
+    /// back and `add()` no longer returns false when the disk write fails.
+    /// The mutation stays in memory (and in the server replay queue) and a
+    /// failed write surfaces via `error`, which the collections UI already
+    /// displays. Writes are chained — each queued write awaits the previous
+    /// one — so a burst of edits can't reorder two snapshots of the same file.
+    private var pendingPersistTask: Task<Void, Never>?
+
+    private func persist() {
+        let collectionsSnapshot = collections
+        let mutationsSnapshot = pendingMutations
+        let collectionsFilename = collectionsFilename
+        let syncFilename = syncFilename
+        let fileStore = fileStore
+        let previous = pendingPersistTask
+        pendingPersistTask = Task.detached(priority: .utility) { [weak self] in
+            _ = await previous?.value
+            do {
+                try fileStore.saveData(try JSONEncoder().encode(collectionsSnapshot), filename: collectionsFilename)
+                try fileStore.saveData(try JSONEncoder().encode(SyncCache(mutations: mutationsSnapshot)), filename: syncFilename)
+            } catch {
+                await MainActor.run {
+                    self?.error = "Couldn’t save the collection cache on this iPhone. Free up storage and try again."
+                }
+            }
         }
     }
 
