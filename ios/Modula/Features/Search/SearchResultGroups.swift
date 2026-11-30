@@ -61,3 +61,27 @@ enum SearchResultGrouping {
         group.key != "other" && group.hits.count > previewCount
     }
 }
+
+/// Round 49: search shortcuts. "@ann" searches People for "ann" and "#design" searches Topics for
+/// "design", like the rest of the app writes handles and tags. Only the first character counts,
+/// and a lone "@" or "#" is left alone.
+enum SearchQuerySyntax {
+    enum Hint: Equatable { case people, topics }
+
+    static func hint(_ query: String) -> Hint? {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard q.count > 1, let first = q.first else { return nil }
+        switch first {
+        case "@": return .people
+        case "#": return .topics
+        default: return nil
+        }
+    }
+
+    /// What goes to the server: the query without its leading "@" / "#".
+    static func term(_ query: String) -> String {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard hint(q) != nil else { return query }
+        return String(q.dropFirst())
+    }
+}

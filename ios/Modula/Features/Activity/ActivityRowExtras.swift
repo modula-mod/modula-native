@@ -25,6 +25,23 @@ enum ActivitySectionsCache {
     static func reset() { last = nil }
 }
 
+/// Round 49: the grouped-by-type view's buckets, memoised per events array (main actor only).
+@MainActor
+enum ActivityTypeGroupsCache {
+    private static var last: (events: [ActivityEvent], value: [ActivityTypeGroup])?
+    private(set) static var builds = 0
+
+    static func groups(events: [ActivityEvent], build: () -> [ActivityTypeGroup]) -> [ActivityTypeGroup] {
+        if let last, last.events == events { return last.value }
+        let value = build()
+        builds += 1
+        last = (events, value)
+        return value
+    }
+
+    static func reset() { last = nil }
+}
+
 enum ActivityPreviewLength {
     static let collapsedLines = 3
     /// Rough "would wrap past three lines" check without measuring.

@@ -62,6 +62,9 @@ struct SearchScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
                 scopeChips
+                if let hint = SearchQuerySyntax.hint(query) {
+                    syntaxCaption(hint)
+                }
                 // Computed once per pass (it reads recents from disk); was evaluated twice.
                 let suggestions = typeahead
                 if !suggestions.isEmpty {
@@ -119,6 +122,11 @@ struct SearchScreen: View {
             // Bug fix: per-scope chip counts belonged to the previous query until an All search
             // happened to return a different number of hits.
             if chromeScope != .all { allCounts = [:] }
+            // Round 49: "@name" jumps to People and "#tag" to Topics (from All only, so a scope you
+            // picked yourself is never overridden).
+            if chromeScope == .all, let hint = SearchQuerySyntax.hint(query) {
+                withAnimation(reduceMotion ? nil : .snappy) { chromeScope = hint == .people ? .people : .topics }
+            }
             scheduleSearch()
         }
         .onChange(of: chromeScope) { _, _ in
@@ -131,14 +139,14 @@ struct SearchScreen: View {
             // and route the new search through the same handle; the store's generation
             // guard drops any reply that still lands late.
             searchTask?.cancel()
-            searchTask = Task { await app.discover.performSearch(query: query, section: chromeScope.section) }
+            searchTask = Task { await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section) }
         }
         .onChange(of: app.discover.search.results.map(\.id)) { _, _ in
             if chromeScope == .all { allCounts = Self.counts(app.discover.search.results) }
         }
         .task {
             if !query.isEmpty || chromeScope == .topics {
-                await app.discover.performSearch(query: query, section: chromeScope.section)
+                await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section)
             }
         }
         .onDisappear { searchTask?.cancel() }
@@ -162,7 +170,7 @@ struct SearchScreen: View {
             ProgressView("Searching…").frame(maxWidth: .infinity, minHeight: 180)
         case .failed(let message) where state.results.isEmpty:
             ModulaErrorState(message: message) {
-                Task { await app.discover.performSearch(query: query, section: chromeScope.section) }
+                Task { await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section) }
             }
         case _ where visible.isEmpty:
             VStack(spacing: 14) {
@@ -393,7 +401,7 @@ struct SearchScreen: View {
         searchTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled, chromeScope != .moliboos else { return }
-            await app.discover.performSearch(query: query, section: chromeScope.section)
+            await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section)
         }
     }
 
@@ -410,6 +418,19 @@ struct SearchScreen: View {
         }
         c[.all] = results.count
         return c
+    }
+
+    private func syntaxCaption(_ hint: SearchQuerySyntax.Hint) -> some View {
+        let term = SearchQuerySyntax.term(query)
+        return Label {
+            Text(hint == .people ? "Searching people for “\(term)”" : "Searching topics for “\(term)”")
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: hint == .people ? "at" : "number")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier("search.syntax")
     }
 
     private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

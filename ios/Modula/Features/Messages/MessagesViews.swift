@@ -120,11 +120,9 @@ struct ConversationListView: View {
 
 
     /// "Your circle": the people from your most recent 1:1 chats (real data, no guessing).
+    /// Round 49: memoised per inbox change (see InboxCircle).
     private var circle: [(ConversationID, ConversationParticipant)] {
-        MessagingOrdering.conversationsNewestFirst(app.messaging.conversations)
-            .filter { $0.kind == .direct && $0.participants.count == 1 }
-            .prefix(8)
-            .map { ($0.id, $0.participants[0]) }
+        InboxCircle.compute(app.messaging.conversations).people
     }
 
     enum InboxFilter: String, CaseIterable, Identifiable {
@@ -432,6 +430,8 @@ struct ConversationListView: View {
                 Section("Filter") {
                     titleFilterButton(.all)
                     titleFilterButton(.unread)
+                    // Round 49: "Needs reply" is reachable from the menu too (not only as a chip when it has a count).
+                    titleFilterButton(.needsReply)
                     if app.messaging.capabilities.groups || filter == .groups { titleFilterButton(.groups) }
                     titleFilterButton(.direct)
                     titleFilterButton(.favourites)
@@ -591,23 +591,38 @@ struct ConversationListView: View {
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 16) {
-                    ForEach(circle, id: \.0) { item in
+                let value = InboxCircle.compute(app.messaging.conversations)
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(value.people, id: \.0) { item in
+                        let unread = value.unread.contains(item.0)
                         Button {
                             HapticEngine.shared.play(.navigation)
                             app.navigation.push(.messages(.conversation(item.0)))
                         } label: {
                             VStack(spacing: 6) {
                                 ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 58, name: item.1.displayName)
+                                    // Round 49: unread chats in your circle get an accent dot.
+                                    .overlay(alignment: .topTrailing) {
+                                        if unread {
+                                            Circle().fill(app.appearance.liveAccent)
+                                                .frame(width: 14, height: 14)
+                                                .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+                                                .offset(x: 1, y: -1)
+                                                .transition(.scale.combined(with: .opacity))
+                                        }
+                                    }
+                                // Wraps to a second line instead of cutting a long first name off.
                                 Text(item.1.displayName.split(separator: " ").first.map(String.init) ?? item.1.displayName)
-                                    .font(.caption.weight(.medium))
+                                    .font(.caption.weight(unread ? .bold : .medium))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .frame(width: 66)
                             }
                         }
                         .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-                        .accessibilityLabel("Chat with \(item.1.displayName)")
+                        .accessibilityLabel(unread ? "Chat with \(item.1.displayName), unread" : "Chat with \(item.1.displayName)")
                     }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)

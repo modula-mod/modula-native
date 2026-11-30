@@ -642,12 +642,24 @@ struct ActivityClusterFeed: View {
     @State private var foldedSections: Set<ActivityTimelineSection> = []
     /// Timeline (default) or grouped by notification type. Persisted; purely a client-side view of the same feed.
     @AppStorage("activity.groupByType") private var groupByType = false
+    /// Round 49: "Unread" chip: only what you haven't seen. Rows that were new when the feed
+    /// loaded stay until the next refresh, so reading one doesn't yank it from under your finger.
+    @AppStorage("activity.unreadOnly") private var unreadOnly = false
     private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+
+    private var feedEvents: [ActivityEvent] {
+        unreadOnly ? events.filter { !$0.isRead || newIDs.contains($0.id) } : events
+    }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             groupingToggle
-            if groupByType {
+            if unreadOnly && feedEvents.isEmpty {
+                ModulaEmptyState(title: "You're all caught up", message: "Nothing unread. Turn off Unread to see everything.", symbol: "checkmark.circle",
+                                 primaryTitle: "Show All", primaryAction: { unreadOnly = false }, fillsHeight: false)
+                    .padding(.top, 24)
+                    .accessibilityIdentifier("activity.unread.empty")
+            } else if groupByType {
                 typeGroupedRows
             } else {
                 timelineRows
@@ -655,12 +667,19 @@ struct ActivityClusterFeed: View {
             loadMoreRow
         }
         .modulaSurfaceAnimation(value: groupByType)
+        .modulaSurfaceAnimation(value: unreadOnly)
     }
 
     /// Chunking (Miller): one header per type turns a long mixed feed into a few scannable groups.
     private var groupingToggle: some View {
-        HStack {
+        HStack(spacing: 8) {
             Spacer(minLength: 0)
+            ModulaChip(title: "Unread", selected: unreadOnly, symbol: unreadOnly ? "circle.inset.filled" : "circle", size: .small) {
+                unreadOnly.toggle()
+                HapticEngine.shared.play(.selection)
+            }
+            .accessibilityHint("Shows only notifications you haven't read")
+            .accessibilityIdentifier("activity.unread-only")
             // Round 23: the shared ModulaChip (was a hand-built pill with an accent label).
             ModulaChip(title: groupByType ? "Grouped by type" : "Group by type",
                        selected: groupByType,
@@ -673,7 +692,13 @@ struct ActivityClusterFeed: View {
         .padding(.top, 4)
     }
 
+    /// Round 49 speed: memoised like the timeline sections (expanding a row or a busy spinner no
+    /// longer re-buckets and re-clusters the whole feed in grouped mode).
     private var typeGroups: [ActivityTypeGroup] {
+        ActivityTypeGroupsCache.groups(events: feedEvents) { buildTypeGroups(feedEvents) }
+    }
+
+    private func buildTypeGroups(_ events: [ActivityEvent]) -> [ActivityTypeGroup] {
         let chips = ActivityChip.allCases.filter { $0 != .all }
         var buckets: [ActivityChip: [ActivityEvent]] = [:]
         var other: [ActivityEvent] = []
@@ -917,10 +942,11 @@ struct ActivityClusterFeed: View {
 
     /// Round 34 speed: memoised (see ActivitySectionsCache).
     private var sections: [(section: ActivityTimelineSection, clusters: [ActivityCluster])] {
-        ActivitySectionsCache.sections(events: events, newIDs: newIDs) { buildSections() }
+        let source = feedEvents
+        return ActivitySectionsCache.sections(events: source, newIDs: newIDs) { buildSections(source) }
     }
 
-    private func buildSections() -> [(section: ActivityTimelineSection, clusters: [ActivityCluster])] {
+    private func buildSections(_ events: [ActivityEvent]) -> [(section: ActivityTimelineSection, clusters: [ActivityCluster])] {
         var buckets: [ActivityTimelineSection: [ActivityEvent]] = [:]
         for e in events {
             let sec: ActivityTimelineSection
