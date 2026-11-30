@@ -1406,14 +1406,24 @@ struct ConversationRow: View {
                         .lineLimit(1)
                 }
                 HStack(alignment: .center, spacing: 8) {
-                    previewText
+                    // Round 36: live typing replaces the preview while someone types.
+                    Group {
+                        if draft == nil, let typers = app.messaging.typingPeople[conversation.id], !typers.isEmpty {
+                            InboxTypingPreview(caption: InboxRowPreview.typingCaption(typers, isGroup: isGroup))
+                        } else {
+                            previewText
+                                .foregroundStyle(unread ? Color.primary.opacity(0.85) : Color.secondary)
+                                .lineLimit(2)
+                        }
+                    }
                         .font(.subheadline)
-                        .foregroundStyle(unread ? Color.primary.opacity(0.85) : Color.secondary)
-                        .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if unread {
                         // Count badge (2+) in the chat's theme colour; a dot for one / marked-unread.
-                        let tint = ChatThemePalette.accent(app.messaging.theme(for: conversation.id)) ?? accent
+                        // Round 36: grey when the chat is muted.
+                        let tint = InboxRowPreview.badgeTint(muted: conversation.isMuted,
+                                                             theme: ChatThemePalette.accent(app.messaging.theme(for: conversation.id)),
+                                                             accent: accent)
                         Group {
                             if conversation.unreadCount > 1 {
                                 Text(conversation.unreadCount > 99 ? "99+" : "\(conversation.unreadCount)")
@@ -1452,18 +1462,23 @@ struct ConversationRow: View {
             return body
         }
         let raw = MessagePreviewText.plain(conversation.lastMessage?.body ?? "")
+        // Round 36: media messages read "Photo or video" (caption after it) instead of a blank line.
+        if conversation.lastMessage?.kind == .media {
+            var media = Text(Image(systemName: "photo.on.rectangle")) + Text(" Photo or video")
+            if !raw.isEmpty { media = media + Text(" · ") + Text(raw) }
+            if lastIsOwn { return Text("You: ").fontWeight(.medium) + media }
+            return media
+        }
         if raw.isEmpty { return Text("No messages yet").italic() }
         // Roadmap #07: matched words are highlighted while searching.
         var body = Text(MessageSearchHighlight.attributed(raw, query: app.messaging.conversationQuery, accent: Color.primary))
         // Content glyph: a photo link reads "📷 Photo", other links get a link glyph.
-        if let url = MessageInlineContent.firstURL(in: raw) {
-            if case .image = MessageInlineContent.classify(url), raw.trimmingCharacters(in: .whitespacesAndNewlines) == url.absoluteString {
-                body = Text(Image(systemName: "photo")) + Text(" Photo")
-            } else if case .video = MessageInlineContent.classify(url), raw.trimmingCharacters(in: .whitespacesAndNewlines) == url.absoluteString {
-                body = Text(Image(systemName: "video")) + Text(" Video")
-            } else {
-                body = Text(Image(systemName: "link")) + Text(" ") + body
-            }
+        // Round 36 speed: one classification per preview.
+        switch InboxRowPreview.glyph(for: raw) {
+        case .photo: body = Text(Image(systemName: "photo")) + Text(" Photo")
+        case .video: body = Text(Image(systemName: "video")) + Text(" Video")
+        case .link: body = Text(Image(systemName: "link")) + Text(" ") + body
+        case .none: break
         }
         if lastIsOwn { return Text("You: ").fontWeight(.medium) + body }
         if isGroup, let senderID = conversation.lastMessage?.senderID,
