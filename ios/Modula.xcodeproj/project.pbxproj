@@ -439,6 +439,7 @@
 		4A3C8809F022E498EC0E3F91 /* BoardRound19Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E5D3284A3C8809F022E498 /* BoardRound19Widgets.swift */; };
 		3E7A49EB0BC95490D5563265 /* ModulaEdgeBlur.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C523E843E7A49EB0BC95490 /* ModulaEdgeBlur.swift */; };
 		71BDC83D8C4133A48EE983C6 /* BoardTrendingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E577A7871BDC83D8C4133A4 /* BoardTrendingWidget.swift */; };
+		936AFE5E5447F13090F492BA /* BoardRound29Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EE04364936AFE5E5447F130 /* BoardRound29Widgets.swift */; };
 		E89C3999CDFB4E92BC221C4C /* BoardMolibooCareWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D466404D1F497C94E8834E /* BoardMolibooCareWidget.swift */; };
 		E40100000000000000000008 /* ModulaProgressiveHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000008 /* ModulaProgressiveHeader.swift */; };
 		E40100000000000000000009 /* HomeFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000009 /* HomeFeedTests.swift */; };
@@ -544,6 +545,7 @@
 		C0MM00010000000000000031 /* CommunityDetailViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000032 /* CommunityDetailViews.swift */; };
 		C0MM00010000000000000051 /* CommunityLocalShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000052 /* CommunityLocalShell.swift */; };
 		C0MM00010000000000000041 /* CommunityShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000042 /* CommunityShellTests.swift */; };
+		BA3CBDA15E1CF9C455A1179C /* Round29Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA120CDABA3CBDA15E1CF9C4 /* Round29Tests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
 		N5010000000000000000000F /* ReelViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000F /* ReelViewer.swift */; };
@@ -1053,6 +1055,7 @@
 		B4E5D3284A3C8809F022E498 /* BoardRound19Widgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardRound19Widgets.swift; path = Features/Home/BoardRound19Widgets.swift; sourceTree = "<group>"; };
 		7C523E843E7A49EB0BC95490 /* ModulaEdgeBlur.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaEdgeBlur.swift; path = DesignSystem/Glass/ModulaEdgeBlur.swift; sourceTree = "<group>"; };
 		0E577A7871BDC83D8C4133A4 /* BoardTrendingWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardTrendingWidget.swift; path = Features/Home/BoardTrendingWidget.swift; sourceTree = "<group>"; };
+		4EE04364936AFE5E5447F130 /* BoardRound29Widgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardRound29Widgets.swift; path = Features/Home/BoardRound29Widgets.swift; sourceTree = "<group>"; };
 		A7D466404D1F497C94E8834E /* BoardMolibooCareWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardMolibooCareWidget.swift; path = Features/Home/BoardMolibooCareWidget.swift; sourceTree = "<group>"; };
 		E30100000000000000000008 /* ModulaProgressiveHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaProgressiveHeader.swift; path = DesignSystem/ModulaProgressiveHeader.swift; sourceTree = "<group>"; };
 		E30100000000000000000009 /* HomeFeedTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeFeedTests.swift; sourceTree = "<group>"; };
@@ -1166,6 +1169,7 @@
 		C0MM00010000000000000032 /* CommunityDetailViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityDetailViews.swift; path = Features/Community/CommunityDetailViews.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000052 /* CommunityLocalShell.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityLocalShell.swift; path = Features/Community/CommunityLocalShell.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000042 /* CommunityShellTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommunityShellTests.swift; sourceTree = "<group>"; };
+		DA120CDABA3CBDA15E1CF9C4 /* Round29Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round29Tests.swift; path = Round29Tests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
 		N4010000000000000000000F /* ReelViewer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelViewer.swift; path = Features/Reels/ReelViewer.swift; sourceTree = "<group>"; };
@@ -1306,6 +1310,7 @@
 				F70100000000000000000004 /* EffectKitTests.swift */,
 				C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */,
 				C0MM00010000000000000042 /* CommunityShellTests.swift */,
+				DA120CDABA3CBDA15E1CF9C4 /* Round29Tests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
 				A1B2C3D4E5F6A7B8C9D0E104 /* MOL02Tests.swift */,
@@ -1459,6 +1464,7 @@
 				B4E5D3284A3C8809F022E498 /* BoardRound19Widgets.swift */,
 				7C523E843E7A49EB0BC95490 /* ModulaEdgeBlur.swift */,
 				0E577A7871BDC83D8C4133A4 /* BoardTrendingWidget.swift */,
+				4EE04364936AFE5E5447F130 /* BoardRound29Widgets.swift */,
 				A7D466404D1F497C94E8834E /* BoardMolibooCareWidget.swift */,
 				E30100000000000000000001 /* PostModels.swift */,
 				EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */,
@@ -2251,6 +2257,7 @@
 				F70200000000000000000004 /* EffectKitTests.swift in Sources */,
 				C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */,
 				C0MM00010000000000000041 /* CommunityShellTests.swift in Sources */,
+				BA3CBDA15E1CF9C455A1179C /* Round29Tests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E103 /* MOL02Tests.swift in Sources */,
@@ -2381,6 +2388,7 @@
 				4A3C8809F022E498EC0E3F91 /* BoardRound19Widgets.swift in Sources */,
 				3E7A49EB0BC95490D5563265 /* ModulaEdgeBlur.swift in Sources */,
 				71BDC83D8C4133A48EE983C6 /* BoardTrendingWidget.swift in Sources */,
+				936AFE5E5447F13090F492BA /* BoardRound29Widgets.swift in Sources */,
 				E89C3999CDFB4E92BC221C4C /* BoardMolibooCareWidget.swift in Sources */,
 				E40100000000000000000001 /* PostModels.swift in Sources */,
 				B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */,

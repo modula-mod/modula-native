@@ -349,6 +349,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case mood, tally
     /// Round 19: Sticky note and Next Event (BoardRound19Widgets.swift).
     case sticky, nextEvent
+    /// Round 29: Dice and Moon phase (BoardRound29Widgets.swift).
+    case dice, moonPhase
     var id: Self { self }
 
     var title: String {
@@ -388,6 +390,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .tally: "Tally"
         case .sticky: "Sticky"
         case .nextEvent: "Next Event"
+        case .dice: "Dice"
+        case .moonPhase: "Moon"
         }
     }
 
@@ -428,6 +432,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .tally: "plus.forwardslash.minus"
         case .sticky: "note"
         case .nextEvent: "calendar.badge.clock"
+        case .dice: "die.face.5"
+        case .moonPhase: "moonphase.waxing.gibbous"
         }
     }
 
@@ -468,6 +474,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .tally: "Count anything — tap +, hold to reset"
         case .sticky: "A coloured sticky note, a little tilted"
         case .nextEvent: "Your next calendar event and how soon it is"
+        case .dice: "Tap to roll two dice"
+        case .moonPhase: "Tonight's moon phase and the next full moon"
         }
     }
 
@@ -496,6 +504,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .tally: [.small, .circle, .medium, .pill]
         case .sticky: [.small, .medium, .large, .tall]
         case .nextEvent: [.medium, .small, .large, .pill]
+        case .dice: [.small, .medium, .circle, .pill]
+        case .moonPhase: [.small, .circle, .medium, .large, .pill]
         case .photos: [.small, .medium, .large, .tall, .circle]
         case .nowPlaying: [.medium, .small, .large, .pill]
         default: [.small, .medium, .circle, .pill, .large]
@@ -1024,6 +1034,8 @@ struct BoardWidgetView: View {
             case .sticky: BoardStickyFace(size: size, widgetID: widget.id, text: widget.setting("text", ""),
                                           paper: BoardStickyPaper(rawValue: widget.setting("paper", "lemon")) ?? .lemon)
             case .nextEvent: BoardNextEventFace(size: size)
+            case .dice: BoardDiceFace(size: size)
+            case .moonPhase: BoardMoonFace(size: size)
             case .photos: BoardMemoriesFace(size: size)
             case .nowPlaying: BoardNowPlayingFace(size: size)
             case .weather: BoardGatedFace(kind: shownKind, size: size)
@@ -1079,9 +1091,11 @@ struct BoardClockFace: View {
     let style: String
     let size: BoardWidgetSize
     var showsSeconds = true
+    /// Round 29 speed: no per-second ticks while the app isn't active.
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: showsSeconds ? 1 : 30)) { ctx in
+        TimelineView(.periodic(from: .now, by: showsSeconds && scenePhase == .active ? 1 : 30)) { ctx in
             let now = ctx.date
             switch BoardFamily(size) {
             case .inline:
@@ -2053,6 +2067,8 @@ struct BoardCountdownFace: View {
 
 struct BoardStopwatchFace: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 29 speed: the 10 Hz readout drops to 1 Hz while the app isn't active.
+    @Environment(\.scenePhase) private var scenePhase
     let size: BoardWidgetSize
     var widgetID: String = ""
     private var state: BoardStopwatchState { BoardStore.shared.stopwatch(widgetID) }
@@ -2066,7 +2082,7 @@ struct BoardStopwatchFace: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: started == nil ? 60 : 0.1)) { ctx in
+        TimelineView(.periodic(from: .now, by: started == nil ? 60 : (scenePhase == .active ? 0.1 : 1))) { ctx in
             let total = state.total(at: ctx.date)
             let family = BoardFamily(size)
             Group {
@@ -2515,7 +2531,7 @@ struct BoardView: View {
         case .drafts: resumeLatestDraft()
         case .trending: app.navigation.push(.discover(.topics))
         case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
-        case .nowPlaying, .photos, .nextEvent: break
+        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
     }
@@ -4290,6 +4306,7 @@ extension BoardWidgetKind {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
         case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally, .sticky: .productivity
         case .nextEvent: .time
+        case .dice, .moonPhase: .fun
         case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
         case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
