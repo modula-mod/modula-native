@@ -173,7 +173,7 @@ struct HomeSummarySheet: View {
                             if i > 0 { ModulaGlassRowDivider() }
                             HStack(spacing: 12) {
                                 ModulaAvatar(initials: String(name.prefix(2)).uppercased(), size: 32, name: name)
-                                Text(name).font(.body.weight(.medium)).lineLimit(1)
+                                Text(name).font(.body.weight(.medium)).lineLimit(2)
                                 Spacer()
                                 if i == 0 { Image(systemName: "crown.fill").foregroundStyle(.yellow).accessibilityLabel("Most posts") }
                             }
@@ -351,6 +351,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case sticky, nextEvent
     /// Round 29: Dice and Moon phase (BoardRound29Widgets.swift).
     case dice, moonPhase
+    /// Round 40: Month calendar and Weekend countdown (BoardRound40Widgets.swift).
+    case month, weekend
     var id: Self { self }
 
     var title: String {
@@ -392,6 +394,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .nextEvent: "Next Event"
         case .dice: "Dice"
         case .moonPhase: "Moon"
+        case .month: "Month"
+        case .weekend: "Weekend"
         }
     }
 
@@ -434,6 +438,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .nextEvent: "calendar.badge.clock"
         case .dice: "die.face.5"
         case .moonPhase: "moonphase.waxing.gibbous"
+        case .month: "calendar"
+        case .weekend: "sun.max"
         }
     }
 
@@ -476,6 +482,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .nextEvent: "Your next calendar event and how soon it is"
         case .dice: "Tap to roll two dice"
         case .moonPhase: "Tonight's moon phase and the next full moon"
+        case .month: "This month at a glance, today highlighted"
+        case .weekend: "How long until the weekend"
         }
     }
 
@@ -506,6 +514,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .nextEvent: [.medium, .small, .large, .pill]
         case .dice: [.small, .medium, .circle, .pill]
         case .moonPhase: [.small, .circle, .medium, .large, .pill]
+        case .month: [.large, .small, .medium, .circle, .pill, .tall]
+        case .weekend: [.small, .medium, .circle, .pill]
         case .photos: [.small, .medium, .large, .tall, .circle]
         case .nowPlaying: [.medium, .small, .large, .pill]
         default: [.small, .medium, .circle, .pill, .large]
@@ -978,7 +988,8 @@ struct BoardFaceHeader: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: symbol).font(.system(size: 12, weight: .bold))
-            Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            // Round 40: wraps onto a second line instead of shrinking or cutting off.
+            Text(title).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let trailing {
                 Text(trailing).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
@@ -1036,6 +1047,8 @@ struct BoardWidgetView: View {
             case .nextEvent: BoardNextEventFace(size: size)
             case .dice: BoardDiceFace(size: size)
             case .moonPhase: BoardMoonFace(size: size)
+            case .month: BoardMonthFace(size: size)
+            case .weekend: BoardWeekendFace(size: size)
             case .photos: BoardMemoriesFace(size: size)
             case .nowPlaying: BoardNowPlayingFace(size: size)
             case .weather: BoardGatedFace(kind: shownKind, size: size)
@@ -1205,7 +1218,7 @@ struct BoardWorldClock: View {
                 HStack(spacing: 18) {
                     ForEach(cities.prefix(3), id: \.identifier) { tz in
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(Self.city(tz)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(Self.city(tz)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(2)
                             Text(time(now, tz)).font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1817,7 +1830,7 @@ struct BoardMessagesFace: View {
                         HStack(spacing: 10) {
                             let p = c.participants.first
                             ModulaAvatar(initials: p?.initials ?? "?", url: p?.avatarURL, size: 36, name: c.title)
-                            Text(c.title).font(.system(size: 15, weight: c.isUnread ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                            Text(c.title).font(.system(size: 15, weight: c.isUnread ? .bold : .medium)).lineLimit(2).minimumScaleFactor(0.8)
                             Spacer(minLength: 4)
                             if c.isUnread { Circle().fill(Color.primary).frame(width: 8, height: 8) }
                         }
@@ -1856,7 +1869,7 @@ struct BoardModulesFace: View {
                             } label: {
                                 VStack(spacing: 4) {
                                     ProductArtwork(product: product, size: 52)
-                                    Text(product.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                                    Text(product.name).font(.system(size: 11, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.7)
                                 }
                             }
                             .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
@@ -1948,7 +1961,7 @@ struct BoardQuickActions: View {
                     .frame(width: diameter, height: diameter)
                     .background(Circle().fill(Color.modulaPrimaryFill))
                 if labelled {
-                    Text(item.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(item.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).minimumScaleFactor(0.8)
                 }
             }
         }
@@ -2006,7 +2019,7 @@ struct BoardFavouritesFace: View {
         } label: {
             VStack(spacing: 5) {
                 ModulaAvatar(initials: c.initials, url: c.avatarURL, size: d, name: c.name)
-                if labelled { Text(c.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.7) }
+                if labelled { Text(c.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).minimumScaleFactor(0.7) }
             }
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .selection))
@@ -2540,7 +2553,7 @@ struct BoardView: View {
         case .drafts: resumeLatestDraft()
         case .trending: app.navigation.push(.discover(.topics))
         case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
-        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase: break
+        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
     }
@@ -3655,7 +3668,7 @@ struct BoardQuoteFace: View {
                     .font(.system(size: size == .small ? 16 : size == .medium ? 19 : 26, weight: .semibold, design: .serif))
                     .minimumScaleFactor(0.55)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Text("— \(q.1)").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                Text("— \(q.1)").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
             }
             .padding(BoardMetrics.padding)
         }
@@ -3906,7 +3919,7 @@ struct BoardHabitFace: View {
             case .inline:
                 HStack(spacing: 12) {
                     tick(today, d: 38)
-                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
                     Spacer(minLength: 0)
                     Label("\(run)", systemImage: "flame.fill").font(.system(size: 17, weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(run > 0 ? .orange : .secondary)
@@ -4333,7 +4346,7 @@ extension BoardWidgetKind {
         switch self {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
         case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally, .sticky: .productivity
-        case .nextEvent: .time
+        case .nextEvent, .month, .weekend: .time
         case .dice, .moonPhase: .fun
         case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
