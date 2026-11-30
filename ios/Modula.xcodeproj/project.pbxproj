@@ -191,7 +191,7 @@
 		R50100000000000000000050 /* SettingsRealFeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000050 /* SettingsRealFeaturesTests.swift */; };
 		Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000006 /* SettingsServiceTests.swift */; };
 		A03200000000000000000001 /* ModulaAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000001 /* ModulaAttachment.swift */; };
-		5CFE38BC12575F45CCABA7B6 /* ModulaPlaybackPositions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFBA0DF55CFE38BC12575F45 /* ModulaPlaybackPositions.swift */; };
+		5CFE38BC12575F45CCABA7B6 /* ModulaViewerPositions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFBA0DF55CFE38BC12575F45 /* ModulaViewerPositions.swift */; };
 		A03200000000000000000002 /* AttachmentDownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000002 /* AttachmentDownloadManager.swift */; };
 		A03200000000000000000003 /* AttachmentViewers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000003 /* AttachmentViewers.swift */; };
 		A03200000000000000000004 /* ModulaPostModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000004 /* ModulaPostModels.swift */; };
@@ -874,7 +874,7 @@
 		R40100000000000000000050 /* SettingsRealFeaturesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsRealFeaturesTests.swift; sourceTree = "<group>"; };
 		Q40100000000000000000006 /* SettingsServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsServiceTests.swift; sourceTree = "<group>"; };
 		A03100000000000000000001 /* ModulaAttachment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAttachment.swift; path = Features/Media/ModulaAttachment.swift; sourceTree = "<group>"; };
-		CFBA0DF55CFE38BC12575F45 /* ModulaPlaybackPositions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPlaybackPositions.swift; path = Features/Media/ModulaPlaybackPositions.swift; sourceTree = "<group>"; };
+		CFBA0DF55CFE38BC12575F45 /* ModulaViewerPositions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaViewerPositions.swift; path = Features/Media/ModulaViewerPositions.swift; sourceTree = "<group>"; };
 		A03100000000000000000002 /* AttachmentDownloadManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AttachmentDownloadManager.swift; path = Features/Media/AttachmentDownloadManager.swift; sourceTree = "<group>"; };
 		A03100000000000000000003 /* AttachmentViewers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AttachmentViewers.swift; path = Features/Media/AttachmentViewers.swift; sourceTree = "<group>"; };
 		A03100000000000000000004 /* ModulaPostModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPostModels.swift; path = Features/Social/ModulaPostModels.swift; sourceTree = "<group>"; };
@@ -1598,7 +1598,7 @@
 			children = (
 				A03100000000000000000008 /* ModulaAttachmentPicker.swift */,
 				A03100000000000000000001 /* ModulaAttachment.swift */,
-				CFBA0DF55CFE38BC12575F45 /* ModulaPlaybackPositions.swift */,
+				CFBA0DF55CFE38BC12575F45 /* ModulaViewerPositions.swift */,
 				A03100000000000000000002 /* AttachmentDownloadManager.swift */,
 				A03100000000000000000003 /* AttachmentViewers.swift */,
 				A03100000000000000000004 /* ModulaPostModels.swift */,
@@ -2555,7 +2555,7 @@
 			files = (
 				A03200000000000000000008 /* ModulaAttachmentPicker.swift in Sources */,
 				A03200000000000000000001 /* ModulaAttachment.swift in Sources */,
-				5CFE38BC12575F45CCABA7B6 /* ModulaPlaybackPositions.swift in Sources */,
+				5CFE38BC12575F45CCABA7B6 /* ModulaViewerPositions.swift in Sources */,
 				A03200000000000000000002 /* AttachmentDownloadManager.swift in Sources */,
 				A03200000000000000000003 /* AttachmentViewers.swift in Sources */,
 				A03200000000000000000004 /* ModulaPostModels.swift in Sources */,

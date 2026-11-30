@@ -4,7 +4,7 @@ import Foundation
 /// back (or reopening it this session) resumes instead of starting over. Memory only, main actor,
 /// at most `limit` videos; the near-start and near-end are treated as "from the beginning".
 @MainActor
-enum ModulaPlaybackPositions {
+enum ModulaViewerPositions {
     static let limit = 50
     static let margin: Double = 5
     private static var positions: [String: Double] = [:]

@@ -641,7 +641,7 @@ private struct ModulaMediaViewerVideoPage: View {
     private func start() {
         if player == nil {
             let created = AVPlayer(url: url)
-            if let saved = ModulaPlaybackPositions.position(for: url) {
+            if let saved = ModulaViewerPositions.position(for: url) {
                 created.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
                 resumedAt = saved
             }
@@ -658,7 +658,7 @@ private struct ModulaMediaViewerVideoPage: View {
         player.pause()
         let seconds = player.currentTime().seconds
         let duration = player.currentItem?.duration.seconds
-        ModulaPlaybackPositions.save(seconds, duration: duration, for: url)
+        ModulaViewerPositions.save(seconds, duration: duration, for: url)
         self.player = nil
         resumedAt = nil
     }
