@@ -279,7 +279,7 @@ struct CallScreen: View {
             Spacer()
             if showsRemoteVideo {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.trailing)
                     HStack(spacing: 6) {
                         if session.phase == .active, let quality = media?.linkQuality {
                             CallQualityBadge(quality: quality, compact: true)
@@ -303,7 +303,8 @@ struct CallScreen: View {
             VStack(spacing: 4) {
                 Text(record.other.name)
                     .font(.title2.weight(.semibold))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.7)
                 if !record.other.handle.isEmpty {
                     Text("@\(record.other.handle)")
@@ -943,7 +944,8 @@ struct CallHistoryRow: View {
                     Image(systemName: record.mediaKind == .video ? "video.fill" : "phone.fill")
                         .font(.footnote.weight(.semibold))
                         .frame(width: 30, height: 30)
-                        .background(.thinMaterial, in: Circle())
+                        // Round 44: Liquid Glass (was thin material).
+                        .modulaGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(CallPressStyle())
                 .accessibilityLabel(record.mediaKind == .video ? "Video call back" : "Call back")
@@ -1275,17 +1277,46 @@ struct CallsRecentGroup: Identifiable, Hashable {
     var latest: CallRecord { records[0] }
 }
 
+/// Round 44: Recents are split into Today / Yesterday / This Week / Earlier sections.
+struct CallsRecentSection: Identifiable, Hashable {
+    let title: String
+    var groups: [CallsRecentGroup]
+    var id: String { title }
+}
+
 enum CallsRecentGrouping {
-    static func groups(_ records: [CallRecord]) -> [CallsRecentGroup] {
+    static func groups(_ records: [CallRecord], calendar: Calendar = .current) -> [CallsRecentGroup] {
+        // Round 44 speed: one Calendar for the whole pass (Calendar.current builds a fresh value per access).
         var out: [CallsRecentGroup] = []
         for record in records {
             if let last = out.last?.latest,
                last.conversationID == record.conversationID, last.mediaKind == record.mediaKind,
                CallCopy.isMissed(last) == CallCopy.isMissed(record), last.direction == record.direction,
-               Calendar.current.isDate(last.createdAt, inSameDayAs: record.createdAt) {
+               calendar.isDate(last.createdAt, inSameDayAs: record.createdAt) {
                 out[out.count - 1].records.append(record)
             } else {
                 out.append(CallsRecentGroup(records: [record]))
+            }
+        }
+        return out
+    }
+
+    static func sectionTitle(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+        if let weekAgo = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= weekAgo { return "This Week" }
+        return "Earlier"
+    }
+
+    /// Groups (newest first) bucketed into consecutive day sections, order kept.
+    static func sections(_ groups: [CallsRecentGroup], now: Date = .now, calendar: Calendar = .current) -> [CallsRecentSection] {
+        var out: [CallsRecentSection] = []
+        for group in groups {
+            let title = sectionTitle(for: group.latest.createdAt, now: now, calendar: calendar)
+            if out.last?.title == title {
+                out[out.count - 1].groups.append(group)
+            } else {
+                out.append(CallsRecentSection(title: title, groups: [group]))
             }
         }
         return out
@@ -1368,7 +1399,9 @@ struct CallsRecentsList: View {
                 .frame(maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(groups) { group in
+                    ForEach(CallsRecentGrouping.sections(groups)) { section in
+                    Section {
+                    ForEach(section.groups) { group in
                         row(group)
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -1393,7 +1426,15 @@ struct CallsRecentsList: View {
                                 Button("Delete", systemImage: "trash", role: .destructive) { hide(group) }
                             }
                     }
-                    .onDelete { offsets in for i in offsets { hide(groups[i]) } }
+                    .onDelete { offsets in for i in offsets { hide(section.groups[i]) } }
+                    } header: {
+                        Text(section.title)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(nil)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -2892,7 +2933,7 @@ struct CallIDSettingsRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Modula call ID").font(.headline)
                     Text(app.calls.capabilities.callIDs ? (app.calls.myCallID ?? "Not claimed") : "Coming soon")
-                        .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
