@@ -2160,6 +2160,8 @@ struct BoardView: View {
     // Reopens on the page you last looked at.
     @AppStorage("board.lastPage") private var page = 0
     @State private var showsGallery = false
+    /// Round 32: wallpaper picker with live preview.
+    @State private var showsWallpaperPicker = false
     @State private var configuringID: BoardConfigTarget?
     @State private var renaming = false
     @State private var pageName = ""
@@ -2210,6 +2212,11 @@ struct BoardView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .sheet(isPresented: $showsGallery) { BoardWidgetGallery(page: min(page, max(0, store.layout.pages.count - 1))) }
+        .sheet(isPresented: $showsWallpaperPicker) {
+            BoardWallpaperPicker(current: store.layout.wallpaper) { name in
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = name } }
+            }
+        }
         .sheet(item: $configuringID) { target in BoardWidgetSettingsSheet(widgetID: target.id) }
         .alert("Rename Page", isPresented: $renaming) {
             TextField("Name", text: $pageName)
@@ -2309,6 +2316,8 @@ struct BoardView: View {
                     }
                     Divider()
                     Menu("Wallpaper", systemImage: "photo.artframe") {
+                        Button("Choose Wallpaper…", systemImage: "rectangle.on.rectangle") { showsWallpaperPicker = true }
+                        Divider()
                         Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
                             Text("Spectral").tag("spectral")
                             ForEach(ModulaMeshPalette.allCases) { palette in Text(palette.title).tag("mesh.\(palette.rawValue)") }
@@ -2766,7 +2775,8 @@ struct BoardWidgetGallery: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(BoardWidgetCategory.allCases) { c in
-                    let count = c == .all ? BoardWidgetKind.allCases.count : BoardWidgetKind.allCases.filter { $0.category == c }.count
+                    // Round 32 speed: counts are built once.
+                    let count = BoardGalleryFacts.categoryCounts[c] ?? 0
                     Button {
                         withAnimation(galleryReduceMotion ? nil : .snappy(duration: 0.25)) { category = c }
                         HapticEngine.shared.play(.selection)
@@ -2793,8 +2803,15 @@ struct BoardWidgetGallery: View {
             ScrollView {
                 LazyVStack(spacing: 18) {
                     categoryBar.padding(.horizontal, -ModulaLayout.contentInset)
-                    ForEach(kinds) { kind in
+                    let shownKinds = kinds
+                    ForEach(shownKinds) { kind in
                         card(kind).transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    }
+                    // Round 32: say so when a search finds nothing.
+                    if shownKinds.isEmpty {
+                        ModulaEmptyState(title: "No widgets match", message: "Try another word or category.", symbol: "square.dashed")
+                            .padding(.top, 24)
+                            .accessibilityIdentifier("board.gallery.empty")
                     }
                     if !BoardWidgetRegistry.declared.isEmpty {
                         Text("Module widgets appear here when your modules offer them.").font(.footnote).foregroundStyle(.secondary)
@@ -2825,6 +2842,17 @@ struct BoardWidgetGallery: View {
                     Text(kind.blurb).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
+                // Round 32: how many of this widget your Board already has.
+                let onBoard = BoardGalleryFacts.onBoardCount(kind, in: BoardStore.shared.layout)
+                if onBoard > 0 {
+                    Label(onBoard == 1 ? "On Board" : "On Board ×\(onBoard)", systemImage: "checkmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .modulaGlass(in: Capsule(), interactive: false)
+                        .accessibilityIdentifier("board.gallery.onBoard.\(kind.rawValue)")
+                }
             }
             BoardWidgetChrome(size: size) { BoardWidgetView(widget: preview) }
                 .frame(width: CGFloat(w) * unit + CGFloat(w - 1) * 8, height: CGFloat(h) * unit * 0.85)
