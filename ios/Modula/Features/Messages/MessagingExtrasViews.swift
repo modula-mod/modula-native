@@ -312,9 +312,9 @@ struct MessageQuickReplySuggestions: View {
                                 onPick(reply)
                             } label: {
                                 Text(reply)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 14)
+                                    .font(.footnote.weight(.semibold))
+                                    .fixedSize()
+                                    .padding(.horizontal, 13)
                                     .frame(minHeight: 36)
                                     .contentShape(Capsule())
                             }

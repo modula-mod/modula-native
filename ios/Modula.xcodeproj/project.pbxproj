@@ -610,6 +610,7 @@
 		455689494C55BAC6532E4346 /* Round57Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AAB61D6455689494C55BAC6 /* Round57Tests.swift */; };
 		F49238576B721B10511E85DE /* Round58Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 871AD1B6F49238576B721B10 /* Round58Tests.swift */; };
 		C1088902598A3B0A6160B44B /* Round59Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 836AF046C1088902598A3B0A /* Round59Tests.swift */; };
+		45E0DF53B613B84ED554655E /* Round60Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC042F5F45E0DF53B613B84E /* Round60Tests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
@@ -1305,6 +1306,7 @@
 		6AAB61D6455689494C55BAC6 /* Round57Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round57Tests.swift; path = Round57Tests.swift; sourceTree = "<group>"; };
 		871AD1B6F49238576B721B10 /* Round58Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round58Tests.swift; path = Round58Tests.swift; sourceTree = "<group>"; };
 		836AF046C1088902598A3B0A /* Round59Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round59Tests.swift; path = Round59Tests.swift; sourceTree = "<group>"; };
+		CC042F5F45E0DF53B613B84E /* Round60Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round60Tests.swift; path = Round60Tests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
@@ -1473,6 +1475,7 @@
 				6AAB61D6455689494C55BAC6 /* Round57Tests.swift */,
 				871AD1B6F49238576B721B10 /* Round58Tests.swift */,
 				836AF046C1088902598A3B0A /* Round59Tests.swift */,
+				CC042F5F45E0DF53B613B84E /* Round60Tests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
@@ -2491,6 +2494,7 @@
 				455689494C55BAC6532E4346 /* Round57Tests.swift in Sources */,
 				F49238576B721B10511E85DE /* Round58Tests.swift in Sources */,
 				C1088902598A3B0A6160B44B /* Round59Tests.swift in Sources */,
+				45E0DF53B613B84ED554655E /* Round60Tests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,

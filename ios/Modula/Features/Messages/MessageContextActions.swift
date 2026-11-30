@@ -363,15 +363,26 @@ struct MessageFocusOverlay: View {
 
     private var reactionBar: some View {
         HStack(spacing: 0) {
-            ForEach(Self.quickReactions, id: \.self) { emoji in
+            // Round 60: emoji pop in one after another from the bubble's side; the current
+            // reaction sits in a filled disc with a small dot beneath (plain fade under Reduce Motion).
+            ForEach(Array(Self.quickReactions.enumerated()), id: \.element) { offset, emoji in
                 Button {
                     select(.init(id: "react:\(emoji)", title: emoji))
                 } label: {
-                    MessageEmojiLabel(emoji: emoji, fontSize: 28)
+                    MessageEmojiLabel(emoji: emoji, fontSize: currentReaction == emoji ? 30 : 28)
                         .frame(width: 44, height: 44)
                         .background {
-                            if currentReaction == emoji { Circle().fill(Color.primary.opacity(0.14)) }
+                            if currentReaction == emoji { Circle().fill(Color.primary.opacity(0.16)) }
                         }
+                        .overlay(alignment: .bottom) {
+                            if currentReaction == emoji {
+                                Circle().fill(Color.primary).frame(width: 4, height: 4).offset(y: 5).accessibilityHidden(true)
+                            }
+                        }
+                        .scaleEffect(shown || reduceMotion ? 1 : 0.4)
+                        .opacity(shown ? 1 : 0)
+                        .animation(reduceMotion ? .easeOut(duration: 0.12)
+                                   : .spring(response: 0.3, dampingFraction: 0.62).delay(0.03 * Double(offset)), value: shown)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.85, haptic: .selection))

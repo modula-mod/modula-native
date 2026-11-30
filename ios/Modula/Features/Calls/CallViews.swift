@@ -882,6 +882,8 @@ struct CallVideoView: UIViewRepresentable {
 /// Voice and video buttons for a 1:1 chat header. Rendered only when the server reports calls
 /// enabled for this build's protocol; otherwise nothing is drawn (no disabled placeholder).
 struct CallHeaderButtons: View {
+    /// Round 60: one cell size for every glyph in the chat header's glass group.
+    static let cell: CGFloat = 40
     let conversationID: String
     /// When false, only the voice-call button is shown (video lives in the thread overflow).
     var showsVideo = true
@@ -889,7 +891,7 @@ struct CallHeaderButtons: View {
 
     var body: some View {
         // Always visible in 1:1 chats; disabled ("coming soon") until the server turns calls on.
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             button(symbol: "phone", label: "Voice call", kind: .audio)
             if showsVideo {
                 button(symbol: "video", label: "Video call", kind: .video)
@@ -904,8 +906,8 @@ struct CallHeaderButtons: View {
         } label: {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+                .frame(width: Self.cell, height: Self.cell)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(calls.session != nil || !calls.capabilities.allows(kind))
@@ -923,37 +925,39 @@ struct CallHistoryRow: View {
     let onCallBack: (CallMediaKind) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        // Round 60: one compact line for every call event (missed, cancelled, answered):
+        // glyph, title · time, then an optional call-back glyph inside the same capsule.
+        HStack(spacing: 6) {
             Image(systemName: symbol)
-                .font(.footnote.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.secondary)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(CallCopy.historyTitle(record))
-                    .font(.footnote.weight(.semibold))
-                    .fontWeight(CallCopy.isMissed(record) ? .bold : .semibold)
-                    .foregroundStyle(Color.primary)
-                Text(record.createdAt, style: .time)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+                .frame(width: 16)
+            Text(CallCopy.historyTitle(record))
+                .font(.caption.weight(CallCopy.isMissed(record) ? .bold : .semibold))
+                .foregroundStyle(Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("·").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+            Text(record.createdAt, style: .time)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
             if canCallBack {
                 Button {
                     onCallBack(record.mediaKind)
                 } label: {
                     Image(systemName: record.mediaKind == .video ? "video.fill" : "phone.fill")
-                        .font(.footnote.weight(.semibold))
-                        .frame(width: 30, height: 30)
-                        // Round 44: Liquid Glass (was thin material).
-                        .modulaGlass(in: Circle(), interactive: true)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(CallPressStyle())
+                .padding(.leading, 2)
                 .accessibilityLabel(record.mediaKind == .video ? "Video call back" : "Call back")
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, canCallBack ? 6 : 14)
-        .padding(.vertical, 7)
+        .padding(.leading, 12)
+        .padding(.trailing, canCallBack ? 4 : 12)
+        .padding(.vertical, canCallBack ? 2 : 6)
         .modulaGlass(in: Capsule(), interactive: false)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)

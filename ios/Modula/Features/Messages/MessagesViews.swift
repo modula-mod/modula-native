@@ -1866,14 +1866,19 @@ struct ConversationView: View {
                              : (conversation?.title ?? "Conversation"))
             // t217u #21: no shared glass slab behind the avatar/name (it showed as a blank grey
             // capsule beside the back button while the push animated).
+            // Round 60: the chat name sits on the LEFT beside Back (avatar, name, last seen); the
+            // principal slot stays empty so no centred title competes with it.
             .messagesPrincipalToolbar {
                 if selectingMessages {
                     Text(selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
                         .font(.headline)
                         .accessibilityAddTraits(.isHeader)
                 } else {
-                    header
+                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
                 }
+            }
+            .messagesLeadingToolbar(isPresented: !selectingMessages) {
+                header
             }
             .toolbar {
                 if selectingMessages {
@@ -1889,49 +1894,58 @@ struct ConversationView: View {
                     if selectingMessages {
                         EmptyView()
                     } else {
-                        HStack(spacing: 4) {
+                        // Round 60: phone + options read as ONE Liquid Glass group (same 40 pt
+                        // glyph cells, black/white ink), not a bare icon beside a separate circle.
+                        HStack(spacing: 0) {
                             if showsCallButtons {
                                 CallHeaderButtons(conversationID: conversationID, showsVideo: false)
                             }
                             Menu {
-                                if showsCallButtons {
+                                Section {
                                     Button {
-                                        HapticEngine.shared.play(.selection)
-                                        Task { await CallManager.shared.startCall(conversationID: conversationID, mediaKind: .video) }
+                                        HapticEngine.shared.play(.navigation)
+                                        showInfo = true
                                     } label: {
-                                        Label("Video call", systemImage: "video")
+                                        Label("Chat Settings", systemImage: "slider.horizontal.3")
                                     }
-                                    .disabled(CallManager.shared.session != nil || !CallManager.shared.capabilities.allows(.video))
                                 }
-                                Button {
-                                    searching = true
-                                } label: {
-                                    Label("Search", systemImage: "magnifyingglass")
+                                Section {
+                                    Button {
+                                        searching = true
+                                    } label: {
+                                        Label("Search in Chat", systemImage: "magnifyingglass")
+                                    }
+                                    .accessibilityIdentifier("messages.conversation.search")
+                                    Button {
+                                        selectingMessages = true
+                                        selectedMessageIDs = []
+                                    } label: {
+                                        Label("Select Messages", systemImage: "checkmark.circle")
+                                    }
                                 }
-                                .accessibilityIdentifier("messages.conversation.search")
-                                Button {
-                                    selectingMessages = true
-                                    selectedMessageIDs = []
-                                } label: {
-                                    Label("Select Messages", systemImage: "checkmark.circle")
-                                }
-                                Button {
-                                    HapticEngine.shared.play(.navigation)
-                                    showInfo = true
-                                } label: {
-                                    Label("Chat Info", systemImage: "info.circle")
+                                if showsCallButtons {
+                                    Section {
+                                        Button {
+                                            HapticEngine.shared.play(.selection)
+                                            Task { await CallManager.shared.startCall(conversationID: conversationID, mediaKind: .video) }
+                                        } label: {
+                                            Label("Video Call", systemImage: "video")
+                                        }
+                                        .disabled(CallManager.shared.session != nil || !CallManager.shared.capabilities.allows(.video))
+                                    }
                                 }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.body.weight(.semibold))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
+                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: Circle(), interactive: true)
                             .accessibilityLabel("Chat options")
                             .accessibilityIdentifier("messages.conversation.info")
                         }
+                        .foregroundStyle(Color.primary)
+                        .modifier(ChatHeaderGlassGroup())
                     }
                 }
             }
@@ -2032,18 +2046,18 @@ struct ConversationView: View {
 
     /// Name and avatar in the navigation bar; a direct chat's header opens that profile.
     private var header: some View {
+        // Round 60: tapping the name opens Chat Settings (the profile is one tap further, inside).
         Button {
-            guard let conversation, conversation.kind == .direct, let person = conversation.participants.first else { return }
             HapticEngine.shared.play(.navigation)
-            app.navigation.push(.profile(person.handle.isEmpty ? person.id : person.handle, .overview))
+            showInfo = true
         } label: {
             HStack(spacing: 8) {
                 ModulaAvatar(initials: conversation?.participants.first?.initials ?? "?",
-                             url: conversation?.participants.first?.avatarURL, size: 30)
+                             url: conversation?.participants.first?.avatarURL, size: 32)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(conversation.map { app.messaging.title(for: $0) } ?? "Conversation")
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .multilineTextAlignment(.leading)
                     if conversation?.kind == .direct, app.messaging.capabilities.presence {
                         MessagePresenceLabel(
                             item: conversation?.participants.first.flatMap { app.messaging.presence(for: $0.id) },
@@ -2053,15 +2067,17 @@ struct ConversationView: View {
                         Text(handle)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
                 }
+                .frame(maxWidth: 210, alignment: .leading)
             }
+            .padding(.trailing, 6)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
         .accessibilityElement(children: .combine)
-        .accessibilityHint(conversation?.kind == .direct ? "Opens their profile" : "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens chat settings")
         .accessibilityIdentifier("messages.conversation.header")
     }
 
@@ -2233,12 +2249,11 @@ struct ConversationView: View {
                 }
                 .overlay(alignment: .top) {
                     if showsFloatingDay, let floatingDay {
-                        Text(floatingDay)
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .modulaGlass(in: Capsule(), interactive: true, specular: true)
-                            .contentShape(Capsule())
+                        // Round 60: the floating day stamp is the same shared ModulaLabeledDivider as the
+                        // inline day separators (was a one-off glass capsule).
+                        MessageTimeSeparator(label: floatingDay)
+                            .padding(.horizontal, ModulaLayout.contentInset)
+                            .contentShape(Rectangle())
                             .onTapGesture {
                                 // Jump to the first message of that day.
                                 if let target = items.first(where: { MessageDayLabel.string(for: $0.sentAt) == floatingDay })?.id {
@@ -3204,20 +3219,33 @@ struct ConversationComposerDock: View {
                         .modulaGlass(in: Capsule(), interactive: true)
                         .accessibilityLabel("Insert \(token)")
                     }
-                    ForEach(suggestions, id: \.self) { option in
+                    // Round 60: suggested replies read as their own little group: a quiet sparkle,
+                    // then compact chips that pop in one after another (fade only under Reduce Motion).
+                    if !suggestions.isEmpty {
+                        Image(systemName: "sparkles")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 4)
+                            .accessibilityHidden(true)
+                    }
+                    ForEach(Array(suggestions.enumerated()), id: \.element) { offset, option in
                         Button {
                             text = option
                             focus.wrappedValue = true
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Text(option)
-                                .font(.subheadline.weight(.medium))
-                                .padding(.horizontal, 14)
+                                .font(.footnote.weight(.semibold))
+                                .fixedSize()
+                                .padding(.horizontal, 13)
                                 .frame(minHeight: 36)
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
                         .modulaGlass(in: Capsule(), interactive: true)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
+                        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8).delay(Double(offset) * 0.04), value: suggestions)
+                        .accessibilityLabel("Suggested reply: \(option)")
                         .accessibilityHint("Puts this reply in the message box")
                     }
                 }
@@ -3496,26 +3524,33 @@ struct MessageBubble: View {
                     }
                 }
                 }
-                .overlay(alignment: message.isOwn ? .bottomLeading : .bottomTrailing) {
-                    if !message.reactions.isEmpty {
-                        MessageReactionsRow(
-                            reactions: message.reactions,
-                            inspectsOnTap: app.messaging.capabilities.reactionDetails && !message.id.hasPrefix("local-")
-                        ) { emoji in
-                            onAction(.init(id: "react:\(emoji)", title: emoji))
-                        } onInspect: {
-                            onAction(.init(id: "reactors", title: "Who reacted"))
-                        }
-                        .offset(x: message.isOwn ? 8 : -8, y: 12)
+                // Round 60: reactions no longer overlay the bubble (they covered short bubbles' text).
+                // The badge row sits under the bubble's outer corner, tucked 4 pt into its bottom
+                // padding only, and takes its own height so nothing below collides with it.
+                if !message.reactions.isEmpty {
+                    MessageReactionsRow(
+                        reactions: message.reactions,
+                        inspectsOnTap: app.messaging.capabilities.reactionDetails && !message.id.hasPrefix("local-")
+                    ) { emoji in
+                        onAction(.init(id: "react:\(emoji)", title: emoji))
+                    } onInspect: {
+                        onAction(.init(id: "reactors", title: "Who reacted"))
                     }
+                    .padding(.horizontal, MessageReactionsRow.cornerInset)
+                    .padding(.top, MessageReactionsRow.tuck)
+                    .zIndex(1)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6, anchor: message.isOwn ? .topTrailing : .topLeading).combined(with: .opacity))
                 }
-                .padding(.bottom, message.reactions.isEmpty ? 0 : 16)
                 if replyCount > 0, let onOpenReplies {
                     MessageReplyStack(count: replyCount, onOpen: onOpenReplies)
                 }
                 HStack(spacing: 8) {
-                    if app.messaging.isStarred(message.id) {
-                        Image(systemName: "star.fill").font(.caption2).foregroundStyle(.primary)
+                    // Round 60: the saved marker is a small secondary glyph inside the time/Read row,
+                    // never a lone black star on its own line (Chat Settings › Starred lists them).
+                    if app.messaging.isStarred(message.id), showsTime || showsStatus {
+                        Image(systemName: "star.fill")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
                     }
                     if message.isForwarded && !message.isDeleted {
@@ -5678,6 +5713,10 @@ struct MessageReactionBurst: View {
 }
 
 struct MessageReactionsRow: View {
+    /// Round 60: how far the badge row tucks up into the bubble's bottom padding (VStack spacing is 6).
+    static let tuck: CGFloat = -10
+    /// Inset from the bubble's outer edge so the badge reads as sitting on its corner.
+    static let cornerInset: CGFloat = 10
     let reactions: [MessageReaction]
     var inspectsOnTap = false
     var onTap: (String) -> Void
@@ -5697,8 +5736,8 @@ struct MessageReactionsRow: View {
                             Text("\(reaction.count)").font(.caption2.weight(.semibold)).monospacedDigit()
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .frame(minWidth: 44, minHeight: 28)
+                    .padding(.horizontal, 7)
+                    .frame(minWidth: 36, minHeight: 26)
                     .contentShape(Capsule())
                     .modulaGlass(in: Capsule(), interactive: true)
                     .overlay {
@@ -7237,6 +7276,25 @@ struct MessageRecentTokenLabel: View {
 }
 
 extension View {
+    /// Round 60: the conversation's chat name beside Back, without a glass slab behind it.
+    @ViewBuilder
+    func messagesLeadingToolbar<Content: View>(isPresented: Bool, @ViewBuilder _ content: () -> Content) -> some View {
+        if #available(iOS 26.0, *) {
+            toolbar {
+                if isPresented {
+                    ToolbarItem(placement: .topBarLeading) { content() }
+                        .sharedBackgroundVisibility(.hidden)
+                }
+            }
+        } else {
+            toolbar {
+                if isPresented {
+                    ToolbarItem(placement: .topBarLeading) { content() }
+                }
+            }
+        }
+    }
+
     /// Principal toolbar item without iOS 26's shared glass background (older iOS: plain item).
     /// Uses `sharedBackgroundVisibility` (iOS 26 SDK); not yet verified on device.
     @ViewBuilder
@@ -7684,5 +7742,19 @@ enum InboxSwipeAction: String, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self { case .readToggle: "checkmark.message"; case .pin: "pin"; case .mute: "bell.slash"; case .archive: "archivebox" }
+    }
+}
+
+
+/// Round 60: the conversation's trailing phone + options buttons as one glass group. On iOS 26
+/// the toolbar draws a single shared glass capsule around the item; earlier systems get the
+/// same capsule from `modulaGlass`, so neither shows a bare glyph beside a separate circle.
+struct ChatHeaderGlassGroup: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+        } else {
+            content.modulaGlass(in: Capsule(), interactive: true)
+        }
     }
 }
