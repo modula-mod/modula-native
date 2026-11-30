@@ -183,7 +183,12 @@ struct ConversationListView: View {
         }
     }
 
+    // Compile fix (30 Nov): the inbox modifier chain was split in two so it type-checks in time.
     var body: some View {
+        inboxPresentations(inboxDialogs(inboxPrimary))
+    }
+
+    private var inboxPrimary: some View {
         content
             // The list itself is transparent; without this the tab is flat canvas.
             // Same wallpaper family as an open chat (the user's default wallpaper),
@@ -335,6 +340,10 @@ struct ConversationListView: View {
                 hub?.focusInboxSearch = false
                 searchFocusTick &+= 1
             }
+    }
+
+    private func inboxDialogs<Content: View>(_ content: Content) -> some View {
+        content
             .sheet(item: Binding(
                 get: { infoSheetID.map { IdentifiedIDList(ids: [$0]) } },
                 set: { infoSheetID = $0?.ids.first }
@@ -402,6 +411,10 @@ struct ConversationListView: View {
                     await app.messaging.pollInbox()
                 }
             }
+    }
+
+    private func inboxPresentations<Content: View>(_ content: Content) -> some View {
+        content
             .refreshable {
                 await app.messaging.refreshInbox()
                 await app.messaging.refreshRequests()
