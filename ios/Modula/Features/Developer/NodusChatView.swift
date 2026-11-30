@@ -133,6 +133,15 @@ struct NodusChatView: View {
         .task {
             pathMonitor.start()
             await model.configure(using: app)
+            #if DEBUG
+            // QA only (stripped from Release): `--uitest-nodus-tool <objective>`
+            // runs one governed tool mission after launch, so simulator checks
+            // need no taps.
+            if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--uitest-nodus-tool"),
+               ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
+                model.runTool(objective: ProcessInfo.processInfo.arguments[index + 1])
+            }
+            #endif
         }
         .onDisappear { model.cancel() }
         .confirmationDialog(
@@ -295,6 +304,12 @@ struct NodusChatView: View {
                 Text(presentation.showsDeveloperDiagnostics ? (model.modelIdentity?.displayName ?? "Nodus R7 Experimental") : "Nodus")
                     .font(.headline)
                     .accessibilityIdentifier("nodus.chat.screen")
+                if let identity = model.molibooIdentity {
+                    Text(identity.identityLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("nodus.chat.moliboo-identity")
+                }
                 Text(statusText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -357,6 +372,10 @@ struct NodusChatView: View {
                             NodusThinkingRow(text: model.progressText ?? "Thinking", stage: model.progressStage)
                                 .padding(.horizontal)
                                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .leading)))
+                        }
+                        if model.activeMission != nil || model.missionError != nil {
+                            missionCard
+                                .padding(.horizontal)
                         }
                         newChatHandle
                         // Scrollable clearance for the perched composer
@@ -1228,6 +1247,11 @@ struct NodusChatView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Nodus")
                             .font(.title2.weight(.semibold))
+                        if let identity = model.molibooIdentity {
+                            Text(identity.identityLine)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                         Text("On this iPhone. Hold Think to set the reply budget.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -1246,6 +1270,7 @@ struct NodusChatView: View {
                     welcomeChip("Persona", symbol: "person") { showingPersona = true }
                     welcomeChip("Reply tools", symbol: "speaker.wave.2") { showingFunctions = true }
                 }
+                toolsSection
                 newChatHandle
                 VStack(spacing: 8) {
                     ForEach(Array(NodusMarketCatalog.featured.enumerated()), id: \.element.id) { index, prompt in
@@ -1282,6 +1307,133 @@ struct NodusChatView: View {
             else { withAnimation(motion(.morph)) { welcomeAppeared = true } }
         }
         .accessibilityIdentifier("nodus.chat.empty")
+    }
+
+    /// Nodus's first tools: read-only governed missions. Tapping one sends
+    /// the objective to the server, which plans, verifies and (for reads)
+    /// runs it — the mission card below the chat shows what happened.
+    private var toolsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Tools")
+                .font(.headline)
+            Text("Governed missions — Nodus asks for approval before anything changes.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(NodusToolSuggestion.all) { suggestion in
+                Button {
+                    model.runTool(objective: suggestion.objective)
+                } label: {
+                    HStack(spacing: 12) {
+                        NodusStudioGlyph(symbol: suggestion.symbol)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(suggestion.title).foregroundStyle(.primary)
+                            Text(suggestion.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        if model.missionBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.up.left")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(12)
+                    .modulaChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), opaque: false)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.missionBusy)
+                .accessibilityIdentifier("nodus.tools.\(suggestion.id)")
+            }
+        }
+    }
+
+    /// The active governed mission: its plan steps, any approval waiting on
+    /// the user, and the execution result — all rendered from the server's
+    /// mission detail, never invented locally.
+    @ViewBuilder
+    private var missionCard: some View {
+        if let mission = model.activeMission {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    NodusStudioGlyph(symbol: "wand.and.stars", size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Tool mission").font(.headline)
+                        Text(mission.objective).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer()
+                    Text(mission.statusDisplay)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(.secondary.opacity(0.12), in: Capsule())
+                }
+                ForEach(mission.steps) { step in
+                    HStack(spacing: 8) {
+                        Image(systemName: step.state == "completed" ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(step.state == "completed" ? .green : .secondary)
+                        Text(step.description).font(.subheadline)
+                        Spacer()
+                        Text(step.state).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(mission.proposals) { proposal in
+                    Text("\(proposal.family) · \(proposal.capability)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(mission.pendingApprovals) { approval in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(approval.reason.isEmpty ? "This step changes data. Approve it?" : approval.reason)
+                            .font(.subheadline)
+                        HStack(spacing: 8) {
+                            Button("Approve") { Task { await model.approveMission(approval) } }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(model.missionBusy)
+                            Button("Reject") { Task { await model.rejectMission(approval) } }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(model.missionBusy)
+                        }
+                        Text("Approvals expire after 24 hours.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let execution = mission.completedExecution {
+                    Text(execution.resultSummary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else if mission.isTerminal, mission.executions.isEmpty, mission.proposals.isEmpty {
+                    Text("No tool is available for this right now — no installed module declares an AI-callable action.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                if let error = model.missionError {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                }
+                Button("Dismiss") { model.dismissMission() }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .modulaChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), opaque: false)
+            .accessibilityIdentifier("nodus.mission.card")
+        } else if let error = model.missionError {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Tool mission").font(.headline)
+                Text(error).font(.subheadline).foregroundStyle(.red)
+                Button("Dismiss") { model.dismissMission() }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .modulaChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), opaque: false)
+            .accessibilityIdentifier("nodus.mission.card")
+        }
     }
 
     private func welcomeChip(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {

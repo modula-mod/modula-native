@@ -107,6 +107,12 @@ final class NodusChatViewModel {
     private(set) var attachmentImages: [UUID: UIImage] = [:]
     private(set) var reactions: [UUID: [String]] = [:]
     private(set) var library = NodusLibrarySnapshot()
+    private(set) var molibooIdentity: NodusMolibooIdentity?
+    private(set) var activeMission: NodusMissionDetail?
+    private(set) var missionError: String?
+    private(set) var missionBusy = false
+    private var missionClient: NodusMissionClient?
+    private var missionPollTask: Task<Void, Never>?
     private var generationTask: Task<Void, Never>?
     private var conversationStore: NodusConversationStore?
     private let attachmentFiles = PrivateFileStore(domain: .nodusConversations)
@@ -136,7 +142,9 @@ final class NodusChatViewModel {
         loadReactions()
         hydrateImages()
         await reloadLibrary()
+        missionClient = NodusMissionClient(client: app.client)
         await refresh(using: app.intelligence)
+        await applyEquippedMolibooIdentity()
     }
 
     func refresh(using intelligence: ModulaIntelligence) async {
@@ -153,6 +161,7 @@ final class NodusChatViewModel {
         }
         conversations = await conversationStore.all()
         setActive(created)
+        await applyEquippedMolibooIdentity()
     }
 
     func duplicate(_ conversation: NodusConversation) async {
@@ -251,6 +260,16 @@ final class NodusChatViewModel {
     func setPersona(_ text: String) async {
         guard let id = activeConversation?.id, let conversationStore else { return }
         library = (try? await conversationStore.setChatFlags(id: id, persona: text)) ?? library
+    }
+
+    /// Applies the equipped Moliboo's identity to the active conversation,
+    /// but only when it has no persona yet — never overwriting one the user
+    /// set. Also refreshes `molibooIdentity` for the chat header.
+    func applyEquippedMolibooIdentity() async {
+        let identity = NodusMolibooIdentity.equipped()
+        molibooIdentity = identity
+        guard let identity, activePersona.isEmpty else { return }
+        await setPersona(identity.personaText)
     }
 
     func toggleSkill(_ skill: NodusSkill) async {
@@ -565,9 +584,106 @@ final class NodusChatViewModel {
     func cancel() {
         generationTask?.cancel()
         generationTask = nil
+        missionPollTask?.cancel()
+        missionPollTask = nil
         isGenerating = false
         progressText = nil
         progressStage = nil
+    }
+
+    func dismissMission() {
+        missionPollTask?.cancel()
+        missionPollTask = nil
+        activeMission = nil
+        missionError = nil
+    }
+
+    /// Runs one governed tool mission for an objective. The request is a
+    /// real user turn, so it is stored in the conversation first — the
+    /// mission card and its result then have somewhere to live. Planning,
+    /// approval and execution all happen on the server; this side only
+    /// polls the mission detail and renders what the server returns.
+    func runTool(objective: String) {
+        guard let missionClient else { missionError = "Greenfield is not configured."; return }
+        guard !missionBusy else { return }
+        missionBusy = true
+        missionError = nil
+        activeMission = nil
+        missionPollTask?.cancel()
+        missionPollTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let id = activeConversation?.id, let store = conversationStore,
+                   let updated = try? await store.append(NodusMessage(role: .user, text: objective), to: id) {
+                    setActive(updated)
+                }
+                let missionID = try await missionClient.createMission(objective: objective)
+                var detail = try await missionClient.startMission(id: missionID)
+                activeMission = detail
+                // Poll while the mission plans or runs. Stop early when it
+                // ends, when it waits on the user (approval), or after
+                // ~10 seconds — the card stays live for approvals either way.
+                for _ in 0..<10 {
+                    if detail.isTerminal || !detail.pendingApprovals.isEmpty { break }
+                    try await Task.sleep(for: .seconds(1))
+                    detail = try await missionClient.missionDetail(id: missionID)
+                    activeMission = detail
+                }
+                if let execution = detail.completedExecution {
+                    await appendMissionResult(execution.resultSummary, title: objective)
+                } else if let failed = detail.failedExecution {
+                    missionError = failed.errorCode.map { "The tool failed (\($0))." } ?? "The tool failed."
+                } else if detail.isTerminal, detail.executions.isEmpty, detail.proposals.isEmpty {
+                    missionError = "No tool is available for this right now — no installed module declares an AI-callable action."
+                }
+            } catch is CancellationError {
+                // Dismissed or superseded; leave the card as it stands.
+            } catch {
+                missionError = (error as? LocalizedError)?.errorDescription ?? "The tool request failed."
+            }
+            missionBusy = false
+            missionPollTask = nil
+        }
+    }
+
+    /// Approves a pending step, then executes it — the server re-checks the
+    /// approval, the permission and the registered action before it runs.
+    func approveMission(_ approval: NodusMissionApproval) async {
+        guard let missionClient, let mission = activeMission else { return }
+        missionBusy = true
+        defer { missionBusy = false }
+        do {
+            var detail = try await missionClient.approve(missionId: mission.id, approvalId: approval.id)
+            activeMission = detail
+            if let proposal = detail.proposals.first(where: { $0.id == approval.proposalId }) {
+                detail = try await missionClient.execute(missionId: mission.id, proposalId: proposal.id)
+                activeMission = detail
+            }
+            if let execution = detail.completedExecution {
+                await appendMissionResult(execution.resultSummary, title: mission.objective)
+            } else if let failed = detail.failedExecution {
+                missionError = failed.errorCode.map { "The tool failed (\($0))." } ?? "The tool failed."
+            }
+        } catch {
+            missionError = (error as? LocalizedError)?.errorDescription ?? "Approval failed."
+        }
+    }
+
+    func rejectMission(_ approval: NodusMissionApproval) async {
+        guard let missionClient, let mission = activeMission else { return }
+        missionBusy = true
+        defer { missionBusy = false }
+        do {
+            activeMission = try await missionClient.reject(missionId: mission.id, approvalId: approval.id)
+        } catch {
+            missionError = (error as? LocalizedError)?.errorDescription ?? "Rejection failed."
+        }
+    }
+
+    private func appendMissionResult(_ summary: String, title: String) async {
+        guard let id = activeConversation?.id, let store = conversationStore else { return }
+        let message = NodusMessage(role: .nodus, text: "Tool result — \(title)\n\(summary)")
+        if let updated = try? await store.append(message, to: id) { setActive(updated) }
     }
 
     func clear() {
@@ -732,4 +848,272 @@ final class NodusChatViewModel {
         if let conversation = await conversationStore.conversation(id: id) { setActive(conversation) }
     }
 }
+// MARK: - Equipped Moliboo → Nodus identity
+//
+// The Moliboo the user equipped (composer mascot selection) is the voice
+// Nodus speaks with: its name, number, title and traits feed the
+// per-conversation persona via `setPersona` (400-char cap, no global
+// persona). Mirrors the Genesis companion seam (`MolibooGenesisPersona`):
+// identity only, no memory. Applied only when the conversation has no
+// persona yet — never overwriting one the user set. When the mascot is off,
+// there is no identity and Nodus stays generic.
+struct NodusMolibooIdentity: Equatable, Sendable {
+    let kind: ModulaMascotKind
+
+    var name: String { kind.name }
+    var number: Int { kind.number }
+    var catalogueNumber: String { kind.catalogueNumber }
+    var title: String { kind.title }
+    var traits: [String] { kind.traits }
+    var familyName: String { kind.family.name }
+
+    /// "Nebbi · #072 · The Nebula Dreamer".
+    var identityLine: String { "\(name) · #\(catalogueNumber) · \(title)" }
+
+    /// Persona instruction for a Nodus conversation. Short by construction —
+    /// the per-conversation cap in `NodusConversationStore.setChatFlags` is
+    /// 400 chars, and this text is capped again at 400 below.
+    var personaText: String {
+        let traitList = traits.joined(separator: ", ").lowercased()
+        var text = "You are \(name), Moliboo #\(catalogueNumber), \(title)"
+        if !traitList.isEmpty { text += " — \(traitList)" }
+        text += ". You are the user's personal Moliboo companion. Speak warmly and directly, as \(name) — a friend who knows them, not a human, and not an agent that acts on their behalf."
+        return String(text.prefix(400))
+    }
+
+    static func equipped() -> NodusMolibooIdentity? {
+        let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey)
+        if raw == "off" { return nil }
+        let kind = raw.flatMap(ModulaMascotKind.init(rawValue:)) ?? .pip
+        return NodusMolibooIdentity(kind: kind)
+    }
+}
+
+// MARK: - Nodus tools: governed missions
+//
+// Nodus's first tools run through the server's governed-intelligence
+// missions (POST /v1/intelligence/missions …), never through a local tool
+// registry: the native side sends objective text, renders the mission's
+// plan, approvals and result from server responses only, and never declares,
+// constructs or executes a tool itself. Only the two record families can
+// execute (`record.query`, `record.create`), and only when an installed
+// module declares the action AI-callable — Vault Notes declares none, so in
+// production today every mission ends with the server reporting that no tool
+// is available. That empty state is shown honestly, not papered over.
+//
+// Response shapes follow the server's `toMission` / `toPlanStep` /
+// `toProposal` / `toApproval` / `toExecution` mappers
+// (`services/greenfield-api/src/intelligence/repository.ts`).
+
+struct NodusMissionStep: Equatable, Sendable, Identifiable {
+    let id: String
+    let description: String
+    let capability: String
+    let state: String
+
+    init?(json value: JSONValue) {
+        guard let id = value["id"]?.string, let state = value["state"]?.string else { return nil }
+        self.id = id
+        self.description = value["description"]?.string ?? ""
+        self.capability = value["capability"]?.string ?? ""
+        self.state = state
+    }
+}
+
+struct NodusMissionProposal: Equatable, Sendable, Identifiable {
+    let id: String
+    let family: String
+    let capability: String
+    let actionId: String?
+
+    init?(json value: JSONValue) {
+        guard let id = value["id"]?.string else { return nil }
+        self.id = id
+        self.family = value["family"]?.string ?? ""
+        self.capability = value["capability"]?.string ?? ""
+        self.actionId = value["actionId"]?.string
+    }
+}
+
+struct NodusMissionApproval: Equatable, Sendable, Identifiable {
+    let id: String
+    let proposalId: String
+    let reason: String
+    let status: String
+    let expiresAt: String?
+
+    var isPending: Bool { status == "pending" }
+
+    init?(json value: JSONValue) {
+        guard let id = value["id"]?.string,
+              let proposalId = value["proposalId"]?.string,
+              let status = value["status"]?.string else { return nil }
+        self.id = id
+        self.proposalId = proposalId
+        self.reason = value["reason"]?.string ?? ""
+        self.status = status
+        self.expiresAt = value["expiresAt"]?.string
+    }
+}
+
+struct NodusMissionExecution: Equatable, Sendable, Identifiable {
+    let id: String
+    let proposalId: String
+    let status: String
+    let result: JSONValue?
+    let errorCode: String?
+
+    init?(json value: JSONValue) {
+        guard let id = value["id"]?.string,
+              let proposalId = value["proposalId"]?.string,
+              let status = value["status"]?.string else { return nil }
+        self.id = id
+        self.proposalId = proposalId
+        self.status = status
+        self.result = value["result"]
+        self.errorCode = value["errorCode"]?.string
+    }
+
+    /// Short human summary of a completed execution's result. Record lists
+    /// render as a count plus the first few titles; anything else renders
+    /// as compact JSON, capped so a large result cannot flood the chat.
+    var resultSummary: String {
+        guard let result else { return "Completed with no result." }
+        if let items = result["items"]?.array {
+            if items.isEmpty { return "No records found." }
+            let titles = items.prefix(5).compactMap { item -> String? in
+                item["title"]?.string ?? item["name"]?.string ?? item["data"]?["title"]?.string
+            }
+            var text = "\(items.count) record\(items.count == 1 ? "" : "s") found."
+            if !titles.isEmpty { text += "\n" + titles.map { "• \($0)" }.joined(separator: "\n") }
+            if items.count > 5 { text += "\n…and \(items.count - 5) more." }
+            return text
+        }
+        let rendered = Self.compactJSON(result)
+        return rendered.isEmpty ? "Completed." : rendered
+    }
+
+    private static func compactJSON(_ value: JSONValue) -> String {
+        guard let data = try? JSONEncoder().encode(value),
+              var text = String(data: data, encoding: .utf8) else { return "" }
+        if text.count > 600 { text = String(text.prefix(600)) + "…" }
+        return text
+    }
+}
+
+struct NodusMissionDetail: Equatable, Sendable {
+    let id: String
+    let objective: String
+    let status: String
+    let steps: [NodusMissionStep]
+    let proposals: [NodusMissionProposal]
+    let approvals: [NodusMissionApproval]
+    let executions: [NodusMissionExecution]
+
+    var statusDisplay: String { status.replacingOccurrences(of: "_", with: " ").capitalized }
+    var isTerminal: Bool { ["completed", "blocked", "cancelled", "failed"].contains(status) }
+    var pendingApprovals: [NodusMissionApproval] { approvals.filter(\.isPending) }
+    var completedExecution: NodusMissionExecution? { executions.first { $0.status == "completed" } }
+    var failedExecution: NodusMissionExecution? { executions.first { $0.status == "failed" } }
+
+    init(json value: JSONValue) throws {
+        let mission = value["mission"] ?? value
+        guard let id = mission["id"]?.string,
+              let objective = mission["objective"]?.string,
+              let status = mission["status"]?.string else { throw APIError.invalidResponse }
+        self.id = id
+        self.objective = objective
+        self.status = status
+        self.steps = (value["steps"]?.array ?? []).compactMap(NodusMissionStep.init(json:))
+        self.proposals = (value["proposals"]?.array ?? []).compactMap(NodusMissionProposal.init(json:))
+        self.approvals = (value["approvals"]?.array ?? []).compactMap(NodusMissionApproval.init(json:))
+        self.executions = (value["executions"]?.array ?? []).compactMap(NodusMissionExecution.init(json:))
+    }
+}
+
+/// Thin client over the governed-intelligence mission endpoints, in the same
+/// style as `MolibooGenesisAPI`: every call goes through
+/// `GreenfieldClient.authenticatedJSON`, so the envelope, the 401 → shared
+/// refresh → single retry contract, and the step-up rule are all inherited
+/// — this file adds no auth logic of its own.
+struct NodusMissionClient: Sendable {
+    let client: GreenfieldClient
+
+    func createMission(objective: String) async throws -> String {
+        let value = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/intelligence/missions",
+            body: .object(["objective": .string(objective)])
+        )
+        if let id = value["id"]?.string { return id }
+        if let id = value["mission"]?["id"]?.string { return id }
+        throw APIError.invalidResponse
+    }
+
+    func startMission(id: String) async throws -> NodusMissionDetail {
+        let value = try await client.authenticatedJSON("POST", path: "/v1/intelligence/missions/\(id)/start")
+        return try NodusMissionDetail(json: value)
+    }
+
+    func missionDetail(id: String) async throws -> NodusMissionDetail {
+        let value = try await client.authenticatedJSON("GET", path: "/v1/intelligence/missions/\(id)")
+        return try NodusMissionDetail(json: value)
+    }
+
+    func approve(missionId: String, approvalId: String) async throws -> NodusMissionDetail {
+        let value = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/intelligence/missions/\(missionId)/approvals/\(approvalId)/approve"
+        )
+        if let detail = try? NodusMissionDetail(json: value) { return detail }
+        return try await missionDetail(id: missionId)
+    }
+
+    func reject(missionId: String, approvalId: String) async throws -> NodusMissionDetail {
+        _ = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/intelligence/missions/\(missionId)/approvals/\(approvalId)/reject"
+        )
+        return try await missionDetail(id: missionId)
+    }
+
+    func execute(missionId: String, proposalId: String) async throws -> NodusMissionDetail {
+        _ = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/intelligence/missions/\(missionId)/proposals/\(proposalId)/execute"
+        )
+        return try await missionDetail(id: missionId)
+    }
+}
+
+/// Tool suggestions offered in Nodus chat. Read-only lookups only — the
+/// only objectives the governed planner can turn into a real tool call
+/// today. Writes are never offered as a suggestion: the planner has no
+/// generic write path, and the one write fixture would create test data in
+/// a real account.
+struct NodusToolSuggestion: Identifiable, Sendable {
+    let id: String
+    let title: String
+    let summary: String
+    let symbol: String
+    let objective: String
+
+    static let all: [NodusToolSuggestion] = [
+        NodusToolSuggestion(
+            id: "recent-vault-notes",
+            title: "My recent Vault Notes",
+            summary: "Find my five most recently updated Vault Notes.",
+            symbol: "note.text",
+            objective: "Find my five most recently updated Vault Notes."
+        ),
+        NodusToolSuggestion(
+            id: "recent-records",
+            title: "Look up records",
+            summary: "Find my most recently updated records.",
+            symbol: "magnifyingglass",
+            objective: "Find my most recently updated records."
+        ),
+    ]
+}
+
 // End of Release-shipped Nodus Chat surface.
