@@ -125,7 +125,13 @@ struct SearchScreen: View {
             // Scope is local state: replacing the route here re-created (popped + pushed) the
             // whole screen, which flashed the bar, dropped the tabs and looked like Search reopening.
             guard chromeScope != .moliboos else { return }
-            Task { await app.discover.performSearch(query: query, section: chromeScope.section) }
+            // Speed audit #6: a scope tap used to fire performSearch immediately without
+            // cancelling the pending debounced task, so a scope tap and a keystroke could
+            // race and whichever request finished last won. Cancel whatever is in flight
+            // and route the new search through the same handle; the store's generation
+            // guard drops any reply that still lands late.
+            searchTask?.cancel()
+            searchTask = Task { await app.discover.performSearch(query: query, section: chromeScope.section) }
         }
         .onChange(of: app.discover.search.results.map(\.id)) { _, _ in
             if chromeScope == .all { allCounts = Self.counts(app.discover.search.results) }

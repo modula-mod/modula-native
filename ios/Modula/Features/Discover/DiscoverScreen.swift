@@ -365,7 +365,14 @@ struct DiscoverScreen: View {
             ModulaEmptyState(title: "No modules match this selection.", message: "Try another filter.", symbol: "shippingbox", illustration: .modules)
                 .padding(.top, 28)
         default:
-            VStack(alignment: .leading, spacing: 16) {
+            // Speed audit #20: "All Modules" rendered eagerly in a VStack and grows
+            // unboundedly with loadMore. Lazy so shelves are built as they approach
+            // the viewport. Partial fix, stated honestly: ProductShelf itself still
+            // builds every ProductCard eagerly in its own VStack
+            // (ProductHubView.swift:1635-1650), so making it lazy is follow-up work
+            // in that shared component — this change only stops the outer stack
+            // from instantiating everything up front.
+            LazyVStack(alignment: .leading, spacing: 16) {
                 if !state.featured.isEmpty, !app.discover.modules.filter.isActive {
                     ProductShelf(
                         title: "Featured",
@@ -492,3 +499,4 @@ private struct DiscoverTopEdgeEffectHidden: ViewModifier {
         }
     }
 }
+
