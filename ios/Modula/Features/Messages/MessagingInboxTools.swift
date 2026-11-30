@@ -52,6 +52,8 @@ enum MessageDeliveryTicks {
                     Text(label).font(.caption2).foregroundStyle(delivery == .read && showRead ? accent : Color.secondary)
                 }
             }
+            // Round 28: a single pop when the message is read.
+            .modifier(MessageReadPop(isRead: delivery == .read && showRead))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("messages.bubble.status")
         }
