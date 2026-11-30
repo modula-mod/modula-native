@@ -1298,13 +1298,30 @@ struct ProfileHighlightsRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Highlights")
-                .font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Highlights")
+                    .font(.headline)
+                // Round 27: unopened story highlights.
+                let fresh = ProfileHighlightSeen.shared.newCount(items)
+                if fresh > 0 {
+                    Text(verbatim: "\(fresh) new")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .modulaGlass(in: Capsule())
+                        .transition(.opacity)
+                        .accessibilityIdentifier("profile.highlights.new")
+                }
+            }
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(ordered) { item in
                         Button {
                             HapticEngine.shared.play(.selection)
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                                ProfileHighlightSeen.shared.markSeen(item.id)
+                            }
                             item.action()
                         } label: {
                             VStack(spacing: 6) {
@@ -1312,8 +1329,9 @@ struct ProfileHighlightsRow: View {
                                 Text(item.title)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.75)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .frame(width: 72)
                             }
                         }
@@ -1360,6 +1378,7 @@ struct ProfileHighlightsRow: View {
     @ViewBuilder
     private func bubble(_ item: ProfileHighlightItem) -> some View {
         let live = item.imageURL != nil
+        let unseen = live && !ProfileHighlightSeen.shared.isSeen(item.id)
         Group {
             if let url = item.imageURL {
                 ModulaAvatar(initials: item.initials, url: url, size: 58)
@@ -1378,8 +1397,9 @@ struct ProfileHighlightsRow: View {
         .padding(4)
         .overlay(
             Circle().strokeBorder(
-                tint.opacity(live ? 0.95 : 0.4),
-                style: StrokeStyle(lineWidth: live ? 2.5 : 1.5, dash: live ? [] : [4, 3])
+                // Round 27: opened highlights settle to a quiet grey ring.
+                live && !unseen ? Color.secondary.opacity(0.45) : tint.opacity(live ? 0.95 : 0.4),
+                style: StrokeStyle(lineWidth: unseen ? 2.5 : 1.5, dash: live ? [] : [4, 3])
             )
         )
     }

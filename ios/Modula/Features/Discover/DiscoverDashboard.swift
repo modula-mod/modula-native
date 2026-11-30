@@ -47,32 +47,52 @@ struct DiscoverDashboardView: View {
     }
 
     var body: some View {
+        // Round 27 speed: the people sort and the mosaic de-dupe ran twice per render; build once.
+        let people = shelfPeople
+        let tiles = mosaicTiles
+        let jumpSections = DiscoverDashboardSection.available(
+            topics: !dashboard.topics.isEmpty,
+            people: !people.isEmpty,
+            reels: !dashboard.reels.isEmpty && onReel != nil,
+            mosaic: tiles.count >= 3,
+            modules: !featuredProducts.isEmpty,
+            posts: !previewPosts.isEmpty
+        )
+        ScrollViewReader { proxy in
         LazyVStack(alignment: .leading, spacing: 28) {
             DiscoverHeroCarousel(items: [.welcome] + heroItems, onTopic: onTopic, onPost: onPost, onModule: onModule, onExplore: onSeeModules)
                 .modulaPageEntrance()
+            // Round 27: jump straight to a shelf.
+            DiscoverJumpBar(sections: jumpSections, proxy: proxy)
             if !dashboard.topics.isEmpty {
                 DiscoverTopicRail(topics: Array(dashboard.topics.prefix(8)), onOpen: onTopic)
+                    .id(DiscoverDashboardSection.topics.scrollID)
             }
-            if !shelfPeople.isEmpty {
-                DiscoverPeopleShelf(people: shelfPeople, followBusyID: followBusyID, onSeeAll: onSeePeople, onOpen: onPerson, onFollow: onFollow)
+            if !people.isEmpty {
+                DiscoverPeopleShelf(people: people, followBusyID: followBusyID, onSeeAll: onSeePeople, onOpen: onPerson, onFollow: onFollow)
+                    .id(DiscoverDashboardSection.people.scrollID)
             }
             if !dashboard.reels.isEmpty, let onReel {
                 DiscoverReelsShelf(reels: dashboard.reels, onOpen: onReel)
+                    .id(DiscoverDashboardSection.reels.scrollID)
             }
-            if mosaicTiles.count >= 3 {
+            if tiles.count >= 3 {
                 DiscoverMosaic(
-                    tiles: mosaicTiles,
+                    tiles: tiles,
                     topics: Array(dashboard.topics.prefix(8)),
                     onPost: onPost,
                     onReel: { reel in onReel?(reel) },
                     onTopic: onTopic
                 )
+                .id(DiscoverDashboardSection.mosaic.scrollID)
             }
             if !featuredProducts.isEmpty {
                 DiscoverFeaturedModulesRail(products: Array(featuredProducts.prefix(8)), installedIDs: installedIDs, onSeeAll: onSeeModules, onOpen: onModule)
+                    .id(DiscoverDashboardSection.modules.scrollID)
             }
             if !previewPosts.isEmpty {
                 DiscoverPostShelf(posts: Array(previewPosts.prefix(3)), onOpen: onPost)
+                    .id(DiscoverDashboardSection.posts.scrollID)
             } else if !dashboard.media.isEmpty {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     Text("Visuals").font(.title3.bold())
@@ -86,6 +106,7 @@ struct DiscoverDashboardView: View {
                     .modulaEdgeToEdgeRail()
                 }
             }
+        }
         }
     }
 }

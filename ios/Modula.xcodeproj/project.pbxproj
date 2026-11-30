@@ -419,6 +419,7 @@
 		E20100000000000000000003 /* DiscoverStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000003 /* DiscoverStore.swift */; };
 		BE57FDD054568CBF1D134CCD /* SocialSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */; };
 		E20100000000000000000004 /* DiscoverScopePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000004 /* DiscoverScopePicker.swift */; };
+		9A8FE1763A187CDC1D32828D /* DiscoverJumpBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59C2C1699A8FE1763A187CDC /* DiscoverJumpBar.swift */; };
 		E20100000000000000000005 /* DiscoverComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000005 /* DiscoverComponents.swift */; };
 		E20100000000000000000006 /* DiscoverDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000006 /* DiscoverDashboard.swift */; };
 		E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000007 /* DiscoverFilterSheet.swift */; };
@@ -495,6 +496,7 @@
 		FA6841DD0637CD7B42AA6ED6 /* NodusSearchContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DEFF4D36F80610C9E3C893D /* NodusSearchContracts.swift */; };
 		FCF5472ED72B6CF79891F968 /* IntelligenceProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */; };
 		FF6331D9D3CC375EF0B825BF /* ActivityAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61D2937B9B9CC1B7AFB8EA18 /* ActivityAuthTests.swift */; };
+		F063193F45B27F8759AEDB07 /* Round27Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C93B691F063193F45B27F87 /* Round27Tests.swift */; };
 		G50100000000000000000001 /* ModulaSurfaceSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = G40100000000000000000001 /* ModulaSurfaceSystem.swift */; };
 		G50100000000000000000006 /* TypographyPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = G40100000000000000000006 /* TypographyPreview.swift */; };
 		G50100000000000000000007 /* N4GTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = G40100000000000000000007 /* N4GTests.swift */; };
@@ -580,6 +582,7 @@
 		D1490FFDDB94488ADDE948AF /* ModulaAmbientEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */; };
 		0C90DE63A44659A5DD09E5D7 /* MessagesPinnedGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = F33903D80C90DE63A44659A5 /* MessagesPinnedGrid.swift */; };
 		F478D1BD9880A829558EE292 /* ProfileStrengthCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350297BEF478D1BD9880A829 /* ProfileStrengthCard.swift */; };
+		7E5C84DE706D172095E8782C /* ProfileHighlightSeen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26F509B7E5C84DE706D1720 /* ProfileHighlightSeen.swift */; };
 		5B54E113B340B04A3A738180 /* ModulaSurfaceMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */; };
 		R50100000000000000000020 /* SettingsDecisionPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000020 /* SettingsDecisionPages.swift */; };
 		R50100000000000000000012 /* DownloadedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000012 /* DownloadedMedia.swift */; };
@@ -834,6 +837,7 @@
 		53E8222C6157A7DA2FB3345B /* IntelligenceProviderRegistry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProviderRegistry.swift; path = Core/Intelligence/Providers/IntelligenceProviderRegistry.swift; sourceTree = "<group>"; };
 		586EC2A3D1894A46296513D8 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = ../PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		61D2937B9B9CC1B7AFB8EA18 /* ActivityAuthTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ActivityAuthTests.swift; sourceTree = "<group>"; };
+		2C93B691F063193F45B27F87 /* Round27Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round27Tests.swift; path = Round27Tests.swift; sourceTree = "<group>"; };
 		6336CC5D11266D84679C3C6A /* AuthenticationStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuthenticationStore.swift; path = Core/Authentication/AuthenticationStore.swift; sourceTree = "<group>"; };
 		AA5E0D1000000000000000A2 /* PendingSignupStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PendingSignupStore.swift; path = Core/Authentication/PendingSignupStore.swift; sourceTree = "<group>"; };
 		64E0C1CE1DD2D90E75B3DF62 /* IntelligenceCapability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceCapability.swift; path = Core/Intelligence/Contracts/IntelligenceCapability.swift; sourceTree = "<group>"; };
@@ -1031,6 +1035,7 @@
 		E10100000000000000000003 /* DiscoverStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverStore.swift; path = Features/Discover/DiscoverStore.swift; sourceTree = "<group>"; };
 		468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SocialSuggestions.swift; path = Features/Discover/SocialSuggestions.swift; sourceTree = "<group>"; };
 		E10100000000000000000004 /* DiscoverScopePicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverScopePicker.swift; path = Features/Discover/DiscoverScopePicker.swift; sourceTree = "<group>"; };
+		59C2C1699A8FE1763A187CDC /* DiscoverJumpBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverJumpBar.swift; path = Features/Discover/DiscoverJumpBar.swift; sourceTree = "<group>"; };
 		E10100000000000000000005 /* DiscoverComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverComponents.swift; path = Features/Discover/DiscoverComponents.swift; sourceTree = "<group>"; };
 		E10100000000000000000006 /* DiscoverDashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverDashboard.swift; path = Features/Discover/DiscoverDashboard.swift; sourceTree = "<group>"; };
 		E10100000000000000000007 /* DiscoverFilterSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverFilterSheet.swift; path = Features/Discover/DiscoverFilterSheet.swift; sourceTree = "<group>"; };
@@ -1202,6 +1207,7 @@
 		219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAmbientEffects.swift; path = DesignSystem/Effects/ModulaAmbientEffects.swift; sourceTree = "<group>"; };
 		F33903D80C90DE63A44659A5 /* MessagesPinnedGrid.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagesPinnedGrid.swift; path = Features/Messages/MessagesPinnedGrid.swift; sourceTree = "<group>"; };
 		350297BEF478D1BD9880A829 /* ProfileStrengthCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileStrengthCard.swift; path = Features/Profile/ProfileStrengthCard.swift; sourceTree = "<group>"; };
+		A26F509B7E5C84DE706D1720 /* ProfileHighlightSeen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileHighlightSeen.swift; path = Features/Profile/ProfileHighlightSeen.swift; sourceTree = "<group>"; };
 		5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaSurfaceMotion.swift; path = DesignSystem/Effects/ModulaSurfaceMotion.swift; sourceTree = "<group>"; };
 		R40100000000000000000020 /* SettingsDecisionPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsDecisionPages.swift; path = Features/Settings/Real/SettingsDecisionPages.swift; sourceTree = "<group>"; };
 		R40100000000000000000012 /* DownloadedMedia.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DownloadedMedia.swift; path = Features/Media/DownloadedMedia.swift; sourceTree = "<group>"; };
@@ -1357,6 +1363,7 @@
 				R3A100000000000000000005 /* Ecosystem01R3Tests.swift */,
 				F57B2A43C30D9E11DB0A81E8 /* NodusReleaseTests.swift */,
 				61D2937B9B9CC1B7AFB8EA18 /* ActivityAuthTests.swift */,
+				2C93B691F063193F45B27F87 /* Round27Tests.swift */,
 				E1010000000000000000000A /* DiscoverTests.swift */,
 				E30100000000000000000009 /* HomeFeedTests.swift */,
 				F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */,
@@ -1619,6 +1626,7 @@
 				219E10B8D1490FFDDB94488A /* ModulaAmbientEffects.swift */,
 				F33903D80C90DE63A44659A5 /* MessagesPinnedGrid.swift */,
 				350297BEF478D1BD9880A829 /* ProfileStrengthCard.swift */,
+				A26F509B7E5C84DE706D1720 /* ProfileHighlightSeen.swift */,
 				5F5454E113B340B04A3A7381 /* ModulaSurfaceMotion.swift */,
 				C0DDDBBFF25F6EC36A7764B8 /* CommentAttachExtras.swift */,
 				C02F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift */,
@@ -1850,6 +1858,7 @@
 				E10100000000000000000003 /* DiscoverStore.swift */,
 				468DA0D2BE57FDD054568CBF /* SocialSuggestions.swift */,
 				E10100000000000000000004 /* DiscoverScopePicker.swift */,
+				59C2C1699A8FE1763A187CDC /* DiscoverJumpBar.swift */,
 				E10100000000000000000005 /* DiscoverComponents.swift */,
 				E10100000000000000000006 /* DiscoverDashboard.swift */,
 				E10100000000000000000007 /* DiscoverFilterSheet.swift */,
@@ -2289,6 +2298,7 @@
 				R3B100000000000000000005 /* Ecosystem01R3Tests.swift in Sources */,
 				7BAF35FDD6A2DF05EC5CC919 /* NodusReleaseTests.swift in Sources */,
 				FF6331D9D3CC375EF0B825BF /* ActivityAuthTests.swift in Sources */,
+				F063193F45B27F8759AEDB07 /* Round27Tests.swift in Sources */,
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
 				E40100000000000000000009 /* HomeFeedTests.swift in Sources */,
 				005F5B884E7B73108C9B5D2E /* Round23Tests.swift in Sources */,
@@ -2476,6 +2486,7 @@
 				D1490FFDDB94488ADDE948AF /* ModulaAmbientEffects.swift in Sources */,
 				0C90DE63A44659A5DD09E5D7 /* MessagesPinnedGrid.swift in Sources */,
 				F478D1BD9880A829558EE292 /* ProfileStrengthCard.swift in Sources */,
+				7E5C84DE706D172095E8782C /* ProfileHighlightSeen.swift in Sources */,
 				5B54E113B340B04A3A738180 /* ModulaSurfaceMotion.swift in Sources */,
 				C1DDDBBFF25F6EC36A7764B8 /* CommentAttachExtras.swift in Sources */,
 				C12F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift in Sources */,
@@ -2696,6 +2707,7 @@
 				E20100000000000000000003 /* DiscoverStore.swift in Sources */,
 				BE57FDD054568CBF1D134CCD /* SocialSuggestions.swift in Sources */,
 				E20100000000000000000004 /* DiscoverScopePicker.swift in Sources */,
+				9A8FE1763A187CDC1D32828D /* DiscoverJumpBar.swift in Sources */,
 				E20100000000000000000005 /* DiscoverComponents.swift in Sources */,
 				E20100000000000000000006 /* DiscoverDashboard.swift in Sources */,
 				E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */,
