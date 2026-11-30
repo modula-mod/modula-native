@@ -1584,10 +1584,12 @@ struct InstalledModulesPanel: View {
                         }
                         .padding(ModulaSpacing.md)
                         .frame(width: 280, alignment: .leading)
+                        .environment(app)   // preview host has no app environment (ProductArtwork reads it)
                     }
                     // Expanded launcher: drag a module onto another to arrange (persisted order).
                     .draggable(product.moduleId) {
                         ProductArtwork(product: product, size: 58)
+                            .environment(app)
                     }
                     .dropDestination(for: String.self) { items, _ in
                         guard canArrange, let dragged = items.first else { return false }

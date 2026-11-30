@@ -67,7 +67,7 @@ struct InboxChatPreviewCard: View {
     var body: some View {
         let lines = linesWithOwnership
         VStack(spacing: 0) {
-            header
+            AnyView(header)
             Divider().opacity(0.5)
             if lines.isEmpty {
                 ModulaEmptyState(title: "No messages yet", message: "Say hello when you open the chat.", symbol: "bubble.left")
@@ -75,7 +75,8 @@ struct InboxChatPreviewCard: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Spacer(minLength: 0)
-                    ForEach(lines) { line in bubble(line) }
+                    // Index-keyed: a duplicated message id can't trip ForEach identity.
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in bubble(line) }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

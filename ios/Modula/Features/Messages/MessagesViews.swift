@@ -917,7 +917,11 @@ struct ConversationListView: View {
                     .contextMenu {
                         contextMenu(conversation)
                     } preview: {
+                        // Crash fix (30 Nov 19:09 log): context-menu previews render in their own
+                        // hosting view without the app's environment objects; the card (and its
+                        // ConversationAvatar / ModulaEmptyState) read AppEnvironment, so pass it in.
                         InboxChatPreviewCard(conversation: conversation, viewerID: app.auth.account?.accountId)
+                            .environment(app)
                     }
                     .onAppear {
                         if conversation.id == lastID {

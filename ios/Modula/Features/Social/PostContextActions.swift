@@ -1103,12 +1103,13 @@ struct PostMenuPreviewCard: View {
     @MainActor static var fallbackWidth: CGFloat { UIScreen.main.bounds.width - 2 * ModulaLayout.contentInset }
 
     var body: some View {
-        PostCard(
+        // AnyView: keeps the preview host's root type shallow (same stack-depth guard as Profile).
+        AnyView(PostCard(
             post: post,
             isOwnPost: isOwn,
             onOpenPost: {}, onOpenAuthor: {}, onLike: {}, onComment: {}, onRepost: {}, onSave: {},
             style: style
-        )
+        ))
         .padding(.horizontal, style == .standard ? ModulaSpacing.sm : 0)
         .frame(width: width)
         .background(background)
