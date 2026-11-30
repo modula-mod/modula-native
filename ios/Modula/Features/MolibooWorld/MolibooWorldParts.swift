@@ -556,39 +556,7 @@ struct MolibooFamilyTitle: View {
     }
 }
 
-/// Progressive top blur for the pinned Moliboo header: a real material blur whose strength fades out below the
-/// header (masked gradient), plus a light background wash so text under the wordmark never reads through.
-/// Extends into the status bar and a little below the header so content fades rather than cutting off.
-/// Reduce Transparency: an opaque background fade instead of blur.
-struct MolibooProgressiveHeaderBlur: View {
-    /// `.top` for the pinned header, `.bottom` for the sticky composer (gradients flip).
-    var edge: VerticalEdge = .top
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    var body: some View {
-        ZStack {
-            if reduceTransparency {
-                Rectangle().fill(Color(uiColor: .systemBackground))
-                    .mask(fade([(0, 1), (0.7, 1), (1, 0)]))
-            } else {
-                Rectangle().fill(.regularMaterial)
-                    .mask(fade([(0, 1), (0.55, 1), (0.8, 0.55), (1, 0)]))
-                Rectangle().fill(.ultraThinMaterial)
-                    .mask(fade([(0, 1), (0.75, 1), (1, 0)]))
-                Rectangle().fill(Color(uiColor: .systemBackground).opacity(scheme == .dark ? 0.72 : 0.66))
-                    .mask(fade([(0, 1), (0.5, 0.9), (0.85, 0.25), (1, 0)]))
-            }
-        }
-        .padding(edge == .top ? .bottom : .top, -36)
-        .ignoresSafeArea(edges: edge == .top ? .top : .bottom)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-    private func fade(_ stops: [(CGFloat, Double)]) -> LinearGradient {
-        LinearGradient(stops: stops.map { .init(color: .black.opacity($0.1), location: $0.0) },
-                       startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
-    }
-}
+// Round 20: MolibooProgressiveHeaderBlur was replaced by the shared `ModulaEdgeBlur`.
 
 // MARK: - Daily goals + week strip
 

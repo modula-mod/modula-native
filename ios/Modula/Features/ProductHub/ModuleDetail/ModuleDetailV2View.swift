@@ -1248,7 +1248,7 @@ private struct ModulePermissionReviewSheet: View {
                     .modulaPrimaryCTA()
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .background(.bar)
+                    .background { ModulaEdgeBlur(edge: .bottom, solid: 0.5).padding(.top, -24) }
                     .accessibilityIdentifier(operation == .download ? "module.download.confirm" : "module.install.confirm")
                     .disabled(!planLoaded || planError != nil)
             }

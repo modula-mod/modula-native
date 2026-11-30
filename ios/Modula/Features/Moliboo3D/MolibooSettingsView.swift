@@ -720,21 +720,4 @@ struct MolibooHeroMorph: ViewModifier {
 }
 
 
-/// Progressive blur strip for pinned glass top bars: strongest under the status bar, fading to
-/// nothing below the buttons. Light tint only, so the scene stays visible.
-struct MolibooProgressiveStrip: View {
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        // Solid wash — no Material. Material + mask on a pinned header re-composites every scroll frame.
-        Rectangle()
-            .fill(Color(uiColor: .systemBackground).opacity(scheme == .dark ? 0.94 : 0.92))
-        .mask(LinearGradient(stops: [
-            .init(color: .black, location: 0),
-            .init(color: .black, location: 0.62),
-            .init(color: .clear, location: 1)
-        ], startPoint: .top, endPoint: .bottom))
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
+// Round 20: the unused MolibooProgressiveStrip (a solid-wash duplicate) was deleted; use `ModulaEdgeBlur`.

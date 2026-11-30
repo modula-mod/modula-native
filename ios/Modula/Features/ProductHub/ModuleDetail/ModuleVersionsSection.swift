@@ -386,7 +386,7 @@ struct ModuleVersionSwitchSheet: View {
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 10)
-            .background(.bar)
+            .background { ModulaEdgeBlur(edge: .bottom, solid: 0.5).padding(.top, -24) }
         }
     }
 

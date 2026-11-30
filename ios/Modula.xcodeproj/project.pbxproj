@@ -284,6 +284,7 @@
 		AD4606990CCA5EE8534AC92F /* Round6Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */; };
 		0A8483108496ED5128CE624D /* Round19Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46BC3E670A8483108496ED51 /* Round19Tests.swift */; };
 		CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 122C4F626DFC4E29DFAA887A /* Round5Tests.swift */; };
+		D4BC3516B0120A758C38B00D /* Round20Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CCCADBED4BC3516B0120A75 /* Round20Tests.swift */; };
 		89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1877A26A89ADFD9EF44A709D /* Round7Tests.swift */; };
 		F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3427042EF308FB884AB67F5B /* Round8Tests.swift */; };
 		C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */; };
@@ -863,6 +864,7 @@
 		2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round6Tests.swift; sourceTree = "<group>"; };
 		46BC3E670A8483108496ED51 /* Round19Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round19Tests.swift; path = Round19Tests.swift; sourceTree = "<group>"; };
 		122C4F626DFC4E29DFAA887A /* Round5Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round5Tests.swift; sourceTree = "<group>"; };
+		5CCCADBED4BC3516B0120A75 /* Round20Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round20Tests.swift; path = Round20Tests.swift; sourceTree = "<group>"; };
 		1877A26A89ADFD9EF44A709D /* Round7Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round7Tests.swift; path = Round7Tests.swift; sourceTree = "<group>"; };
 		3427042EF308FB884AB67F5B /* Round8Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round8Tests.swift; sourceTree = "<group>"; };
 		C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round9Tests.swift; sourceTree = "<group>"; };
@@ -1252,6 +1254,7 @@
 				2264E4EDAD4606990CCA5EE8 /* Round6Tests.swift */,
 				46BC3E670A8483108496ED51 /* Round19Tests.swift */,
 				122C4F626DFC4E29DFAA887A /* Round5Tests.swift */,
+				5CCCADBED4BC3516B0120A75 /* Round20Tests.swift */,
 				1877A26A89ADFD9EF44A709D /* Round7Tests.swift */,
 				3427042EF308FB884AB67F5B /* Round8Tests.swift */,
 				C5E97F75C65A8E70C4202FBD /* Round9Tests.swift */,
@@ -2177,6 +2180,7 @@
 				AD4606990CCA5EE8534AC92F /* Round6Tests.swift in Sources */,
 				0A8483108496ED5128CE624D /* Round19Tests.swift in Sources */,
 				CB7B3610BC71981B7F65EB47 /* Round5Tests.swift in Sources */,
+				D4BC3516B0120A758C38B00D /* Round20Tests.swift in Sources */,
 				89ADFD9EF44A709D9C371F2D /* Round7Tests.swift in Sources */,
 				F308FB884AB67F5BA8950CF9 /* Round8Tests.swift in Sources */,
 				C65A8E70C4202FBD5D6B3973 /* Round9Tests.swift in Sources */,

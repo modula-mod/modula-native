@@ -17,22 +17,33 @@ struct ModulaEdgeBlur: View {
     var tintStrength: Double = 1
     /// Extend into the safe area on this edge (status bar / home indicator), the usual case.
     var extendsIntoSafeArea = true
+    /// Fraction of the height (from the outer edge) held at full strength before the ramp starts,
+    /// e.g. ~0.45 when the blur sits behind a whole header (nav bar + search field) and then fades below it.
+    var solid: CGFloat = 0
+    /// Overrides the system Reduce Transparency setting (e.g. Modula's own Appearance › Contrast choice).
+    var reduceTransparency: Bool? = nil
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+
+    /// Fade below a 44 pt bar while nothing is pinned under it (Profile, Settings, Discover).
+    static let restingFade: CGFloat = 34
+    /// Pinned tabs (8 + 38 + 8) plus a fade below them (Profile).
+    static let pinnedShelfExtent: CGFloat = 54 + 30
 
     var body: some View {
         let dark = scheme == .dark
         let tone = tint ?? (dark ? Color.black : Color.white)
         ZStack {
-            if reduceTransparency {
-                Rectangle().fill(tone).mask(ramp(ModulaEdgeBlurRamp.solidStops))
+            if reduceTransparency ?? systemReduceTransparency {
+                Rectangle().fill(tone).mask(ramp(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.solidStops, solid: solid)))
             } else {
                 ForEach(0..<ModulaEdgeBlurRamp.layers, id: \.self) { index in
-                    Rectangle().fill(.ultraThinMaterial).mask(ramp(ModulaEdgeBlurRamp.layerStops(index)))
+                    Rectangle().fill(.ultraThinMaterial)
+                        .mask(ramp(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.layerStops(index), solid: solid)))
                 }
                 Rectangle()
                     .fill(tone.opacity(ModulaEdgeBlurRamp.tintOpacity(dark: dark) * max(0, min(1, tintStrength))))
-                    .mask(ramp(ModulaEdgeBlurRamp.tintStops))
+                    .mask(ramp(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.tintStops, solid: solid)))
             }
         }
         .ignoresSafeArea(edges: extendsIntoSafeArea ? (edge == .top ? Edge.Set.top : Edge.Set.bottom) : [])
@@ -85,6 +96,14 @@ enum ModulaEdgeBlurRamp {
     }
 
     static func tintOpacity(dark: Bool) -> Double { dark ? 0.38 : 0.5 }
+
+    /// Holds full strength over the first `solid` of the height, then plays `stops` over the rest.
+    static func held(_ stops: [Stop], solid: CGFloat) -> [Stop] {
+        let hold = max(0, min(0.95, solid))
+        guard hold > 0 else { return stops }
+        let squeezed = stops.map { Stop(location: hold + (1 - hold) * $0.location, opacity: $0.opacity) }
+        return [Stop(location: 0, opacity: 1)] + squeezed
+    }
 }
 
 extension View {

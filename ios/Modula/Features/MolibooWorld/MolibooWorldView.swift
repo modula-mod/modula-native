@@ -170,7 +170,9 @@ struct MolibooWorldView: View {
                         .padding(.bottom, ModulaSpacing.xs)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerBottom = $0.maxY; headerHeight = $0.height }
                         .background(alignment: .top) {
-                            MolibooProgressiveHeaderBlur()
+                            // Round 20: the shared edge blur (behind the header, ramping out below it).
+                            ModulaEdgeBlur(edge: .top, solid: 0.55)
+                                .padding(.bottom, -36)
                                 .opacity(min(1, max(0, (scrollY - 8) / 28)))
                         }
                         .overlay(alignment: .top) {

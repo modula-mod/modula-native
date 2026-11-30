@@ -1329,7 +1329,10 @@ extension View {
         if #available(iOS 26.0, *) {
             self.safeAreaBar(edge: .top, spacing: 0) { content }
         } else {
-            self.safeAreaInset(edge: .top, spacing: 0) { content.background(.bar) }
+            // iOS 18: the shared edge blur behind the bar, ramping out below it (was a hard `.bar` slab).
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+            }
         }
     }
 }

@@ -382,11 +382,14 @@ struct SettingsView: View {
         // hidden at rest, fades in once rows start sliding under the search bar.
         .modifier(SettingsTopEdgeEffectHidden())
         .overlay(alignment: .top) {
-            ModulaTopProgressiveBlur(
-                height: ProfileFullBleedMetrics.windowSafeAreaTop + 44 + SettingsTopBlur.searchBarHeight + ModulaTopProgressiveBlur.restingFade,
+            ModulaEdgeBlur(
+                edge: .top,
                 tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                extendsIntoSafeArea: false,
+                solid: 0.45,
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
+            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44 + SettingsTopBlur.searchBarHeight + ModulaEdgeBlur.restingFade)
             .ignoresSafeArea(edges: .top)
             .opacity(Double(min(max(scrollY / 24, 0), 1)))
         }

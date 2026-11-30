@@ -2790,10 +2790,7 @@ struct ProfileAvatarOverlayEditor: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(alignment: .top) {
-            Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
-                .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
-        }
+        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.4).padding(.top, -16) }
         .accessibilityIdentifier("profile.frames.apply")
     }
 
