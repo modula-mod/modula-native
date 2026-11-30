@@ -133,7 +133,11 @@ struct MolibooLivingStudioView: View {
     // MARK: Pieces
 
     private var stageBackground: some View {
-        let live = !photoMode && !reduceMotion && scenePhase == .active
+        // Speed: the nebula shader, ambient canvas and sunbeams used to keep
+        // animating behind an open wardrobe/style sheet (the character director
+        // already pauses there, the background didn't). `panel`/`photo` cover
+        // every sheet on this screen.
+        let live = !photoMode && !reduceMotion && scenePhase == .active && panel == nil && photo == nil
         return ZStack(alignment: .bottom) {
             LinearGradient(colors: environment.sky, startPoint: .top, endPoint: .bottom)
             switch environment {

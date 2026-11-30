@@ -413,7 +413,9 @@ struct ModulaVideoPlayer: View {
         if let fallbackPoster {
             Image(uiImage: fallbackPoster).resizable().scaledToFill()
         } else if let posterURL = resource.posterURL ?? (resource.kind == .image ? resource.url : nil) {
-            ModulaRemoteImage(url: posterURL, cacheKey: "media:\(resource.id):poster", maximumPixelSize: 1_600) { phase in
+            // Speed: posters are shown on a ~390 pt card — 1600 px decoded 4× the
+            // pixels for no visible gain. 800 px covers @2x with headroom.
+            ModulaRemoteImage(url: posterURL, cacheKey: "media:\(resource.id):poster", maximumPixelSize: 800) { phase in
                 switch phase {
                 case .success(let image):
                     Image(uiImage: image).resizable().scaledToFill()

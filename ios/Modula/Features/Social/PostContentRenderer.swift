@@ -453,17 +453,32 @@ struct ModulaVideoSurface: View {
         return attachment.localFileURL
     }
 
+    /// Speed: the generated poster used to be re-decoded at 1400 px on every
+    /// appearance of the cell and never cached. Now it is generated once at
+    /// 800 px (the card is ~390 pt wide) and cached on disk per attachment.
     private func generatePoster(from url: URL) {
+        guard decodedPoster == nil else { return }
         Task {
+            let key = "poster:\(attachment.id)"
+            if let disk = await Task.detached(priority: .utility) { ModulaImageDiskCache.read(key) }.value,
+               let cached = await Task.detached(priority: .utility) { ModulaRemoteImageDecoder.downsample(data: disk, maximumPixelSize: 800) }.value {
+                decodedPoster = cached
+                return
+            }
             let image = await Task.detached(priority: .utility) { () -> UIImage? in
                 let asset = AVURLAsset(url: url)
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: 1_400, height: 1_400)
+                generator.maximumSize = CGSize(width: 800, height: 800)
                 guard let cgImage = try? generator.copyCGImage(at: CMTime(seconds: 0.1, preferredTimescale: 600), actualTime: nil) else { return nil }
                 return UIImage(cgImage: cgImage)
             }.value
-            decodedPoster = image
+            if let image {
+                if let jpeg = image.jpegData(compressionQuality: 0.85) {
+                    Task.detached(priority: .utility) { ModulaImageDiskCache.write(jpeg, key: key) }
+                }
+                decodedPoster = image
+            }
         }
     }
 

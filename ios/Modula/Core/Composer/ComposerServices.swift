@@ -135,24 +135,57 @@ enum ModulaLinkDetector {
 final class ModulaAnimatedImageCache {
     static let shared = ModulaAnimatedImageCache()
     private let storage = NSCache<NSURL, UIImage>()
-    private init() { storage.countLimit = 120 }
+    /// In-flight loads, coalesced per URL: the picker grid and the composer strip
+    /// used to fetch + decode the same GIF once per caller.
+    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+    private init() {
+        // Was count-only (120): a few long GIFs could hold ~110 MB each with no
+        // cost accounting. 64 MB total bounds the tier; see cost(of:) below.
+        storage.countLimit = 120
+        storage.totalCostLimit = 64 * 1_024 * 1_024
+    }
 
     func image(for url: URL) -> UIImage? { storage.object(forKey: url as NSURL) }
 
     func load(_ url: URL, client: GreenfieldClient?) async -> UIImage? {
         if let cached = image(for: url) { return cached }
-        let data: Data
-        if let client, let fetched = try? await client.mediaData(from: url) {
-            // Authenticated for Greenfield media (comment attachments); plain HTTPS elsewhere.
-            data = fetched
-        } else if let (fetched, _) = try? await URLSession.shared.data(from: url) {
-            data = fetched
-        } else {
-            return nil
+        if let existing = inFlight[url] { return await existing.value }
+        let task = Task<UIImage?, Never> {
+            let key = "gif:\(url.absoluteString)"
+            // Disk first (survives relaunch): previously every revisit re-downloaded
+            // and re-decoded the GIF from scratch. File I/O stays off the main actor.
+            let diskData = await Task.detached(priority: .userInitiated) { ModulaImageDiskCache.read(key) }.value
+            if let disk = diskData,
+               let image = await Task.detached(priority: .userInitiated) { Self.decode(disk) }.value {
+                storage.setObject(image, forKey: url as NSURL, cost: Self.cost(of: image))
+                return image
+            }
+            let data: Data
+            if let client, let fetched = try? await client.mediaData(from: url) {
+                // Authenticated for Greenfield media (comment attachments); plain HTTPS elsewhere.
+                data = fetched
+            } else if let (fetched, _) = try? await URLSession.shared.data(from: url) {
+                data = fetched
+            } else {
+                return nil
+            }
+            Task.detached(priority: .utility) { ModulaImageDiskCache.write(data, key: key) }
+            let image = await Task.detached(priority: .userInitiated) { Self.decode(data) }.value
+            if let image { storage.setObject(image, forKey: url as NSURL, cost: Self.cost(of: image)) }
+            return image
         }
-        let image = await Task.detached(priority: .userInitiated) { Self.decode(data) }.value
-        if let image { storage.setObject(image, forKey: url as NSURL) }
+        inFlight[url] = task
+        let image = await task.value
+        inFlight[url] = nil
         return image
+    }
+
+    /// Decoded bytes held by one animated image, for the cache cost limit.
+    private static func cost(of image: UIImage) -> Int {
+        let frames = max(image.images?.count ?? 1, 1)
+        let size = image.images?.first?.size ?? image.size
+        let pixels = max(Int(size.width * image.scale) * Int(size.height * image.scale), 1)
+        return min(frames * pixels * 4, Int.max)
     }
 
     nonisolated static func decode(_ data: Data) -> UIImage? {
@@ -161,9 +194,15 @@ final class ModulaAnimatedImageCache {
         guard count > 1 else { return UIImage(data: data) }
         var frames: [UIImage] = []
         var duration: Double = 0
+        // Frame cap is by total pixels as well as count: 120 frames at 480 px was
+        // ~110 MB of UIImages for one long GIF. 12 M pixels bounds a GIF to ~48 MB.
+        var decodedPixels = 0
+        let maxDecodedPixels = 12_000_000
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 480, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
         for index in 0..<min(count, 120) {
             guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, options) else { continue }
+            decodedPixels += CGImageGetWidth(frame) * CGImageGetHeight(frame)
+            if decodedPixels > maxDecodedPixels, !frames.isEmpty { break }
             let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
             let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
             let delay = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
