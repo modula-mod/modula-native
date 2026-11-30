@@ -19,6 +19,7 @@
 		CA1200000000000000000100 /* CallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100000000000000000100 /* CallTests.swift */; };
 		21609441AC37AC7B36E25219 /* Round24Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4BA321B21609441AC37AC7B /* Round24Tests.swift */; };
 		9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */; };
+		DBD045E4E1E499E45944C18B /* Round26Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */; };
 		CA1400000000000000000001 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = CA1500000000000000000001 /* WebRTC */; };
 		96DA263BD3723355FEFE450F /* MolibooItems.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 871415A14FBB877B8C0CA458 /* MolibooItems.xcassets */; };
 		C10D00000000000000000001 /* ModulaPremium.storekit in Resources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000002 /* ModulaPremium.storekit */; };
@@ -139,6 +140,7 @@
 		C17A3C6CC999808D491F3C09 /* ModulaInlineCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07A3C6CC999808D491F3C09 /* ModulaInlineCamera.swift */; };
 		C1MODULAPHOTOGRID00001 /* ModulaPhotoGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MODULAPHOTOGRID00001 /* ModulaPhotoGrid.swift */; };
 		C1COMPOSEMEDIAATTACH01 /* ComposeMediaAttach.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0COMPOSEMEDIAATTACH01 /* ComposeMediaAttach.swift */; };
+		7211F1F26739F58975FC5F81 /* ComposerAttachUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB4030B67211F1F26739F589 /* ComposerAttachUsage.swift */; };
 		C1B5F34784604E6B40CAC97C /* ModulaRichFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B5F34784604E6B40CAC97C /* ModulaRichFormat.swift */; };
 		C18FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift */; };
 		C1F05546B4D00806E53DCE68 /* ModulaMascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F05546B4D00806E53DCE68 /* ModulaMascot.swift */; };
@@ -644,6 +646,7 @@
 		CA1100000000000000000100 /* CallTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CallTests.swift; sourceTree = "<group>"; };
 		E4BA321B21609441AC37AC7B /* Round24Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round24Tests.swift; path = Round24Tests.swift; sourceTree = "<group>"; };
 		F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessagingExtrasTests.swift; sourceTree = "<group>"; };
+		A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round26Tests.swift; path = Round26Tests.swift; sourceTree = "<group>"; };
 		871415A14FBB877B8C0CA458 /* MolibooItems.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = MolibooItems.xcassets; path = Resources/MolibooGame/MolibooItems.xcassets; sourceTree = "<group>"; };
 		EE96EEAB00C7A774D48A9B7D /* MolibooGameViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGameViews.swift; path = Features/MolibooGame/MolibooGameViews.swift; sourceTree = "<group>"; };
 		2A54942E84AED2B93F05F2B8 /* MolibooGameAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGameAPI.swift; path = Features/MolibooGame/MolibooGameAPI.swift; sourceTree = "<group>"; };
@@ -763,6 +766,7 @@
 		C07A3C6CC999808D491F3C09 /* ModulaInlineCamera.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaInlineCamera.swift; path = DesignSystem/AdvancedInteraction/ModulaInlineCamera.swift; sourceTree = "<group>"; };
 		C0MODULAPHOTOGRID00001 /* ModulaPhotoGrid.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPhotoGrid.swift; path = DesignSystem/AdvancedInteraction/ModulaPhotoGrid.swift; sourceTree = "<group>"; };
 		C0COMPOSEMEDIAATTACH01 /* ComposeMediaAttach.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposeMediaAttach.swift; path = DesignSystem/AdvancedInteraction/ComposeMediaAttach.swift; sourceTree = "<group>"; };
+		BB4030B67211F1F26739F589 /* ComposerAttachUsage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerAttachUsage.swift; path = DesignSystem/AdvancedInteraction/ComposerAttachUsage.swift; sourceTree = "<group>"; };
 		C0B5F34784604E6B40CAC97C /* ModulaRichFormat.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaRichFormat.swift; path = DesignSystem/AdvancedInteraction/ModulaRichFormat.swift; sourceTree = "<group>"; };
 		C08FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaMascotHost.swift; path = DesignSystem/Mascot/ModulaMascotHost.swift; sourceTree = "<group>"; };
 		C0F05546B4D00806E53DCE68 /* ModulaMascot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaMascot.swift; path = DesignSystem/Mascot/ModulaMascot.swift; sourceTree = "<group>"; };
@@ -1354,6 +1358,7 @@
 				CA1100000000000000000100 /* CallTests.swift */,
 				E4BA321B21609441AC37AC7B /* Round24Tests.swift */,
 				F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */,
+				A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */,
 				V40100000000000000000003 /* ModuleVersionSwitchTests.swift */,
 				D40100000000000000000018 /* N4DTests.swift */,
 				A40100000000000000000017 /* N4ETests.swift */,
@@ -1641,6 +1646,7 @@
 				C02F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift */,
 				C07A3C6CC999808D491F3C09 /* ModulaInlineCamera.swift */,
 				C0COMPOSEMEDIAATTACH01 /* ComposeMediaAttach.swift */,
+				BB4030B67211F1F26739F589 /* ComposerAttachUsage.swift */,
 				C0MODULAPHOTOGRID00001 /* ModulaPhotoGrid.swift */,
 				C0B5F34784604E6B40CAC97C /* ModulaRichFormat.swift */,
 				C08FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift */,
@@ -2324,6 +2330,7 @@
 				CA1200000000000000000100 /* CallTests.swift in Sources */,
 				21609441AC37AC7B36E25219 /* Round24Tests.swift in Sources */,
 				9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */,
+				DBD045E4E1E499E45944C18B /* Round26Tests.swift in Sources */,
 				V50100000000000000000003 /* ModuleVersionSwitchTests.swift in Sources */,
 				F10100000000000000000006 /* ProfileTests.swift in Sources */,
 				C0561982D32F4E8FC22A4DB6 /* Round4SocialTests.swift in Sources */,
@@ -2504,6 +2511,7 @@
 				C12F89AD56806E3A5E3294F5 /* ModulaStickerExtras.swift in Sources */,
 				C17A3C6CC999808D491F3C09 /* ModulaInlineCamera.swift in Sources */,
 				C1COMPOSEMEDIAATTACH01 /* ComposeMediaAttach.swift in Sources */,
+				7211F1F26739F58975FC5F81 /* ComposerAttachUsage.swift in Sources */,
 				C1MODULAPHOTOGRID00001 /* ModulaPhotoGrid.swift in Sources */,
 				C1B5F34784604E6B40CAC97C /* ModulaRichFormat.swift in Sources */,
 				C18FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift in Sources */,
