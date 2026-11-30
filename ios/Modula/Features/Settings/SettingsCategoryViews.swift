@@ -1309,12 +1309,7 @@ struct ModulaStorageOverview: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Storage").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text("More room for what matters.").font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+        ModulaPageTitle(title: "Storage", subtitle: "More room for what matters.", spacing: 4) {
             Image("SceneStorageCloud")
                 .resizable().scaledToFit()
                 .frame(width: 130, height: 100)

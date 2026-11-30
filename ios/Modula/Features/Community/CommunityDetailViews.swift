@@ -350,27 +350,3 @@ struct CommunityEventView: View {
     }
 }
 
-struct CommunityInfoRow: View {
-    let symbol: String
-    let tint: Color
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        HStack(spacing: ModulaSpacing.sm) {
-            Image(systemName: symbol)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: 40, height: 40)
-                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, ModulaSpacing.sm)
-        .frame(minHeight: 64)
-        .accessibilityElement(children: .combine)
-    }
-}

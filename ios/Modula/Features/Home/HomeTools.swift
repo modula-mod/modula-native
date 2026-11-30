@@ -90,30 +90,6 @@ struct ModulaGlassToggleRow: View {
 }
 
 /// Glass action row: icon, title, optional detail and a chevron.
-struct ModulaGlassActionRow: View {
-    let title: String
-    var detail: String?
-    var symbol: String
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ModulaGlassSheetIcon(symbol: symbol)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct ModulaGlassSheetIcon: View {
     let symbol: String
     @Environment(AppEnvironment.self) private var app
@@ -269,17 +245,18 @@ struct HomeFeedsSheet: View {
                 .accessibilityIdentifier("home.feeds.hide-modules")
             }
             ModulaGlassSheetSection {
-                ModulaGlassActionRow(title: "Manage following", detail: "Find people to follow or unfollow", symbol: "person.2") {
+                ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true) {
                     dismiss()
                     app.navigation.open(.discover(.people))
                     HapticEngine.shared.play(.navigation)
                 }
                 .accessibilityIdentifier("home.feeds.following")
                 ModulaGlassRowDivider()
-                ModulaGlassActionRow(
+                ModulaListRow(
                     title: "Muted words",
-                    detail: app.home.mutedWords.isEmpty ? "Hide posts that mention a word or #tag" : "\(app.home.mutedWords.count) muted",
-                    symbol: "text.badge.xmark"
+                    subtitle: app.home.mutedWords.isEmpty ? "Hide posts that mention a word or #tag" : "\(app.home.mutedWords.count) muted",
+                    symbol: "text.badge.xmark",
+                    insets: true
                 ) {
                     dismiss()
                     app.navigation.open(.settings(.safety(.muted)))

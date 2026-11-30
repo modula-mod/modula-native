@@ -1064,29 +1064,235 @@ extension View {
             .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
-struct ModulaListRow: View { var title: String; var subtitle: String?; var symbol: String; var action: (() -> Void)?; @State private var taps = 0; @Environment(\.accessibilityReduceMotion) private var reduceMotion; var body: some View { Button { taps += 1; action?() } label: { HStack(spacing: ModulaLayout.listRowSpacing) { Image(systemName: symbol).frame(width: ModulaLayout.listRowIconWidth).foregroundStyle(.tint).symbolEffect(.bounce, value: reduceMotion ? 0 : taps); VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { Text(title).font(.body.weight(.medium)); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) } }; Spacer(); if action != nil { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) } }.frame(minHeight: ModulaLayout.listRowMinHeight).contentShape(Rectangle()) }.buttonStyle(ModulaPressStyle(scale: 0.985, haptic: nil)).disabled(action == nil).accessibilityLabel(title).accessibilityValue(subtitle ?? "") } }
+/// THE tappable list row: glass icon disc, wrapping title / subtitle, chevron (Round 23 folded
+/// ModulaGlassActionRow into it). `insets` adds the 16/12 padding used inside glass sheet sections.
+/// Press: soft row highlight (shared `ModulaRowPressStyle`) and the chevron nudges right.
+struct ModulaListRow: View {
+    var title: String
+    var subtitle: String?
+    var symbol: String
+    var insets = false
+    var action: (() -> Void)?
+    @State private var taps = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            taps += 1
+            action?()
+        } label: {
+            HStack(spacing: ModulaLayout.listRowSpacing) {
+                ModulaGlassSheetIcon(symbol: symbol)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : taps)
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if action != nil {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, insets ? 16 : 0)
+            .padding(.vertical, insets ? 12 : 0)
+            .frame(minHeight: ModulaLayout.listRowMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaRowPressStyle(nudgesChevron: action != nil))
+        .disabled(action == nil)
+        .accessibilityLabel(title)
+        .accessibilityValue(subtitle ?? "")
+    }
+}
 struct ModulaSection<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.sm) { ModulaText(text: title, role: .headline).accessibilityAddTraits(.isHeader); content }.frame(maxWidth: .infinity, alignment: .leading) } }
 struct ModulaSearchField: View { @Binding var text: String; var prompt = "Search"; var body: some View { TextField(prompt, text: $text).textFieldStyle(.plain).padding(.horizontal, ModulaLayout.fieldHorizontalPadding).frame(minHeight: ModulaLayout.minimumTouch).modulaGlass(in: Capsule(), interactive: true).accessibilityLabel(prompt) } }
 struct ModulaMetric: View { var value: String; var label: String; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { ModulaText(text: value, role: .metric); ModulaText(text: label, role: .caption, color: .secondary) }.accessibilityElement(children: .combine) } }
+/// THE chip (Round 23 folded ModulaAccentChip, OnboardingChip and ActivityPillButton into it).
+/// - Selected / prominent: the black/white primary fill. Unselected: Liquid Glass (solid under
+///   Reduce Transparency, handled by `modulaGlass`).
+/// - `symbol` leads the title; a selection chip without a symbol grows a checkmark when selected.
+/// - `.small` (30 pt, in-row actions), `.regular` (Dynamic-Type 36 pt, 44 pt touch), `.large` (48 pt, onboarding).
+/// - `action == nil` renders a static info pill.
 struct ModulaChip: View {
-    var title: String; var selected = false; var action: () -> Void
-    @Environment(AppEnvironment.self) private var app
+    enum Size: Sendable { case small, regular, large }
+
+    var title: String
+    var selected = false
+    var symbol: String? = nil
+    var size: Size = .regular
+    var action: (() -> Void)? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var regularHeight: CGFloat = 36
+
     var body: some View {
-        // Glass chip; selected = black/white fill (never accent).
-        Group {
-            if selected {
-                Button(title, action: action).buttonStyle(.modulaPrimary)
-            } else {
-                Button(title, action: action).buttonStyle(.modulaSecondary)
-            }
+        if let action {
+            Button {
+                HapticEngine.shared.play(.selection)
+                withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(duration: 0.3, bounce: 0.35)) { action() }
+            } label: { chip }
+            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+            .padding(.vertical, size == .regular ? max(0, (ModulaLayout.minimumTouch - regularHeight) / 2) : 0)
+            .contentShape(Capsule())
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        } else {
+            chip.accessibilityElement(children: .combine)
         }
-        .font(.subheadline.weight(.semibold))
-        .frame(minHeight: ModulaLayout.minimumTouch)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var height: CGFloat {
+        switch size {
+        case .small: 30
+        case .regular: regularHeight
+        case .large: 48
+        }
+    }
+
+    private var font: Font {
+        switch size {
+        case .small: .footnote.weight(.semibold)
+        case .regular: .subheadline.weight(selected ? .semibold : .medium)
+        case .large: .body.weight(.semibold)
+        }
+    }
+
+    private var chip: some View {
+        let still = ModulaEffectGate.reduceMotion(reduceMotion)
+        return HStack(spacing: size == .small ? 5 : ModulaSpacing.xs) {
+            if let symbol {
+                Image(systemName: symbol)
+            } else if selected && size != .small {
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.bold))
+                    .transition(still ? AnyTransition.opacity : AnyTransition.scale(scale: 0.3).combined(with: .opacity))
+            }
+            Text(title)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(font)
+        .padding(.horizontal, size == .small ? 12 : ModulaSpacing.md)
+        .frame(minHeight: height)
+        .modifier(ModulaChipFill(selected: selected, interactive: action != nil))
+        .animation(still ? nil : .spring(duration: 0.3, bounce: 0.35), value: selected)
+    }
+}
+
+/// Fill shared by every chip: black/white CTA when selected, glass otherwise.
+struct ModulaChipFill: ViewModifier {
+    var selected: Bool
+    var interactive = true
+    func body(content: Content) -> some View {
+        if selected {
+            content.modulaPrimaryCTA()
+        } else {
+            content.foregroundStyle(.primary).modulaGlass(in: Capsule(), interactive: interactive)
+        }
     }
 }
 struct ModulaToolbar<Content: View>: View { @ViewBuilder var content: Content; var body: some View { ModulaGlassGroup(spacing: 8) { HStack(spacing: 8) { content }.padding(6).modulaGlass(in: Capsule(), interactive: false) } } }
-struct ModulaTopBar: View { var title: String; var trailingLabel: String = "Settings"; var trailingSymbol: String = "gearshape"; var trailing: (() -> Void)?; var body: some View { HStack { Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader); Spacer(); if let trailing { ModulaIconButton(title: trailingLabel, symbol: trailingSymbol, action: trailing) } }.padding(.horizontal, ModulaLayout.contentInset) } }
+/// THE static info row: tinted icon tile, wrapping title and subtitle (Round 23 merged the identical
+/// CommunityInfoRow and CommunityLocalInfoRow into it). The glyph gives one small bounce when it appears.
+struct ModulaInfoRow: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(tint)
+                .symbolEffect(.bounce, options: .nonRepeating, value: shown)
+                .frame(width: 40, height: 40)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.vertical, 6)
+        .frame(minHeight: 64)
+        .accessibilityElement(children: .combine)
+        .onAppear { if !ModulaEffectGate.reduceMotion(reduceMotion) { shown = true } }
+    }
+}
+
+/// THE page title row (Round 23 replaced the unused ModulaTopBar and the hand-built large-title
+/// headers of Community, Modules dock, Storage, Storage & Files, Manage subscription and Premium settings).
+/// Optional wordmark above, eyebrow, wrapping large title, subtitle, an accent note, and a trailing slot
+/// (art, a close button). The title settles in once (blur to sharp); still under Reduce Motion.
+struct ModulaPageTitle<Trailing: View>: View {
+    var title: String
+    var subtitle: String? = nil
+    var eyebrow: String? = nil
+    var note: String? = nil
+    var showsWordmark = false
+    var spacing: CGFloat = ModulaSpacing.xs
+    @ViewBuilder var trailing: () -> Trailing
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = false
+
+    var body: some View {
+        let still = ModulaEffectGate.reduceMotion(reduceMotion)
+        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
+            VStack(alignment: .leading, spacing: spacing) {
+                if showsWordmark { ModulaWordmark(height: 22) }
+                if let eyebrow {
+                    Text(eyebrow)
+                        .font(.caption.weight(.bold))
+                        .tracking(1.1)
+                        .foregroundStyle(.secondary)
+                }
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .blur(radius: settled || still ? 0 : 6)
+                    .opacity(settled || still ? 1 : 0.4)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let note {
+                    Text(note)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .modulaGlass(in: Capsule(), interactive: false)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing()
+        }
+        .onAppear {
+            guard !settled else { return }
+            withAnimation(still ? nil : .easeOut(duration: 0.45)) { settled = true }
+        }
+    }
+}
+
+extension ModulaPageTitle where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil, eyebrow: String? = nil, note: String? = nil,
+         showsWordmark: Bool = false, spacing: CGFloat = ModulaSpacing.xs) {
+        self.init(title: title, subtitle: subtitle, eyebrow: eyebrow, note: note,
+                  showsWordmark: showsWordmark, spacing: spacing) { EmptyView() }
+    }
+}
 struct ModulaMenu<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { Menu(title, content: { content }) } }
 /// The one empty state for the whole app (Round 21 folded ModulaEmptyScene, ActivityLivelyEmptyState,
 /// Lab30MascotEmptyState and the bespoke Messages empty layout into it).

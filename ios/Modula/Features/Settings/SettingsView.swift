@@ -78,15 +78,8 @@ extension ContainerValues {
     @Entry var settingsIsDivider: Bool = false
 }
 
-struct SettingsNavigationRow: View {
-    var title: String
-    var subtitle: String?
-    var symbol: String
-    var action: () -> Void
-    var body: some View {
-        SettingsTileRow(title: title, subtitle: subtitle, symbol: symbol, action: action)
-    }
-}
+/// Round 23: was a pass-through wrapper view; now the same type as `SettingsTileRow` (same arguments).
+typealias SettingsNavigationRow = SettingsTileRow
 
 private struct AppearanceChoice<Value: Hashable>: View {
     let title: String

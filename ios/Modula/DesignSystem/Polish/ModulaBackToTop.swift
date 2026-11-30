@@ -14,35 +14,6 @@ enum ModulaBackToTopVisibility {
     }
 }
 
-/// The one Back to top pill for tab-root scroll views that use `modulaScrollsToTopOnReselect`.
-/// Liquid Glass, primary (black/white) label, never the accent; a plain fade with Reduce Motion.
-struct ModulaBackToTopPill: View {
-    let tab: AppTab
-    var identifier: String = "backToTop"
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button {
-            ModulaTabReselect.post(tab)
-            HapticEngine.shared.play(.selection)
-        } label: {
-            Label("Back to top", systemImage: "arrow.up")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(.primary)
-                .fixedSize()
-                .padding(.horizontal, ModulaSpacing.md)
-                .frame(minHeight: 36)
-                .modulaGlass(in: Capsule(), interactive: true)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
-        .transition(ModulaEffectGate.reduceMotion(reduceMotion)
-                    ? AnyTransition.opacity
-                    : AnyTransition.move(edge: .bottom).combined(with: .opacity))
-        .accessibilityIdentifier(identifier)
-    }
-}
-
 extension View {
     /// Tracks the scroll offset (writes state only when visibility flips) and floats the
     /// Back to top pill at the bottom once you're a couple of screens down.
@@ -74,8 +45,12 @@ private struct ModulaBackToTopModifier: ViewModifier {
             }
             .overlay(alignment: .bottom) {
                 if visible {
-                    ModulaBackToTopPill(tab: tab, identifier: identifier)
-                        .padding(.bottom, bottomPadding)
+                    // Round 23: the shared `ModulaFloatingPill` (was its own ModulaBackToTopPill).
+                    ModulaFloatingPill(title: "Back to top", symbol: "arrow.up", identifier: identifier) {
+                        ModulaTabReselect.post(tab)
+                    }
+                    .transition(.modulaFloatingPill(edge: .bottom, reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion)))
+                    .padding(.bottom, bottomPadding)
                 }
             }
     }

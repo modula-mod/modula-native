@@ -256,10 +256,10 @@ struct PremiumPlanCard: View {
                         Text(plan.title).font(.body.weight(.semibold))
                         if plan == .recommended {
                             // Recommendation uses the accent, matching the selected state and CTA.
-                            PremiumPill(text: "Recommended", tint: app.appearance.liveAccent)
+                            ModulaBadge(title: "Recommended", tone: .accent)
                         }
                         if current {
-                            PremiumPill(text: "Current", tint: .secondary)
+                            ModulaBadge(title: "Current", tone: .muted)
                         }
                     }
                     Text(plan.tagline).font(.subheadline).foregroundStyle(.secondary)
@@ -305,19 +305,6 @@ struct PremiumPlanCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("premium.plan.\(plan.rawValue)")
-    }
-}
-
-struct PremiumPill: View {
-    let text: String
-    let tint: Color
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(tint == .secondary ? Color.secondary : tint)
-            .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.hairline)
-            .background((tint == .secondary ? Color.secondary : tint).opacity(0.16), in: Capsule())
-            .lineLimit(1)
     }
 }
 

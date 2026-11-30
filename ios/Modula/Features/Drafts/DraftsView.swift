@@ -61,9 +61,9 @@ struct DraftsView: View {
             Section {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: ModulaSpacing.xs) {
-                        // Enhancements-50: accent chips with Dynamic Type height + press spring.
+                        // Round 23: the shared ModulaChip (Dynamic Type height, press spring, checkmark).
                         ForEach(DraftLibraryFilter.allCases) { option in
-                            ModulaAccentChip(title: option.title, selected: filter == option) {
+                            ModulaChip(title: option.title, selected: filter == option) {
                                 filter = option
                             }
                         }

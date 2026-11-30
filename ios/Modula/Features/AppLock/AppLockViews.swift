@@ -1240,6 +1240,8 @@ struct SlideToUnlockTrack: View {
     @State private var offset: CGFloat = 0
     @State private var done = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 23 speed: the label shimmer stops while the app is not active.
+    @Environment(\.scenePhase) private var scenePhase
 
     private let height: CGFloat = 72
     private let inset: CGFloat = 5
@@ -1324,7 +1326,7 @@ struct SlideToUnlockTrack: View {
             text.foregroundStyle(grey)
         } else {
             // Speed: a soft shimmer reads the same at 30 fps; no need to redraw text at 120 Hz on ProMotion.
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { ctx in
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { ctx in
                 let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.6) / 2.6
                 let x = -0.25 + 1.5 * t
                 text

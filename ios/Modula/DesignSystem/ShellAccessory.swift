@@ -1410,38 +1410,23 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.panel")
     }
 
+    /// Round 23: the shared `ModulaPageTitle`, shared close button, and a black/white "+" (was coral).
     private var header: some View {
-        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                Text("Modules")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+        ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
             if dockState != nil {
-                Button { closePanel() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close Modules Dock")
-                .accessibilityIdentifier("spatial.dock.close")
+                ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
+                                  identifier: "spatial.dock.close") { closePanel() }
             }
             Button {
                 openHub()
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.modulaOnPrimary)
                     .frame(width: 44, height: 44)
-                    .modulaGlass(in: Circle(), interactive: true, tint: Color(red: 0.93, green: 0.30, blue: 0.34), prominent: true)
+                    .background(Circle().fill(Color.modulaPrimaryFill))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .selection))
             .accessibilityLabel("Get more modules")
             .accessibilityIdentifier("accessory.modules.hub")
         }

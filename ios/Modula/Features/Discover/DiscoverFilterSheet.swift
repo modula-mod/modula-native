@@ -28,7 +28,7 @@ struct DiscoverFilterSheet: View {
             case .topics, .trending:
                 // Not reachable from the UI any more (Customise is hidden); kept as a graceful fallback.
                 ModulaGlassSheetSection {
-                    ModulaGlassActionRow(title: "Browse people", detail: "People have filters", symbol: "person.2") {
+                    ModulaListRow(title: "Browse people", subtitle: "People have filters", symbol: "person.2", insets: true) {
                         dismiss()
                         app.navigation.open(.discover(.people))
                     }

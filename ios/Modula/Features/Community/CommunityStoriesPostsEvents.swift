@@ -595,15 +595,15 @@ struct CommunityEventDetailView: View {
     private var infoCard: some View {
         CommunityPanel {
             VStack(alignment: .leading, spacing: 10) {
-                CommunityInfoRow(symbol: "clock", tint: accent,
+                ModulaInfoRow(symbol: "clock", tint: accent,
                                  title: timeRange,
                                  subtitle: event.timezone.isEmpty ? "Event time" : event.timezone)
                 Divider()
-                CommunityInfoRow(symbol: event.location.type == "online" ? "video" : "mappin.and.ellipse", tint: accent,
+                ModulaInfoRow(symbol: event.location.type == "online" ? "video" : "mappin.and.ellipse", tint: accent,
                                  title: event.location.name ?? locationLabel(event.location.type),
                                  subtitle: event.location.type == "online" ? "Live on Modula" : "Event location")
                 Divider()
-                CommunityInfoRow(symbol: "person.2", tint: accent,
+                ModulaInfoRow(symbol: "person.2", tint: accent,
                                  title: "\(event.goingCount) going · \(event.interestedCount) interested",
                                  subtitle: communityName.map { "Hosted by \($0)" } ?? "Hosted by this community")
             }

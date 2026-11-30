@@ -90,17 +90,8 @@ struct CommunityHubView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ModulaWordmark(height: 22)
-            Text(CommunityCopy.title)
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text(CommunityCopy.subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+        ModulaPageTitle(title: CommunityCopy.title, subtitle: CommunityCopy.subtitle, showsWordmark: true, spacing: 8)
+            .padding(.top, 4)
     }
 
     private var search: some View {
@@ -410,20 +401,20 @@ struct CommunityBuildersView: View {
 
     private func facts(_ community: CommunityDetails) -> some View {
         VStack(spacing: 0) {
-            CommunityInfoRow(
+            ModulaInfoRow(
                 symbol: community.summary.visibility == .private ? "lock.fill" : "globe",
                 tint: accent,
                 title: community.summary.visibility == .private ? "Private community" : "Public community",
                 subtitle: community.membershipPolicy == .approval ? "Membership requires approval" : "Open membership"
             )
             Divider().padding(.leading, 64)
-            CommunityInfoRow(symbol: "person.3", tint: accent, title: community.summary.memberCount == 1 ? "1 member" : "\(community.summary.memberCount) members", subtitle: memberSubtitle(community.summary.membership))
+            ModulaInfoRow(symbol: "person.3", tint: accent, title: community.summary.memberCount == 1 ? "1 member" : "\(community.summary.memberCount) members", subtitle: memberSubtitle(community.summary.membership))
             Divider().padding(.leading, 64)
-            CommunityInfoRow(symbol: "calendar", tint: accent, title: app.communities.events.count == 1 ? "1 event" : "\(app.communities.events.count) events", subtitle: "Server-persisted community schedule")
+            ModulaInfoRow(symbol: "calendar", tint: accent, title: app.communities.events.count == 1 ? "1 event" : "\(app.communities.events.count) events", subtitle: "Server-persisted community schedule")
             Divider().padding(.leading, 64)
             Button { showRules = true } label: {
                 HStack(spacing: 0) {
-                    CommunityInfoRow(symbol: "list.bullet.clipboard", tint: accent, title: "Rules & guidelines",
+                    ModulaInfoRow(symbol: "list.bullet.clipboard", tint: accent, title: "Rules & guidelines",
                                      subtitle: community.postingPolicy == .moderators ? "Moderators post · tap to read" : "Members post · tap to read")
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.trailing, 14)
                 }
