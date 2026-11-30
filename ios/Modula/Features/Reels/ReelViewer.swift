@@ -466,7 +466,9 @@ struct ReelPageView: View {
                     },
                     onNotInterested: {
                         app.postActions.hideLocally(resolved)
-                        app.navigation.flash("We'll show fewer like this", symbol: "eye.slash")
+                        app.navigation.flash("We'll show fewer like this", symbol: "eye.slash", actionTitle: "Undo") {
+                            app.postActions.unhideLocally(resolved)
+                        }
                     },
                     onSave: { Task { await app.postActions.toggleSave(resolved) } },
                     onToggleCaptions: { captionsOn.toggle() },

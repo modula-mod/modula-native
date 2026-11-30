@@ -895,10 +895,10 @@ enum PostMenuExecutor {
             app.navigation.flash("Lists are coming soon", symbol: "list.bullet.rectangle")
         case "not-interested":
             hide(post, app: app)
-            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash")
+            flashUndo("You’ll see fewer posts like this", post: post, app: app)
         case "hide":
             hide(post, app: app)
-            app.navigation.flash("Post hidden", symbol: "eye.slash")
+            flashUndo("Post hidden", post: post, app: app)
         case "report":
             report(post, category: "other", details: "Post \(post.id)", app: app, done: "Thanks, report sent")
         case "spam":
@@ -956,6 +956,14 @@ enum PostMenuExecutor {
     private static func hide(_ post: SocialPost, app: AppEnvironment) {
         app.postActions.hideLocally(post)
         app.home.syncVisibleEngagement()
+    }
+
+    /// Round 58: Hide / Not Interested toasts offer Undo.
+    private static func flashUndo(_ message: String, post: SocialPost, app: AppEnvironment) {
+        app.navigation.flash(message, symbol: "eye.slash", actionTitle: "Undo") {
+            app.postActions.unhideLocally(post)
+            app.home.syncVisibleEngagement()
+        }
     }
 
     /// Post reports ride the existing profile-report endpoint with the post id in details.

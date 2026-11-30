@@ -937,10 +937,18 @@ struct SharedFeedPostCard: View {
         case "hide":
             app.postActions.hideLocally(post)
             app.home.syncVisibleEngagement()
+            // Round 58: hiding was silent with no way back; now a toast with Undo.
+            app.navigation.flash("Post hidden", symbol: "eye.slash", actionTitle: "Undo") {
+                app.postActions.unhideLocally(post)
+                app.home.syncVisibleEngagement()
+            }
         case "not-interested":
             app.postActions.hideLocally(post)
             app.home.syncVisibleEngagement()
-            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash")
+            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash", actionTitle: "Undo") {
+                app.postActions.unhideLocally(post)
+                app.home.syncVisibleEngagement()
+            }
         case "mute-author":
             guard let author = post.author else { return }
             Task {

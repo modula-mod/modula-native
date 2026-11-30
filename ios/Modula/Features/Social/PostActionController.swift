@@ -261,6 +261,12 @@ final class PostActionController {
         HapticEngine.shared.play(.confirmation)
     }
 
+    /// Round 58: Undo for Hide / Not Interested (local only, like the hide itself).
+    func unhideLocally(_ post: SocialPost) {
+        state.unhide(post.id)
+        HapticEngine.shared.play(.selection)
+    }
+
     func clearError() { lastError = nil }
 
     /// Sign-out / account switch: drop in-flight generations and errors from the
