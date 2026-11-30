@@ -544,6 +544,8 @@ struct ProfileIdentityBlock: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bioExpanded = false
     @State private var premiumStore = PremiumEntitlementStore.shared
+    /// Round 31: tap the handle to copy; it reads "Copied" for a moment.
+    @State private var handleCopied = false
 
     private var bioIsLong: Bool { profile.bio.count > 160 || profile.bio.contains("\n") }
     private var accent: Color { profileAccent ?? app.appearance.liveAccent }
@@ -589,11 +591,21 @@ struct ProfileIdentityBlock: View {
 
             // Handle + pronouns on their own line: nothing overlays it any more.
             HStack(spacing: 6) {
-                Text("@\(profile.handle)")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                Group {
+                    if handleCopied {
+                        Label("Copied", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(accent)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    } else {
+                        Text(ProfileHandleCopy.text(handle: profile.handle))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .transition(.opacity)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .onTapGesture { copyHandle() }
                 if let pronouns = profile.pronouns, !pronouns.isEmpty {
                     Text("·").foregroundStyle(.tertiary)
                     Text(pronouns)
@@ -616,6 +628,7 @@ struct ProfileIdentityBlock: View {
                     ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
                 }
             }
+            .accessibilityAction(named: "Copy handle") { copyHandle() }
             .accessibilityIdentifier("profile.handle")
             }
 
@@ -630,7 +643,7 @@ struct ProfileIdentityBlock: View {
 
             if part != .name, !profile.bio.isEmpty {
                 // Links, #hashtags and @mentions in the bio are live.
-                Text(PostTextLinks.attributed(profile.bio))
+                Text(ProfileBioCache.attributed(profile.bio))
                     .font(.body)
                     .foregroundStyle(.primary)
                     .tint(accent)
@@ -672,6 +685,16 @@ struct ProfileIdentityBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.identity")
+    }
+
+    private func copyHandle() {
+        UIPasteboard.general.string = ProfileHandleCopy.text(handle: profile.handle)
+        HapticEngine.shared.play(.confirmation)
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { handleCopied = true }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(ProfileHandleCopy.confirmSeconds))
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { handleCopied = false }
+        }
     }
 }
 
@@ -777,6 +800,15 @@ struct ProfileActionsRow: View {
             }
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+        // Round 31: hold a count for the exact number (compact counts round, e.g. 12.4K).
+        .contextMenu {
+            let exact = ProfileCountExact.text(value, label: label)
+            Button(exact, systemImage: "number") {
+                UIPasteboard.general.string = "\(value)"
+                HapticEngine.shared.play(.confirmation)
+            }
+            Button("Open \(label)", systemImage: "arrow.up.right") { action() }
+        }
         .accessibilityLabel(ProfileCountFormatter.accessibility(value, noun: accessibilityNoun))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

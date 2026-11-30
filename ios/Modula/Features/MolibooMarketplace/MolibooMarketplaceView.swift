@@ -111,9 +111,7 @@ struct MolibooMarketplaceView: View {
         }
         .overlay(alignment: .bottom) {
             if let toast {
-                Text(toast).font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, ModulaSpacing.md).padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), interactive: false)
+                ModulaInlineToast(text: toast, font: .subheadline.weight(.semibold))
                     .padding(.bottom, ModulaSpacing.lg)
                     .transition(.opacity)
             }

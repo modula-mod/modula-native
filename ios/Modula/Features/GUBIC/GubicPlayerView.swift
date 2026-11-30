@@ -32,11 +32,8 @@ struct GubicPlayerView: View {
                 .accessibilityIdentifier("gubic.player.surface")
             topBar
             if let toast {
-                Label(toast, systemImage: "trophy.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, ModulaSpacing.lg).frame(height: 44)
-                    .modulaGlass(in: Capsule(), interactive: false, tint: accent.opacity(0.35))
+                ModulaInlineToast(text: toast, symbol: "trophy.fill", font: .subheadline.weight(.semibold),
+                                  tint: accent.opacity(0.35), foreground: .white, minHeight: 44)
                     .padding(.top, 72)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .accessibilityIdentifier("gubic.player.toast")

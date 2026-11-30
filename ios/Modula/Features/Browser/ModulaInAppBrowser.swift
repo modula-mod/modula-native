@@ -593,13 +593,9 @@ struct ModulaInAppBrowserView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 if let toast {
-                    Text(toast)
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .modulaGlass(in: Capsule(), interactive: false)
+                    ModulaInlineToast(text: toast)
                         .padding(.top, safe.top + 12)
                         .transition(.move(edge: .top).combined(with: .opacity))
-                        .accessibilityAddTraits(.isStaticText)
                 }
             }
             .frame(width: proxy.size.width, height: height, alignment: .top)
