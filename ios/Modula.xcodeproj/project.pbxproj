@@ -56,6 +56,7 @@
 		62D3D0D71B5DC53EE0B5D964 /* MOL03WorldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7C648C50ADD49BC9E0FB56 /* MOL03WorldTests.swift */; };
 		BD4D8C4363EA47CC9FB84BEC /* MOL04CardsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C87EC46345945E89B099370 /* MOL04CardsTests.swift */; };
 		5B4D2C80A1F54E9C8D77B201 /* MolibooCardGalleryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B4D2C80A1F54E9C8D77B201 /* MolibooCardGalleryTests.swift */; };
+		4CDDF9DA533C10B4D41D5BC9 /* Round32Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 132131574CDDF9DA533C10B4 /* Round32Tests.swift */; };
 		5E6466E493B8532D03400C80 /* MOL03MotionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBED1C35A92953E2AFA3812B /* MOL03MotionTests.swift */; };
 		F44147291E18C838D19DFD7B /* MOL03PerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FEF3567EEDB4B9164D61D4A /* MOL03PerformanceTests.swift */; };
 		8CFBDEFE0DD9FAE0DB0B6905 /* MOL03PackageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A824726B67D9158F1B8E6BB /* MOL03PackageTests.swift */; };
@@ -453,6 +454,7 @@
 		71BDC83D8C4133A48EE983C6 /* BoardTrendingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E577A7871BDC83D8C4133A4 /* BoardTrendingWidget.swift */; };
 		936AFE5E5447F13090F492BA /* BoardRound29Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EE04364936AFE5E5447F130 /* BoardRound29Widgets.swift */; };
 		E89C3999CDFB4E92BC221C4C /* BoardMolibooCareWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7D466404D1F497C94E8834E /* BoardMolibooCareWidget.swift */; };
+		49112050A49FC6F9FE0FE222 /* BoardWallpaperPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9D88BE49112050A49FC6F9 /* BoardWallpaperPicker.swift */; };
 		E40100000000000000000008 /* ModulaProgressiveHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000008 /* ModulaProgressiveHeader.swift */; };
 		E40100000000000000000009 /* HomeFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000009 /* HomeFeedTests.swift */; };
 		005F5B884E7B73108C9B5D2E /* Round23Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */; };
@@ -694,6 +696,7 @@
 		3A7C648C50ADD49BC9E0FB56 /* MOL03WorldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03WorldTests.swift; sourceTree = "<group>"; };
 		3C87EC46345945E89B099370 /* MOL04CardsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL04CardsTests.swift; sourceTree = "<group>"; };
 		6B4D2C80A1F54E9C8D77B201 /* MolibooCardGalleryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MolibooCardGalleryTests.swift; sourceTree = "<group>"; };
+		132131574CDDF9DA533C10B4 /* Round32Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round32Tests.swift; path = Round32Tests.swift; sourceTree = "<group>"; };
 		BBED1C35A92953E2AFA3812B /* MOL03MotionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03MotionTests.swift; sourceTree = "<group>"; };
 		9FEF3567EEDB4B9164D61D4A /* MOL03PerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03PerformanceTests.swift; sourceTree = "<group>"; };
 		0A824726B67D9158F1B8E6BB /* MOL03PackageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03PackageTests.swift; sourceTree = "<group>"; };
@@ -1089,6 +1092,7 @@
 		0E577A7871BDC83D8C4133A4 /* BoardTrendingWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardTrendingWidget.swift; path = Features/Home/BoardTrendingWidget.swift; sourceTree = "<group>"; };
 		4EE04364936AFE5E5447F130 /* BoardRound29Widgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardRound29Widgets.swift; path = Features/Home/BoardRound29Widgets.swift; sourceTree = "<group>"; };
 		A7D466404D1F497C94E8834E /* BoardMolibooCareWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardMolibooCareWidget.swift; path = Features/Home/BoardMolibooCareWidget.swift; sourceTree = "<group>"; };
+		6B9D88BE49112050A49FC6F9 /* BoardWallpaperPicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BoardWallpaperPicker.swift; path = Features/Home/BoardWallpaperPicker.swift; sourceTree = "<group>"; };
 		E30100000000000000000008 /* ModulaProgressiveHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaProgressiveHeader.swift; path = DesignSystem/ModulaProgressiveHeader.swift; sourceTree = "<group>"; };
 		E30100000000000000000009 /* HomeFeedTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeFeedTests.swift; sourceTree = "<group>"; };
 		F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round23Tests.swift; path = Round23Tests.swift; sourceTree = "<group>"; };
@@ -1357,6 +1361,7 @@
 				3A7C648C50ADD49BC9E0FB56 /* MOL03WorldTests.swift */,
 				3C87EC46345945E89B099370 /* MOL04CardsTests.swift */,
 				6B4D2C80A1F54E9C8D77B201 /* MolibooCardGalleryTests.swift */,
+				132131574CDDF9DA533C10B4 /* Round32Tests.swift */,
 				BBED1C35A92953E2AFA3812B /* MOL03MotionTests.swift */,
 				9FEF3567EEDB4B9164D61D4A /* MOL03PerformanceTests.swift */,
 				0A824726B67D9158F1B8E6BB /* MOL03PackageTests.swift */,
@@ -1511,6 +1516,7 @@
 				0E577A7871BDC83D8C4133A4 /* BoardTrendingWidget.swift */,
 				4EE04364936AFE5E5447F130 /* BoardRound29Widgets.swift */,
 				A7D466404D1F497C94E8834E /* BoardMolibooCareWidget.swift */,
+				6B9D88BE49112050A49FC6F9 /* BoardWallpaperPicker.swift */,
 				E30100000000000000000001 /* PostModels.swift */,
 				EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */,
 				CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */,
@@ -2323,6 +2329,7 @@
 				62D3D0D71B5DC53EE0B5D964 /* MOL03WorldTests.swift in Sources */,
 				BD4D8C4363EA47CC9FB84BEC /* MOL04CardsTests.swift in Sources */,
 				5B4D2C80A1F54E9C8D77B201 /* MolibooCardGalleryTests.swift in Sources */,
+				4CDDF9DA533C10B4D41D5BC9 /* Round32Tests.swift in Sources */,
 				5E6466E493B8532D03400C80 /* MOL03MotionTests.swift in Sources */,
 				F44147291E18C838D19DFD7B /* MOL03PerformanceTests.swift in Sources */,
 				8CFBDEFE0DD9FAE0DB0B6905 /* MOL03PackageTests.swift in Sources */,
@@ -2454,6 +2461,7 @@
 				71BDC83D8C4133A48EE983C6 /* BoardTrendingWidget.swift in Sources */,
 				936AFE5E5447F13090F492BA /* BoardRound29Widgets.swift in Sources */,
 				E89C3999CDFB4E92BC221C4C /* BoardMolibooCareWidget.swift in Sources */,
+				49112050A49FC6F9FE0FE222 /* BoardWallpaperPicker.swift in Sources */,
 				E40100000000000000000001 /* PostModels.swift in Sources */,
 				B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */,
 				F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */,
