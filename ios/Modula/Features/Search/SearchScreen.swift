@@ -171,17 +171,41 @@ struct SearchScreen: View {
                 DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 })
             }
         default:
+            // Round 35 speed: result IDs are mapped once per render (every row's onAppear re-mapped the list).
+            let ids = visible.map(\.id)
+            let groups = chromeScope == .all ? SearchResultGrouping.groups(visible) : []
             LazyVStack(alignment: .leading, spacing: 12) {
                 resultCount(visible.count, more: state.nextCursor != nil)
+                if groups.count >= 2 {
+                    // Round 35: grouped sections in All.
+                    ForEach(groups) { group in
+                        ModulaSectionHeader(
+                            title: group.title,
+                            symbol: group.symbol,
+                            count: group.hits.count,
+                            actionTitle: SearchResultGrouping.showsSeeAll(group) ? "See all" : nil,
+                            action: { seeAll(group.key) },
+                            style: .compact,
+                            actionIdentifier: "search.group.\(group.key).all"
+                        )
+                        .padding(.top, group.id == groups.first?.id ? 0 : 10)
+                        .accessibilityIdentifier("search.group.\(group.key)")
+                        ForEach(Array(group.hits.prefix(SearchResultGrouping.previewCount).enumerated()), id: \.element.id) { index, hit in
+                            searchRow(hit)
+                                .modulaAppear(delay: Double(min(index, 8)) * 0.035)
+                        }
+                    }
+                } else {
                 ForEach(Array(visible.enumerated()), id: \.element.id) { index, hit in
                     searchRow(hit)
                         // Light stagger for the first screenful; Reduce Motion shows them at once.
                         .modulaAppear(delay: Double(min(index, 8)) * 0.035)
                         .onAppear {
-                            if DiscoverAutoPaging.shouldLoadMore(at: hit.id, in: visible.map(\.id), hasMore: state.nextCursor != nil) {
+                            if DiscoverAutoPaging.shouldLoadMore(at: hit.id, in: ids, hasMore: state.nextCursor != nil) {
                                 Task { await app.discover.loadMoreSearch(section: chromeScope.section) }
                             }
                         }
+                }
                 }
                 if state.loadState == .loadingMore {
                     ProgressView()
@@ -196,6 +220,20 @@ struct SearchScreen: View {
                 }
             }
         }
+    }
+
+    /// Round 35: "See all" on a result group switches to its scope.
+    private func seeAll(_ key: String) {
+        let scope: ChromeScope? = switch key {
+        case "people": .people
+        case "topics": .topics
+        case "posts": .posts
+        case "modules": .modules
+        default: nil
+        }
+        guard let scope else { return }
+        HapticEngine.shared.play(.selection)
+        withAnimation(reduceMotion ? nil : .snappy) { chromeScope = scope }
     }
 
     private func resultCount(_ count: Int, more: Bool) -> some View {
