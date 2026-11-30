@@ -140,7 +140,7 @@ struct HomeView: View {
             if visibleSections.contains(.moliboo) {
                 HomeMascotCompanion(hidden: commentsPost != nil || editingHome)
                     .padding(.horizontal, 8)
-                    .frame(height: 260 + HomeMascotCompanion.bottomReserve)
+                    .frame(height: 260)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
