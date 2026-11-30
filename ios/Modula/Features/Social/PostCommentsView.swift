@@ -532,6 +532,9 @@ struct PostCommentsView: View {
     @State private var searchText = ""
     @State private var showsSearch = false
     @State private var scrollTarget: SocialCommentID?
+    /// Round 38: the comment that flashes after a jump, and long comments you unfolded.
+    @State private var flashID: SocialCommentID?
+    @State private var unfolded: Set<SocialCommentID> = []
     @State private var listMemo = CommentListMemo()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1147,7 +1150,10 @@ struct PostCommentsView: View {
     }
 
     private func commentRow(_ comment: SocialComment, store: PostCommentsStore, indented: Bool = false) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        // Round 38 speed: per-row values computed once (ViewThatFits builds both layouts).
+        let stamp = ActivityRelativeTime.string(from: comment.createdAt)
+        let hasSpoiler = ModulaRichText.hasSpoiler(comment.text)
+        return HStack(alignment: .top, spacing: 10) {
             if indented {
                 RoundedRectangle(cornerRadius: 1)
                     .fill(app.appearance.liveAccent.opacity(0.35))
@@ -1169,7 +1175,7 @@ struct PostCommentsView: View {
                     HStack(spacing: ModulaSpacing.xs) {
                     Text(comment.author?.displayName ?? "Someone")
                         .font(.subheadline.weight(.semibold))
-                    Text(ActivityRelativeTime.string(from: comment.createdAt))
+                    Text(stamp)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if comment.isEdited {
@@ -1196,7 +1202,7 @@ struct PostCommentsView: View {
                     }
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(comment.author?.displayName ?? "Someone").font(.subheadline.weight(.semibold))
-                        Text(ActivityRelativeTime.string(from: comment.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        Text(stamp).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if let quoted = comment.quoted {
@@ -1215,18 +1221,34 @@ struct PostCommentsView: View {
                     ModulaLocalStickerRow(stickers: local.stickers)
                 }
                 if !local.text.isEmpty, !Self.isBareLink(local.text) {
+                    // Round 38: very long comments fold to eight lines until "Read more".
+                    let foldable = CommentFold.isLong(local.text)
+                    let folded = foldable && !unfolded.contains(comment.id)
                     Text(CommentRichTextCache.attributed(local.text, reveal: revealedSpoilers.contains(comment.id)))
                         .font(.body)
                         .lineSpacing(3)
+                        .lineLimit(folded ? CommentFold.collapsedLines : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onTapGesture {
-                            guard ModulaRichText.hasSpoiler(comment.text) else { return }
+                            guard hasSpoiler else { return }
                             withAnimation(.easeInOut(duration: 0.2)) {
                                 if revealedSpoilers.contains(comment.id) { revealedSpoilers.remove(comment.id) } else { revealedSpoilers.insert(comment.id) }
                             }
                             HapticEngine.shared.play(.selection)
                         }
-                        .accessibilityHint(ModulaRichText.hasSpoiler(comment.text) ? "Contains a spoiler. Double-tap to reveal." : "")
+                        .accessibilityHint(hasSpoiler ? "Contains a spoiler. Double-tap to reveal." : "")
+                    if foldable {
+                        Button(folded ? "Read more" : "Show less") {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                                if folded { unfolded.insert(comment.id) } else { unfolded.remove(comment.id) }
+                            }
+                            HapticEngine.shared.play(.selection)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("comment.fold")
+                    }
                 }
                 if !comment.media.isEmpty {
                     CommentMediaContent(media: comment.media) { option in
@@ -1245,6 +1267,7 @@ struct PostCommentsView: View {
                     Button {
                         scrollTarget = parentID
                         HapticEngine.shared.play(.selection)
+                        flash(parentID)
                     } label: {
                         Label("Parent", systemImage: "arrow.up.to.line")
                     }
@@ -1297,6 +1320,8 @@ struct PostCommentsView: View {
         .padding(.vertical, ModulaSpacing.hairline)
         // The whole row (including blank space beside short comments) takes the swipe.
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Round 38: soft flash after "Parent" jumps here.
+        .background { CommentFlashHighlight(active: flashID == comment.id, tint: app.appearance.liveAccent) }
         .contentShape(Rectangle())
         .id(comment.id)
         // Swipe left to reply (Telegram-style) + double-tap like. Drag/burst state lives in the
@@ -1323,6 +1348,16 @@ struct PostCommentsView: View {
             withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeOut(duration: 0.22)) { menuComment = comment }
         }
         .accessibilityAction(named: "More actions") { menuComment = comment }
+    }
+
+    /// Round 38: flash `id` for a moment after a jump.
+    private func flash(_ id: SocialCommentID) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(320))
+            flashID = id
+            try? await Task.sleep(for: .seconds(CommentFlashTiming.holdSeconds))
+            if flashID == id { flashID = nil }
+        }
     }
 
     private func isOwn(_ comment: SocialComment) -> Bool {
