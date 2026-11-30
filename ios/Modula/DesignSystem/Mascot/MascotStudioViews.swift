@@ -179,10 +179,7 @@ struct MascotStudioView: View {
         }
         .overlay(alignment: .top) {
             if let toast {
-                Text(toast)
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .modulaGlass(in: Capsule(), interactive: false)
+                ModulaInlineToast(text: toast)
                     .padding(.top, ModulaSpacing.xs)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }

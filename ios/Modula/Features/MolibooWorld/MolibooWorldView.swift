@@ -884,11 +884,9 @@ struct MolibooWorldView: View {
     }
 
     private func toastView(_ s: String) -> some View {
-        Text(s).font(.footnote.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 10)
-            .modulaGlass(in: Capsule(), interactive: false)
+        ModulaInlineToast(text: s)
             .frame(maxWidth: .infinity).padding(.top, 54)
             .accessibilityIdentifier("world.toast")
-            .allowsHitTesting(false)
     }
 
     #if DEBUG

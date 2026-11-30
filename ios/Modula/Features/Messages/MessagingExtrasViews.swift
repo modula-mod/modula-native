@@ -281,16 +281,9 @@ private struct MessagingExtrasToastModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
             if let toast = MessagingExtras.shared.toast {
-                Text(toast)
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, ModulaSpacing.md)
-                    .frame(minHeight: 40)
-                    .modulaGlass(in: Capsule(), interactive: false)
+                ModulaInlineToast(text: toast, font: .subheadline.weight(.semibold), minHeight: 40)
                     .padding(.top, ModulaSpacing.xs)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                    .accessibilityAddTraits(.isStaticText)
-                    .onAppear { UIAccessibility.post(notification: .announcement, argument: toast) }
-                    .allowsHitTesting(false)
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: MessagingExtras.shared.toast)
