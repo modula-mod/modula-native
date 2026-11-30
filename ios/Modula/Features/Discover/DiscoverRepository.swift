@@ -59,7 +59,8 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
         // Stopgap (speed audit #4): serve from the already-fetched dashboard instead of
         // re-fetching /v1/discover on every tab visit. Falls back to a fetch when
         // nothing is cached yet (e.g. People opened before Trending).
-        let dash = dashboardCache ?? (try await dashboard())
+        let dash: DiscoverDashboard
+        if let cached = dashboardCache { dash = cached } else { dash = try await dashboard() }
         let page = PeoplePage(items: ranked(dash.people), nextCursor: nil)
         peopleCache = page
         return page
@@ -67,7 +68,8 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
 
     func topics(cursor _: String?) async throws -> TopicsPage {
         // Stopgap (speed audit #4): same as people() — serve from the dashboard cache.
-        let dash = dashboardCache ?? (try await dashboard())
+        let dash: DiscoverDashboard
+        if let cached = dashboardCache { dash = cached } else { dash = try await dashboard() }
         let page = TopicsPage(items: dash.topics, nextCursor: nil)
         topicsCache = page
         return page

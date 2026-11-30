@@ -201,7 +201,7 @@ final class ModulaAnimatedImageCache {
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 480, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
         for index in 0..<min(count, 120) {
             guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, options) else { continue }
-            decodedPixels += CGImageGetWidth(frame) * CGImageGetHeight(frame)
+            decodedPixels += frame.width * frame.height
             if decodedPixels > maxDecodedPixels, !frames.isEmpty { break }
             let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
             let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]

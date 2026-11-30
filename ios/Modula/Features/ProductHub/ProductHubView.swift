@@ -133,7 +133,10 @@ final class ProductHubStore {
         // suspension point sits between the check above and this assignment.
         // `defer` clears the handle on every exit so a later refresh can never
         // find a stale completed task and silently no-op.
-        let task = Task { [weak self] in await self?.runLoad() }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.runLoad()
+        }
         loadTask = task
         defer { loadTask = nil }
         await task.value

@@ -40,7 +40,7 @@ final class MolibooSceneController {
     /// (source definition + trim from the descriptor) is fixed per controller, so one resource
     /// per key is enough. The looping wrapper (`.repeat()`) is built fresh at each play from
     /// the cached base. Cleared in `stop()` with the rest of the animation state.
-    @ObservationIgnored private var animationResources: [String: AnimationResource] = []
+    @ObservationIgnored private var animationResources: [String: AnimationResource] = [:]
 
     /// Queued animation work is tracked so `stop()` can cancel it; every body re-checks `isStopped` after sleeping.
     private func spawn(_ body: @escaping @MainActor (MolibooSceneController) async -> Void) {

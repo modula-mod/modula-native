@@ -12,8 +12,9 @@ enum SpatialRecents {
     /// flushes to UserDefaults debounced (0.5 s), so `note()` is cheap.
     /// The cache is only used for `.standard` — callers passing explicit
     /// defaults (tests) keep the old direct behaviour.
-    private static var cachedPaths: [String]?
-    private static var pendingFlush: DispatchWorkItem?
+    // Only touched from navigation on the main thread.
+    nonisolated(unsafe) private static var cachedPaths: [String]?
+    nonisolated(unsafe) private static var pendingFlush: DispatchWorkItem?
     private static let flushDelay: TimeInterval = 0.5
 
     struct Label: Equatable {
