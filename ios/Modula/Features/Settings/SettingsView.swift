@@ -168,6 +168,12 @@ struct SettingsView: View {
     @State private var showsQR = false
     @State private var intelligenceStatus = "Checking local providers"
     @State private var showsPrivacyDashboard = false
+    /// Round 47: "Changed by you": how many device settings differ from their defaults.
+    @State private var changedCount = 0
+    @State private var showsChanged = false
+    /// Round 47 speed: grouped results cached per debounced query. The body re-runs on every
+    /// header-collapse scroll step, and each pass used to re-search and re-group the registry.
+    @State private var searchGroups: [(category: String, items: [SettingsSearchItem])] = []
     @AppStorage("settings.battery.dataSaver") private var dataSaver = false
     @AppStorage("settings.battery.pauseAutoplayOnLowPower") private var pauseAutoplay = true
     @AppStorage("settings.audio.hapticOnPlay") private var hapticOnPlay = true
@@ -187,7 +193,7 @@ struct SettingsView: View {
                     // Atlas v5 09.002: grouped matches, each with its breadcrumb; unavailable
                     // destinations say so instead of looking like working settings.
                     // Speed: one registry search per render (it ran twice: once for isEmpty, once to group).
-                    let groups = groupedSearchItems
+                    let groups = searchGroups
                     if groups.isEmpty {
                         SettingsGroup(title: "Results") {
                             ModulaEmptyState(title: "No settings for “\(debouncedQuery)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
@@ -327,6 +333,10 @@ struct SettingsView: View {
                         TelegramRow(title: "What’s New", symbol: "sparkles", tint: .blue) { app.navigation.open(.settings(.whatsNew(.root))) }
                         TelegramDivider()
                         TelegramRow(title: "About", symbol: "info.circle.fill", tint: .gray, value: shortVersion) { app.navigation.open(.settings(.about(.root))) }
+                        TelegramDivider()
+                        TelegramRow(title: "Changed Settings", symbol: "arrow.uturn.backward.circle.fill", tint: .gray, value: changedCount == 0 ? "None" : "\(changedCount)") { showsChanged = true }
+                            .accessibilityHint("Settings on this device that differ from their defaults")
+                            .accessibilityIdentifier("settings.changed.open")
                     }
 
                     #if DEBUG
@@ -422,6 +432,10 @@ struct SettingsView: View {
             }
             // No toolbar search icon: the pinned search bar is the one search affordance.
         }
+        .sheet(isPresented: $showsChanged, onDismiss: refreshChangedCount) {
+            SettingsChangedDefaultsSheet()
+        }
+        .onAppear(perform: refreshChangedCount)
         .sheet(isPresented: $showsPrivacyDashboard) {
             SettingsPrivacyDashboard()
                 .presentationDetents([.large])
@@ -434,8 +448,9 @@ struct SettingsView: View {
         }
         // Liquid Glass search capsule pinned under the nav bar (replaces the system `.searchable`
         // field, which rendered as a flat grey rounded rect). Same query → same results.
-        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented))
+        .modifier(SettingsSearchBarPlacement(query: $query, presented: $searchPresented, onSubmit: openTopResult))
         .onChange(of: query) { _, _ in scheduleSearchDebounce() }
+        .onChange(of: debouncedQuery) { _, q in searchGroups = groupedSearchItems(for: q) }
         .task {
             await refreshIntelligenceStatus()
             guard app.auth.account != nil else { return }
@@ -654,8 +669,8 @@ struct SettingsView: View {
         return "Modula \(version) (\(build))"
     }
 
-    private var searchItems: [SettingsSearchItem] {
-        SettingsRegistry.search(query: debouncedQuery, includeDeveloper: {
+    private func searchItems(for query: String) -> [SettingsSearchItem] {
+        SettingsRegistry.search(query: query, includeDeveloper: {
             #if DEBUG
             true
             #else
@@ -725,7 +740,24 @@ struct SettingsView: View {
         }
     }
 
-    private var filteredSearchItems: [SettingsSearchItem] { searchItems }
+    private func refreshChangedCount() {
+        changedCount = SettingsChangedDefaults.changed().count
+    }
+
+    /// Round 47: Return in the search field opens the top available result (and remembers the search).
+    private func openTopResult() {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        searchDebounceTask?.cancel()
+        debouncedQuery = text
+        let groups = groupedSearchItems(for: text)
+        searchGroups = groups
+        guard let item = groups.lazy.flatMap(\.items).first(where: { !$0.unavailable }) else { return }
+        HapticEngine.shared.play(.selection)
+        SettingsRecentSearches.add(text)
+        app.navigation.settingsFocusAnchor = item.anchor
+        app.navigation.open(.settings(item.route))
+    }
 
     private var themeSubtitle: String {
         switch app.appearance.theme {
@@ -812,7 +844,7 @@ struct SettingsView: View {
 
     private var suggestedGroup: some View {
         SettingsGroup(title: "Suggested") {
-            ForEach(Array(Self.suggestions.enumerated()), id: \.offset) { index, suggestion in
+            ForEach(Array(Self.suggestions.enumerated()), id: \.element.0) { index, suggestion in
                 SettingsTileRow(title: suggestion.0, symbol: suggestion.1) { query = suggestion.0 }
                 if index < Self.suggestions.count - 1 { SettingsDivider() }
             }
@@ -825,10 +857,10 @@ struct SettingsView: View {
         ("Moliboo", "pawprint.fill"), ("Storage", "internaldrive.fill"), ("Accessibility", "accessibility")
     ]
 
-    private var groupedSearchItems: [(category: String, items: [SettingsSearchItem])] {
+    private func groupedSearchItems(for query: String) -> [(category: String, items: [SettingsSearchItem])] {
         var order: [String] = []
         var buckets: [String: [SettingsSearchItem]] = [:]
-        for item in filteredSearchItems {
+        for item in searchItems(for: query) {
             let category = SettingsV5Category.title(for: item.route)
             if buckets[category] == nil { order.append(category) }
             buckets[category, default: []].append(item)
@@ -2106,6 +2138,7 @@ private struct AppearanceLogoChoice: View {
 private struct SettingsSearchBarPlacement: ViewModifier {
     @Binding var query: String
     @Binding var presented: Bool
+    var onSubmit: () -> Void = {}
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -2116,7 +2149,7 @@ private struct SettingsSearchBarPlacement: ViewModifier {
     }
 
     private var bar: some View {
-        SettingsGlassSearchBar(text: $query, presented: $presented)
+        SettingsGlassSearchBar(text: $query, presented: $presented, onSubmit: onSubmit)
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .padding(.bottom, 8)
@@ -2128,6 +2161,7 @@ private struct SettingsSearchBarPlacement: ViewModifier {
 private struct SettingsGlassSearchBar: View {
     @Binding var text: String
     @Binding var presented: Bool
+    var onSubmit: () -> Void = {}
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2145,6 +2179,7 @@ private struct SettingsGlassSearchBar: View {
                         .textFieldStyle(.plain)
                         .focused($focused)
                         .submitLabel(.search)
+                        .onSubmit(onSubmit)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .accessibilityIdentifier("settings.search")
@@ -2789,6 +2824,10 @@ enum SettingsRecentSearches {
         list.insert(q, at: 0)
         UserDefaults.standard.set(Array(list.prefix(5)), forKey: key)
     }
+    /// Round 47: drop one search (long-press a recent).
+    static func remove(_ raw: String) {
+        UserDefaults.standard.set(all.filter { $0.caseInsensitiveCompare(raw) != .orderedSame }, forKey: key)
+    }
 }
 
 /// Last five searches that led somewhere (saved when you open a result); tap to search again.
@@ -2803,6 +2842,12 @@ struct SettingsRecentSearchesGroup: View {
                 VStack(spacing: 0) {
                     ForEach(Array(recents.enumerated()), id: \.element) { index, q in
                         SettingsTileRow(title: q, symbol: "clock.arrow.circlepath") { pick(q) }
+                            .contextMenu {
+                                Button(role: .destructive) {
+                                    SettingsRecentSearches.remove(q)
+                                    withAnimation(reduceMotion ? nil : .snappy) { recents = SettingsRecentSearches.all }
+                                } label: { Label("Remove from Recents", systemImage: "minus.circle") }
+                            }
                         if index < recents.count - 1 { SettingsDivider() }
                     }
                     Button("Clear Recent Searches") {
