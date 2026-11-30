@@ -3464,6 +3464,11 @@ struct MessageBubble: View {
                    let code = MessageOneTimeCode.extract(parsed.text) {
                     MessageCodeChip(code: code)
                 }
+                // Round 57: addresses open in Maps, parcel numbers open tracking.
+                if !message.isOwn, !message.isDeleted, !isPreview, !selecting, message.kind != .voice,
+                   MessageSmartDetail.mightContain(parsed.text) {
+                    MessageSmartChips(text: parsed.text)
+                }
                 // Photo and video attachments (voice notes have their own player above): videos get the poster
                 // tile with a duration badge and play full screen; photos use the inline image pipeline.
                 if !message.isDeleted {
