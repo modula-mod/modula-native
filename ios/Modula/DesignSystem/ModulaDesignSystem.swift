@@ -1150,6 +1150,8 @@ struct ModulaChip: View {
     var selected = false
     var symbol: String? = nil
     var size: Size = .regular
+    /// Round 45: a small colour dot before the title (e.g. Moliboo family chips). Ignored when `symbol` is set.
+    var dot: Color? = nil
     var action: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1191,6 +1193,10 @@ struct ModulaChip: View {
         return HStack(spacing: size == .small ? 5 : ModulaSpacing.xs) {
             if let symbol {
                 Image(systemName: symbol)
+            } else if let dot {
+                Circle().fill(dot).frame(width: 10, height: 10)
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0 : 0.12), lineWidth: 0.5))
+                    .accessibilityHidden(true)
             } else if selected && size != .small {
                 Image(systemName: "checkmark")
                     .font(.caption.weight(.bold))

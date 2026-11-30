@@ -77,6 +77,8 @@ struct MolibooMarketplaceView: View {
     @State private var path: [String] = []
     @State private var detail: MolibooRegistryCharacter?
     @State private var toast: String?
+    /// Round 45: marketplace sort, remembered.
+    @AppStorage("moliboo.marketplace.sort") private var sortRaw = MolibooMarketSort.number.rawValue
     private let registry = MolibooRegistryStore.bundled
 
     var body: some View {
@@ -137,7 +139,8 @@ struct MolibooMarketplaceView: View {
     private func loaded(_ registry: MolibooCharacterRegistry) -> some View {
         let drafts = MolibooMarketplaceFacts.drafts(in: registry)
         let families = MolibooMarketplaceFacts.families(in: registry)
-        let shown = MolibooMarketplaceFacts.showing(drafts, family: family, search: search, families: families)
+        let filtered = MolibooMarketplaceFacts.showing(drafts, family: family, search: search, families: families)
+        let shown = (MolibooMarketSort(rawValue: sortRaw) ?? .number).apply(filtered)
         return VStack(spacing: 0) {
             tabBar
             ScrollView {
@@ -183,11 +186,12 @@ struct MolibooMarketplaceView: View {
                 .padding(.horizontal, ModulaSpacing.md)
             familyChips(families, onPick: { tab = .marketplace })
             sectionHeader("Meet the families", trailing: "\(families.count) families")
+            // Round 45 speed: members grouped once per pass (was one filter over every draft per family tile).
+            let membersByFamily = Dictionary(grouping: drafts, by: \.familyId)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: ModulaSpacing.sm) {
                     ForEach(families) { fam in
-                        let members = drafts.filter { $0.familyId == fam.id }
-                        Button { path.append(fam.id) } label: { familyTile(fam, members: members) }
+                        Button { path.append(fam.id) } label: { familyTile(fam, members: membersByFamily[fam.id] ?? []) }
                             .buttonStyle(MolibooSpringPressStyle())
                             .accessibilityIdentifier("moliboo.marketplace.family.\(fam.id)")
                     }
@@ -252,13 +256,32 @@ struct MolibooMarketplaceView: View {
             .modulaGlass(in: Capsule(), interactive: false)
             .padding(.horizontal, ModulaSpacing.md)
             familyChips(families, onPick: nil)
-            HStack {
+            HStack(spacing: ModulaSpacing.xs) {
                 Text("\(shown.count) \(shown.count == 1 ? "Moliboo" : "Moliboos")").font(.subheadline.weight(.semibold))
                     .contentTransition(.numericText())
                     .animation(.snappy, value: shown.count)
-                Spacer()
-                Label("Ownership verified", systemImage: "checkmark.shield").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                sortMenu
+                if !shown.isEmpty {
+                    // Round 45: open a random Moliboo from what's shown.
+                    Button {
+                        HapticEngine.shared.play(.selection)
+                        detail = shown.randomElement()
+                    } label: {
+                        Image(systemName: "dice")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 36, height: 36)
+                    }
+                    .modulaGlass(in: Circle(), interactive: true)
+                    .accessibilityLabel("Surprise me")
+                    .accessibilityHint("Opens a random Moliboo")
+                    .accessibilityIdentifier("moliboo.marketplace.surprise")
+                }
             }
+            Label("Ownership verified", systemImage: "checkmark.shield")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, ModulaSpacing.md)
             .padding(.horizontal, ModulaSpacing.md)
             if shown.isEmpty {
                 ContentUnavailableView {
@@ -278,10 +301,12 @@ struct MolibooMarketplaceView: View {
     }
 
     private func grid(_ characters: [MolibooRegistryCharacter], families: [MolibooRegistryFamily]) -> some View {
-        LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
+        // Round 45 speed: one id → family table instead of a linear `first` per card.
+        let familyByID = Dictionary(families.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
             ForEach(characters) { character in
                 Button { detail = character } label: {
-                    MolibooMarketCard(character: character, family: families.first { $0.id == character.familyId })
+                    MolibooMarketCard(character: character, family: familyByID[character.familyId])
                 }
                 .buttonStyle(MolibooSpringPressStyle())
                 .sensoryFeedback(.selection, trigger: detail?.id == character.id)
@@ -306,22 +331,29 @@ struct MolibooMarketplaceView: View {
         .modulaHorizontalRail()
     }
 
+    /// Round 45: the shared ModulaChip (family colour dot; black/white when selected) replaces the
+    /// hand-built capsule that duplicated it.
     private func chip(_ title: String, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Circle().fill(color).frame(width: 10, height: 10)
-                Text(title).font(.subheadline.weight(.semibold))
+        ModulaChip(title: title, selected: selected, dot: color, action: action)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort", selection: $sortRaw) {
+                ForEach(MolibooMarketSort.allCases) { sort in
+                    Label(sort.title, systemImage: sort.symbol).tag(sort.rawValue)
+                }
             }
-            .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xs)
-            // Selected = solid black/white (unified with the segmented control); others tinted by family.
-            .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
-            .background(selected ? AnyShapeStyle(Color.primary) : AnyShapeStyle(color.opacity(0.12)), in: Capsule())
-            .overlay(Capsule().stroke(selected ? Color.clear : color.opacity(0.35), lineWidth: 1))
-            .animation(.snappy(duration: 0.2), value: selected)
+        } label: {
+            Label(MolibooMarketSort(rawValue: sortRaw)?.title ?? "Sort", systemImage: "arrow.up.arrow.down")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
         }
-        .buttonStyle(MolibooSpringPressStyle())
-        .sensoryFeedback(.selection, trigger: selected)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Sort Moliboos")
+        .accessibilityIdentifier("moliboo.marketplace.sort")
     }
 
     private func sectionHeader(_ title: String, trailing: String) -> some View {

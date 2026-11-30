@@ -61,3 +61,40 @@ enum ComposeSelectionCounter {
         return "\(count)/\(max)"
     }
 }
+
+// MARK: - Round 45: marketplace sort
+
+enum MolibooMarketSort: String, CaseIterable, Identifiable, Sendable {
+    case number, name, family
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .number: "Number"
+        case .name: "Name"
+        case .family: "Family"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .number: "number"
+        case .name: "textformat"
+        case .family: "square.grid.2x2"
+        }
+    }
+
+    func apply(_ characters: [MolibooRegistryCharacter]) -> [MolibooRegistryCharacter] {
+        switch self {
+        case .number:
+            return characters.sorted { $0.number < $1.number }
+        case .name:
+            return characters.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.number < $1.number : order == .orderedAscending
+            }
+        case .family:
+            return characters.sorted { ($0.familyId, $0.number) < ($1.familyId, $1.number) }
+        }
+    }
+}
