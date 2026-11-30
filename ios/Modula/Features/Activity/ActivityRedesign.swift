@@ -953,7 +953,7 @@ struct ActivitySuggestedPeople: View {
                 Text("Suggested for you").font(.headline).padding(.top, 18).padding(.bottom, 4)
                 ForEach(people.prefix(6)) { person in
                     HStack(spacing: 12) {
-                        Button { app.navigation.push(.profile(person.id, .overview)) } label: {
+                        Button { app.navigation.push(.profile(person.routeID, .overview)) } label: {
                             HStack(spacing: 12) {
                                 ModulaAvatar(initials: String(person.displayName.prefix(2)).uppercased(), url: person.avatarURL, size: 44, name: person.displayName)
                                 VStack(alignment: .leading, spacing: 2) {

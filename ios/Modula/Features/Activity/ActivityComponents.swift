@@ -305,7 +305,7 @@ struct ActivityTimeline: View {
                         }
                         if let actor = event.primaryActors.first {
                             Button("Open Profile", systemImage: "person.crop.circle") {
-                                app.navigation.push(.profile(actor.id, .overview))
+                                app.navigation.push(.profile(actor.routeID, .overview))
                             }
                         }
                         Button("Notification Settings", systemImage: "bell.badge") {
