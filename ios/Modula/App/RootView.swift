@@ -90,7 +90,10 @@ struct RootView: View {
             if app.catalogue.accountID == nil {
                 app.catalogue.accountID = app.auth.account?.accountId
             }
-            if !app.catalogue.loaded { await app.catalogue.load() }
+            // A load already in flight (started by bootstrap) keeps running in
+            // the background; don't stall the profile/avatar/Spotlight work
+            // behind it — `load()` now awaits the in-flight load.
+            if !app.catalogue.loaded && !app.catalogue.loading { await app.catalogue.load() }
             if app.auth.isSignedIn {
                 await app.profile.loadIfNeeded(
                     .me,
