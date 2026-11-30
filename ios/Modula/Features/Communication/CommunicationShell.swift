@@ -30,6 +30,10 @@ final class CommunicationDockState {
     var keyboardVisible = false
     /// "Search conversations" was picked: the inbox should focus its search field.
     var focusInboxSearch = false
+    /// Round 61: the inbox is selecting chats; its action bar replaces the dock.
+    var selectingChats = false
+    /// Round 61: bumps when Chats is tapped again while already showing; the inbox scrolls.
+    private(set) var inboxReselectTick = 0
 
     /// Create-button sheets, owned here so the button only sets flags.
     var showNewChat = false
@@ -96,7 +100,10 @@ final class CommunicationDockState {
     /// another mode shows the tab it was left on.
     func select(_ next: CommunicationMode, app: AppEnvironment) {
         switcherOpen = false
-        if next == mode { tabs[next] = nil }
+        if next == mode {
+            if next == .chat, tabs[.chat] == nil { inboxReselectTick &+= 1 }
+            tabs[next] = nil
+        }
         mode = next
         rememberCallsTab()
     }
@@ -104,6 +111,7 @@ final class CommunicationDockState {
     /// Perform one of the dock's per-mode items: swaps the page in place.
     func perform(_ item: CommunicationDockItem, app: AppEnvironment) {
         switcherOpen = false
+        if item == .folders, mode == .chat, tabs[.chat] == nil { inboxReselectTick &+= 1 }
         tabs[mode] = item == .folders ? nil : item
         rememberCallsTab()
     }
@@ -175,6 +183,7 @@ struct CommunicationShell<Content: View>: View {
     private var dockVisible: Bool {
         CommunicationDockState.isListRoute(app.navigation.currentRoute)
             && !dockState.keyboardVisible
+            && !dockState.selectingChats
             && app.calls.session == nil
     }
 
@@ -213,7 +222,8 @@ struct CommunicationShell<Content: View>: View {
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockVisible)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockState.switcherOpen)
         .toolbar {
-            if dockVisible {
+            // Round 61: on the Chats page the inbox draws + inside its own header glass group.
+            if dockVisible, dockState.page != .chats {
                 ToolbarItem(placement: .primaryAction) {
                     CommunicationCreateButton(dockState: dockState)
                 }

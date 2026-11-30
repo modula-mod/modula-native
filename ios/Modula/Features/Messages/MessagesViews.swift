@@ -110,6 +110,14 @@ struct ConversationListView: View {
     @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
     @State private var showsQuickReactions = false
     @State private var showsModulaNumber = false
+    /// Round 61: Chat Settings opened from a row's menu (sheet over the inbox).
+    @State private var infoSheetID: ConversationID?
+    /// Round 61: the row whose trailing "More" swipe opened the action sheet.
+    @State private var moreFor: Conversation?
+    @State private var leaveConfirm: Conversation?
+    /// Round 61: bumps focus the search field (pull further down, the create menu, the hub).
+    @State private var searchFocusTick = 0
+    @State private var pullArmed = false
 
     private enum InboxDestination: Hashable, Identifiable {
         case archived, hidden, folder(String)
@@ -140,7 +148,7 @@ struct ConversationListView: View {
             case .unread: "Unread"
             case .needsReply: "Needs reply"
             case .groups: "Groups"
-            case .favourites: "Favourites"
+            case .favourites: "Pinned"
             case .drafts: "Drafts"
             case .direct: "Direct"
             case .muted: "Muted"
@@ -152,7 +160,7 @@ struct ConversationListView: View {
             case .unread: "message.badge"
             case .needsReply: "arrowshape.turn.up.left"
             case .groups: "person.2"
-            case .favourites: "star"
+            case .favourites: "pin"
             case .drafts: "pencil.line"
             case .direct: "person"
             case .muted: "bell.slash"
@@ -200,18 +208,19 @@ struct ConversationListView: View {
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
                         .accessibilityHidden(!titleCollapsed)
                 }
-                ToolbarItem(placement: .topBarLeading) {
-                    if selecting {
+                // Round 61: no "Select" beside Back any more; select mode is reached from the ••• menu,
+                // a row's menu, or ⌘⇧A. While selecting, only "Done" sits on the leading side.
+                if selecting {
+                    ToolbarItem(placement: .topBarLeading) {
                         Button("Done") {
-                            selecting = false
-                            selectedIDs = []
+                            setSelecting(false)
                         }
-                    } else {
-                        Button("Select") { selecting = true }
+                        .accessibilityIdentifier("messages.inbox.done")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    HStack(spacing: 10) {
+                    // Round 61: circle · ••• · + read as ONE glass group (same cells as the chat header).
+                    HStack(spacing: 0) {
                         if !circle.isEmpty {
                             Button {
                                 HapticEngine.shared.play(.selection)
@@ -222,8 +231,8 @@ struct ConversationListView: View {
                                 // A single glyph: the overlapping avatar stack read as a broken "AN P6" pill.
                                 Image(systemName: circleOpen ? "person.2.fill" : "person.2")
                                     .font(.body.weight(.semibold))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
+                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(circleOpen ? "Hide your circle" : "Show your circle")
@@ -270,39 +279,90 @@ struct ConversationListView: View {
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.body.weight(.semibold))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
+                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
+                                    .contentShape(Rectangle())
                             }
                             .disabled(selectedIDs.isEmpty)
                             .accessibilityLabel("Actions for selected chats")
                         } else {
                             Menu {
-                                Section {
-                                    Button { inboxDestination = .archived } label: {
-                                        Label("Archived", systemImage: "archivebox")
-                                    }
-                                    Button { Task { await openHidden() } } label: {
-                                        Label("Hidden", systemImage: "eye.slash")
-                                    }
-                                }
-                                if app.messaging.capabilities.markRead {
-                                    Section {
-                                        Button { Task { await app.messaging.markAllVisibleRead() } } label: {
-                                            Label("Mark All as Read", systemImage: "checkmark.message")
-                                        }
-                                    }
-                                }
+                                inboxOptionsMenu
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.body.weight(.semibold))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
+                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityLabel("Inbox options")
                             .accessibilityIdentifier("messages.inbox.menu")
+                            if !selecting { inboxCreateMenu }
                         }
                     }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.primary)
+                    .modifier(ChatHeaderGlassGroup())
                 }
+            }
+            // Round 61: select mode swaps the dock for a Read · Pin · Mute · Archive bar.
+            .safeAreaInset(edge: .bottom) {
+                if selecting {
+                    InboxSelectionBar(
+                        count: selectedIDs.count,
+                        canMarkRead: app.messaging.capabilities.markRead,
+                        canMute: app.messaging.capabilities.mute,
+                        canArchive: app.messaging.capabilities.archive,
+                        onRead: { Task { await markSelectedRead() } },
+                        onPin: {
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+                                for id in selectedIDs { app.messaging.togglePin(id) }
+                            }
+                            setSelecting(false)
+                        },
+                        onMute: { muteSheetIDs = Array(selectedIDs) },
+                        onArchive: {
+                            if app.messaging.capabilities.archive { Task { await archiveSelected() } }
+                            else { Task { await hideSelected() } }
+                        }
+                    )
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.25), value: selecting)
+            .onChange(of: selecting) { _, value in hub?.selectingChats = value }
+            .onDisappear { hub?.selectingChats = false }
+            .onChange(of: hub?.focusInboxSearch ?? false) { _, focus in
+                guard focus else { return }
+                hub?.focusInboxSearch = false
+                searchFocusTick &+= 1
+            }
+            .sheet(item: Binding(
+                get: { infoSheetID.map { IdentifiedIDList(ids: [$0]) } },
+                set: { infoSheetID = $0?.ids.first }
+            )) { wrapper in
+                Group {
+                    if let id = wrapper.ids.first {
+                        ChatInfoSheet(conversationID: id) { _ in
+                            infoSheetID = nil
+                            app.navigation.push(.messages(.conversation(id)))
+                        }
+                        .messageLinkInspector()
+                    }
+                }
+                .modulaSheetStyle()
+            }
+            .confirmationDialog(moreFor.map { app.messaging.title(for: $0) } ?? "Chat",
+                                isPresented: Binding(get: { moreFor != nil }, set: { if !$0 { moreFor = nil } }),
+                                titleVisibility: .visible, presenting: moreFor) { conversation in
+                rowMoreActions(conversation)
+            }
+            .confirmationDialog("Leave this group?",
+                                isPresented: Binding(get: { leaveConfirm != nil }, set: { if !$0 { leaveConfirm = nil } }),
+                                titleVisibility: .visible, presenting: leaveConfirm) { conversation in
+                Button("Leave Group", role: .destructive) {
+                    Task { _ = await app.messaging.leaveGroup(conversation.id) }
+                }
+            } message: { _ in
+                Text("You'll stop getting messages from this group.")
             }
             .task {
                 #if DEBUG
@@ -405,7 +465,7 @@ struct ConversationListView: View {
                 circleRow
                     .transition(.opacity)
             }
-            MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation")
+            MessagesGlassSearchField(text: Bindable(app.messaging).conversationQuery, prompt: "Find a conversation", focusTick: searchFocusTick)
                 .padding(.horizontal, ModulaLayout.contentInset)
             searchScopeCaption(matches: matches)
             if showFilterChips || serverFolderID != nil { filterRow(all: visible, drafts: drafts) }
@@ -432,65 +492,35 @@ struct ConversationListView: View {
                 .fixedSize()
                 .accessibilityAddTraits(.isHeader)
             Menu {
-                Section("Filter") {
+                // Round 61: four filters up front, the rest one level down, then places.
+                Section {
                     titleFilterButton(.all)
                     titleFilterButton(.unread)
-                    // Round 49: "Needs reply" is reachable from the menu too (not only as a chip when it has a count).
-                    titleFilterButton(.needsReply)
-                    if app.messaging.capabilities.groups || filter == .groups { titleFilterButton(.groups) }
-                    titleFilterButton(.direct)
                     titleFilterButton(.favourites)
-                    if app.messaging.capabilities.mute { titleFilterButton(.muted) }
-                    titleFilterButton(.drafts)
-                }
-                Section("Places") {
-                    Button { openRequests() } label: {
-                        Label("Requests", systemImage: "tray.and.arrow.down")
+                    if app.messaging.capabilities.groups || filter == .groups { titleFilterButton(.groups) }
+                    Menu("More Filters", systemImage: "line.3.horizontal.decrease") {
+                        // Round 49: "Needs reply" is reachable from the menu too (not only as a chip when it has a count).
+                        titleFilterButton(.needsReply)
+                        titleFilterButton(.direct)
+                        if app.messaging.capabilities.mute { titleFilterButton(.muted) }
+                        titleFilterButton(.drafts)
                     }
+                }
+                Section {
                     Button { inboxDestination = .archived } label: {
                         Label("Archived", systemImage: "archivebox")
+                    }
+                    Button { Task { await openHidden() } } label: {
+                        Label("Hidden", systemImage: "eye.slash")
+                    }
+                    Button { openRequests() } label: {
+                        Label("Requests", systemImage: "tray.and.arrow.down")
                     }
                     if !app.messaging.folderNames.isEmpty, !app.messaging.capabilities.features4.chatFolders {
                         ForEach(app.messaging.folderNames, id: \.self) { name in
                             Button { inboxDestination = .folder(name) } label: {
                                 Label(name, systemImage: "folder")
                             }
-                        }
-                    }
-                }
-                Section("Tools") {
-                    Button { showsModulaNumber = true } label: {
-                        Label("Modula Number", systemImage: "circle.grid.3x3")
-                    }
-                    Button {
-                        // Round 59: in place (Voice mode), not a replaced screen.
-                        if let hub { hub.showHome(.voice) } else { app.navigation.push(.messages(.calls)) }
-                    } label: {
-                        Label("Calls", systemImage: "phone")
-                    }
-                    Button { app.navigation.push(.settings(.chats(.root))) } label: {
-                        Label("Chat Settings", systemImage: "gearshape")
-                    }
-                    Button { showsQuickReactions = true } label: {
-                        Label("Quick Reactions", systemImage: "face.smiling")
-                    }
-                    Button { showFilterChips.toggle() } label: {
-                        Label(showFilterChips ? "Hide Filter Chips" : "Show Filter Chips",
-                              systemImage: "line.3.horizontal.decrease")
-                    }
-                }
-                Section {
-                    if app.messaging.capabilities.markRead {
-                        Button { Task { await app.messaging.markAllVisibleRead() } } label: {
-                            Label("Mark All as Read", systemImage: "checkmark.message")
-                        }
-                    }
-                    Button { selecting = true } label: {
-                        Label("Select Chats", systemImage: "checkmark.circle")
-                    }
-                    if app.messaging.capabilities.groups {
-                        Button { showNewGroup = true } label: {
-                            Label("New Group", systemImage: "person.2.badge.plus")
                         }
                     }
                 }
@@ -506,7 +536,7 @@ struct ConversationListView: View {
                 .contentShape(Capsule())
             }
             .accessibilityLabel("Chats filter: \(current)")
-            .accessibilityHint("Opens filters, places and inbox tools")
+            .accessibilityHint("Opens filters and places")
             .accessibilityIdentifier("messages.inbox.titleMenu")
             Spacer(minLength: 0)
         }
@@ -750,8 +780,10 @@ struct ConversationListView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         } else {
+            ScrollViewReader { proxy in
             List {
                 header(matches: items.count, visible: visible, drafts: drafts)
+                    .id(Self.topRowID)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -801,9 +833,34 @@ struct ConversationListView: View {
             } action: { _, collapsed in
                 titleCollapsed = collapsed
             }
+            // Round 61: pull down past the refresh point to focus search (one tick when armed).
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top < -Self.pullToSearchDistance
+            } action: { _, armed in
+                if armed, !pullArmed {
+                    HapticEngine.shared.play(.selection)
+                    searchFocusTick &+= 1
+                }
+                pullArmed = armed
+            }
+            // Round 61: tapping Chats in the dock again scrolls to the top, or (already at the
+            // top) jumps to the first unread chat.
+            .onChange(of: hub?.inboxReselectTick ?? 0) { _, _ in
+                HapticEngine.shared.play(.selection)
+                let target: AnyHashable = InboxReselect.target(scrolled: titleCollapsed,
+                                                               firstUnread: items.first(where: { $0.isUnread || MessagingExtras.shared.isMarkedUnread($0.id) })?.id,
+                                                               top: Self.topRowID)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.35)) { proxy.scrollTo(target, anchor: .top) }
+            }
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: filter)
+            // Round 61: pinning, archiving and new messages move rows with a short spring.
+            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: items.map(\.id))
+            }
         }
     }
+
+    static let topRowID = "messages.inbox.top"
+    static let pullToSearchDistance: CGFloat = 150
 
     @ViewBuilder
     private func inboxRow(_ conversation: Conversation, lastID: ConversationID?) -> some View {
@@ -836,13 +893,19 @@ struct ConversationListView: View {
                                 .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
                     }
-                    .buttonStyle(.plain)
+                    // Round 61: a soft press-in on every row (no extra haptic; opening plays one).
+                    .buttonStyle(ModulaPressStyle(scale: 0.985, haptic: nil))
                     .listRowInsets(EdgeInsets(top: 4, leading: ModulaLayout.contentInset, bottom: 4, trailing: ModulaLayout.contentInset))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .swipeActions(edge: .leading, allowsFullSwipe: true) { leadingSwipe(conversation) }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: InboxSwipeAction(rawValue: trailingSwipeRaw) != nil) { trailingSwipe(conversation) }
-                    .contextMenu { contextMenu(conversation) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: InboxSwipeAction(rawValue: trailingSwipeRaw) != nil || app.messaging.capabilities.archive) { trailingSwipe(conversation) }
+                    // Round 61: Messenger-style long-press: a live preview card of the chat above a short menu.
+                    .contextMenu {
+                        contextMenu(conversation)
+                    } preview: {
+                        InboxChatPreviewCard(conversation: conversation, viewerID: app.auth.account?.accountId)
+                    }
                     .onAppear {
                         if conversation.id == lastID {
                             Task { await app.messaging.loadMoreConversations() }
@@ -937,102 +1000,234 @@ struct ConversationListView: View {
 
     @ViewBuilder
     private func contextMenu(_ conversation: Conversation) -> some View {
+        // Round 61: was a flat list of 12. Now: Open, three primary actions in one row, three
+        // sub-menus (Move, Copy, More) and the destructive Leave for groups.
         Button("Open Chat", systemImage: "bubble.left.and.bubble.right") { open(conversation) }
-        Button(app.messaging.isPinned(conversation.id) ? "Unpin" : "Pin",
-               systemImage: app.messaging.isPinned(conversation.id) ? "pin.slash" : "pin") { togglePin(conversation) }
+        ControlGroup {
+            Button(app.messaging.isPinned(conversation.id) ? "Unpin" : "Pin",
+                   systemImage: app.messaging.isPinned(conversation.id) ? "pin.slash" : "pin") { togglePin(conversation) }
+            if app.messaging.capabilities.mute {
+                Button(conversation.isMuted ? "Unmute" : "Mute", systemImage: conversation.isMuted ? "bell" : "bell.slash") {
+                    HapticEngine.shared.play(.selection)
+                    if conversation.isMuted { Task { await app.messaging.unmuteNow(conversation.id) } }
+                    else { muteSheetIDs = [conversation.id] }
+                }
+            }
+            readToggleButton(conversation)
+        }
+        Menu("Move", systemImage: "folder") {
+            if app.messaging.capabilities.archive, !app.messaging.isArchived(conversation.id) {
+                Button("Archive", systemImage: "archivebox") { archiveWithUndo(conversation) }
+            }
+            Button(app.messaging.isHidden(conversation.id) ? "Unhide" : "Hide", systemImage: app.messaging.isHidden(conversation.id) ? "eye" : "eye.slash") {
+                if app.messaging.isHidden(conversation.id) {
+                    app.messaging.unhide(conversation.id)
+                } else {
+                    Task { await hideSelected(ids: [conversation.id]) }
+                }
+            }
+            Button("Move to Folder…", systemImage: "folder.badge.plus") { folderSheetIDs = [conversation.id] }
+            if app.messaging.capabilities.features4.chatFolders, !app.messaging.serverFolders.isEmpty {
+                Menu("Folders", systemImage: "folder") {
+                    ForEach(app.messaging.serverFolders) { folder in
+                        let inside = folder.conversationIDs.contains(conversation.id)
+                        Button {
+                            let ids = inside ? folder.conversationIDs.filter { $0 != conversation.id } : folder.conversationIDs + [conversation.id]
+                            Task { await app.messaging.setFolderChats(folder, ids) }
+                        } label: {
+                            Label(folder.name, systemImage: inside ? "checkmark" : "folder")
+                        }
+                    }
+                }
+            }
+        }
+        Menu("Copy", systemImage: "doc.on.doc") {
+            Button("Name", systemImage: "textformat") {
+                UIPasteboard.general.string = conversation.title
+                HapticEngine.shared.play(.confirmation)
+            }
+            if conversation.participants.count == 1, let handle = conversation.participants.first?.handle, !handle.isEmpty {
+                Button("@\(handle.hasPrefix("@") ? String(handle.dropFirst()) : handle)", systemImage: "at") {
+                    UIPasteboard.general.string = handle.hasPrefix("@") ? handle : "@\(handle)"
+                    HapticEngine.shared.play(.confirmation)
+                }
+            }
+            if let body = conversation.lastMessage?.body, !body.isEmpty {
+                Button("Last Message", systemImage: "text.bubble") {
+                    UIPasteboard.general.string = body
+                    HapticEngine.shared.play(.confirmation)
+                }
+            }
+        }
+        Menu("More", systemImage: "ellipsis.circle") {
+            if conversation.kind == .direct, let person = conversation.participants.first {
+                Button("View Profile", systemImage: "person.crop.circle") { app.navigation.push(.profile(person.id, .overview)) }
+            }
+            Button("Chat Settings", systemImage: "slider.horizontal.3") { infoSheetID = conversation.id }
+            Button("Select", systemImage: "checkmark.circle") {
+                setSelecting(true)
+                selectedIDs = [conversation.id]
+            }
+            if !app.messaging.capabilities.features4.notificationLevels.isEmpty {
+                Menu("Notifications", systemImage: "bell.badge") {
+                    ForEach(app.messaging.capabilities.features4.notificationLevels, id: \.self) { level in
+                        Button {
+                            Task { await app.messaging.setNotificationLevel(conversation.id, level: level) }
+                        } label: {
+                            Label(MessagingNotificationLevel.title(level),
+                                  systemImage: (conversation.notificationLevel ?? "all") == level ? "checkmark" : MessagingNotificationLevel.icon(level))
+                        }
+                    }
+                }
+            }
+            if app.messaging.capabilities.features4.disappearing {
+                Menu("Disappearing Messages", systemImage: "timer") {
+                    Button {
+                        Task { await app.messaging.setDisappearing(conversation.id, ttlSeconds: nil) }
+                    } label: { Label("Off", systemImage: conversation.disappearingTtlSeconds == nil ? "checkmark" : "xmark.circle") }
+                    ForEach(app.messaging.capabilities.features4.disappearingOptions, id: \.self) { ttl in
+                        Button {
+                            Task { await app.messaging.setDisappearing(conversation.id, ttlSeconds: ttl) }
+                        } label: { Label(MessagingFeatures4.ttlTitle(ttl), systemImage: conversation.disappearingTtlSeconds == ttl ? "checkmark" : "timer") }
+                    }
+                }
+            }
+        }
+        if canLeave(conversation) {
+            Button("Leave Group", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { leaveConfirm = conversation }
+        }
+    }
+
+    /// Leave exists only for server groups (`groups` capability); there is no delete-chat API.
+    private func canLeave(_ conversation: Conversation) -> Bool {
+        app.messaging.capabilities.groups && conversation.kind == .group
+    }
+
+    /// Read / Unread, mirroring the swipe's rules (server state, the on-device mark, capabilities).
+    @ViewBuilder
+    private func readToggleButton(_ conversation: Conversation) -> some View {
         if conversation.isUnread, app.messaging.capabilities.markRead {
-            Button("Mark as Read", systemImage: "checkmark.message") {
+            Button("Read", systemImage: "checkmark.message") {
+                HapticEngine.shared.play(.selection)
                 MessagingExtras.shared.clearUnreadMark(conversation.id)
                 Task { await app.messaging.markConversationRead(conversation.id) }
             }
         } else if MessagingExtras.shared.isMarkedUnread(conversation.id) {
-            Button("Mark as Read", systemImage: "checkmark.message") {
+            Button("Read", systemImage: "checkmark.message") {
+                HapticEngine.shared.play(.selection)
                 MessagingExtras.shared.clearUnreadMark(conversation.id)
             }
         } else {
-            Button("Mark as Unread", systemImage: "message.badge") {
+            Button("Unread", systemImage: "message.badge") {
                 MessagingExtras.shared.markUnread(conversation.id)
                 HapticEngine.shared.play(.selection)
             }
         }
-        if !app.messaging.capabilities.features4.notificationLevels.isEmpty {
-            Menu("Notifications", systemImage: "bell.badge") {
-                ForEach(app.messaging.capabilities.features4.notificationLevels, id: \.self) { level in
-                    Button {
-                        Task { await app.messaging.setNotificationLevel(conversation.id, level: level) }
-                    } label: {
-                        Label(MessagingNotificationLevel.title(level),
-                              systemImage: (conversation.notificationLevel ?? "all") == level ? "checkmark" : MessagingNotificationLevel.icon(level))
-                    }
-                }
-            }
+    }
+
+    /// Round 61: the trailing swipe's "More" opens this action sheet for one chat.
+    @ViewBuilder
+    private func rowMoreActions(_ conversation: Conversation) -> some View {
+        Button("Open Chat") { open(conversation) }
+        Button("Chat Settings") { infoSheetID = conversation.id }
+        Button("Move to Folder…") { folderSheetIDs = [conversation.id] }
+        Button(app.messaging.isHidden(conversation.id) ? "Unhide" : "Hide") {
+            if app.messaging.isHidden(conversation.id) { app.messaging.unhide(conversation.id) }
+            else { Task { await hideSelected(ids: [conversation.id]) } }
         }
-        if app.messaging.capabilities.features4.chatFolders, !app.messaging.serverFolders.isEmpty {
-            Menu("Folders", systemImage: "folder") {
-                ForEach(app.messaging.serverFolders) { folder in
-                    let inside = folder.conversationIDs.contains(conversation.id)
-                    Button {
-                        let ids = inside ? folder.conversationIDs.filter { $0 != conversation.id } : folder.conversationIDs + [conversation.id]
-                        Task { await app.messaging.setFolderChats(folder, ids) }
-                    } label: {
-                        Label(folder.name, systemImage: inside ? "checkmark" : "folder")
-                    }
-                }
-            }
+        Button("Select") {
+            setSelecting(true)
+            selectedIDs = [conversation.id]
         }
-        if app.messaging.capabilities.features4.disappearing {
-            Menu("Disappearing Messages", systemImage: "timer") {
-                Button {
-                    Task { await app.messaging.setDisappearing(conversation.id, ttlSeconds: nil) }
-                } label: { Label("Off", systemImage: conversation.disappearingTtlSeconds == nil ? "checkmark" : "xmark.circle") }
-                ForEach(app.messaging.capabilities.features4.disappearingOptions, id: \.self) { ttl in
-                    Button {
-                        Task { await app.messaging.setDisappearing(conversation.id, ttlSeconds: ttl) }
-                    } label: { Label(MessagingFeatures4.ttlTitle(ttl), systemImage: conversation.disappearingTtlSeconds == ttl ? "checkmark" : "timer") }
-                }
-            }
-        }
-        if let person = conversation.participants.first {
-            Button("View Profile", systemImage: "person.crop.circle") { app.navigation.push(.profile(person.id, .overview)) }
-        }
-        Button("Copy Name", systemImage: "doc.on.doc") {
+        Button("Copy Name") {
             UIPasteboard.general.string = conversation.title
             HapticEngine.shared.play(.confirmation)
         }
-        if conversation.participants.count == 1, let handle = conversation.participants.first?.handle, !handle.isEmpty {
-            Button("Copy @\(handle.hasPrefix("@") ? String(handle.dropFirst()) : handle)", systemImage: "at") {
-                UIPasteboard.general.string = handle.hasPrefix("@") ? handle : "@\(handle)"
-                HapticEngine.shared.play(.confirmation)
-            }
+        if canLeave(conversation) {
+            Button("Leave Group", role: .destructive) { leaveConfirm = conversation }
         }
-        if let body = conversation.lastMessage?.body, !body.isEmpty {
-            Button("Copy Last Message", systemImage: "text.bubble") {
-                UIPasteboard.general.string = body
-                HapticEngine.shared.play(.confirmation)
+        Button("Cancel", role: .cancel) {}
+    }
+
+    private func setSelecting(_ on: Bool) {
+        HapticEngine.shared.play(.selection)
+        selecting = on
+        if !on { selectedIDs = [] }
+    }
+
+    /// Round 61: the ••• menu in three sections: New, View, Settings.
+    @ViewBuilder
+    private var inboxOptionsMenu: some View {
+        Section("New") {
+            Button { startNewChat() } label: { Label("Chat", systemImage: "message.badge.plus") }
+            if app.messaging.capabilities.groups {
+                Button { startNewGroup() } label: { Label("Group", systemImage: "person.2.badge.plus") }
             }
+            Button { startNewFolder() } label: { Label("Folder", systemImage: "folder.badge.plus") }
         }
-        if app.messaging.capabilities.mute {
-            Button(conversation.isMuted ? "Unmute" : "Mute…", systemImage: conversation.isMuted ? "bell" : "bell.slash") {
-                if conversation.isMuted {
-                    Task { await app.messaging.unmuteNow(conversation.id) }
-                } else {
-                    muteSheetIDs = [conversation.id]
+        Section("View") {
+            Button { setSelecting(true) } label: { Label("Select Chats", systemImage: "checkmark.circle") }
+            Button { searchFocusTick &+= 1 } label: { Label("Search", systemImage: "magnifyingglass") }
+            if app.messaging.capabilities.markRead {
+                Button { Task { await app.messaging.markAllVisibleRead() } } label: {
+                    Label("Mark All as Read", systemImage: "checkmark.message")
                 }
             }
-        }
-        if app.messaging.capabilities.archive, !app.messaging.isArchived(conversation.id) {
-            Button("Archive", systemImage: "archivebox") {
-                Task { await app.messaging.archive(conversation.id) }
+            Button { showFilterChips.toggle() } label: {
+                Label(showFilterChips ? "Hide Filter Chips" : "Show Filter Chips", systemImage: "line.3.horizontal.decrease")
             }
         }
-        Button("Move to folder…", systemImage: "folder") { folderSheetIDs = [conversation.id] }
-        Button(app.messaging.isHidden(conversation.id) ? "Unhide" : "Hide", systemImage: app.messaging.isHidden(conversation.id) ? "eye" : "eye.slash") {
-            if app.messaging.isHidden(conversation.id) {
-                app.messaging.unhide(conversation.id)
-            } else {
-                Task { await hideSelected(ids: [conversation.id]) }
+        Section("Settings") {
+            Button { app.navigation.push(.settings(.chats(.root))) } label: {
+                Label("Chat Settings", systemImage: "gearshape")
+            }
+            Button { showsQuickReactions = true } label: {
+                Label("Quick Reactions", systemImage: "face.smiling")
+            }
+            Button { showsModulaNumber = true } label: {
+                Label("Modula Number", systemImage: "circle.grid.3x3")
+            }
+            Button {
+                if let hub { hub.showHome(.voice) } else { app.navigation.push(.messages(.calls)) }
+            } label: {
+                Label("Calls", systemImage: "phone")
             }
         }
+    }
+
+    /// Round 61: + in the header group. Tap starts a chat; long-press offers Group or Folder.
+    private var inboxCreateMenu: some View {
+        Menu {
+            if app.messaging.capabilities.groups {
+                Button { startNewGroup() } label: { Label("New Group", systemImage: "person.2.badge.plus") }
+            }
+            Button { startNewFolder() } label: { Label("New Folder", systemImage: "folder.badge.plus") }
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.bold))
+                .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
+                .contentShape(Rectangle())
+        } primaryAction: {
+            startNewChat()
+        }
+        .accessibilityLabel("New chat")
+        .accessibilityHint("Touch and hold for a new group or folder")
+        .accessibilityIdentifier("communication.create")
+    }
+
+    private func startNewChat() {
+        HapticEngine.shared.play(.navigation)
+        if let hub { hub.showNewChat = true } else { showCompose = true }
+    }
+
+    private func startNewGroup() {
+        HapticEngine.shared.play(.navigation)
+        if let hub { hub.showNewGroup = true } else { showNewGroup = true }
+    }
+
+    private func startNewFolder() {
+        HapticEngine.shared.play(.navigation)
+        if let hub { hub.showManageFolders = true } else { managingFolders = true }
     }
 
     /// Instagram/WhatsApp pattern: strangers wait behind one calm row instead of mixing into chats
@@ -1072,44 +1267,27 @@ struct ConversationListView: View {
     }
 
     /// Settings › Gestures › "Swipe left on a chat": the standard set, or one action first (full swipe) then the rest.
+    /// Round 61: trailing swipe = Archive (full swipe, with Undo) · Mute · More. A chosen
+    /// Settings › Gestures action still leads. One set of colours: accent, black/white, grey.
     @ViewBuilder
     private func trailingSwipe(_ conversation: Conversation) -> some View {
-        if let first = InboxSwipeAction(rawValue: trailingSwipeRaw) {
-            swipeButton(first, conversation)
-            ForEach([InboxSwipeAction.pin, .archive, .mute].filter { $0 != first }) { swipeButton($0, conversation) }
-        } else {
-                        Button {
-                            togglePin(conversation)
-                        } label: {
-                            Label(app.messaging.isPinned(conversation.id) ? "Unpin" : "Pin",
-                                  systemImage: app.messaging.isPinned(conversation.id) ? "pin.slash.fill" : "pin.fill")
-                        }
-                        .tint(.primary)
-                        if app.messaging.capabilities.archive {
-                            Button {
-                                archiveWithUndo(conversation)
-                            } label: { Label("Archive", systemImage: "archivebox.fill") }
-                            .tint(.indigo)
-                        }
-                        if app.messaging.capabilities.mute {
-                            Button {
-                                Task { await app.messaging.toggleMute(conversation.id) }
-                            } label: {
-                                Label(conversation.isMuted ? "Unmute" : "Mute", systemImage: conversation.isMuted ? "bell.fill" : "bell.slash.fill")
-                            }
-                            .tint(.gray)
-                        } else if let person = conversation.participants.first {
-                            Button {
-                                app.navigation.push(.profile(person.id, .overview))
-                            } label: { Label("Profile", systemImage: "person.crop.circle") }
-                            .tint(.gray)
-                        }
-                            }
+        let order = InboxSwipeAction.trailingOrder(first: InboxSwipeAction(rawValue: trailingSwipeRaw),
+                                                   canArchive: app.messaging.capabilities.archive,
+                                                   canMute: app.messaging.capabilities.mute)
+        ForEach(order) { swipeButton($0, conversation) }
+        Button {
+            HapticEngine.shared.play(.selection)
+            moreFor = conversation
+        } label: { Label("More", systemImage: "ellipsis.circle.fill") }
+        .tint(Color(uiColor: .systemGray))
     }
 
-    /// Settings › Gestures › "Swipe right on a chat": Read/Unread (default), Pin, Mute or Archive.
+    /// Round 61: leading swipe = the chosen action (Read/Unread by default, full swipe) + Pin.
+    @ViewBuilder
     private func leadingSwipe(_ conversation: Conversation) -> some View {
-        swipeButton(InboxSwipeAction(rawValue: leadingSwipeRaw) ?? .readToggle, conversation)
+        ForEach(InboxSwipeAction.leadingOrder(first: InboxSwipeAction(rawValue: leadingSwipeRaw) ?? .readToggle)) {
+            swipeButton($0, conversation)
+        }
     }
 
     @ViewBuilder
@@ -1120,15 +1298,18 @@ struct ConversationListView: View {
                 Label(app.messaging.isPinned(conversation.id) ? "Unpin" : "Pin",
                       systemImage: app.messaging.isPinned(conversation.id) ? "pin.slash.fill" : "pin.fill")
             }
-            .tint(.primary)
+            .tint(Color(uiColor: .darkGray))
         case .mute where app.messaging.capabilities.mute:
-            Button { Task { await app.messaging.toggleMute(conversation.id) } } label: {
+            Button {
+                HapticEngine.shared.play(.selection)
+                Task { await app.messaging.toggleMute(conversation.id) }
+            } label: {
                 Label(conversation.isMuted ? "Unmute" : "Mute", systemImage: conversation.isMuted ? "bell.fill" : "bell.slash.fill")
             }
-            .tint(.gray)
+            .tint(Color(uiColor: .darkGray))
         case .archive where app.messaging.capabilities.archive:
             Button { archiveWithUndo(conversation) } label: { Label("Archive", systemImage: "archivebox.fill") }
-                .tint(.indigo)
+                .tint(.primary)
         default:
             // Fix: the swipe ignored the on-device "marked unread" flag (the row showed a dot but the swipe
             // offered "Unread" again), and offered nothing when the server can't mark unread. It now
@@ -1150,7 +1331,7 @@ struct ConversationListView: View {
                     if server { Task { await app.messaging.markConversationUnread(conversation.id) } }
                     else { MessagingExtras.shared.markUnread(conversation.id) }
                 } label: { Label("Unread", systemImage: "message.badge.filled.fill") }
-                .tint(.blue)
+                .tint(.primary)
             case .none:
                 EmptyView()
             }
@@ -1161,10 +1342,12 @@ struct ConversationListView: View {
     private func archiveWithUndo(_ conversation: Conversation) {
         let id = conversation.id
         let title = app.messaging.title(for: conversation)
+        HapticEngine.shared.play(.confirmation)
         Task {
             await app.messaging.archive(id)
             guard app.messaging.isArchived(id) else { return }
             ModulaToastCenter.shared.show("Archived \(title)", symbol: "archivebox", actionTitle: "Undo") {
+                HapticEngine.shared.play(.selection)
                 Task { await app.messaging.unarchive(id) }
             }
         }
@@ -1327,6 +1510,8 @@ struct MessagesGlassSearchField: View {
     var prompt = "Search"
     /// Thread search uses a single Cancel beside the field, so the in-field clear is hidden there.
     var showsClear = true
+    /// Round 61: each change focuses the field (pull-to-search, "Search" in a menu).
+    var focusTick = 0
     @FocusState private var focused: Bool
     var body: some View {
         HStack(spacing: 8) {
@@ -1343,6 +1528,7 @@ struct MessagesGlassSearchField: View {
         .modulaGlass(in: Capsule(), interactive: true)
         .contentShape(Capsule())
         .onTapGesture { focused = true }
+        .onChange(of: focusTick) { _, _ in focused = true }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("messages.search")
     }
@@ -1401,8 +1587,8 @@ struct ConversationRow: View {
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
                 titleLayout {
                     Text(MessageSearchHighlight.attributed(app.messaging.title(for: conversation), query: app.messaging.conversationQuery, accent: accent))
-                        .font(.body.weight(unread ? .semibold : .medium))
-                        .lineLimit(1)
+                        .font(.body.weight(unread ? .bold : .medium))
+                        .fixedSize(horizontal: false, vertical: true)
                         // The name keeps its room while a swipe narrows the row; the time gives way first.
                         .layoutPriority(1)
                     if isGroup {
@@ -1414,7 +1600,9 @@ struct ConversationRow: View {
                             .accessibilityHidden(true)
                     }
                     if pinned {
-                        Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.primary)
+                        // Round 61: a quiet pin, not a black one.
+                        Image(systemName: "pin.fill").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(45))
                             .accessibilityHidden(true)
                     }
                     if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
@@ -7734,6 +7922,23 @@ struct BubbleRowKey: Equatable, Sendable {
 /// The chat-list swipe-right action (Settings › Gestures).
 enum InboxSwipeAction: String, CaseIterable, Identifiable {
     case readToggle, pin, mute, archive
+
+    /// Round 61: trailing = the chosen action first (it full-swipes), then Archive and Mute when
+    /// the server has them; never Pin twice (Pin lives on the leading edge).
+    static func trailingOrder(first: InboxSwipeAction?, canArchive: Bool, canMute: Bool) -> [InboxSwipeAction] {
+        var order: [InboxSwipeAction] = []
+        if let first { order.append(first) }
+        if canArchive, !order.contains(.archive) { order.append(.archive) }
+        if canMute, !order.contains(.mute) { order.append(.mute) }
+        return order.filter { ($0 != .archive || canArchive) && ($0 != .mute || canMute) }
+    }
+
+    /// Round 61: leading = the chosen action (full swipe), then Pin and Read/Unread, no repeats.
+    static func leadingOrder(first: InboxSwipeAction) -> [InboxSwipeAction] {
+        var order = [first]
+        for item in [InboxSwipeAction.readToggle, .pin] where !order.contains(item) { order.append(item) }
+        return order
+    }
     static let storageKey = "messages.swipe.leading"
     static let trailingKey = "messages.swipe.trailing"
     var id: String { rawValue }
@@ -7756,5 +7961,14 @@ struct ChatHeaderGlassGroup: ViewModifier {
         } else {
             content.modulaGlass(in: Capsule(), interactive: true)
         }
+    }
+}
+
+
+/// Round 61: what a second tap on Chats scrolls to: the top when scrolled, else the first unread.
+enum InboxReselect {
+    static func target(scrolled: Bool, firstUnread: ConversationID?, top: String) -> AnyHashable {
+        if !scrolled, let firstUnread { return AnyHashable(firstUnread) }
+        return AnyHashable(top)
     }
 }
