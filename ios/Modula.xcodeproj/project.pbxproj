@@ -51,6 +51,7 @@
 		1F76AA4C8DC443FCB5FC1A88 /* MOL03CollectionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB25E8A04206BDEB7E638589 /* MOL03CollectionUITests.swift */; };
 		FDC284496D5DDE2DAD15DDA7 /* MOL03StudioScenarioUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2F2D14BF452AED37D6578EE /* MOL03StudioScenarioUITests.swift */; };
 		17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 775DC34FE761435741076D26 /* MOL01Tests.swift */; };
+		70848D4DA9D9A80B2A4A5A29 /* Round36Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E0161FE70848D4DA9D9A80B /* Round36Tests.swift */; };
 		A1B2C3D4E5F6A7B8C9D0E103 /* MOL02Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6A7B8C9D0E104 /* MOL02Tests.swift */; };
 		84BBACB941ED587B4B71B874 /* MOL03AmbienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 545EE2428098F54A19A0941E /* MOL03AmbienceTests.swift */; };
 		62D3D0D71B5DC53EE0B5D964 /* MOL03WorldTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A7C648C50ADD49BC9E0FB56 /* MOL03WorldTests.swift */; };
@@ -549,6 +550,7 @@
 		86AE9CE3D8D48FA20E66AA9A /* MessagingExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E1CF86DFEFFA5065D46300A /* MessagingExtrasViews.swift */; };
 		E631A3A3426EFE9607694B52 /* MessagingExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D369D2D195241ABABFDED8 /* MessagingExtras.swift */; };
 		C0MSGV3100000000000011 /* MessagingRealtime.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MSGV3100000000000001 /* MessagingRealtime.swift */; };
+		04A2582BD791F0AB6E6BB946 /* InboxRowExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8B82DB904A2582BD791F0AB /* InboxRowExtras.swift */; };
 		C0MSGV3100000000000012 /* MessagingV3Views.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MSGV3100000000000002 /* MessagingV3Views.swift */; };
 		N50100000000000000000008 /* InMailModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000008 /* InMailModels.swift */; };
 		N50100000000000000000009 /* InMailRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000009 /* InMailRepository.swift */; };
@@ -697,6 +699,7 @@
 		FB25E8A04206BDEB7E638589 /* MOL03CollectionUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MOL03CollectionUITests.swift; sourceTree = "<group>"; };
 		A2F2D14BF452AED37D6578EE /* MOL03StudioScenarioUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MOL03StudioScenarioUITests.swift; sourceTree = "<group>"; };
 		775DC34FE761435741076D26 /* MOL01Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL01Tests.swift; sourceTree = "<group>"; };
+		4E0161FE70848D4DA9D9A80B /* Round36Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round36Tests.swift; path = Round36Tests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6A7B8C9D0E104 /* MOL02Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL02Tests.swift; sourceTree = "<group>"; };
 		545EE2428098F54A19A0941E /* MOL03AmbienceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03AmbienceTests.swift; sourceTree = "<group>"; };
 		3A7C648C50ADD49BC9E0FB56 /* MOL03WorldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03WorldTests.swift; sourceTree = "<group>"; };
@@ -1200,6 +1203,7 @@
 		1E1CF86DFEFFA5065D46300A /* MessagingExtrasViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingExtrasViews.swift; path = Features/Messages/MessagingExtrasViews.swift; sourceTree = "<group>"; };
 		D7D369D2D195241ABABFDED8 /* MessagingExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingExtras.swift; path = Features/Messages/MessagingExtras.swift; sourceTree = "<group>"; };
 		C0MSGV3100000000000001 /* MessagingRealtime.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingRealtime.swift; path = Features/Messages/MessagingRealtime.swift; sourceTree = "<group>"; };
+		E8B82DB904A2582BD791F0AB /* InboxRowExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InboxRowExtras.swift; path = Features/Messages/InboxRowExtras.swift; sourceTree = "<group>"; };
 		C0MSGV3100000000000002 /* MessagingV3Views.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingV3Views.swift; path = Features/Messages/MessagingV3Views.swift; sourceTree = "<group>"; };
 		N40100000000000000000008 /* InMailModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InMailModels.swift; path = Features/InMail/InMailModels.swift; sourceTree = "<group>"; };
 		N40100000000000000000009 /* InMailRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InMailRepository.swift; path = Features/InMail/InMailRepository.swift; sourceTree = "<group>"; };
@@ -1368,6 +1372,7 @@
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
+				4E0161FE70848D4DA9D9A80B /* Round36Tests.swift */,
 				A1B2C3D4E5F6A7B8C9D0E104 /* MOL02Tests.swift */,
 				545EE2428098F54A19A0941E /* MOL03AmbienceTests.swift */,
 				3A7C648C50ADD49BC9E0FB56 /* MOL03WorldTests.swift */,
@@ -1572,6 +1577,7 @@
 				1E1CF86DFEFFA5065D46300A /* MessagingExtrasViews.swift */,
 				D7D369D2D195241ABABFDED8 /* MessagingExtras.swift */,
 				C0MSGV3100000000000001 /* MessagingRealtime.swift */,
+				E8B82DB904A2582BD791F0AB /* InboxRowExtras.swift */,
 				CA1100000000000000000001 /* CallModels.swift */,
 				CA1100000000000000000002 /* CallRepository.swift */,
 				CA1100000000000000000003 /* CallSignallingClient.swift */,
@@ -2342,6 +2348,7 @@
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
+				70848D4DA9D9A80B2A4A5A29 /* Round36Tests.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E103 /* MOL02Tests.swift in Sources */,
 				84BBACB941ED587B4B71B874 /* MOL03AmbienceTests.swift in Sources */,
 				62D3D0D71B5DC53EE0B5D964 /* MOL03WorldTests.swift in Sources */,
@@ -2523,6 +2530,7 @@
 				86AE9CE3D8D48FA20E66AA9A /* MessagingExtrasViews.swift in Sources */,
 				E631A3A3426EFE9607694B52 /* MessagingExtras.swift in Sources */,
 				C0MSGV3100000000000011 /* MessagingRealtime.swift in Sources */,
+				04A2582BD791F0AB6E6BB946 /* InboxRowExtras.swift in Sources */,
 				CA1200000000000000000001 /* CallModels.swift in Sources */,
 				CA1200000000000000000002 /* CallRepository.swift in Sources */,
 				CA1200000000000000000003 /* CallSignallingClient.swift in Sources */,
