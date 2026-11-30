@@ -227,15 +227,37 @@ struct ModulaPhotoGrid: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Expand library")
             }
+            // Round 39: n/max counter + Clear while picking several; Add is black/white, never the accent.
+            if let counter = ComposeSelectionCounter.text(count: selection.count, max: maxSelection) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { selection = [] }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: counter).monospacedDigit()
+                        Image(systemName: "xmark").font(.caption2.weight(.bold))
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+                .accessibilityLabel("Clear selection")
+                .accessibilityValue("\(selection.count) of \(maxSelection) selected")
+                .accessibilityIdentifier("photogrid.clear")
+            }
             Button {
                 onAdd()
             } label: {
                 Text(selection.isEmpty ? "Add" : "Add \(selection.count)")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(selection.isEmpty ? Color.primary.opacity(0.75) : .white)
+                    .foregroundStyle(selection.isEmpty ? Color.primary.opacity(0.75) : Color.modulaOnPrimary)
+                    .contentTransition(.numericText())
                     .padding(.horizontal, 14).frame(height: 34)
-                    .background { if !selection.isEmpty { Capsule().fill(accent) } }
-                    .modulaGlass(in: Capsule(), interactive: !selection.isEmpty, tint: selection.isEmpty ? nil : accent, prominent: !selection.isEmpty)
+                    .background { if !selection.isEmpty { Capsule().fill(Color.modulaPrimaryFill) } }
+                    .modulaGlass(in: Capsule(), interactive: !selection.isEmpty, prominent: !selection.isEmpty)
             }
             .buttonStyle(.plain)
             .disabled(selection.isEmpty)
