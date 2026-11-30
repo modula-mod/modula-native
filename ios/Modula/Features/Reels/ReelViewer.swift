@@ -364,7 +364,7 @@ struct ReelPageView: View {
             }
             if !clearDisplay, !holdPaused {
                 HStack(alignment: .bottom, spacing: 0) {
-                    ReelCaptionBlock(reel: reel, showsCaption: captionsOn)
+                    ReelCaptionBlock(reel: reel, showsCaption: captionsOn, isPlaying: playback.state == .playing && isActive)
                         .padding(.leading, 14)
                         .padding(.bottom, 56)
                     Spacer(minLength: 8)
