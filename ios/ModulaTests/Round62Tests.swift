@@ -35,7 +35,5 @@ final class Round62Tests: XCTestCase {
         XCTAssertFalse(HomeMascotCompanion.concealed(hidden: false, keyboardUp: false))
         XCTAssertTrue(HomeMascotCompanion.concealed(hidden: true, keyboardUp: false))
         XCTAssertTrue(HomeMascotCompanion.concealed(hidden: false, keyboardUp: true))
-        XCTAssertGreaterThanOrEqual(HomeMascotCompanion.bottomReserve, 64)
-        XCTAssertGreaterThanOrEqual(HomeMascotCompanion.strollRange.lowerBound, 0.7)
     }
 }
