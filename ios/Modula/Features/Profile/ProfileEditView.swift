@@ -16,6 +16,7 @@ struct ProfileEditView: View {
 
     private enum Field: Hashable { case name, headline, bio }
     private static let bioLimit = 160
+    private static let headlineLimit = 80
 
     private var editing: ProfileEditingState { app.profile.editing }
     private var draft: ProfileEditDraft? { editing.draft }
@@ -42,6 +43,7 @@ struct ProfileEditView: View {
 
                 VStack(alignment: .leading, spacing: 18) {
                     statusBanner
+                    changesCard
                     card("Profile") { identityRows }
                     card("About") { aboutRows }
                     card("Look") { lookRows }
@@ -312,11 +314,17 @@ struct ProfileEditView: View {
         if customization.headlineWritable {
             Divider()
             row("Headline") {
-                TextField("What you do", text: headlineBinding)
-                    .submitLabel(.next)
-                    .focused($focus, equals: .headline)
-                    .onSubmit { advanceFocus() }
-                    .accessibilityIdentifier("profile.edit.headline")
+                HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
+                    TextField("What you do", text: headlineBinding)
+                        .submitLabel(.next)
+                        .focused($focus, equals: .headline)
+                        .onSubmit { advanceFocus() }
+                        .accessibilityIdentifier("profile.edit.headline")
+                    let count = draft?.headline.count ?? 0
+                    if count >= Self.headlineLimit - 20 {
+                        ProfileFieldCounter(count: count, limit: Self.headlineLimit)
+                    }
+                }
             }
         }
     }
@@ -329,12 +337,7 @@ struct ProfileEditView: View {
                 .focused($focus, equals: .bio)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("profile.edit.bio")
-            let count = draft?.bio.count ?? 0
-            Text("\(count)/\(Self.bioLimit)")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(count >= Self.bioLimit ? Color.orange : Color.secondary)
-                .contentTransition(.numericText())
-                .accessibilityLabel("\(Self.bioLimit - count) characters left")
+            ProfileFieldCounter(count: draft?.bio.count ?? 0, limit: Self.bioLimit)
         }
         .padding(.vertical, 10)
         Divider()
@@ -363,7 +366,7 @@ struct ProfileEditView: View {
                     Text(frameSummary)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(Color.primary.opacity(0.7))
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -439,6 +442,40 @@ struct ProfileEditView: View {
         }
     }
 
+    /// Round 54: what you've changed, as chips; tapping one puts just that field back.
+    @ViewBuilder
+    private var changesCard: some View {
+        if editing.isDirty, let draft, let liveProfile {
+            let original = ProfileEditDraft.from(liveProfile)
+            let fields = draft.changedFields(from: original)
+            if !fields.isEmpty {
+                card("Unsaved changes") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: ModulaSpacing.xs) {
+                            ForEach(fields) { field in
+                                ModulaChip(title: field.title, selected: false, symbol: "arrow.uturn.backward", size: .small) {
+                                    revert(field, to: original)
+                                }
+                                .accessibilityHint("Puts your \(field.title.lowercased()) back")
+                            }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .accessibilityIdentifier("profile.edit.changes")
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func revert(_ field: ProfileEditField, to original: ProfileEditDraft) {
+        HapticEngine.shared.play(.selection)
+        withAnimation(spring) {
+            app.profile.updateEditingDraft { $0.revert(field, from: original) }
+        }
+        app.navigation.flash("\(field.title) put back", symbol: "arrow.uturn.backward")
+    }
+
     // MARK: Bindings
 
     private var displayNameBinding: Binding<String> {
@@ -468,7 +505,10 @@ struct ProfileEditView: View {
     private var headlineBinding: Binding<String> {
         Binding(
             get: { draft?.headline ?? "" },
-            set: { value in app.profile.updateEditingDraft { $0.headline = value } }
+            set: { value in
+                let clamped = String(value.prefix(Self.headlineLimit))
+                app.profile.updateEditingDraft { $0.headline = clamped }
+            }
         )
     }
 
