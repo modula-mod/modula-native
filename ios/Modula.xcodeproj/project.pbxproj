@@ -249,6 +249,7 @@
 		490B3AA11BC41A7FD192FAA4 /* ModulaBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35DD2D0F98FBF95AC2D68618 /* ModulaBridge.swift */; };
 		49EEDF050005D21A42086711 /* NodusKnowledgeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAC389B69B72346128446B86 /* NodusKnowledgeStore.swift */; };
 		4D06B1162F85CC39C781DF95 /* ShellComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C4472E61C35766446322975 /* ShellComponents.swift */; };
+		86490CE17BE2CC4CB60E1B35 /* ModulaLinkRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1069C57A86490CE17BE2CC4C /* ModulaLinkRow.swift */; };
 		4EC787BD49EB76EFD20BBBDC /* IntelligenceProviderRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E8222C6157A7DA2FB3345B /* IntelligenceProviderRegistry.swift */; };
 		5AF827934E990FCCD5C8DF02 /* ActivityModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8009D43EDDFCEAF03135C2 /* ActivityModels.swift */; };
 		621AE10B4F19084EEA69EC8C /* IntelligenceDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 481FF6EED52E2B1FCE86E53D /* IntelligenceDiagnostics.swift */; };
@@ -600,6 +601,7 @@
 		90C7382C64769C634B667E69 /* Round52Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE4C640E90C7382C64769C63 /* Round52Tests.swift */; };
 		37F6B6F6E2C754E37F355156 /* Round53Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11399C237F6B6F6E2C754E3 /* Round53Tests.swift */; };
 		BFB70624B9C6E27E224E3CC5 /* Round54Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FF0B114BFB70624B9C6E27E /* Round54Tests.swift */; };
+		D23B13CE2BF6CC15759BF0A5 /* Round55Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9350EC5AD23B13CE2BF6CC15 /* Round55Tests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
@@ -919,6 +921,7 @@
 		6892B51E34CC27875E30261C /* Pods-ModulaTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ModulaTests.release.xcconfig"; path = "Target Support Files/Pods-ModulaTests/Pods-ModulaTests.release.xcconfig"; sourceTree = "<group>"; };
 		69B093117E45986E847387DC /* GeneratedDesignContract.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GeneratedDesignContract.swift; path = DesignSystem/Tokens/GeneratedDesignContract.swift; sourceTree = "<group>"; };
 		6C4472E61C35766446322975 /* ShellComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellComponents.swift; path = DesignSystem/ShellComponents.swift; sourceTree = "<group>"; };
+		1069C57A86490CE17BE2CC4C /* ModulaLinkRow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaLinkRow.swift; path = DesignSystem/ModulaLinkRow.swift; sourceTree = "<group>"; };
 		758119BBED952BE097030AE2 /* NodusKnowledgeImporter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusKnowledgeImporter.swift; path = Core/Intelligence/Nodus/Knowledge/NodusKnowledgeImporter.swift; sourceTree = "<group>"; };
 		7658F204F337CC6A7FAA4441 /* Pods-Modula-ModulaTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Modula-ModulaTests.release.xcconfig"; path = "Target Support Files/Pods-Modula-ModulaTests/Pods-Modula-ModulaTests.release.xcconfig"; sourceTree = "<group>"; };
 		790594A395FC6962F78767AC /* Modula.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Modula.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -1285,6 +1288,7 @@
 		BE4C640E90C7382C64769C63 /* Round52Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round52Tests.swift; path = Round52Tests.swift; sourceTree = "<group>"; };
 		D11399C237F6B6F6E2C754E3 /* Round53Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round53Tests.swift; path = Round53Tests.swift; sourceTree = "<group>"; };
 		9FF0B114BFB70624B9C6E27E /* Round54Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round54Tests.swift; path = Round54Tests.swift; sourceTree = "<group>"; };
+		9350EC5AD23B13CE2BF6CC15 /* Round55Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round55Tests.swift; path = Round55Tests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
@@ -1448,6 +1452,7 @@
 				BE4C640E90C7382C64769C63 /* Round52Tests.swift */,
 				D11399C237F6B6F6E2C754E3 /* Round53Tests.swift */,
 				9FF0B114BFB70624B9C6E27E /* Round54Tests.swift */,
+				9350EC5AD23B13CE2BF6CC15 /* Round55Tests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
@@ -2020,6 +2025,7 @@
 				F8010000000000000000000A /* AdvancedInteractionCollectionCatalog.swift */,
 				F8010000000000000000000B /* AdvancedInteractionMediaCatalog.swift */,
 				6C4472E61C35766446322975 /* ShellComponents.swift */,
+				1069C57A86490CE17BE2CC4C /* ModulaLinkRow.swift */,
 				69B093117E45986E847387DC /* GeneratedDesignContract.swift */,
 				15D7EBEF5CC806F4A3DB8FD2 /* AccountSettingsView.swift */,
 				7D8009D43EDDFCEAF03135C2 /* ActivityModels.swift */,
@@ -2456,6 +2462,7 @@
 				90C7382C64769C634B667E69 /* Round52Tests.swift in Sources */,
 				37F6B6F6E2C754E37F355156 /* Round53Tests.swift in Sources */,
 				BFB70624B9C6E27E224E3CC5 /* Round54Tests.swift in Sources */,
+				D23B13CE2BF6CC15759BF0A5 /* Round55Tests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
@@ -2927,6 +2934,7 @@
 				C8F1A02D3E4B5C6D7E8F9012 /* ShellScenes.swift in Sources */,
 				D91AB23E4F5C6D7E8091A012 /* SproutStickerPack.swift in Sources */,
 				4D06B1162F85CC39C781DF95 /* ShellComponents.swift in Sources */,
+				86490CE17BE2CC4CB60E1B35 /* ModulaLinkRow.swift in Sources */,
 				D5010000000000000000001B /* ModulaPullActions.swift in Sources */,
 				D5010000000000000000001C /* ModulaPullEffects.metal in Sources */,
 				9B142191BFBCE380907C8378 /* GeneratedDesignContract.swift in Sources */,

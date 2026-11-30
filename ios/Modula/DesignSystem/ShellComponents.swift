@@ -642,16 +642,20 @@ struct Lab30DraftTrayView: View {
     var body: some View {
         if !tray.drafts.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ModulaSpacing.xs) {
+                // Round 55: cards top-align and wrap their text (no 2-line cut-off).
+                HStack(alignment: .top, spacing: ModulaSpacing.xs) {
                     ForEach(tray.drafts) { d in
                         Button { onPick(d) } label: {
                             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                                Text(d.text).lineLimit(2).font(.footnote)
+                                Text(d.text).font(.footnote)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Text(d.updated, style: .relative).font(.caption2).foregroundStyle(.secondary)
                             }
                             .frame(width: 150, alignment: .leading).padding(10)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("Opens this draft")
                         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                         .contextMenu { Button("Delete draft", systemImage: "trash", role: .destructive) { tray.remove(d) } }
                     }

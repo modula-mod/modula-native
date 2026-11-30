@@ -1286,9 +1286,9 @@ struct ModulaInAppBrowserView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(chat.senderName.map { "Shared by \($0)" } ?? "Shared in a chat")
                         .font(.footnote.weight(.semibold))
-                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let title = chat.chatTitle, !title.isEmpty, title != chat.senderName {
-                        Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(title).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
@@ -1629,7 +1629,7 @@ private struct ModulaReaderView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 if let byline = article.byline, !byline.isEmpty {
-                    Text(byline).lineLimit(1).minimumScaleFactor(0.75)
+                    Text(byline).fixedSize(horizontal: false, vertical: true)
                     Text("·")
                 }
                 Text("\(readingMinutes) min read")
@@ -1760,31 +1760,69 @@ enum ModulaBrowserHistory {
         var title: String?
         var visitedAt: Date
         var id: String { url.absoluteString }
+        /// Page title, else host, else the full address.
+        var displayTitle: String { title?.isEmpty == false ? title! : (url.host ?? url.absoluteString) }
+    }
+
+    /// Round 55: History grouped by day for the History sheet.
+    struct DaySection: Identifiable {
+        let title: String
+        let entries: [Entry]
+        var id: String { title }
     }
 
     private static let key = "browser.history.v1"
+    /// Round 55: decoded once per launch on the main actor (every page load and both history sheets
+    /// used to re-decode up to 150 entries of JSON).
+    @MainActor private static var cached: [Entry]?
 
-    static func load() -> [Entry] {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    @MainActor static func load() -> [Entry] {
+        if let cached { return cached }
+        let decoded = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
+        cached = decoded
+        return decoded
     }
 
-    static func record(_ url: URL, title: String?) {
+    @MainActor private static func store(_ items: [Entry]) {
+        cached = items
+        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    @MainActor static func record(_ url: URL, title: String?) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         var items = load().filter { $0.url != url }
         items.insert(Entry(url: url, title: title, visitedAt: .now), at: 0)
-        if let data = try? JSONEncoder().encode(Array(items.prefix(150))) { UserDefaults.standard.set(data, forKey: key) }
+        store(Array(items.prefix(150)))
     }
 
-    static func clear() {
+    @MainActor static func clear() {
+        cached = []
         UserDefaults.standard.removeObject(forKey: key)
         // Clearing history also forgets where you stopped reading.
         ModulaBrowserReadingPosition.clearAll()
     }
 
-    static func remove(_ ids: Set<String>) {
-        let items = load().filter { !ids.contains($0.id) }
-        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: key) }
+    @MainActor static func remove(_ ids: Set<String>) {
+        store(load().filter { !ids.contains($0.id) })
+    }
+
+    /// Round 55: "Clear Last Hour" / "Clear Today" — drops visits at or after `date`.
+    @MainActor static func remove(since date: Date) {
+        store(load().filter { $0.visitedAt < date })
+    }
+
+    /// Today / Yesterday / Earlier, newest first, empty groups dropped.
+    static func sections(_ entries: [Entry], now: Date = .now, calendar: Calendar = .current) -> [DaySection] {
+        let today = calendar.startOfDay(for: now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        var todays: [Entry] = [], yesterdays: [Entry] = [], earlier: [Entry] = []
+        for entry in entries {
+            if entry.visitedAt >= today { todays.append(entry) }
+            else if entry.visitedAt >= yesterday { yesterdays.append(entry) }
+            else { earlier.append(entry) }
+        }
+        return [DaySection(title: "Today", entries: todays), DaySection(title: "Yesterday", entries: yesterdays), DaySection(title: "Earlier", entries: earlier)]
+            .filter { !$0.entries.isEmpty }
     }
 }
 
@@ -1792,6 +1830,7 @@ private struct ModulaBrowserHistoryView: View {
     var onOpen: (URL) -> Void
     @State private var entries = ModulaBrowserHistory.load()
     @State private var query = ""
+    @State private var confirmsClear = false
     @Environment(\.dismiss) private var dismiss
 
     /// Search by title or address (local only).
@@ -1809,25 +1848,9 @@ private struct ModulaBrowserHistoryView: View {
                 } else if shown.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
-                ForEach(shown) { entry in
-                    Button { onOpen(entry.url) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title?.isEmpty == false ? entry.title! : (entry.url.host ?? entry.url.absoluteString)).lineLimit(1)
-                            Text("\(entry.url.host ?? "") · \(entry.visitedAt.formatted(.relative(presentation: .named)))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            ModulaBrowserHistory.remove([entry.id])
-                            entries.removeAll { $0.id == entry.id }
-                            HapticEngine.shared.play(.selection)
-                        } label: { Label("Delete", systemImage: "trash") }
-                    }
-                    .contextMenu {
-                        Button { UIPasteboard.general.url = entry.url } label: { Label("Copy link", systemImage: "link") }
-                        ShareLink(item: entry.url) { Label("Share", systemImage: "square.and.arrow.up") }
+                ForEach(ModulaBrowserHistory.sections(shown)) { section in
+                    Section(section.title) {
+                        ForEach(section.entries) { entry in historyRow(entry) }
                     }
                 }
             }
@@ -1837,14 +1860,49 @@ private struct ModulaBrowserHistoryView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .destructiveAction) {
-                    Button("Clear", role: .destructive) {
-                        ModulaBrowserHistory.clear()
-                        entries = []
-                        HapticEngine.shared.play(.success)
-                    }
-                    .disabled(entries.isEmpty)
+                    Button("Clear", role: .destructive) { confirmsClear = true }
+                        .disabled(entries.isEmpty)
                 }
             }
+            .confirmationDialog("Clear history", isPresented: $confirmsClear, titleVisibility: .visible) {
+                Button("Clear Last Hour", role: .destructive) { clear(since: Date().addingTimeInterval(-3_600)) }
+                Button("Clear Today", role: .destructive) { clear(since: Calendar.current.startOfDay(for: .now)) }
+                Button("Clear All History", role: .destructive) {
+                    ModulaBrowserHistory.clear()
+                    entries = []
+                    HapticEngine.shared.play(.success)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("History stays on this device only.")
+            }
+        }
+    }
+
+    private func clear(since date: Date) {
+        ModulaBrowserHistory.remove(since: date)
+        entries = ModulaBrowserHistory.load()
+        HapticEngine.shared.play(.success)
+    }
+
+    private func historyRow(_ entry: ModulaBrowserHistory.Entry) -> some View {
+        Button { onOpen(entry.url) } label: {
+            ModulaLinkRow(
+                title: entry.displayTitle,
+                subtitle: "\(entry.url.host ?? "") · \(entry.visitedAt.formatted(.relative(presentation: .named)))"
+            )
+        }
+        .foregroundStyle(.primary)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                ModulaBrowserHistory.remove([entry.id])
+                entries.removeAll { $0.id == entry.id }
+                HapticEngine.shared.play(.selection)
+            } label: { Label("Delete", systemImage: "trash") }
+        }
+        .contextMenu {
+            Button { UIPasteboard.general.url = entry.url } label: { Label("Copy link", systemImage: "link") }
+            ShareLink(item: entry.url) { Label("Share", systemImage: "square.and.arrow.up") }
         }
     }
 }
@@ -1935,7 +1993,7 @@ struct ModulaRichLinkCard: View {
             Text("From \(preview.domain)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1).minimumScaleFactor(0.75)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 12)
         }
         .contentShape(Rectangle())
@@ -2184,16 +2242,8 @@ private struct ModulaBrowserAddressSheet: View {
                                 onGo(entry.url)
                                 dismiss()
                             } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(entry.title?.isEmpty == false ? entry.title! : (entry.url.host ?? entry.url.absoluteString)).lineLimit(1)
-                                        Text(entry.url.absoluteString).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
+                                ModulaLinkRow(title: entry.displayTitle, subtitle: entry.url.absoluteString, symbol: "clock")
+                                    .padding(.vertical, 8)
                             }
                             .buttonStyle(.plain)
                         }
