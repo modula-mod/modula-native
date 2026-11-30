@@ -3412,7 +3412,8 @@ struct MessageBubble: View {
                     MessageVoicePlayer(attachment: attachment,
                                        // Incoming voice notes pick up the chat theme's accent for the play circle + waveform.
                                        accent: message.isOwn ? ownInk : (themeAccent ?? Color.primary),
-                                       glyph: message.isOwn ? (themeAccent ?? Color.modulaPrimaryFill) : (themeAccent == nil ? Color.modulaOnPrimary : .white))
+                                       glyph: message.isOwn ? (themeAccent ?? Color.modulaPrimaryFill) : (themeAccent == nil ? Color.modulaOnPrimary : .white),
+                                       incoming: !message.isOwn)
                         .padding(6)
                         .background { bubbleBackground }
                 }
