@@ -355,6 +355,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case month, weekend
     /// Round 48: Checklist and Day (BoardRound48Widgets.swift).
     case checklist, dayLeft
+    /// Round 56: Week number and Days since (BoardRound56Widgets.swift).
+    case weekNumber, daysSince
     var id: Self { self }
 
     var title: String {
@@ -400,6 +402,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .weekend: "Weekend"
         case .checklist: "Checklist"
         case .dayLeft: "Day"
+        case .weekNumber: "Week"
+        case .daysSince: "Since"
         }
     }
 
@@ -446,6 +450,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .weekend: "sun.max"
         case .checklist: "checklist"
         case .dayLeft: "sun.horizon"
+        case .weekNumber: "calendar.badge.clock"
+        case .daysSince: "calendar.badge.checkmark"
         }
     }
 
@@ -492,6 +498,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .weekend: "How long until the weekend"
         case .checklist: "Up to five things for today — tap to tick"
         case .dayLeft: "How much of your waking day is left"
+        case .weekNumber: "Week number, day of the week and weeks left this year"
+        case .daysSince: "Days since a date you pick"
         }
     }
 
@@ -526,6 +534,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .weekend: [.small, .medium, .circle, .pill]
         case .checklist: [.medium, .small, .large, .tall, .circle, .pill]
         case .dayLeft: [.small, .medium, .circle, .pill]
+        case .weekNumber: [.small, .circle, .medium, .pill]
+        case .daysSince: [.small, .circle, .medium, .pill]
         case .photos: [.small, .medium, .large, .tall, .circle]
         case .nowPlaying: [.medium, .small, .large, .pill]
         default: [.small, .medium, .circle, .pill, .large]
@@ -1063,6 +1073,8 @@ struct BoardWidgetView: View {
                                                 daily: widget.setting("daily", "1") == "1")
             case .dayLeft: BoardDayLeftFace(size: size, startHour: Int(widget.setting("start", "7")) ?? 7,
                                             endHour: Int(widget.setting("end", "23")) ?? 23)
+            case .weekNumber: BoardWeekFace(size: size)
+            case .daysSince: BoardSinceFace(size: size, title: widget.setting("title", "Since"), start: widget.setting("date", ""))
             case .photos: BoardMemoriesFace(size: size)
             case .nowPlaying: BoardNowPlayingFace(size: size)
             case .weather: BoardGatedFace(kind: shownKind, size: size)
@@ -2567,7 +2579,7 @@ struct BoardView: View {
         case .drafts: resumeLatestDraft()
         case .trending: app.navigation.push(.discover(.topics))
         case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
-        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend, .dayLeft: break
+        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend, .dayLeft, .weekNumber: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
     }
@@ -3092,6 +3104,14 @@ struct BoardWidgetSettingsSheet: View {
                     .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 ModulaSegmentedControl(segments: [.init(id: "1", title: "Clear each morning"), .init(id: "0", title: "Keep ticks")],
                                        selection: binding(widget, "daily", "1"), accessibilityLabel: "When ticks clear", identifier: { "board.checklist.daily.\($0)" })
+            }
+        case .daysSince:
+            group("Days since") {
+                TextField("What are you counting from?", text: binding(widget, "title", "Since"))
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                DatePicker("Start date", selection: Binding(get: {
+                    BoardISO.date(widget.setting("date", "")) ?? Date()
+                }, set: { d in set(widget, "date", BoardISO.formatter.string(from: d)) }), in: ...Date(), displayedComponents: .date)
             }
         case .dayLeft:
             group("Your day") {
@@ -4375,7 +4395,7 @@ extension BoardWidgetKind {
         switch self {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
         case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally, .sticky: .productivity
-        case .nextEvent, .month, .weekend, .dayLeft: .time
+        case .nextEvent, .month, .weekend, .dayLeft, .weekNumber, .daysSince: .time
         case .checklist: .productivity
         case .dice, .moonPhase: .fun
         case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
