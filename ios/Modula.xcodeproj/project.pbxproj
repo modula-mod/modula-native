@@ -443,6 +443,7 @@
 		F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */; };
 		E20EAE466924B2AA81F2A0BF /* PostPollQuoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */; };
 		E40100000000000000000002 /* PostComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000002 /* PostComponents.swift */; };
+		F247224EFAFA6B512CE23113 /* PostActionEffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBA45773F247224EFAFA6B51 /* PostActionEffects.swift */; };
 		E40100000000000000000003 /* PostDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000003 /* PostDetailView.swift */; };
 		E40100000000000000000004 /* HomeModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000004 /* HomeModels.swift */; };
 		E40100000000000000000005 /* HomeRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000005 /* HomeRepository.swift */; };
@@ -472,6 +473,7 @@
 		D1E1E266D5A898AC84EB6AB0 /* ImmersivePostCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0E1E266D5A898AC84EB6AB0 /* ImmersivePostCard.swift */; };
 		E40100000000000000000018 /* PostCommentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000018 /* PostCommentsView.swift */; };
 		E40100000000000000000019 /* PostSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000019 /* PostSystemTests.swift */; };
+		9ABA9766C71FEDDD921F453C /* Round33Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1F8F17A9ABA9766C71FEDDD /* Round33Tests.swift */; };
 		E423D28883AE5B3B8E115FCA /* Nodus02ATests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF7E2A43B8AEB5467D475D1F /* Nodus02ATests.swift */; };
 		E706DA503AC96378DE9BE822 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C4B3534ABCFCD2C0AE4AB5 /* KeychainStore.swift */; };
 		EA0930929CA2A591BC762B41 /* NodusConversationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6F76DC91BAB0A497E6B24E0 /* NodusConversationStore.swift */; };
@@ -1081,6 +1083,7 @@
 		CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedScrollPerf.swift; path = Features/Social/FeedScrollPerf.swift; sourceTree = "<group>"; };
 		3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostPollQuoteModels.swift; path = Features/Social/PostPollQuoteModels.swift; sourceTree = "<group>"; };
 		E30100000000000000000002 /* PostComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostComponents.swift; path = Features/Social/PostComponents.swift; sourceTree = "<group>"; };
+		EBA45773F247224EFAFA6B51 /* PostActionEffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostActionEffects.swift; path = Features/Social/PostActionEffects.swift; sourceTree = "<group>"; };
 		E30100000000000000000003 /* PostDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostDetailView.swift; path = Features/Social/PostDetailView.swift; sourceTree = "<group>"; };
 		E30100000000000000000004 /* HomeModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HomeModels.swift; path = Features/Home/HomeModels.swift; sourceTree = "<group>"; };
 		E30100000000000000000005 /* HomeRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HomeRepository.swift; path = Features/Home/HomeRepository.swift; sourceTree = "<group>"; };
@@ -1122,6 +1125,7 @@
 		D0E1E266D5A898AC84EB6AB0 /* ImmersivePostCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ImmersivePostCard.swift; path = Features/Social/ImmersivePostCard.swift; sourceTree = "<group>"; };
 		E30100000000000000000018 /* PostCommentsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostCommentsView.swift; path = Features/Social/PostCommentsView.swift; sourceTree = "<group>"; };
 		E30100000000000000000019 /* PostSystemTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostSystemTests.swift; sourceTree = "<group>"; };
+		A1F8F17A9ABA9766C71FEDDD /* Round33Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round33Tests.swift; path = Round33Tests.swift; sourceTree = "<group>"; };
 		E3E435D0DE95F2C71A8C5D51 /* NodusMemoryModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusMemoryModels.swift; path = Core/Intelligence/Nodus/Memory/NodusMemoryModels.swift; sourceTree = "<group>"; };
 		E490C161A4B61D0F2ED2F9CE /* Pods-ModulaTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-ModulaTests.debug.xcconfig"; path = "Target Support Files/Pods-ModulaTests/Pods-ModulaTests.debug.xcconfig"; sourceTree = "<group>"; };
 		E4D8BFFECC9B4F51FB6DADE9 /* NodusWorkspaceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusWorkspaceView.swift; path = Features/Developer/Nodus/NodusWorkspaceView.swift; sourceTree = "<group>"; };
@@ -1416,6 +1420,7 @@
 				F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */,
 				PU5H00000000000000000003 /* PushNotificationTests.swift */,
 				E30100000000000000000019 /* PostSystemTests.swift */,
+				A1F8F17A9ABA9766C71FEDDD /* Round33Tests.swift */,
 				AA7F7ED971B64DE79A592E1E /* PDFInlineCarouselTests.swift */,
 				259E9F3382BC4EA5811690EC /* PDFReaderV2Tests.swift */,
 				F00100000000000000000006 /* ProfileTests.swift */,
@@ -1522,6 +1527,7 @@
 				CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */,
 				3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */,
 				E30100000000000000000002 /* PostComponents.swift */,
+				EBA45773F247224EFAFA6B51 /* PostActionEffects.swift */,
 				E30100000000000000000003 /* PostDetailView.swift */,
 				E30100000000000000000010 /* PostGestureThresholds.swift */,
 				E30100000000000000000011 /* PostBackendCapabilities.swift */,
@@ -2369,6 +2375,7 @@
 				005F5B884E7B73108C9B5D2E /* Round23Tests.swift in Sources */,
 				PU5H00000000000000000013 /* PushNotificationTests.swift in Sources */,
 				E40100000000000000000019 /* PostSystemTests.swift in Sources */,
+				9ABA9766C71FEDDD921F453C /* Round33Tests.swift in Sources */,
 				647C9C0055154B72875252C7 /* PDFInlineCarouselTests.swift in Sources */,
 				87FB5D4511AF4A7D9FCA8B8E /* PDFReaderV2Tests.swift in Sources */,
 				N50100000000000000000012 /* N4CTests.swift in Sources */,
@@ -2467,6 +2474,7 @@
 				F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */,
 				E20EAE466924B2AA81F2A0BF /* PostPollQuoteModels.swift in Sources */,
 				E40100000000000000000002 /* PostComponents.swift in Sources */,
+				F247224EFAFA6B512CE23113 /* PostActionEffects.swift in Sources */,
 				E40100000000000000000003 /* PostDetailView.swift in Sources */,
 				E40100000000000000000010 /* PostGestureThresholds.swift in Sources */,
 				E40100000000000000000011 /* PostBackendCapabilities.swift in Sources */,

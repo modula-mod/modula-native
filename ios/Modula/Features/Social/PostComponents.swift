@@ -541,7 +541,10 @@ struct PostActions: View {
     var onShare: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsReactionPicker = false
+    /// Round 33: bumps when the post turns liked, firing the heart burst.
+    @State private var likeBurst = 0
 
     var body: some View {
         HStack(spacing: 4) {
@@ -569,6 +572,8 @@ struct PostActions: View {
                 Image(systemName: post.saved ? "bookmark.fill" : "bookmark")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(post.saved ? app.appearance.liveAccent : .secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: reduceMotion ? false : post.saved)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -616,6 +621,17 @@ struct PostActions: View {
             filled: post.liked || post.viewerReaction != nil,
             action: onLike
         )
+        // Round 33: hearts burst out of the button when the post turns liked.
+        .overlay(alignment: .leading) {
+            if !reduceMotion {
+                PostLikeBurst(trigger: likeBurst, tint: app.appearance.liveAccent)
+                    .frame(width: 44, height: 44)
+                    .padding(.leading, 4)
+            }
+        }
+        .onChange(of: post.liked || post.viewerReaction != nil) { was, isOn in
+            if isOn && !was { likeBurst += 1 }
+        }
         .exclusiveReactionLongPress {
             HapticEngine.shared.play(.contextOpen)
             if let onReactLongPress {
@@ -652,10 +668,14 @@ struct PostActions: View {
                 Image(systemName: symbol)
                     .font(.system(size: 18, weight: .medium))
                     .symbolVariant(filled ? .fill : .none)
+                    // Round 33: one bounce when it turns on.
+                    .symbolEffect(.bounce, value: reduceMotion ? false : active)
                 if count > 0 {
                     Text(Self.formatCount(count))
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(count)))
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
                 }
             }
             .foregroundStyle(active ? app.appearance.liveAccent : .secondary)
@@ -676,16 +696,7 @@ struct PostActions: View {
         .accessibilityLabel("\(title)\(count > 0 ? ", \(count)" : "")\(active ? ", selected" : "")")
     }
 
-    static func formatCount(_ value: Int) -> String {
-        let posix = Locale(identifier: "en_US_POSIX")
-        if value >= 10_000 {
-            return String(format: "%.1fK", locale: posix, Double(value) / 1_000).replacingOccurrences(of: ".0K", with: "K")
-        }
-        if value >= 1_000 {
-            return String(format: "%.1fK", locale: posix, Double(value) / 1_000)
-        }
-        return "\(value)"
-    }
+    static func formatCount(_ value: Int) -> String { PostCountFormat.string(value) }
 }
 
 struct PostMetadata: View {
