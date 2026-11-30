@@ -3456,6 +3456,11 @@ struct MessageBubble: View {
                 if let attachment = MessageInlineContent.detect(in: message.body.text) {
                     MessageInlineContentView(content: attachment)
                 }
+                // Round 41: incoming verification codes get a one-tap Copy chip.
+                if !message.isOwn, !message.isDeleted, !isPreview, !selecting, message.kind != .voice,
+                   let code = MessageOneTimeCode.extract(parsed.text) {
+                    MessageCodeChip(code: code)
+                }
                 // Photo and video attachments (voice notes have their own player above): videos get the poster
                 // tile with a duration badge and play full screen; photos use the inline image pipeline.
                 if !message.isDeleted {
@@ -3495,7 +3500,8 @@ struct MessageBubble: View {
                     if message.isForwarded && !message.isDeleted {
                         Label(message.forwardedName.map { "Forwarded from \($0)" } ?? "Forwarded",
                               systemImage: "arrowshape.turn.up.right")
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if app.messaging.isMessagePinned(message) {
                         Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
@@ -4814,22 +4820,43 @@ struct DirectMessageView: View {
 
 /// Detects links in message text so they are tappable (opened by the system `openURL`).
 enum MessageLinkText {
-    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    /// Round 41: phone numbers are detected too and open the dialer (tel:) when tapped.
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue)
+    /// Round 41 speed: every bubble body pass rebuilt this (markup parse or a data-detector scan).
+    /// Distinct texts are now built once into a bounded memo, like MessageInlineContent.firstURL.
+    nonisolated(unsafe) private static var memo: [String: AttributedString] = [:]
+    private static let memoLock = NSLock()
+
+    static func attributed(_ text: String) -> AttributedString {
+        memoLock.lock()
+        if let hit = memo[text] { memoLock.unlock(); return hit }
+        memoLock.unlock()
+        let built = build(text)
+        memoLock.lock()
+        if memo.count > 500 { memo.removeAll(keepingCapacity: true) }
+        memo[text] = built
+        memoLock.unlock()
+        return built
+    }
 
     /// Links show as a short, domain-first label ("kl-cc.co.uk/menu") that still opens the
     /// full address (through the link inspector), instead of a long URL truncated mid-host.
-    static func attributed(_ text: String) -> AttributedString {
+    private static func build(_ text: String) -> AttributedString {
         // Formatted messages (<span color>, **bold**, ||spoiler||…) go through the shared markup
         // renderer (which also links URLs) instead of showing the raw tags.
         if text.contains("<") || text.contains("*") || text.contains("_") || text.contains("~") || text.contains("|") || text.contains("`") || text.contains("=") || text.contains("+") {
             if !ModulaMarkup.parse(text).isEmpty { return ModulaMarkup.render(text, revealSpoilers: false) }
         }
-        guard let detector, text.contains(".") else { return AttributedString(text) }
+        guard let detector, text.contains(".") || text.filter(\.isNumber).count >= 7 else { return AttributedString(text) }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         var result = AttributedString()
         var cursor = text.startIndex
         for match in detector.matches(in: text, range: range) {
-            guard let url = match.url, let r = Range(match.range, in: text), r.lowerBound >= cursor else { continue }
+            let phoneURL = match.phoneNumber.flatMap { number -> URL? in
+                let dialable = number.filter { $0.isNumber || $0 == "+" }
+                return dialable.count >= 7 ? URL(string: "tel:\(dialable)") : nil
+            }
+            guard let url = match.url ?? phoneURL, let r = Range(match.range, in: text), r.lowerBound >= cursor else { continue }
             result += AttributedString(String(text[cursor..<r.lowerBound]))
             let web = url.scheme == "http" || url.scheme == "https"
             var link = AttributedString(web ? MessagePreviewText.displayLink(url) : String(text[r]))
