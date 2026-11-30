@@ -920,7 +920,7 @@ struct ModulaCodeScanner: View {
                     .frame(width: 44, height: 44)
                     .background(accent.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline).lineLimit(1)
+                    Text(title).font(.headline).lineLimit(2)
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 0)

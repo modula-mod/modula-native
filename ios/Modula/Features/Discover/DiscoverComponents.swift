@@ -187,7 +187,7 @@ struct DiscoverPersonRow: View {
                         HStack(spacing: 6) {
                             Text(person.displayName)
                                 .font(.body.weight(.semibold))
-                                .lineLimit(1)
+                                .lineLimit(2)
                             if person.isVerified {
                                 Image(systemName: "checkmark.seal.fill")
                                     .font(.caption)
@@ -198,7 +198,7 @@ struct DiscoverPersonRow: View {
                         Text("@\(person.handle)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                         if let bio = person.bio {
                             Text(bio)
                                 .font(.caption)
@@ -259,11 +259,11 @@ struct DiscoverPersonCard: View {
                         .shadow(color: accent.opacity(0.35), radius: 8, y: 2)
                     Text(person.displayName)
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(2)
                     Text("@\(person.handle)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 .frame(width: 118)
                 .contentShape(Rectangle())

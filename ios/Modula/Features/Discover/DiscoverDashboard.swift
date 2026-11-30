@@ -218,7 +218,7 @@ struct DiscoverHeroCarousel: View {
         HStack(spacing: ModulaSpacing.xs) {
             if let author = post.author {
                 ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 22, name: author.displayName)
-                Text(author.displayName).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(author.displayName).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(2)
             }
             Spacer(minLength: 4)
             if let likes = post.likeCount, likes > 0 {
@@ -681,7 +681,7 @@ struct DiscoverFeaturedModulesRail: View {
                             HStack(alignment: .center, spacing: 10) {
                                 ProductArtwork(product: product, size: 48)
                                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text(product.name).font(.subheadline.weight(.semibold)).lineLimit(2)
                                     Text(product.description).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                                 }
                                 Spacer(minLength: 4)

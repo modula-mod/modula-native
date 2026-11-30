@@ -1,0 +1,168 @@
+import SwiftUI
+
+// Round 43: a posting-activity heatmap on profiles.
+// Twelve weeks of days, one square per day, filled in the accent colour by how many posts went out
+// that day — from the posts already loaded for the profile (no new endpoint). Shown once there are
+// at least three posts in the window. Tapping a day says how many posts were made.
+
+enum ProfileActivity {
+    static let weeks = 12
+
+    struct Grid: Equatable, Sendable {
+        /// Column-major: weeks × 7 days, oldest first. Each value is a post count.
+        let counts: [[Int]]
+        let total: Int
+        let maxPerDay: Int
+        let activeDays: Int
+        let start: Date
+    }
+
+    /// Builds the grid for the window ending today (the current week is the last column).
+    static func build(dates: [Date], now: Date = .now, calendar: Calendar = .current) -> Grid {
+        let today = calendar.startOfDay(for: now)
+        let weekday = calendar.component(.weekday, from: today)
+        let offset = (weekday - calendar.firstWeekday + 7) % 7
+        let thisWeekStart = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
+        let start = calendar.date(byAdding: .day, value: -7 * (weeks - 1), to: thisWeekStart) ?? thisWeekStart
+        var counts = Array(repeating: Array(repeating: 0, count: 7), count: weeks)
+        var total = 0
+        for date in dates {
+            let day = calendar.startOfDay(for: date)
+            guard day >= start, day <= today,
+                  let index = calendar.dateComponents([.day], from: start, to: day).day else { continue }
+            counts[index / 7][index % 7] += 1
+            total += 1
+        }
+        let flat = counts.flatMap { $0 }
+        return Grid(counts: counts, total: total, maxPerDay: flat.max() ?? 0, activeDays: flat.filter { $0 > 0 }.count, start: start)
+    }
+
+    /// 0…4 intensity bucket for a day's count.
+    static func level(_ count: Int, max: Int) -> Int {
+        guard count > 0, max > 0 else { return 0 }
+        return min(4, Int((Double(count) / Double(max) * 4).rounded(.up)))
+    }
+
+    /// Speed: the grid is memoised per profile and post list (ids + dates), so scrolling the
+    /// profile doesn't regroup every post on every body pass.
+    @MainActor private static var memo: [String: (signature: Int, grid: Grid)] = [:]
+
+    @MainActor
+    static func grid(for profileID: String, posts: [(id: String, createdAt: Date)], now: Date = .now) -> Grid {
+        var hasher = Hasher()
+        hasher.combine(Calendar.current.startOfDay(for: now))
+        for post in posts { hasher.combine(post.id); hasher.combine(post.createdAt) }
+        let signature = hasher.finalize()
+        if let hit = memo[profileID], hit.signature == signature { return hit.grid }
+        let grid = build(dates: posts.map(\.createdAt), now: now)
+        if memo.count > 24 { memo.removeAll() }
+        memo[profileID] = (signature, grid)
+        return grid
+    }
+}
+
+struct ProfileActivityGridView: View {
+    let grid: ProfileActivity.Grid
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selected: (week: Int, day: Int)?
+    @State private var shown = false
+
+    private var accent: Color { app.appearance.liveAccent }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ModulaSectionHeader(
+                title: "Posting activity",
+                subtitle: subtitle,
+                symbol: "square.grid.3x3.fill",
+                style: .compact
+            )
+            GeometryReader { proxy in
+                let gap: CGFloat = 4
+                let side = min(22, max(6, (proxy.size.width - gap * CGFloat(ProfileActivity.weeks - 1)) / CGFloat(ProfileActivity.weeks)))
+                HStack(alignment: .top, spacing: gap) {
+                    ForEach(0..<ProfileActivity.weeks, id: \.self) { week in
+                        VStack(spacing: gap) {
+                            ForEach(0..<7, id: \.self) { day in
+                                cell(week: week, day: day, side: side)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .frame(height: cellsHeight)
+            HStack(spacing: 6) {
+                Text(selectedText ?? "Less")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if selectedText == nil {
+                    ForEach(0..<5, id: \.self) { level in
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .fill(fill(level))
+                            .frame(width: 10, height: 10)
+                    }
+                    Text("More").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityHidden(selectedText == nil)
+        }
+        .padding(ModulaSpacing.md)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
+        .onAppear {
+            guard !shown else { return }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.6)) { shown = true }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Posting activity: \(grid.total) posts on \(grid.activeDays) days in the last \(ProfileActivity.weeks) weeks")
+        .accessibilityIdentifier("profile.activityGrid")
+    }
+
+    /// Sized for ~ 12 columns across the readable width; the grid's own GeometryReader fits the width.
+    private var cellsHeight: CGFloat { 7 * 22 + 6 * 4 }
+
+    private var subtitle: String {
+        "\(grid.total) post\(grid.total == 1 ? "" : "s") · \(grid.activeDays) active day\(grid.activeDays == 1 ? "" : "s") · last \(ProfileActivity.weeks) weeks"
+    }
+
+    private var selectedText: String? {
+        guard let selected else { return nil }
+        let count = grid.counts[selected.week][selected.day]
+        let date = Calendar.current.date(byAdding: .day, value: selected.week * 7 + selected.day, to: grid.start) ?? grid.start
+        let day = date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+        return count == 0 ? "No posts on \(day)" : "\(count) post\(count == 1 ? "" : "s") on \(day)"
+    }
+
+    private func fill(_ level: Int) -> Color {
+        level == 0 ? Color.primary.opacity(0.08) : accent.opacity(0.25 + 0.25 * Double(level - 1))
+    }
+
+    private func cell(week: Int, day: Int, side: CGFloat) -> some View {
+        let count = grid.counts[week][day]
+        let isFuture = (Calendar.current.date(byAdding: .day, value: week * 7 + day, to: grid.start) ?? grid.start) > .now
+        let isSelected = selected?.week == week && selected?.day == day
+        return RoundedRectangle(cornerRadius: min(4, side * 0.25), style: .continuous)
+            .fill(isFuture ? Color.clear : fill(shown ? ProfileActivity.level(count, max: grid.maxPerDay) : 0))
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: min(4, side * 0.25), style: .continuous)
+                        .strokeBorder(Color.primary, lineWidth: 1.5)
+                }
+            }
+            .frame(width: side, height: side)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard !isFuture else { return }
+                HapticEngine.shared.play(.selection)
+                if isSelected {
+                    selected = nil
+                } else {
+                    selected = (week: week, day: day)
+                }
+            }
+    }
+}

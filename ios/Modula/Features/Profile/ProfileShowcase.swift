@@ -69,7 +69,7 @@ struct ProfileShowcaseShelf: View {
                 if let kind {
                     MolibooEmptyArt(kind: kind, mood: kind.rawValue == companionRaw ? .happy : .idle, size: 24, animated: false)
                         .frame(height: 52)
-                    Text(kind.name).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text(kind.name).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
                 } else {
                     Image(systemName: "plus")
                         .font(.title3.weight(.semibold))
@@ -128,7 +128,7 @@ struct ProfileShowcasePicker: View {
                 MolibooEmptyArt(kind: usable ? kind : nil, mood: index != nil ? .happy : .idle, size: 22, animated: false)
                     .frame(height: 48)
                     .opacity(usable ? 1 : 0.35)
-                Text(kind.name).font(.caption.weight(.semibold)).lineLimit(1)
+                Text(kind.name).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, ModulaSpacing.xs)

@@ -623,6 +623,18 @@ struct ProfileView: View {
                         .modulaPageEntrance(delay: 0.15)
                 }
 
+                // Round 43: 12-week posting heatmap from the posts already loaded (memoised per profile).
+                if session.posts.items.count >= 3 {
+                    let activity = ProfileActivity.grid(
+                        for: String(describing: profile.id),
+                        posts: session.posts.items.map { (id: $0.id, createdAt: $0.createdAt) }
+                    )
+                    if activity.total >= 3 {
+                        ProfileActivityGridView(grid: activity)
+                            .modulaPageEntrance(delay: 0.16)
+                    }
+                }
+
                 linksPreviewSection(profile)
             }
             .padding(.horizontal, ModulaLayout.contentInset)

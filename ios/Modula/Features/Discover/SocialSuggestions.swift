@@ -116,7 +116,7 @@ private struct FollowSuggestionCard: View, Equatable {
                     Text("@\(person.handle)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .minimumScaleFactor(0.7)
                     if person.followsViewer {
                         Text("Follows you").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
