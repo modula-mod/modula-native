@@ -103,6 +103,7 @@ struct ConversationListView: View {
     @State private var titleCollapsed = false
     /// Inbox › title menu › "Show filter chips" (off: the ▾ title menu is the filter).
     @AppStorage("messages.inbox.showChips") private var showFilterChips = false
+    @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
     @State private var showsQuickReactions = false
     @State private var showsModulaNumber = false
 
@@ -738,7 +739,21 @@ struct ConversationListView: View {
                     ? items.prefix(while: { pinned.contains($0.id) }).count : 0
                 if pinnedCount > 0 {
                     InboxSectionHeader(title: "Pinned", symbol: "pin.fill", count: pinnedCount)
-                    ForEach(items.prefix(pinnedCount)) { inboxRow($0, lastID: items.last?.id) }
+                    if pinnedAsGrid {
+                        // Round 15: pinned chats as big avatars (Settings › Chats › Inbox).
+                        MessagesPinnedGrid(
+                            conversations: Array(items.prefix(pinnedCount)),
+                            onOpen: { open($0) },
+                            onUnpin: { conversation in
+                                withAnimation(reduceMotion ? nil : .snappy) { app.messaging.togglePin(conversation.id) }
+                            }
+                        )
+                        .listRowInsets(EdgeInsets(top: 4, leading: ModulaLayout.contentInset, bottom: 4, trailing: ModulaLayout.contentInset))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    } else {
+                        ForEach(items.prefix(pinnedCount)) { inboxRow($0, lastID: items.last?.id) }
+                    }
                     if items.count > pinnedCount {
                         InboxSectionHeader(title: "Chats", symbol: "bubble.left.and.bubble.right.fill", count: items.count - pinnedCount)
                     }
