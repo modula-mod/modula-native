@@ -3699,6 +3699,10 @@ struct MessageRequestsView: View {
             await app.messaging.loadRequestsIfNeeded()
         }
         .refreshable { await app.messaging.refreshRequests() }
+        // Group element (see CommunicationDock): without this, this identifier
+        // replaces the identifiers of the rows inside, and no otherElements
+        // entry exists for the requests screen.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("messages.requests")
     }
 

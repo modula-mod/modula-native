@@ -17,6 +17,10 @@ final class CommunicationDockUITests: XCTestCase {
             "--uitest-local-account", "dock-\(UUID().uuidString.prefix(8))",
             "--reset-appearance",
             "--modula-disable-hang-watchdog",
+            // The test reads the shell through tab.home, which only exists on the
+            // experimental bottom chrome. Force it on (NSArgumentDomain) so the test
+            // does not depend on whatever Labs flag the simulator happens to hold.
+            "-settings.labs.experimentalChrome", "YES",
         ]
         app.launch()
         XCTAssertTrue(
@@ -87,10 +91,17 @@ final class CommunicationDockUITests: XCTestCase {
         XCTAssertFalse(app.buttons["communication.dock.spam"].exists, "Spam must not be a top-level dock item")
         app.buttons["communication.dock.more"].tap()
         XCTAssertTrue(
-            app.otherElements["communication.mail.more"].waitForExistence(timeout: 5),
+            // The More screen is a List: it exposes itself as a CollectionView,
+            // so there is no otherElements entry for "communication.mail.more".
+            // The Drafts row is the destination first row -- its presence
+            // proves the destination opened.
+            app.buttons["communication.mail.more.drafts"].waitForExistence(timeout: 5),
             "More destination did not open"
         )
-        XCTAssertTrue(app.staticTexts["Spam"].exists, "Spam is not under More")
+        // Each More row exposes the combined "Title, note" accessibility
+        // label (see moreRow), so there is no static text labelled just
+        // "Spam" -- query the row full label instead.
+        XCTAssertTrue(app.staticTexts["Spam, Spam stays here for now"].exists, "Spam is not under More")
         XCTAssertTrue(app.staticTexts["Drafts"].exists, "Drafts is not under More")
     }
 

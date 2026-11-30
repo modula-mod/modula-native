@@ -47,6 +47,11 @@ struct CommunicationDock: View {
         .modulaGlass(in: Capsule(), interactive: false)
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 6)
+        // The pill must be a group element: without this, the identifier set
+        // here replaces the identifiers of the buttons inside it (switcher and
+        // dock items all reported as "communication.dock"), and no
+        // otherElements entry exists for the dock at all.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("communication.dock")
     }
 
@@ -271,6 +276,10 @@ struct CommunicationMailMoreView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .modulaSoftScrollEdge()
+        // NOTE: a List exposes itself as a CollectionView under the
+        // destination page identifier, so there is no otherElements entry
+        // for "communication.mail.more" -- the test keys on the Drafts row
+        // instead (see CommunicationDockUITests).
         .accessibilityIdentifier("communication.mail.more")
     }
 
