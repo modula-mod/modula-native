@@ -586,11 +586,27 @@ private struct ModulaMediaViewerVideoPage: View {
     let poster: URL?
     let isSelected: Bool
     @State private var player: AVPlayer?
+    /// Round 53: set when playback resumed from a saved position (shows "Start over" briefly).
+    @State private var resumedAt: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             if let player {
                 VideoPlayer(player: player)
+                    .overlay(alignment: .top) {
+                        if let resumedAt {
+                            ModulaChip(title: "Resumed at \(ReelTime.format(resumedAt)) · Start Over", selected: false,
+                                       symbol: "backward.end.fill", size: .small) {
+                                player.seek(to: .zero)
+                                HapticEngine.shared.play(.selection)
+                                withAnimation(reduceMotion ? nil : .snappy) { self.resumedAt = nil }
+                            }
+                            .padding(.top, 60)
+                            .transition(.opacity)
+                            .accessibilityIdentifier("viewer.video.startOver")
+                        }
+                    }
             } else {
                 if let poster {
                     ModulaRemoteImage(url: poster, cacheKey: "viewer-poster:\(id)", maximumPixelSize: 1_600) { phase in
@@ -611,16 +627,39 @@ private struct ModulaMediaViewerVideoPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { if isSelected { start() } }
         .onChange(of: isSelected) { _, selected in
-            if selected { start() } else { player?.pause() }
+            if selected { start() } else { release() }
         }
-        .onDisappear {
-            player?.pause()
-            player = nil
+        .onDisappear(perform: release)
+        .task(id: resumedAt) {
+            guard resumedAt != nil else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .snappy) { resumedAt = nil }
         }
     }
 
     private func start() {
-        if player == nil { player = AVPlayer(url: url) }
+        if player == nil {
+            let created = AVPlayer(url: url)
+            if let saved = ModulaPlaybackPositions.position(for: url) {
+                created.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+                resumedAt = saved
+            }
+            player = created
+        }
         player?.play()
+    }
+
+    /// Round 53: swiping to another page used to only pause, keeping every visited video's player
+    /// (and its decode buffers) alive until the viewer closed. Now the position is remembered and the
+    /// player released; coming back resumes where you were.
+    private func release() {
+        guard let player else { return }
+        player.pause()
+        let seconds = player.currentTime().seconds
+        let duration = player.currentItem?.duration.seconds
+        ModulaPlaybackPositions.save(seconds, duration: duration, for: url)
+        self.player = nil
+        resumedAt = nil
     }
 }

@@ -290,7 +290,7 @@ struct ReelQuickMenu: View {
     var sleepMinutesLeft: Int? = nil
     var onDismiss: () -> Void
 
-    private static let rates: [Double] = [0.5, 1.0, 1.25, 1.5, 2.0]
+    private static let rates: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
     var body: some View {
         // Compact Notes-style menu: a row of three icon actions, then a short list with normal
@@ -345,15 +345,7 @@ struct ReelQuickMenu: View {
                             Button("Turn Off", systemImage: "xmark", role: .destructive) { onSleepTimer(0); onDismiss() }
                         }
                     } label: {
-                        HStack(spacing: ModulaSpacing.sm) {
-                            Text(sleepMinutesLeft.map { "Sleep timer · \($0) min" } ?? "Sleep timer").font(.body).lineLimit(1).minimumScaleFactor(0.85)
-                            Spacer(minLength: 8)
-                            Image(systemName: "moon.zzz").font(.body).frame(width: 22)
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, ModulaSpacing.md)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+                        rowLabel(sleepMinutesLeft.map { "Sleep timer · \($0) min" } ?? "Sleep timer", symbol: "moon.zzz", checked: false)
                     }
                     .accessibilityIdentifier("reels.menu.sleep")
                 }
@@ -386,10 +378,11 @@ struct ReelQuickMenu: View {
     private func tile(_ title: String, symbol: String) -> some View {
         VStack(spacing: 5) {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
+            // Round 53: wraps instead of shrinking or cutting off (large text, long localisations).
             Text(title)
                 .font(.caption.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: 60)
@@ -399,22 +392,28 @@ struct ReelQuickMenu: View {
 
     private func row(_ title: String, symbol: String, checked: Bool? = nil, id: String, action: @escaping () -> Void) -> some View {
         Button { action(); onDismiss() } label: {
-            HStack(spacing: ModulaSpacing.sm) {
-                Text(title).font(.body).lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 8)
-                if checked == true {
-                    Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
-                }
-                Image(systemName: symbol).font(.body).frame(width: 22)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, ModulaSpacing.md)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
+            rowLabel(title, symbol: symbol, checked: checked == true)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(checked == true ? .isSelected : [])
         .accessibilityIdentifier(id)
+    }
+
+    /// Round 53: one row label for buttons and the sleep-timer menu (it was a hand-copied twin).
+    private func rowLabel(_ title: String, symbol: String, checked: Bool) -> some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Text(title).font(.body)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if checked {
+                Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
+            }
+            Image(systemName: symbol).font(.body).frame(width: 22)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, ModulaSpacing.md)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 

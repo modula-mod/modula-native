@@ -191,6 +191,7 @@
 		R50100000000000000000050 /* SettingsRealFeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000050 /* SettingsRealFeaturesTests.swift */; };
 		Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000006 /* SettingsServiceTests.swift */; };
 		A03200000000000000000001 /* ModulaAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000001 /* ModulaAttachment.swift */; };
+		5CFE38BC12575F45CCABA7B6 /* ModulaPlaybackPositions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFBA0DF55CFE38BC12575F45 /* ModulaPlaybackPositions.swift */; };
 		A03200000000000000000002 /* AttachmentDownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000002 /* AttachmentDownloadManager.swift */; };
 		A03200000000000000000003 /* AttachmentViewers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000003 /* AttachmentViewers.swift */; };
 		A03200000000000000000004 /* ModulaPostModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000004 /* ModulaPostModels.swift */; };
@@ -596,6 +597,7 @@
 		BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */; };
 		74E35883D76A33984167C780 /* Round51Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A673473074E35883D76A3398 /* Round51Tests.swift */; };
 		90C7382C64769C634B667E69 /* Round52Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE4C640E90C7382C64769C63 /* Round52Tests.swift */; };
+		37F6B6F6E2C754E37F355156 /* Round53Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11399C237F6B6F6E2C754E3 /* Round53Tests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
@@ -868,6 +870,7 @@
 		R40100000000000000000050 /* SettingsRealFeaturesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsRealFeaturesTests.swift; sourceTree = "<group>"; };
 		Q40100000000000000000006 /* SettingsServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsServiceTests.swift; sourceTree = "<group>"; };
 		A03100000000000000000001 /* ModulaAttachment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAttachment.swift; path = Features/Media/ModulaAttachment.swift; sourceTree = "<group>"; };
+		CFBA0DF55CFE38BC12575F45 /* ModulaPlaybackPositions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPlaybackPositions.swift; path = Features/Media/ModulaPlaybackPositions.swift; sourceTree = "<group>"; };
 		A03100000000000000000002 /* AttachmentDownloadManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AttachmentDownloadManager.swift; path = Features/Media/AttachmentDownloadManager.swift; sourceTree = "<group>"; };
 		A03100000000000000000003 /* AttachmentViewers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AttachmentViewers.swift; path = Features/Media/AttachmentViewers.swift; sourceTree = "<group>"; };
 		A03100000000000000000004 /* ModulaPostModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPostModels.swift; path = Features/Social/ModulaPostModels.swift; sourceTree = "<group>"; };
@@ -1277,6 +1280,7 @@
 		F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round50Tests.swift; path = Round50Tests.swift; sourceTree = "<group>"; };
 		A673473074E35883D76A3398 /* Round51Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round51Tests.swift; path = Round51Tests.swift; sourceTree = "<group>"; };
 		BE4C640E90C7382C64769C63 /* Round52Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round52Tests.swift; path = Round52Tests.swift; sourceTree = "<group>"; };
+		D11399C237F6B6F6E2C754E3 /* Round53Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round53Tests.swift; path = Round53Tests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
@@ -1438,6 +1442,7 @@
 				F77E5AB1BA5B2D4D93BF2221 /* Round50Tests.swift */,
 				A673473074E35883D76A3398 /* Round51Tests.swift */,
 				BE4C640E90C7382C64769C63 /* Round52Tests.swift */,
+				D11399C237F6B6F6E2C754E3 /* Round53Tests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
@@ -1583,6 +1588,7 @@
 			children = (
 				A03100000000000000000008 /* ModulaAttachmentPicker.swift */,
 				A03100000000000000000001 /* ModulaAttachment.swift */,
+				CFBA0DF55CFE38BC12575F45 /* ModulaPlaybackPositions.swift */,
 				A03100000000000000000002 /* AttachmentDownloadManager.swift */,
 				A03100000000000000000003 /* AttachmentViewers.swift */,
 				A03100000000000000000004 /* ModulaPostModels.swift */,
@@ -2442,6 +2448,7 @@
 				BA5B2D4D93BF2221CBADAFBE /* Round50Tests.swift in Sources */,
 				74E35883D76A33984167C780 /* Round51Tests.swift in Sources */,
 				90C7382C64769C634B667E69 /* Round52Tests.swift in Sources */,
+				37F6B6F6E2C754E37F355156 /* Round53Tests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
@@ -2534,6 +2541,7 @@
 			files = (
 				A03200000000000000000008 /* ModulaAttachmentPicker.swift in Sources */,
 				A03200000000000000000001 /* ModulaAttachment.swift in Sources */,
+				5CFE38BC12575F45CCABA7B6 /* ModulaPlaybackPositions.swift in Sources */,
 				A03200000000000000000002 /* AttachmentDownloadManager.swift in Sources */,
 				A03200000000000000000003 /* AttachmentViewers.swift in Sources */,
 				A03200000000000000000004 /* ModulaPostModels.swift in Sources */,
