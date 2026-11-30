@@ -226,22 +226,17 @@ struct CommunicationMailSentView: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        VStack(spacing: ModulaSpacing.md) {
-            ModulaEmptyState(
-                title: "Sent mail is coming soon",
-                message: "Mail you send lives in your mailbox, and the Sent folder isn't wired into Modula yet. Your In-Mail inbox works today.",
-                symbol: "paperplane"
-            )
-            Button {
-                dockState.select(.inMail, app: app)
-            } label: {
-                Text("Open In-Mail inbox")
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.modulaPrimary)
-            .padding(.horizontal, ModulaLayout.contentInset)
-        }
+        // Round 59: the shared empty state carries the action (the separate floating button sat
+        // under the dock and showed through it as ghost text).
+        ModulaEmptyState(
+            title: "Sent mail is coming soon",
+            message: "Mail you send lives in your mailbox, and the Sent folder isn't wired into Modula yet. Your In-Mail inbox works today.",
+            symbol: "paperplane",
+            primaryTitle: "Open Inbox",
+            primarySymbol: "tray",
+            primaryAction: { dockState.showHome(.inMail) }
+        )
+        .padding(.bottom, CommunicationDock.barClearance)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("communication.mail.sent")
     }
@@ -258,8 +253,7 @@ struct CommunicationMailMoreView: View {
     var body: some View {
         List {
             Button {
-                dockState.clearDestination()
-                app.navigation.replaceTop(with: .drafts(.inMail))
+                app.navigation.push(.drafts(.inMail))
             } label: {
                 Label("Drafts", systemImage: "doc.badge.plus")
             }
@@ -285,49 +279,5 @@ struct CommunicationMailMoreView: View {
         }
         .foregroundStyle(.secondary)
         .accessibilityLabel("\(title), \(note)")
-    }
-}
-
-// MARK: - Shell-hosted destination page
-//
-// Destinations the dock opens that have no AppRoute yet (the shared Contacts
-// list, the In-Mail secondary screens) render as a page over the Messages
-// content: their own header with a back button, the dock still visible below.
-// Opening anything from inside a destination (a chat, a thread, a call) clears
-// it — see `CommunicationDockState.sync(with:)` — so a pushed screen is never
-// covered. A future step can promote these to real AppRoute cases; the dock
-// items will not need to change.
-
-struct CommunicationDestinationPage<Content: View>: View {
-    let title: String
-    let onBack: () -> Void
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button {
-                    HapticEngine.shared.play(.navigation)
-                    onBack()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-                Text(title)
-                    .font(.headline)
-                Spacer()
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 6)
-            content()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
-        }
-        .modulaCanvas()
-        .accessibilityIdentifier("communication.destination")
     }
 }

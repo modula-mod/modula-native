@@ -14,7 +14,9 @@ struct MessagesRootView: View {
     @Environment(\.modulaTabRoot) private var isTabRoot
 
     var body: some View {
-        CommunicationShell {
+        // Round 59: list routes (inbox, requests, calls, In-Mail inbox) open the hub, which swaps
+        // its tabs in place; the split view on iPad keeps its sidebar.
+        CommunicationShell(route: sizeClass == .regular && usesSplit ? nil : .messages(route)) {
             Group {
             if sizeClass == .regular, usesSplit {
                 NavigationSplitView {
@@ -95,6 +97,8 @@ struct ConversationListView: View {
     @State private var folderSheetIDs: [ConversationID]?
     @State private var muteSheetIDs: [ConversationID]?
     @State private var inboxDestination: InboxDestination?
+    /// Round 59: the Communications hub this list lives in (nil on iPad split / outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
     @State private var hideNotice: String?
     @State private var showNewGroup = false
     /// Server chat folder chip (`chatFolders`); nil = no folder filter.
@@ -178,9 +182,10 @@ struct ConversationListView: View {
             // so the inbox stops reading as empty grey. Renders nothing when no
             // default wallpaper is set. (New main retired the old `.accent` theme
             // and MessagesWallpaper takes conversationID, not theme.)
-            .background { MessagesWallpaper(conversationID: nil) }
+            // Round 59: inside the hub the scaffold draws the shared wallpaper behind every tab.
+            .background { if hub == nil { MessagesWallpaper(conversationID: nil) } }
             .modulaSoftScrollEdge()
-            .navigationTitle("Messages")
+            .navigationTitle("Chats")
             // One title: the big "Messages" is the first row of the list, and the small bar title
             // only fades in once it has scrolled away (the system large title showed both at once
             // during scroll/back-swipe and stretched on pull-down).
@@ -189,7 +194,7 @@ struct ConversationListView: View {
             .navigationBarBackButtonHidden(selecting)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Text("Messages")
+                    Text("Chats")
                         .font(.headline)
                         .opacity(titleCollapsed ? 1 : 0)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
@@ -439,7 +444,7 @@ struct ConversationListView: View {
                     titleFilterButton(.drafts)
                 }
                 Section("Places") {
-                    Button { app.navigation.replaceTop(with: .messages(.requests)) } label: {
+                    Button { openRequests() } label: {
                         Label("Requests", systemImage: "tray.and.arrow.down")
                     }
                     Button { inboxDestination = .archived } label: {
@@ -457,7 +462,10 @@ struct ConversationListView: View {
                     Button { showsModulaNumber = true } label: {
                         Label("Modula Number", systemImage: "circle.grid.3x3")
                     }
-                    Button { app.navigation.replaceTop(with: .messages(.calls)) } label: {
+                    Button {
+                        // Round 59: in place (Voice mode), not a replaced screen.
+                        if let hub { hub.showHome(.voice) } else { app.navigation.push(.messages(.calls)) }
+                    } label: {
                         Label("Calls", systemImage: "phone")
                     }
                     Button { app.navigation.push(.settings(.chats(.root))) } label: {
@@ -1033,7 +1041,7 @@ struct ConversationListView: View {
         let count = app.messaging.requests.count
         return Button {
             HapticEngine.shared.play(.navigation)
-            app.navigation.replaceTop(with: .messages(.requests))
+            openRequests()
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "person.crop.circle.badge.clock")
@@ -1167,6 +1175,11 @@ struct ConversationListView: View {
         withAnimation(ModulaSurfaceMotion.animation(reduce: ModulaEffectGate.reduceMotion(reduceMotion))) {
             app.messaging.togglePin(conversation.id)
         }
+    }
+
+    /// Round 59: Requests is a hub tab (in place); outside the hub it is pushed, so Back returns here.
+    private func openRequests() {
+        if let hub { hub.show(.requests, in: .chat) } else { app.navigation.push(.messages(.requests)) }
     }
 
     private func open(_ conversation: Conversation) {
@@ -4026,7 +4039,7 @@ struct MessageRequestsView: View {
                 ) {
                     Task {
                         if let conversation = await app.messaging.acceptRequest(request) {
-                            app.navigation.replaceTop(with: .messages(.conversation(conversation.id)))
+                            app.navigation.push(.messages(.conversation(conversation.id)))
                         }
                     }
                 } onDecline: {
@@ -4051,7 +4064,7 @@ struct MessageRequestsView: View {
                         Button {
                             Task {
                                 if let conversation = await app.messaging.acceptRequest(request) {
-                                    app.navigation.replaceTop(with: .messages(.conversation(conversation.id)))
+                                    app.navigation.push(.messages(.conversation(conversation.id)))
                                 }
                             }
                         } label: { Label("Accept", systemImage: "checkmark") }
@@ -4412,6 +4425,7 @@ struct MessagesFriendlyEmpty: View {
     var retryMessage: String? = nil
     var retry: (() async -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
 
     private var copy: (title: String, message: String, symbol: String) {
         switch scope {
@@ -4425,7 +4439,8 @@ struct MessagesFriendlyEmpty: View {
     private var startAction: (() -> Void)? {
         guard scope == .inbox else { return nil }
         return {
-            app.navigation.push(.messages(.new))
+            // Round 59: the hello composer is a sheet over the hub (the push overlapped its header).
+            if let hub { hub.showNewChat = true } else { app.navigation.push(.messages(.new)) }
             HapticEngine.shared.play(.navigation)
         }
     }

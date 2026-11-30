@@ -998,7 +998,13 @@ struct CallsHomeView: View {
 
     @Environment(AppEnvironment.self) private var app
     @AppStorage("calls.tab") private var tabRaw = Tab.recents.rawValue
-    private var tab: Tab { Tab(rawValue: tabRaw) ?? .recents }
+    /// Round 59: the Voice hub picks the tab itself (Recents is Voice's home); nil reads the stored tab.
+    private let forcedTab: Tab?
+    private var tab: Tab { forcedTab ?? Tab(rawValue: tabRaw) ?? .recents }
+
+    init(forcedTab: Tab? = nil) {
+        self.forcedTab = forcedTab
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1027,8 +1033,9 @@ struct CallsHomeView: View {
         }
         // t232u: the glass pill floats straight over content: no band, no blur behind it.
         .modifier(CallsScrollEdges())
-        .navigationTitle(tab == .keypad ? "" : tab.title)
-        .navigationBarTitleDisplayMode(tab == .contacts ? .large : .inline)
+        // Round 59: every tab has its title (Keypad was blank), inline like the rest of the hub.
+        .navigationTitle(tab.title)
+        .navigationBarTitleDisplayMode(.inline)
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: tab)
         .task {
             await app.messaging.probeCapabilities()
@@ -1855,10 +1862,13 @@ struct CallsContactsList: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .listSectionSpacing(4)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search name or @handle")
+            // Round 59: search is always a field below the title, never in its place.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search name or @handle")
             .overlay(alignment: .trailing) {
                 if showsIndex {
+                    // Round 59: kept clear of the floating dock so the bottom letters stay reachable.
                     CallsSectionIndex(letters: letters) { letter in proxy.scrollTo("section-\(letter)", anchor: .top) }
+                        .padding(.bottom, CallsHomeView.barClearance)
                 }
             }
         }
@@ -1934,8 +1944,8 @@ struct CallsSectionIndex: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(letters, id: \.self) { letter in
-                Text(letter).font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary)
-                    .frame(width: 20, height: rowHeight)
+                Text(letter).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                    .frame(width: 22, height: rowHeight)
             }
         }
         .padding(.vertical, 6)
