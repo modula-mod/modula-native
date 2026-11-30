@@ -244,7 +244,8 @@ struct ProfileView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ModulaScrollProgressReader()
                         .modulaScrollsToTopOnReselect(.profile)
-                    content
+                    // Crash fix (30 Nov logs): type-erased so the chrome's concrete view type stays shallow.
+                    AnyView(content)
                         .padding(.top, -(ProfileFullBleedMetrics.windowSafeAreaTop + 44))
                         // Clear the tab bar + home indicator so the last post never hides under chrome.
                         .padding(.bottom, shellChromeMetrics.contentBottomInset + 64)
@@ -539,10 +540,32 @@ struct ProfileView: View {
 
     // MARK: - Overview
 
+    // Crash fix (30 Nov device logs, EXC_BAD_ACCESS stack-guard in
+    // swift_getTypeByMangledName under ProfileView.overview / metrics): the overview's single
+    // giant nested view type overflowed the main-thread stack while its metadata was demangled
+    // (and Debug frames held it all inline). Each block is now its own AnyView-erased subtree.
     private func overview(_ profile: ModulaProfile) -> some View {
         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-            hero(profile)
+            AnyView(hero(profile))
 
+            AnyView(overviewDetails(profile))
+
+            Section {
+                AnyView(shelfContent(profile))
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.leading, leadingInteractionInset)
+                    .padding(.trailing, trailingInteractionInset)
+                    .padding(.top, 8)
+            } header: {
+                AnyView(shelfBar(profile))
+            }
+        }
+        .task(id: profile.id) {
+            await loadMutuals(profile)
+        }
+    }
+
+    private func overviewDetails(_ profile: ModulaProfile) -> some View {
             VStack(alignment: .leading, spacing: 14) {
                 if app.profile.visitorPreviewActive, isOwnProfile {
                     ProfileVisitorPreviewBanner {
@@ -568,10 +591,10 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                metrics(profile)
+                AnyView(metrics(profile))
                     .modulaPageEntrance(delay: 0.08)
 
-                heroActions(profile)
+                AnyView(heroActions(profile))
                     .modulaPageEntrance(delay: 0.1)
 
                 if isOwnProfile, !app.profile.visitorPreviewActive, !strengthDismissed {
@@ -593,7 +616,7 @@ struct ProfileView: View {
                     }
                 }
 
-                highlights(profile)
+                AnyView(highlights(profile))
                     .modulaPageEntrance(delay: 0.12)
 
                 // Levels & badges wait on Greenfield: flag-gated and fed `nil` until a producer exists.
@@ -635,27 +658,13 @@ struct ProfileView: View {
                     }
                 }
 
-                linksPreviewSection(profile)
+                AnyView(linksPreviewSection(profile))
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.leading, leadingInteractionInset)
             .padding(.trailing, trailingInteractionInset)
             .padding(.top, 14)
             .padding(.bottom, 14)
-
-            Section {
-                shelfContent(profile)
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.leading, leadingInteractionInset)
-                    .padding(.trailing, trailingInteractionInset)
-                    .padding(.top, 8)
-            } header: {
-                shelfBar(profile)
-            }
-        }
-        .task(id: profile.id) {
-            await loadMutuals(profile)
-        }
     }
 
     private func hero(_ profile: ModulaProfile) -> some View {
