@@ -188,6 +188,7 @@ struct SettingsView: View {
                         SettingsGroup(title: "Results") {
                             ModulaEmptyState(title: "No settings for “\(query)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
                                 .frame(minHeight: 220)
+                            SettingsDidYouMean(query: query) { query = $0 }
                         }
                     } else {
                         Text("\(groups.reduce(0) { $0 + $1.items.count }) result\(groups.reduce(0) { $0 + $1.items.count } == 1 ? "" : "s")")
@@ -197,7 +198,7 @@ struct SettingsView: View {
                         ForEach(Array(groups.enumerated()), id: \.element.category) { gi, group in
                             SettingsGroup(title: group.category) {
                                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol) {
+                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol, highlight: query) {
                                         SettingsRecentSearches.add(query)
                                         app.navigation.settingsFocusAnchor = item.anchor
                                         app.navigation.open(.settings(item.route))

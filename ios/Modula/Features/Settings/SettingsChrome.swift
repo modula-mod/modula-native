@@ -687,6 +687,8 @@ struct SettingsTileRow: View {
     var value: String? = nil
     var symbol: String
     var showsChevron = true
+    /// Round 25: search text to bold inside the title (Settings search results).
+    var highlight: String? = nil
     var action: () -> Void
 
     var body: some View {
@@ -698,7 +700,8 @@ struct SettingsTileRow: View {
                 SettingsIconTile(symbol: symbol)
                 VStack(alignment: .leading, spacing: 1) {
                     // Round 23: wraps instead of shrinking / truncating.
-                    Text(title).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                    Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
+                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }

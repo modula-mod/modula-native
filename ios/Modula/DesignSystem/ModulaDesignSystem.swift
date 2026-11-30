@@ -1322,6 +1322,8 @@ struct ModulaEmptyState: View {
     @State private var pokes = 0
     @State private var hops = 0
     @State private var appeared = false
+    /// Round 25: stroking the Moliboo floats hearts.
+    @State private var pets = 0
 
     var body: some View {
         let still = ModulaEffectGate.reduceMotion(reduceMotion)
@@ -1425,12 +1427,28 @@ struct ModulaEmptyState: View {
                     SpringKeyframe(1.0, duration: 0.16)
                     SpringKeyframe(0.0, duration: 0.3, spring: .bouncy)
                 }
+                .overlay { MolibooPetHearts(trigger: pets) }
+                // Round 25: after a few pokes the Moliboo answers in a speech bubble.
+                .overlay(alignment: .top) {
+                    if let line = MolibooQuips.line(forPoke: pokes) {
+                        MolibooSpeechBubble(text: line)
+                            .id(pokes)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .alignmentGuide(.top) { $0[.bottom] + 10 }
+                            .transition(ModulaEffectGate.reduceMotion(reduceMotion) ? AnyTransition.opacity : AnyTransition.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(duration: 0.3, bounce: 0.35), value: pokes)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     pokes += 1
                     if !reduceMotion { hops += 1 }
                     HapticEngine.shared.play(.lightImpact)
                 }
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { _ in
+                    pets += 1
+                    HapticEngine.shared.play(.selection)
+                })
                 .accessibilityHidden(true)
         }
     }
