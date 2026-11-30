@@ -267,6 +267,13 @@ struct CreationStudioView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     threadRow(store)
 
+                    if store.draft.kind == .post, store.draft.text.isEmpty, store.draft.media.isEmpty, !store.kindUnavailable {
+                        ComposerIdeaStarters { starter in
+                            store.handlePaste(starter)
+                            editorFocused = true
+                        }
+                    }
+
                     if !store.mentionSuggestions.isEmpty || !store.hashtagSuggestions.isEmpty {
                         CreationSuggestionRail(
                             mentions: store.mentionSuggestions,
