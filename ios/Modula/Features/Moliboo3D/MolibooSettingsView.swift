@@ -498,7 +498,7 @@ struct MolibooSettingsView: View {
     }
 
     private func sectionTitle(_ s: String) -> some View {
-        Text(s).font(.headline).padding(.top, ModulaSpacing.xxs)
+        ModulaSectionHeader(title: s, style: .compact).padding(.top, ModulaSpacing.xxs)
     }
 
     private var originals: some View {

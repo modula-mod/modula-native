@@ -797,13 +797,8 @@ struct MolibooWorldView: View {
     }
 
     private func sectionTitle(_ t: String, seeAll: @escaping () -> Void) -> some View {
-        HStack {
-            Text(t).font(.headline)
-            Spacer()
-            Button("See all", action: seeAll).font(.footnote.weight(.semibold))
-                .accessibilityIdentifier("world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        }
-        .foregroundStyle(.primary)
+        ModulaSectionHeader(title: t, action: seeAll, style: .compact,
+                            actionIdentifier: "world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
         // Sections bleed edge to edge (padding -24), so the title restores the page margin.
         .padding(.horizontal, ModulaSpacing.lg)
     }

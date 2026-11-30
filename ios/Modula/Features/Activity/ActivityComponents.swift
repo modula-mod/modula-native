@@ -131,22 +131,6 @@ struct ActivitySubjectPreview: View {
     }
 }
 
-struct ActivitySectionHeader: View {
-    let title: String
-    var body: some View {
-        Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .modulaGlass(in: Capsule(), interactive: false)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
 struct ActivityRequestActions: View {
     let busy: Bool
     let onAccept: () -> Void
@@ -290,7 +274,9 @@ struct ActivityTimeline: View {
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(sections, id: \.section) { group in
-                ActivitySectionHeader(title: group.section.title)
+                ModulaSectionHeader(title: group.section.title, style: .capsule)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
                 ForEach(group.events) { event in
                     let busy = busyEventID == event.id
                     Button {

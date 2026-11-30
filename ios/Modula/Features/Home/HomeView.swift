@@ -2407,16 +2407,7 @@ struct HomeExtraSection: View {
     }
 
     private func header(_ title: String, action: String, route: AppRoute) -> some View {
-        HStack {
-            Text(title).font(.headline)
-            Spacer()
-            Button(action) {
-                app.navigation.push(route)
-                HapticEngine.shared.play(.navigation)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-        }
+        ModulaSectionHeader(title: title, actionTitle: action, action: { app.navigation.push(route) }, style: .compact)
     }
 
     private var pinnedModules: some View {

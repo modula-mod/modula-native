@@ -80,12 +80,13 @@ struct DraftsView: View {
                 }
             } else if items.isEmpty {
                 Section {
-                    ModulaEmptyScene(
+                    ModulaEmptyState(
                         title: "No drafts",
                         message: "Unfinished posts, stories and letters appear here.",
                         symbol: "doc.text",
                         primaryTitle: "Start a post",
-                        primaryAction: { app.navigation.presented = .composer(.post) }
+                        primaryAction: { app.navigation.presented = .composer(.post) },
+                        fillsHeight: false
                     )
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)

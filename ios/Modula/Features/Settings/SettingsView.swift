@@ -712,11 +712,8 @@ struct SettingsView: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
+        ModulaSectionHeader(title: title, style: .caption)
             .padding(.leading, 4)
-            .accessibilityAddTraits(.isHeader)
     }
 
     /// Pinned first-party 2D companion card (Atlas v5 S5-03). Opens the existing Moliboo settings directly.

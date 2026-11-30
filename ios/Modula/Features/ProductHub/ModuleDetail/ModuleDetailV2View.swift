@@ -567,7 +567,7 @@ struct ModuleDetailV2View: View {
     // MARK: Sections
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+        ModulaSectionHeader(title: title).fixedSize(horizontal: true, vertical: false)
     }
 
     private func whatsNew(_ product: CatalogueProduct, scroll: ScrollViewProxy) -> some View {

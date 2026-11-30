@@ -243,26 +243,6 @@ struct Lab30OfflineState: View {
 }
 
 // MARK: 8) Mascot empty states  +  24) Mascot pull-to-refresh tricks
-struct Lab30MascotEmptyState: View {
-    var title: String
-    var message: String
-    var mood: MascotMood = .sleepy
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        VStack(spacing: 14) {
-            TimelineView(.animation(paused: reduceMotion)) { ctx in
-                ModulaMascotFigure(kind: ModulaMascotKind(rawValue: kindRaw) ?? .pip,
-                                   pose: MascotPose(t: ctx.date.timeIntervalSinceReferenceDate, mood: mood, amp: reduceMotion ? 0 : 1),
-                                   size: 56)
-            }
-            Text(title).font(.headline)
-            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
-        .padding(28)
-        .accessibilityElement(children: .combine)
-    }
-}
 
 /// Wrap a scrollable list: pulling plays a mascot trick (hop, spin, celebrate) before refreshing.
 struct Lab30MascotRefreshTrick: ViewModifier {
@@ -1338,7 +1318,7 @@ struct Lab30GalleryView: View {
                 Lab30DraftTrayView { reply = $0.text }.listRowInsets(EdgeInsets())
             }
             Section("Moliboo") {
-                Lab30MascotEmptyState(title: "Nothing here yet", message: "When people post, it'll show up here.")
+                ModulaEmptyState(title: "Nothing here yet", message: "When people post, it'll show up here.", symbol: "tray", mood: .sleepy, fillsHeight: false)
                 Text("Pull this list down for a Moliboo trick").font(.footnote).foregroundStyle(.secondary)
             }
             Section("Shell") {

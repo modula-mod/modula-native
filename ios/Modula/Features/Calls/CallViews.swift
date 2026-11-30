@@ -1872,11 +1872,7 @@ struct CallsContactsList: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline.weight(.bold))
-            .foregroundStyle(.primary)
-            .textCase(nil)
-            .accessibilityAddTraits(.isHeader)
+        ModulaSectionHeader(title: text, style: .caption)
     }
 
     /// Shared full-width swipeable segmented rail (edge fades), plus your contact labels.
@@ -4332,7 +4328,7 @@ struct ModulaNumberSheet: View {
 
     private var temporarySection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ModulaNumberSectionHeader(title: "Temporary numbers")
+            ModulaSectionHeader(title: "Temporary numbers", style: .caption).padding(.leading, 16)
             ForEach(store.temporaries) { temp in
                 ModulaTemporaryNumberCard(temp: temp) {
                     UIPasteboard.general.string = temp.number
@@ -4452,22 +4448,13 @@ struct ModulaNumberCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let header { ModulaNumberSectionHeader(title: header) }
+            if let header { ModulaSectionHeader(title: header, style: .caption).padding(.leading, 16) }
             VStack(spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             if let footer { ModulaNumberSectionFooter(text: footer) }
         }
-    }
-}
-
-struct ModulaNumberSectionHeader: View {
-    let title: String
-    var body: some View {
-        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.leading, 16)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 

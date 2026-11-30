@@ -327,12 +327,8 @@ struct MolibooMarketplaceView: View {
     }
 
     private func sectionHeader(_ title: String, trailing: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.title3.weight(.bold))
-            Spacer()
-            Text(trailing).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, ModulaSpacing.md)
+        ModulaSectionHeader(title: title, trailing: trailing)
+            .padding(.horizontal, ModulaSpacing.md)
     }
 
     private func rangeLabel(_ family: MolibooRegistryFamily) -> String {

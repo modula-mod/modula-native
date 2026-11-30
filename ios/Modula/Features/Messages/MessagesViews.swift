@@ -4396,9 +4396,7 @@ struct MessagesFriendlyEmpty: View {
     let scope: MessagesScope
     var retryMessage: String? = nil
     var retry: (() async -> Void)? = nil
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
-    @State private var float = false
 
     private var copy: (title: String, message: String, symbol: String) {
         switch scope {
@@ -4409,6 +4407,15 @@ struct MessagesFriendlyEmpty: View {
         }
     }
 
+    private var startAction: (() -> Void)? {
+        guard scope == .inbox else { return nil }
+        return {
+            app.navigation.push(.messages(.new))
+            HapticEngine.shared.play(.navigation)
+        }
+    }
+
+    /// Round 21: the copy stays per scope, the layout is the shared `ModulaEmptyState`.
     var body: some View {
         VStack(spacing: 14) {
             if let retryMessage, let retry {
@@ -4416,47 +4423,18 @@ struct MessagesFriendlyEmpty: View {
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 8)
             }
-            Spacer(minLength: 24)
-            if scope == .inbox {
-                MolibooEmptyArt(mood: .wave, size: 76)
-                    .offset(y: float ? -4 : 4)
-                    .accessibilityHidden(true)
-            } else {
-            Image(systemName: copy.symbol)
-                .font(.system(size: 40, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 92, height: 92)
-                .messagesGlass(Circle(), tint: Color.primary.opacity(0.18))
-                .offset(y: float ? -4 : 4)
-                .accessibilityHidden(true)
-            }
-            Text(copy.title).font(.title3.weight(.semibold))
-            Text(copy.message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-            if scope == .inbox {
-                Button {
-                    app.navigation.push(.messages(.new))
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    Label("Start a chat", systemImage: "square.and.pencil")
-                        .font(.body.weight(.semibold))
-                        .padding(.horizontal, 22).frame(height: 44)
-                }
-                .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
-                .modulaPrimaryCTA()
-                .padding(.top, 4)
-                .accessibilityIdentifier("messages.empty.start")
-            }
-            Spacer(minLength: 24)
+            ModulaEmptyState(
+                title: copy.title,
+                message: copy.message,
+                symbol: copy.symbol,
+                primaryTitle: scope == .inbox ? "Start a chat" : nil,
+                primarySymbol: "square.and.pencil",
+                primaryAction: startAction,
+                mood: scope == .inbox ? .wave : nil,
+                primaryIdentifier: "messages.empty.start"
+            )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { float = true }
-        }
         .accessibilityIdentifier("messages.empty.\(String(describing: scope))")
     }
 }
@@ -6359,15 +6337,8 @@ private struct InboxSectionHeader: View {
     let count: Int
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol).font(.caption2.weight(.bold))
-            Text(title).font(.caption.weight(.semibold))
-            Text(count.formatted()).font(.caption2.weight(.bold)).monospacedDigit().foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .modulaGlass(in: Capsule())
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // Round 21: the chip is the shared `ModulaSectionHeader(.capsule)`; only the List row styling lives here.
+        ModulaSectionHeader(title: title, symbol: symbol, count: count, style: .capsule)
         .listRowInsets(EdgeInsets(top: 10, leading: ModulaLayout.contentInset, bottom: 2, trailing: ModulaLayout.contentInset))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)

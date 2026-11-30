@@ -543,12 +543,13 @@ struct PremiumVisitorsView: View {
             } else if app.auth.isSignedIn {
                 ModulaSkeletonCards(cards: 2)
             } else {
-                ModulaEmptyScene(
+                ModulaEmptyState(
                     title: "Sign in for insights",
                     message: "Sign in to load counted activity.",
                     symbol: "person.crop.circle",
                     primaryTitle: "Sign In",
-                    primaryAction: { app.navigation.open(.auth(.login)) }
+                    primaryAction: { app.navigation.open(.auth(.login)) },
+                    fillsHeight: false
                 )
             }
             Button("Open insights") { app.navigation.open(.settings(.creator(.insights))) }
