@@ -3,9 +3,19 @@ import Foundation
 protocol ActivityRepository: Sendable {
     func page(mode: ActivityMode, cursor: String?, filter: ActivityFilter?) async throws -> ActivityPage
     func markRead(_ id: ActivityEventID) async throws
+    /// Marks several events read. Fires the per-event endpoint concurrently
+    /// (bounded) instead of one sequential POST per event; throws
+    /// `ActivityBatchMarkReadError` carrying the IDs that failed.
+    func markRead(_ ids: [ActivityEventID]) async throws
     func markAllRead(mode: ActivityMode?) async throws
     func acceptRequest(event: ActivityEvent) async throws
     func declineRequest(event: ActivityEvent) async throws
+}
+
+/// Thrown by batched mark-read when some events could not be marked read.
+/// Carries the IDs that failed so the caller can revert only those.
+struct ActivityBatchMarkReadError: Error {
+    let failedIDs: [ActivityEventID]
 }
 
 /// Greenfield-backed Activity repository.
@@ -28,38 +38,59 @@ actor GreenfieldActivityRepository: ActivityRepository {
         self.client = client
     }
 
+    /// Events per page (`limit=` on the timeline endpoints).
+    private static let pageSize = 30
+    /// Upper bound on pages scanned to fill one filtered page. A selective
+    /// filter can still come back short; `loadMore` continues from the
+    /// returned cursor, so nothing is skipped, just fetched later.
+    private static let maxFilterFillPages = 4
+    /// Concurrent per-event read POSTs in a batched mark-read.
+    private static let markReadConcurrency = 4
+
     func cachedPage(mode: ActivityMode) -> ActivityPage? { cache[mode] }
 
     func page(mode: ActivityMode, cursor: String?, filter: ActivityFilter?) async throws -> ActivityPage {
-        let page: ActivityPage
+        guard let filter else {
+            let page = try await loadPage(mode: mode, cursor: cursor)
+            if cursor == nil { cache[mode] = page }
+            return page
+        }
+        // Filtered: the server has no per-type filter (only `mode`), so a
+        // single 30-event page can come back nearly empty for a selective
+        // filter while matching events remain. Keep paging (bounded) until
+        // the page is full or the timeline runs out, and return the cursor
+        // *after* the last page scanned so loadMore continues where this
+        // call stopped instead of re-scanning the same pages.
+        var events: [ActivityEvent] = []
+        var nextCursor = cursor
+        var unreadCount: Int?
+        var pagesFetched = 0
+        while events.count < Self.pageSize && pagesFetched < Self.maxFilterFillPages {
+            let raw = try await loadPage(mode: mode, cursor: nextCursor)
+            if pagesFetched == 0 { unreadCount = raw.unreadCount }
+            events.append(contentsOf: raw.events.filter(filter.matches))
+            nextCursor = raw.nextCursor
+            pagesFetched += 1
+            if nextCursor == nil { break }
+        }
+        let filled = ActivityPage(events: events, nextCursor: nextCursor, unreadCount: unreadCount)
+        if cursor == nil { cache[mode] = filled }
+        return filled
+    }
+
+    private func loadPage(mode: ActivityMode, cursor: String?) async throws -> ActivityPage {
         switch mode {
         case .requests:
-            page = try await loadRequests(cursor: cursor)
+            return try await loadRequests(cursor: cursor)
         case .mentions:
-            page = try await loadNotifications(mode: "mentions", cursor: cursor)
+            return try await loadNotifications(mode: "mentions", cursor: cursor)
         case .all:
-            page = try await loadNotifications(mode: nil, cursor: cursor)
+            return try await loadNotifications(mode: nil, cursor: cursor)
         }
-        let filtered: ActivityPage
-        if let filter {
-            filtered = ActivityPage(
-                events: page.events.filter(filter.matches),
-                nextCursor: page.nextCursor,
-                unreadCount: page.unreadCount
-            )
-        } else {
-            filtered = page
-        }
-        if cursor == nil { cache[mode] = filtered }
-        return filtered
     }
 
     func markRead(_ id: ActivityEventID) async throws {
-        let _: JSONValue = try await client.authenticatedJSON(
-            "POST",
-            path: "/v1/notifications/\(Self.pathEscaped(id))/read",
-            body: .object([:])
-        )
+        try await postMarkRead(id)
         mutateCache { event in
             guard event.id == id else { return event }
             return ActivityEvent(
@@ -69,6 +100,58 @@ actor GreenfieldActivityRepository: ActivityRepository {
                 groupHint: event.groupHint, requestID: event.requestID
             )
         }
+    }
+
+    /// One POST per event, but concurrent (bounded) instead of sequential:
+    /// a 12-event cluster costs ~3 rounds of 4 in-flight requests rather
+    /// than 12 round trips back-to-back. There is no batch-by-IDs endpoint
+    /// on the server (only per-event `POST /v1/notifications/:id/read` and
+    /// `POST /v1/notifications/read-all`, which would also mark unseen
+    /// pages read), so this parallelises rather than collapsing to one call.
+    /// Successful IDs are marked read in the cache in a single pass.
+    func markRead(_ ids: [ActivityEventID]) async throws {
+        let pending = Array(Set(ids))
+        guard !pending.isEmpty else { return }
+        var failed: [ActivityEventID] = []
+        for start in stride(from: 0, to: pending.count, by: Self.markReadConcurrency) {
+            let end = min(start + Self.markReadConcurrency, pending.count)
+            let chunk = pending[start..<end]
+            let chunkFailed = await withTaskGroup(of: ActivityEventID?.self) { group in
+                for id in chunk {
+                    group.addTask {
+                        do {
+                            try await self.postMarkRead(id)
+                            return nil
+                        } catch {
+                            return id
+                        }
+                    }
+                }
+                var out: [ActivityEventID] = []
+                for await result in group {
+                    if let id = result { out.append(id) }
+                }
+                return out
+            }
+            failed.append(contentsOf: chunkFailed)
+        }
+        let succeeded = Set(pending).subtracting(Set(failed))
+        if !succeeded.isEmpty {
+            mutateCache { event in
+                succeeded.contains(event.id) ? Self.read(event) : event
+            }
+        }
+        if !failed.isEmpty {
+            throw ActivityBatchMarkReadError(failedIDs: failed)
+        }
+    }
+
+    private func postMarkRead(_ id: ActivityEventID) async throws {
+        let _: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/notifications/\(Self.pathEscaped(id))/read",
+            body: .object([:])
+        )
     }
 
     func markAllRead(mode: ActivityMode?) async throws {
@@ -132,7 +215,7 @@ actor GreenfieldActivityRepository: ActivityRepository {
     // MARK: - Private
 
     private func loadNotifications(mode: String?, cursor: String?) async throws -> ActivityPage {
-        var path = "/v1/notifications?limit=30"
+        var path = "/v1/notifications?limit=\(Self.pageSize)"
         if let mode { path += "&mode=\(mode)" }
         if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
             path += "&cursor=\(encoded)"
@@ -142,7 +225,7 @@ actor GreenfieldActivityRepository: ActivityRepository {
     }
 
     private func loadRequests(cursor: String?) async throws -> ActivityPage {
-        var path = "/v1/profiles/me/follow-requests?limit=30"
+        var path = "/v1/profiles/me/follow-requests?limit=\(Self.pageSize)"
         if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
             path += "&cursor=\(encoded)"
         }
@@ -167,6 +250,15 @@ actor GreenfieldActivityRepository: ActivityRepository {
             events: page.events.filter { $0.id != id },
             nextCursor: page.nextCursor,
             unreadCount: page.unreadCount
+        )
+    }
+
+    nonisolated private static func read(_ event: ActivityEvent) -> ActivityEvent {
+        ActivityEvent(
+            id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
+            createdAt: event.createdAt, isRead: true, subject: event.subject, preview: event.preview,
+            destination: event.destination, descriptionText: event.descriptionText,
+            groupHint: event.groupHint, requestID: event.requestID
         )
     }
 
