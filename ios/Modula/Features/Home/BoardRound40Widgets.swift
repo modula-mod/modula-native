@@ -223,7 +223,7 @@ struct BoardWeekendFace: View {
                         .overlay {
                             Image(systemName: p.isWeekend ? "sun.max.fill" : "briefcase.fill")
                                 .font(.system(size: 20, weight: .bold))
-                                .symbolEffect(.bounce, value: p.isWeekend)
+                                .symbolEffect(.bounce, value: reduceMotion ? false : p.isWeekend)
                         }
                         .padding(14)
                 default:

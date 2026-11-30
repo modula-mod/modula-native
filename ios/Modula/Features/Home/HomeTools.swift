@@ -353,6 +353,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case dice, moonPhase
     /// Round 40: Month calendar and Weekend countdown (BoardRound40Widgets.swift).
     case month, weekend
+    /// Round 48: Checklist and Day (BoardRound48Widgets.swift).
+    case checklist, dayLeft
     var id: Self { self }
 
     var title: String {
@@ -396,6 +398,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .moonPhase: "Moon"
         case .month: "Month"
         case .weekend: "Weekend"
+        case .checklist: "Checklist"
+        case .dayLeft: "Day"
         }
     }
 
@@ -440,6 +444,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .moonPhase: "moonphase.waxing.gibbous"
         case .month: "calendar"
         case .weekend: "sun.max"
+        case .checklist: "checklist"
+        case .dayLeft: "sun.horizon"
         }
     }
 
@@ -484,6 +490,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .moonPhase: "Tonight's moon phase and the next full moon"
         case .month: "This month at a glance, today highlighted"
         case .weekend: "How long until the weekend"
+        case .checklist: "Up to five things for today — tap to tick"
+        case .dayLeft: "How much of your waking day is left"
         }
     }
 
@@ -516,6 +524,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .moonPhase: [.small, .circle, .medium, .large, .pill]
         case .month: [.large, .small, .medium, .circle, .pill, .tall]
         case .weekend: [.small, .medium, .circle, .pill]
+        case .checklist: [.medium, .small, .large, .tall, .circle, .pill]
+        case .dayLeft: [.small, .medium, .circle, .pill]
         case .photos: [.small, .medium, .large, .tall, .circle]
         case .nowPlaying: [.medium, .small, .large, .pill]
         default: [.small, .medium, .circle, .pill, .large]
@@ -1049,6 +1059,10 @@ struct BoardWidgetView: View {
             case .moonPhase: BoardMoonFace(size: size)
             case .month: BoardMonthFace(size: size)
             case .weekend: BoardWeekendFace(size: size)
+            case .checklist: BoardChecklistFace(size: size, widgetID: widget.id, itemsSetting: widget.setting("items", ""),
+                                                daily: widget.setting("daily", "1") == "1")
+            case .dayLeft: BoardDayLeftFace(size: size, startHour: Int(widget.setting("start", "7")) ?? 7,
+                                            endHour: Int(widget.setting("end", "23")) ?? 23)
             case .photos: BoardMemoriesFace(size: size)
             case .nowPlaying: BoardNowPlayingFace(size: size)
             case .weather: BoardGatedFace(kind: shownKind, size: size)
@@ -2553,7 +2567,7 @@ struct BoardView: View {
         case .drafts: resumeLatestDraft()
         case .trending: app.navigation.push(.discover(.topics))
         case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
-        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend: break
+        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend, .dayLeft: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
     }
@@ -3070,6 +3084,21 @@ struct BoardWidgetSettingsSheet: View {
                     .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 ModulaSegmentedControl(segments: BoardStickyPaper.allCases.map { .init(id: $0.rawValue, title: $0.title) },
                                        selection: binding(widget, "paper", "lemon"), accessibilityLabel: "Paper colour", identifier: { "board.sticky.\($0)" })
+            }
+        case .checklist:
+            group("Checklist") {
+                TextField("One thing per line (up to five)", text: binding(widget, "items", ""), axis: .vertical)
+                    .lineLimit(3...6)
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                ModulaSegmentedControl(segments: [.init(id: "1", title: "Clear each morning"), .init(id: "0", title: "Keep ticks")],
+                                       selection: binding(widget, "daily", "1"), accessibilityLabel: "When ticks clear", identifier: { "board.checklist.daily.\($0)" })
+            }
+        case .dayLeft:
+            group("Your day") {
+                ModulaSegmentedControl(segments: ["6", "7", "8", "9"].map { .init(id: $0, title: "From \($0)") },
+                                       selection: binding(widget, "start", "7"), accessibilityLabel: "Day starts", identifier: { "board.day.start.\($0)" })
+                ModulaSegmentedControl(segments: ["21", "22", "23", "24"].map { .init(id: $0, title: $0 == "24" ? "To midnight" : "To \($0)") },
+                                       selection: binding(widget, "end", "23"), accessibilityLabel: "Day ends", identifier: { "board.day.end.\($0)" })
             }
         case .tally:
             group("What are you counting?") {
@@ -4346,7 +4375,8 @@ extension BoardWidgetKind {
         switch self {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
         case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally, .sticky: .productivity
-        case .nextEvent, .month, .weekend: .time
+        case .nextEvent, .month, .weekend, .dayLeft: .time
+        case .checklist: .productivity
         case .dice, .moonPhase: .fun
         case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
