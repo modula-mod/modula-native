@@ -309,6 +309,10 @@ struct ReelPageView: View {
     @State private var holdTask: Task<Void, Never>?
     @State private var holdPaused = false
     @State private var playback = ModulaVideoPlaybackController()
+    /// Round 24: edge double-tap seek.
+    @State private var videoWidth: CGFloat = 0
+    @State private var seekSide: ReelSeekSide = .forward
+    @State private var seekTick = 0
 
     var body: some View {
         ZStack {
@@ -328,6 +332,7 @@ struct ReelPageView: View {
                 }
             }
             .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { videoWidth = $0 }
             .gesture(videoTapGesture)
             .onLongPressGesture(minimumDuration: 0.45, perform: {
                 HapticEngine.shared.play(.contextOpen)
@@ -336,6 +341,8 @@ struct ReelPageView: View {
             if !clearDisplay, !holdPaused {
                 // Legibility scrims: top (tabs/Create), right edge (rail) and bottom (caption),
                 // so overlays stay readable over busy video such as screen recordings.
+                // Round 24 speed: the three scrims are flattened into one layer (one blend over the video).
+                ZStack {
                 LinearGradient(colors: [.black.opacity(0.32), .black.opacity(0.1), .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: controlsTopInset + 40)
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -355,9 +362,14 @@ struct ReelPageView: View {
                     startPoint: .top, endPoint: .bottom
                 )
                 .allowsHitTesting(false)
+                }
+                .compositingGroup()
+                .allowsHitTesting(false)
             }
             DoubleTapHeartBurst(trigger: heartBurst, point: heartPoint)
                 .allowsHitTesting(false)
+            ReelSeekRipple(side: seekSide, trigger: seekTick)
+            ReelScrubTimeBubble(controller: playback)
             playbackStatus
             if let anchor = reactionAnchor {
                 reactionLayer(anchor: anchor)
@@ -581,6 +593,14 @@ struct ReelPageView: View {
     /// Double tap = like with a heart at the finger; single tap = pause/resume. Video layer only.
     private var videoTapGesture: some Gesture {
         SpatialTapGesture(count: 2).onEnded { event in
+            // Round 24: the outer edges seek ±5 s; the middle keeps double-tap to like.
+            if reel.attachment != nil, let side = ReelSeekZone.side(for: event.location.x, width: videoWidth) {
+                playback.skip(by: side.seconds)
+                seekSide = side
+                seekTick += 1
+                HapticEngine.shared.play(.selection)
+                return
+            }
             guard ModulaPreferences.doubleTapToLike else { return }
             heartPoint = event.location
             let post = resolved
