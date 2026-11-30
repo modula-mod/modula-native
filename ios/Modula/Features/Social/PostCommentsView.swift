@@ -18,7 +18,32 @@ final class PostCommentsStore {
     private(set) var isLoadingMore = false
     private(set) var isSending = false
     /// Autosaved per post so an unsent comment survives closing the sheet or the app.
-    var draft = "" { didSet { UserDefaults.standard.set(draft.isEmpty ? nil : draft, forKey: draftKey) } }
+    /// Round 50 speed: saved ~0.4 s after the last keystroke (it wrote UserDefaults on every
+    /// character, on the main thread). Clearing saves at once; closing the sheet flushes.
+    var draft = "" { didSet { scheduleDraftSave() } }
+    @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
+
+    private func scheduleDraftSave() {
+        draftSaveTask?.cancel()
+        let value = draft
+        let key = draftKey
+        guard !value.isEmpty else {
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
+        draftSaveTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            UserDefaults.standard.set(value, forKey: key)
+        }
+    }
+
+    /// Writes any pending draft now (sheet closing, app leaving the foreground).
+    func flushDraft() {
+        draftSaveTask?.cancel()
+        draftSaveTask = nil
+        UserDefaults.standard.set(draft.isEmpty ? nil : draft, forKey: draftKey)
+    }
     var composerError: String?
     var replyingTo: SocialComment?
     var quoting: SocialComment?
@@ -461,6 +486,27 @@ final class PostCommentsStore {
     }
 }
 
+/// Round 50: whose comments to show. Threads stay whole: a thread is kept when its root or any
+/// reply matches, so you see the context around the post author's or your replies.
+enum CommentFilter: String, CaseIterable, Identifiable, Sendable {
+    case everyone, author, mine
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .everyone: "Everyone"
+        case .author: "Post Author"
+        case .mine: "Yours"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .everyone: "person.3"
+        case .author: "person.crop.circle.badge.checkmark"
+        case .mine: "person.crop.circle"
+        }
+    }
+}
+
 enum CommentSort: String, CaseIterable, Identifiable, Sendable {
     case best, newest, oldest
     var id: String { rawValue }
@@ -531,6 +577,9 @@ struct PostCommentsView: View {
     }
     @State private var searchText = ""
     @State private var showsSearch = false
+    @State private var commentFilter: CommentFilter = .everyone
+    /// Round 50: the unsent draft this sheet opened with (nil once edited, sent or cleared).
+    @State private var restoredDraft: String?
     @State private var scrollTarget: SocialCommentID?
     /// Round 38: the comment that flashes after a jump, and long comments you unfolded.
     @State private var flashID: SocialCommentID?
@@ -666,7 +715,13 @@ struct PostCommentsView: View {
         .task(id: postID) {
             await app.messaging.followPostComments(postID)
         }
-        .onDisappear { app.messaging.unfollowPostComments(postID) }
+        .onDisappear {
+            app.messaging.unfollowPostComments(postID)
+            store?.flushDraft()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { store?.flushDraft() }
+        }
         .task(id: app.messaging.postCommentPulse[postID] ?? 0) {
             guard (app.messaging.postCommentPulse[postID] ?? 0) > 0 else { return }
             // Coalesce bursts (several replies / reactions in a row) into one refetch.
@@ -688,6 +743,7 @@ struct PostCommentsView: View {
                 capabilities: app.postActions.capabilities
             )
             store = created
+            restoredDraft = created.draft.isEmpty ? nil : created.draft
             await created.load()
             await scanAssistantDrafts(in: created)
             #if DEBUG
@@ -824,6 +880,14 @@ struct PostCommentsView: View {
                         Text(option.title).tag(option)
                     }
                 }
+                Picker("Show comments from", selection: Binding(get: { commentFilter }, set: { value in
+                    withAnimation(reduceMotion ? nil : .snappy) { commentFilter = value }
+                    HapticEngine.shared.play(.selection)
+                })) {
+                    ForEach(CommentFilter.allCases) { option in
+                        Label(option.title, systemImage: option.symbol).tag(option)
+                    }
+                }
                 if let store, store.expandedReplies.count > 1 {
                     Divider()
                     Button("Collapse all replies", systemImage: "arrow.up.and.line.horizontal.and.arrow.down") {
@@ -897,6 +961,20 @@ struct PostCommentsView: View {
                 }
         )
         .accessibilityHint(isSheet ? "Swipe down to close" : "")
+        if commentFilter != .everyone {
+            // Round 50: the active "show from" filter, one tap to clear (shared ModulaChip).
+            HStack {
+                ModulaChip(title: "Showing: \(commentFilter.title)", selected: true, symbol: "xmark", size: .small) {
+                    withAnimation(reduceMotion ? nil : .snappy) { commentFilter = .everyone }
+                    HapticEngine.shared.play(.selection)
+                }
+                .accessibilityLabel("Showing comments from \(commentFilter.title). Clear filter")
+                .accessibilityIdentifier("comments.filter.clear")
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, isSheet ? ModulaLayout.contentInset : 0)
+            .transition(.opacity)
+        }
         if showsSearch {
             ModulaGlassSearchField(prompt: "Search comments", text: $searchText)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -952,16 +1030,18 @@ struct PostCommentsView: View {
                 .padding(.horizontal, ModulaSpacing.md)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .padding(.top, ModulaSpacing.xs)
-            } else if !searchText.isEmpty && filteredRoots(store).isEmpty {
+            } else if (!searchText.isEmpty || commentFilter != .everyone) && filteredRoots(store).isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: searchText.isEmpty ? commentFilter.symbol : "magnifyingglass")
                         .font(.title2)
                         .foregroundStyle(.secondary)
-                    Text("No matching comments")
+                    Text(searchText.isEmpty ? (commentFilter == .mine ? "You haven't commented yet" : "No comments from the post author") : "No matching comments")
                         .font(.subheadline.weight(.semibold))
-                    Text("Try a different name or phrase.")
+                        .multilineTextAlignment(.center)
+                    Text(searchText.isEmpty ? "Switch the filter back to Everyone to see all comments." : "Try a different name or phrase.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
@@ -1108,16 +1188,29 @@ struct PostCommentsView: View {
     private func filteredRoots(_ store: PostCommentsStore) -> [SocialComment] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let memo = listMemo
-        if memo.valid, memo.sort == sort, memo.query == q, memo.items == store.items { return memo.roots }
+        if memo.valid, memo.sort == sort, memo.query == q, memo.filter == commentFilter, memo.items == store.items { return memo.roots }
         let base = roots(sortedItems(store.items))
         var grouped: [SocialCommentID: [SocialComment]] = [:]
         for item in store.items { if let parent = item.parentID { grouped[parent, default: []].append(item) } }
         memo.repliesByParent = grouped.mapValues { sortedReplies($0) }
-        memo.roots = q.isEmpty ? base : base.filter { comment in
+        let searched = q.isEmpty ? base : base.filter { comment in
             matchesSearch(comment, query: q)
                 || (memo.repliesByParent[comment.id] ?? []).contains { matchesSearch($0, query: q) }
         }
+        let keep: ((SocialComment) -> Bool)? = switch commentFilter {
+        case .everyone: nil
+        case .author: { isOP($0) }
+        case .mine: { isOwn($0) }
+        }
+        if let keep {
+            memo.roots = searched.filter { comment in
+                keep(comment) || (memo.repliesByParent[comment.id] ?? []).contains(where: keep)
+            }
+        } else {
+            memo.roots = searched
+        }
         memo.items = store.items
+        memo.filter = commentFilter
         memo.sort = sort
         memo.query = q
         memo.valid = true
@@ -1480,6 +1573,9 @@ struct PostCommentsView: View {
         let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         VStack(spacing: 0) {
             VStack(spacing: ModulaSpacing.xs) {
+                if let store, let restoredDraft {
+                    CommentRestoredDraftChip(store: store, restored: restoredDraft) { self.restoredDraft = nil }
+                }
                 if let error = store?.composerError {
                     Text(error)
                         .font(.caption)
@@ -2119,6 +2215,7 @@ final class CommentListMemo {
     var items: [SocialComment] = []
     var sort: CommentSort?
     var query = ""
+    var filter: CommentFilter = .everyone
     var roots: [SocialComment] = []
     var repliesByParent: [SocialCommentID: [SocialComment]] = [:]
 }

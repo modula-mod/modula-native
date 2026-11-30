@@ -32,3 +32,35 @@ struct CommentFlashHighlight: View {
 enum CommentFlashTiming {
     static let holdSeconds: Double = 1.3
 }
+
+/// Round 50: when a comments sheet opens with an unsent draft from last time, say so above the
+/// composer: "Draft restored", with Clear. It hides as soon as you edit or send. A leaf view, so
+/// only this chip (not the whole sheet) re-reads the draft per keystroke.
+struct CommentRestoredDraftChip: View {
+    let store: PostCommentsStore
+    let restored: String
+    var onDone: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if store.draft == restored, !restored.isEmpty {
+            HStack(spacing: 8) {
+                Label("Draft restored", systemImage: "arrow.uturn.backward.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                ModulaChip(title: "Clear", selected: false, symbol: "xmark", size: .small) {
+                    withAnimation(reduceMotion ? nil : .snappy) { store.draft = "" }
+                    HapticEngine.shared.play(.selection)
+                    onDone()
+                }
+                .accessibilityLabel("Clear restored draft")
+                .accessibilityIdentifier("comments.draft.clear")
+            }
+            .padding(.horizontal, ModulaSpacing.md)
+            .transition(.opacity)
+            .accessibilityElement(children: .contain)
+        }
+    }
+}
