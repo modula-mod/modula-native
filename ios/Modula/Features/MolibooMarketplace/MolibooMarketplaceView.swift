@@ -421,7 +421,8 @@ struct MolibooMarketCard: View {
 
     var body: some View {
         let c = MolibooFamilyStyle.color(family)
-        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+        let state = resolvedState
+        return VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                     .fill(LinearGradient(colors: [c.opacity(0.28), c.opacity(0.1)], startPoint: .top, endPoint: .bottom))
@@ -434,28 +435,30 @@ struct MolibooMarketCard: View {
             }
             .frame(height: 140)
             Text("#\(character.catalogueNumber) · \((family?.label ?? character.familyId).uppercased())")
-                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, ModulaSpacing.xxs)
-            Text(character.name).font(.headline).lineLimit(1)
-            Text(character.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Label(stateLabel, systemImage: stateSymbol).font(.caption2.weight(.semibold)).foregroundStyle(c)
+            // Round 39: wrap, never truncate.
+            Text(character.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text(character.title).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            MolibooMarketStateChip(state: state, tint: c)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
         .overlay(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 1))
     }
 
-    private var stateLabel: String {
-        if let update = manager.updates.first(where: { $0.packageId == character.packageId }) { return "Update \(update.version)" }
-        if manager.installedVersions[character.packageId] != nil { return "Installed" }
-        return app.molibooOwnership.owns(characterID: character.id) ? "Owned · ready to install" : "Not owned"
-    }
-
-    private var stateSymbol: String {
-        if manager.updates.contains(where: { $0.packageId == character.packageId }) { return "arrow.triangle.2.circlepath" }
-        if manager.installedVersions[character.packageId] != nil { return "checkmark.circle.fill" }
-        return app.molibooOwnership.owns(characterID: character.id) ? "arrow.down.circle" : "lock"
+    /// Round 39 speed: one read of the computed `updates` / `installedVersions` per render.
+    private var resolvedState: MolibooMarketCardState {
+        let update = manager.updates.first(where: { $0.packageId == character.packageId })
+        let installed = update == nil && manager.installedVersions[character.packageId] != nil
+        return .resolve(
+            updateVersion: update?.version,
+            installed: installed,
+            owned: app.molibooOwnership.owns(characterID: character.id)
+        )
     }
 }
 

@@ -126,6 +126,7 @@
 		6EA21C08BAFDA513CD756C41 /* PremiumHubView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 764C7E4089A3806C2B0799D5 /* PremiumHubView.swift */; };
 		A5E2B1160215000000000002 /* MolibooMarketplaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E2B1160215000000000001 /* MolibooMarketplaceView.swift */; };
 		A5E2B1160215000000000012 /* MolibooStickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E2B1160215000000000011 /* MolibooStickers.swift */; };
+		38E82E2BE1F5BFD708FDA0EB /* MolibooMarketCardExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E077EA538E82E2BE1F5BFD7 /* MolibooMarketCardExtras.swift */; };
 		BF5BBBE86AB44BDEA70CAEB4 /* PremiumBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DD3E515E9E54852907CC4E9 /* PremiumBadge.swift */; };
 		61D623D830EA4436B9AD5E72 /* PremiumPlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B4436085AE4A97BCEE5293 /* PremiumPlanViews.swift */; };
 		E65FF55E8BBD46009836B8A6 /* PremiumMemberViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30AD405C7D9A41FA8A2A97D5 /* PremiumMemberViews.swift */; };
@@ -334,6 +335,7 @@
 		A50100000000000000000015 /* ModuleDetailV2View.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000015 /* ModuleDetailV2View.swift */; };
 		A50100000000000000000016 /* PublisherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000016 /* PublisherView.swift */; };
 		A50100000000000000000017 /* N4ETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000017 /* N4ETests.swift */; };
+		4EA02469A98720F385CDE57D /* Round39Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C1352784EA02469A98720F3 /* Round39Tests.swift */; };
 		A70100000000000000000001 /* NodusAnswer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100000000000000000001 /* NodusAnswer.swift */; };
 		A70100000000000000000002 /* NodusFreshnessClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100000000000000000002 /* NodusFreshnessClassifier.swift */; };
 		A70100000000000000000003 /* NodusConfidenceEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A60100000000000000000003 /* NodusConfidenceEngine.swift */; };
@@ -778,6 +780,7 @@
 		764C7E4089A3806C2B0799D5 /* PremiumHubView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PremiumHubView.swift; path = Features/Premium/PremiumHubView.swift; sourceTree = "<group>"; };
 		A5E2B1160215000000000001 /* MolibooMarketplaceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooMarketplaceView.swift; path = Features/MolibooMarketplace/MolibooMarketplaceView.swift; sourceTree = "<group>"; };
 		A5E2B1160215000000000011 /* MolibooStickers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooStickers.swift; path = Features/MolibooMarketplace/MolibooStickers.swift; sourceTree = "<group>"; };
+		1E077EA538E82E2BE1F5BFD7 /* MolibooMarketCardExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooMarketCardExtras.swift; path = Features/MolibooMarketplace/MolibooMarketCardExtras.swift; sourceTree = "<group>"; };
 		8DD3E515E9E54852907CC4E9 /* PremiumBadge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PremiumBadge.swift; path = Features/Premium/PremiumBadge.swift; sourceTree = "<group>"; };
 		28B4436085AE4A97BCEE5293 /* PremiumPlanViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PremiumPlanViews.swift; path = Features/Premium/PremiumPlanViews.swift; sourceTree = "<group>"; };
 		30AD405C7D9A41FA8A2A97D5 /* PremiumMemberViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PremiumMemberViews.swift; path = Features/Premium/PremiumMemberViews.swift; sourceTree = "<group>"; };
@@ -968,6 +971,7 @@
 		A40100000000000000000015 /* ModuleDetailV2View.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleDetailV2View.swift; path = Features/ProductHub/ModuleDetail/ModuleDetailV2View.swift; sourceTree = "<group>"; };
 		A40100000000000000000016 /* PublisherView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PublisherView.swift; path = Features/ProductHub/Publisher/PublisherView.swift; sourceTree = "<group>"; };
 		A40100000000000000000017 /* N4ETests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = N4ETests.swift; sourceTree = "<group>"; };
+		8C1352784EA02469A98720F3 /* Round39Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round39Tests.swift; path = Round39Tests.swift; sourceTree = "<group>"; };
 		A40300000000000000000001 /* AppleSystemIntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppleSystemIntelligenceProvider.swift; path = Core/Intelligence/Providers/AppleSystemIntelligenceProvider.swift; sourceTree = "<group>"; };
 		A40300000000000000000002 /* LI03AppleProviderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LI03AppleProviderTests.swift; sourceTree = "<group>"; };
 		A4CC36E2CB4875EBEDB19A1A /* IntelligenceToolValidation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceToolValidation.swift; path = Core/Intelligence/Tools/IntelligenceToolValidation.swift; sourceTree = "<group>"; };
@@ -1423,6 +1427,7 @@
 				D40100000000000000000018 /* N4DTests.swift */,
 				553B63B742BE664695A48D4F /* Round38Tests.swift */,
 				A40100000000000000000017 /* N4ETests.swift */,
+				8C1352784EA02469A98720F3 /* Round39Tests.swift */,
 				C4010000000000000000000C /* N4FTests.swift */,
 				G40100000000000000000007 /* N4GTests.swift */,
 				E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */,
@@ -1773,6 +1778,7 @@
 				764C7E4089A3806C2B0799D5 /* PremiumHubView.swift */,
 				A5E2B1160215000000000001 /* MolibooMarketplaceView.swift */,
 				A5E2B1160215000000000011 /* MolibooStickers.swift */,
+				1E077EA538E82E2BE1F5BFD7 /* MolibooMarketCardExtras.swift */,
 				8DD3E515E9E54852907CC4E9 /* PremiumBadge.swift */,
 				28B4436085AE4A97BCEE5293 /* PremiumPlanViews.swift */,
 				30AD405C7D9A41FA8A2A97D5 /* PremiumMemberViews.swift */,
@@ -2432,6 +2438,7 @@
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
 				A50100000000000000000017 /* N4ETests.swift in Sources */,
+				4EA02469A98720F385CDE57D /* Round39Tests.swift in Sources */,
 				C5010000000000000000000C /* N4FTests.swift in Sources */,
 				G50100000000000000000007 /* N4GTests.swift in Sources */,
 				2EEAA0F73DFB8DA7C4592A74 /* LI02IntelligenceTests.swift in Sources */,
@@ -2664,6 +2671,7 @@
 				6EA21C08BAFDA513CD756C41 /* PremiumHubView.swift in Sources */,
 				A5E2B1160215000000000002 /* MolibooMarketplaceView.swift in Sources */,
 				A5E2B1160215000000000012 /* MolibooStickers.swift in Sources */,
+				38E82E2BE1F5BFD708FDA0EB /* MolibooMarketCardExtras.swift in Sources */,
 				BF5BBBE86AB44BDEA70CAEB4 /* PremiumBadge.swift in Sources */,
 				61D623D830EA4436B9AD5E72 /* PremiumPlanViews.swift in Sources */,
 				E65FF55E8BBD46009836B8A6 /* PremiumMemberViews.swift in Sources */,
