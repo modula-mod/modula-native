@@ -10,7 +10,22 @@ final class PostStateStore {
     private(set) var revision: UInt64 = 0
 
     func upsert(_ post: SocialPost) {
-        guard !deletedIDs.contains(post.id) else { return }
+        if upsertCore(post) { bump() }
+    }
+
+    func upsert(contentsOf batch: [SocialPost]) {
+        // Speed: ingesting a 30-post page used to bump `revision` 30 times (once
+        // per post), invalidating every memoised feed list 30 times before it was
+        // even assigned. One bump per batch.
+        var changed = false
+        for post in batch { changed = upsertCore(post) || changed }
+        if changed { bump() }
+    }
+
+    /// Merges one post into the store. Returns false when the post was skipped
+    /// (deleted), so batch callers can bump the revision once, not once per post.
+    private func upsertCore(_ post: SocialPost) -> Bool {
+        guard !deletedIDs.contains(post.id) else { return false }
         if let existing = posts[post.id] {
             posts[post.id] = SocialPost(
                 id: post.id,
@@ -37,11 +52,7 @@ final class PostStateStore {
         } else {
             posts[post.id] = post
         }
-        bump()
-    }
-
-    func upsert(contentsOf batch: [SocialPost]) {
-        for post in batch { upsert(post) }
+        return true
     }
 
     func post(id: SocialPostID) -> SocialPost? {

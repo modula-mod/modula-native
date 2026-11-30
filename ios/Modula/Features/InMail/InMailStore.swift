@@ -8,6 +8,11 @@ final class InMailStore {
 
     private(set) var threads: [InMailThread] = []
     private(set) var loadState: MessagingLoadState = .idle
+    /// Cursor for the next inbox page, and whether the server has more threads.
+    /// The inbox used to be capped at the first 30 threads with no way to page.
+    private(set) var nextCursor: String?
+    private(set) var hasMore = false
+    private(set) var loadingMore = false
     var query = ""
     var draft = InMailDraft()
     private(set) var sendState: MessageDeliveryState = .sent
@@ -45,6 +50,8 @@ final class InMailStore {
         do {
             let page = try await repository.threads(cursor: nil)
             threads = page.items
+            nextCursor = page.nextCursor
+            hasMore = page.hasMore
             loadState = .loaded
         } catch let api as APIError {
             if hasContent {
@@ -52,12 +59,32 @@ final class InMailStore {
                 actionError = "Couldn't load messages."
             } else if let cached = await repository.cached(), !cached.items.isEmpty {
                 threads = cached.items
+                nextCursor = cached.nextCursor
+                hasMore = cached.hasMore
                 loadState = .loaded
             } else {
                 loadState = .failed(api == .unauthenticated ? api.userFacingMessage : "Couldn't load messages.")
             }
         } catch {
             loadState = hasContent ? .loaded : .failed("Couldn't load messages.")
+        }
+    }
+
+    /// Loads the next page of inbox threads, mirroring `SavedStore.loadMore()`.
+    /// The inbox previously stopped at the first 30 threads (`limit=30`) with no
+    /// paging at all, so older threads were silently unreachable.
+    func loadMore() async {
+        guard capabilities.list, hasMore, let cursor = nextCursor, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let page = try await repository.threads(cursor: cursor)
+            let seen = Set(threads.map(\.id))
+            threads.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+            nextCursor = page.nextCursor
+            hasMore = page.hasMore
+        } catch {
+            actionError = "Couldn't load more messages."
         }
     }
 

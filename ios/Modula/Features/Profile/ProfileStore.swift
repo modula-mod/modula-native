@@ -71,13 +71,17 @@ final class ProfileStore {
         await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, background: false)
     }
 
+    /// Refreshes the profile. Returns true when the first posts page was fetched
+    /// and applied to `state.posts` in this call, so pull-to-refresh on the Posts
+    /// tab can skip fetching the same page a second time (`refreshPosts()`).
+    @discardableResult
     func refresh(
         _ identity: ProfileIdentity,
         handleHint: String?,
         accountHandle: String?,
         catalogue: [CatalogueProduct],
         background: Bool = false
-    ) async {
+    ) async -> Bool {
         let key = sessionKey(identity, handleHint: handleHint ?? accountHandle)
         var state = sessions[key] ?? ProfileSessionState()
         let hasContent = state.profile != nil
@@ -102,17 +106,22 @@ final class ProfileStore {
             let featuredIDs = profile.featuredModuleIds
             async let modulesFetch = repository.modules(featuredIDs: featuredIDs, catalogue: catalogue)
             // Overview preview only — not full posts pagination.
+            var postsPageApplied = false
             if state.overviewPreviewPosts.isEmpty || !background {
                 if let page = try? await repository.posts(identity, handle: profile.handle, cursor: nil) {
                     state.overviewPreviewPosts = Array(page.items.prefix(3))
+                    // Apply the fetched first page to the posts list instead of
+                    // discarding it when the list is non-empty: the Posts tab
+                    // used to fetch this exact page again right after.
+                    self.posts?.upsert(contentsOf: page.items)
                     var posts = state.posts
-                    if posts.items.isEmpty {
-                        posts.items = page.items
-                        posts.nextCursor = page.nextCursor
-                        posts.hasMore = page.hasMore
-                        posts.loadState = .loaded
-                        state.posts = posts
-                    }
+                    posts.items = page.items.map { self.posts?.resolved($0) ?? $0 }
+                    posts.nextCursor = page.nextCursor
+                    posts.hasMore = page.hasMore
+                    posts.loadState = .loaded
+                    posts.lastError = nil
+                    state.posts = posts
+                    postsPageApplied = true
                     sessions[key] = state
                 }
             }
@@ -120,6 +129,7 @@ final class ProfileStore {
             state.modules.items = modules.items
             state.modules.loadState = .loaded
             sessions[key] = state
+            return postsPageApplied
         } catch ProfileRepositoryError.notFound {
             if hasContent {
                 state.loadState = .loaded
@@ -136,7 +146,7 @@ final class ProfileStore {
                 if !hasContent { state.profile = nil }
                 sessions[key] = state
                 if hasContent { actionError = api.userFacingMessage }
-                return
+                return false
             }
             if hasContent {
                 // Cached profile stays on screen; a transient refresh failure isn't worth a toast.
@@ -165,6 +175,7 @@ final class ProfileStore {
                 sessions[key] = state
             }
         }
+        return false
     }
 
     func loadPostsIfNeeded(_ identity: ProfileIdentity, handle: String) async {
@@ -197,10 +208,18 @@ final class ProfileStore {
         }
     }
 
+    /// Sessions with a `loadMorePosts` page in flight. The Posts tab has five
+    /// trigger sites (grid/list end + last-row appearances); without this, two
+    /// firing together fetched the same cursor twice.
+    private var loadingMorePostsKeys: Set<String> = []
+
     func loadMorePosts(_ identity: ProfileIdentity, handle: String) async {
         let key = sessionKey(identity, handleHint: handle)
+        guard !loadingMorePostsKeys.contains(key) else { return }
         var state = sessions[key] ?? ProfileSessionState()
         guard state.posts.hasMore, let cursor = state.posts.nextCursor else { return }
+        loadingMorePostsKeys.insert(key)
+        defer { loadingMorePostsKeys.remove(key) }
         do {
             let page = try await repository.posts(identity, handle: handle, cursor: cursor)
             posts?.upsert(contentsOf: page.items)

@@ -791,7 +791,11 @@ struct HomeView: View {
                     .onAppear {
                         ModulaPerf.mark("firstFeedRow")
                         prefetchAhead(from: rowIndex[post.id], in: visiblePosts)
-                        if post.id == state.items.suffix(3).first?.id || post.id == state.items.last?.id {
+                        // Compare against the filtered list the user actually sees:
+                        // the trigger rows used to come from raw `state.items`, so
+                        // with a filter on they could be hidden and `loadMore`
+                        // never fired at the end of the feed.
+                        if post.id == visiblePosts.suffix(3).first?.id || post.id == visiblePosts.last?.id {
                             Task { await app.home.loadMore(mode) }
                         }
                     }

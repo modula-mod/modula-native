@@ -1721,7 +1721,9 @@ struct ProfileView: View {
     }
 
     private func refreshCurrent() async {
-        await app.profile.refresh(
+        // refresh() already fetched and applied the first posts page above, so
+        // fetching it again here was the same GET twice, back-to-back.
+        let postsFresh = await app.profile.refresh(
             identity,
             handleHint: userID,
             accountHandle: accountHandle,
@@ -1730,7 +1732,9 @@ struct ProfileView: View {
         guard let handle = profile?.handle ?? accountHandle ?? userID else { return }
         switch section {
         case .posts:
-            await app.profile.refreshPosts(identity, handle: handle)
+            if !postsFresh {
+                await app.profile.refreshPosts(identity, handle: handle)
+            }
         case .modules:
             await app.profile.loadModulesIfNeeded(
                 identity,
