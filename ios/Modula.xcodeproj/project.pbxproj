@@ -71,6 +71,7 @@
 		99CBEC9E23A4AF4672887C07 /* MolibooFitValidator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2F5AECF0C4381A87D0DDF7F /* MolibooFitValidator.swift */; };
 		21C0A4BE4E3DEE15DDC6FE50 /* MOL03WardrobeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AE2EFB23974BDCACBE76C96 /* MOL03WardrobeTests.swift */; };
 		7A3C1A92B0E64C7D9A55E118 /* MolibooCostumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F3C1A92B0E64C7D9A55E118 /* MolibooCostumeTests.swift */; };
+		DF20173A417A3584CCCF4804 /* Round30Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A825E3C8DF20173A417A3584 /* Round30Tests.swift */; };
 		A863011182256D60BCF119BA /* SpatialNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A763011182256D60BCF119BA /* SpatialNavigationTests.swift */; };
 		95A2A40B751C33992987DF6A /* MOL03CollectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8415B91940EF56AAD117C257 /* MOL03CollectionTests.swift */; };
 		680D9256E1826DE4F3EAEA97 /* MOL03StudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06DB44C2F136EFCF899E8023 /* MOL03StudioTests.swift */; };
@@ -83,6 +84,7 @@
 		B0DDD288F6D69B4EAEF85306 /* MolibooCosmetics.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D3FB6B9F571FF6C9ACE953 /* MolibooCosmetics.swift */; };
 		A1MOLIBOOSETTINGS00000B1 /* MolibooSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1MOLIBOOSETTINGS00000F1 /* MolibooSettingsView.swift */; };
 		86D1F11F366274A7E73231DC /* MolibooWorldScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63BCBE2AEE0E47DDA1E74D84 /* MolibooWorldScenes.swift */; };
+		7057268609937ED25E3CCD16 /* MolibooNeedBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17199257057268609937ED2 /* MolibooNeedBubble.swift */; };
 		A9C8944DC7FA9B1A14A3C93A /* MolibooAmbientBackground.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF571B2F180AD7B3704B18E0 /* MolibooAmbientBackground.swift */; };
 		38AE6942919F29E720DDC06F /* MolibooShaderKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 372E9BE321ED1B53CDDC96D4 /* MolibooShaderKit.swift */; };
 		5BB6F34B08412046241B4B64 /* MolibooEmptyArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1FB6F34B08412046241B4B /* MolibooEmptyArt.swift */; };
@@ -164,6 +166,7 @@
 		D7B2D2F77DF2B6E5E1123926 /* MessageVoicePlayedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D90F056D7B2D2F77DF2B6E5 /* MessageVoicePlayedStore.swift */; };
 		C13029B25B9DB3676F028E7B /* ModulaGlassShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = C03029B25B9DB3676F028E7B /* ModulaGlassShaders.metal */; };
 		C1A939FC00EE1BFBCF34B881 /* ModulaInAppBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A939FC00EE1BFBCF34B881 /* ModulaInAppBrowser.swift */; };
+		BE1E1D1248EADD5F00F85A68 /* BrowserToolbarExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAD1390BE1E1D1248EADD5F /* BrowserToolbarExtras.swift */; };
 		C11D7B0B13F8243B07F10A44 /* ComposerServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */; };
 		C14CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */; };
 		C16FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift */; };
@@ -703,6 +706,7 @@
 		B2F5AECF0C4381A87D0DDF7F /* MolibooFitValidator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MolibooFitValidator.swift; sourceTree = "<group>"; };
 		9AE2EFB23974BDCACBE76C96 /* MOL03WardrobeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03WardrobeTests.swift; sourceTree = "<group>"; };
 		8F3C1A92B0E64C7D9A55E118 /* MolibooCostumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MolibooCostumeTests.swift; sourceTree = "<group>"; };
+		A825E3C8DF20173A417A3584 /* Round30Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round30Tests.swift; path = Round30Tests.swift; sourceTree = "<group>"; };
 		A763011182256D60BCF119BA /* SpatialNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialNavigationTests.swift; sourceTree = "<group>"; };
 		8415B91940EF56AAD117C257 /* MOL03CollectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03CollectionTests.swift; sourceTree = "<group>"; };
 		06DB44C2F136EFCF899E8023 /* MOL03StudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MOL03StudioTests.swift; sourceTree = "<group>"; };
@@ -715,6 +719,7 @@
 		A2D3FB6B9F571FF6C9ACE953 /* MolibooCosmetics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCosmetics.swift; path = Features/Moliboo3D/MolibooCosmetics.swift; sourceTree = "<group>"; };
 		A1MOLIBOOSETTINGS00000F1 /* MolibooSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooSettingsView.swift; path = Features/Moliboo3D/MolibooSettingsView.swift; sourceTree = "<group>"; };
 		63BCBE2AEE0E47DDA1E74D84 /* MolibooWorldScenes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldScenes.swift; path = Features/MolibooWorld/MolibooWorldScenes.swift; sourceTree = "<group>"; };
+		A17199257057268609937ED2 /* MolibooNeedBubble.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooNeedBubble.swift; path = Features/MolibooWorld/MolibooNeedBubble.swift; sourceTree = "<group>"; };
 		AF571B2F180AD7B3704B18E0 /* MolibooAmbientBackground.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooAmbientBackground.swift; path = DesignSystem/Moliboo/MolibooAmbientBackground.swift; sourceTree = "<group>"; };
 		372E9BE321ED1B53CDDC96D4 /* MolibooShaderKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooShaderKit.swift; path = DesignSystem/Moliboo/MolibooShaderKit.swift; sourceTree = "<group>"; };
 		5F1FB6F34B08412046241B4B /* MolibooEmptyArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooEmptyArt.swift; path = DesignSystem/Moliboo/MolibooEmptyArt.swift; sourceTree = "<group>"; };
@@ -797,6 +802,7 @@
 		6D90F056D7B2D2F77DF2B6E5 /* MessageVoicePlayedStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageVoicePlayedStore.swift; path = Features/Messages/MessageVoicePlayedStore.swift; sourceTree = "<group>"; };
 		C03029B25B9DB3676F028E7B /* ModulaGlassShaders.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; name = ModulaGlassShaders.metal; path = DesignSystem/Glass/ModulaGlassShaders.metal; sourceTree = "<group>"; };
 		C0A939FC00EE1BFBCF34B881 /* ModulaInAppBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaInAppBrowser.swift; path = Features/Browser/ModulaInAppBrowser.swift; sourceTree = "<group>"; };
+		4DAD1390BE1E1D1248EADD5F /* BrowserToolbarExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BrowserToolbarExtras.swift; path = Features/Browser/BrowserToolbarExtras.swift; sourceTree = "<group>"; };
 		C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerServices.swift; path = Core/Composer/ComposerServices.swift; sourceTree = "<group>"; };
 		C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaComposerMediaPanel.swift; path = DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift; sourceTree = "<group>"; };
 		C06FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaGlass.swift; path = DesignSystem/Glass/ModulaGlass.swift; sourceTree = "<group>"; };
@@ -1360,6 +1366,7 @@
 				B2F5AECF0C4381A87D0DDF7F /* MolibooFitValidator.swift */,
 				9AE2EFB23974BDCACBE76C96 /* MOL03WardrobeTests.swift */,
 				8F3C1A92B0E64C7D9A55E118 /* MolibooCostumeTests.swift */,
+				A825E3C8DF20173A417A3584 /* Round30Tests.swift */,
 				A763011182256D60BCF119BA /* SpatialNavigationTests.swift */,
 				8415B91940EF56AAD117C257 /* MOL03CollectionTests.swift */,
 				06DB44C2F136EFCF899E8023 /* MOL03StudioTests.swift */,
@@ -1675,6 +1682,7 @@
 				A2D3FB6B9F571FF6C9ACE953 /* MolibooCosmetics.swift */,
 				A1MOLIBOOSETTINGS00000F1 /* MolibooSettingsView.swift */,
 				63BCBE2AEE0E47DDA1E74D84 /* MolibooWorldScenes.swift */,
+				A17199257057268609937ED2 /* MolibooNeedBubble.swift */,
 				AF571B2F180AD7B3704B18E0 /* MolibooAmbientBackground.swift */,
 				372E9BE321ED1B53CDDC96D4 /* MolibooShaderKit.swift */,
 				5F1FB6F34B08412046241B4B /* MolibooEmptyArt.swift */,
@@ -1752,6 +1760,7 @@
 				6D90F056D7B2D2F77DF2B6E5 /* MessageVoicePlayedStore.swift */,
 				C03029B25B9DB3676F028E7B /* ModulaGlassShaders.metal */,
 				C0A939FC00EE1BFBCF34B881 /* ModulaInAppBrowser.swift */,
+				4DAD1390BE1E1D1248EADD5F /* BrowserToolbarExtras.swift */,
 				C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */,
 				C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */,
 				C06FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift */,
@@ -2320,6 +2329,7 @@
 				99CBEC9E23A4AF4672887C07 /* MolibooFitValidator.swift in Sources */,
 				21C0A4BE4E3DEE15DDC6FE50 /* MOL03WardrobeTests.swift in Sources */,
 				7A3C1A92B0E64C7D9A55E118 /* MolibooCostumeTests.swift in Sources */,
+				DF20173A417A3584CCCF4804 /* Round30Tests.swift in Sources */,
 				A863011182256D60BCF119BA /* SpatialNavigationTests.swift in Sources */,
 				95A2A40B751C33992987DF6A /* MOL03CollectionTests.swift in Sources */,
 				680D9256E1826DE4F3EAEA97 /* MOL03StudioTests.swift in Sources */,
@@ -2547,6 +2557,7 @@
 				B0DDD288F6D69B4EAEF85306 /* MolibooCosmetics.swift in Sources */,
 				A1MOLIBOOSETTINGS00000B1 /* MolibooSettingsView.swift in Sources */,
 				86D1F11F366274A7E73231DC /* MolibooWorldScenes.swift in Sources */,
+				7057268609937ED25E3CCD16 /* MolibooNeedBubble.swift in Sources */,
 				A9C8944DC7FA9B1A14A3C93A /* MolibooAmbientBackground.swift in Sources */,
 				38AE6942919F29E720DDC06F /* MolibooShaderKit.swift in Sources */,
 				5BB6F34B08412046241B4B64 /* MolibooEmptyArt.swift in Sources */,
@@ -2622,6 +2633,7 @@
 				D7B2D2F77DF2B6E5E1123926 /* MessageVoicePlayedStore.swift in Sources */,
 				C13029B25B9DB3676F028E7B /* ModulaGlassShaders.metal in Sources */,
 				C1A939FC00EE1BFBCF34B881 /* ModulaInAppBrowser.swift in Sources */,
+				BE1E1D1248EADD5F00F85A68 /* BrowserToolbarExtras.swift in Sources */,
 				C11D7B0B13F8243B07F10A44 /* ComposerServices.swift in Sources */,
 				C14CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift in Sources */,
 				C16FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift in Sources */,
