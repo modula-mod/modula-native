@@ -78,6 +78,9 @@ final class PremiumStoreKitController {
 
     func prepare() async {
         guard PremiumFeatureFlags.premiumEnabled() else { return }
+        // Speed audit #12: already prepared — don't re-fetch the purchase
+        // context and StoreKit products on every Premium open.
+        if phase == .ready, context != nil, !storeProducts.isEmpty { return }
         guard accountID != nil else {
             phase = .idle
             message = PremiumStoreKitError.signedOut.localizedDescription

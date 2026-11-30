@@ -45,6 +45,8 @@ extension PremiumPlan {
 struct PremiumHubView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Speed audit #12: tiers already fetched for this account — see refreshCatalogue().
+    private static var tiersLoadedAccountID: String?
     @State private var store = PremiumEntitlementStore.shared
     @State private var audience: PremiumAudience = .personal
     @State private var expandedFAQ: String?
@@ -166,7 +168,14 @@ struct PremiumHubView: View {
             return
         }
         do {
-            _ = try await PremiumRemote.loadTiers(client: app.client)
+            // Speed audit #12: tiers are the same for this account until
+            // sign-out — don't re-fetch them on every Premium open. A failed
+            // fetch leaves the flag unset, so the next open retries.
+            let accountID = app.auth.account?.accountId
+            if Self.tiersLoadedAccountID != accountID {
+                _ = try await PremiumRemote.loadTiers(client: app.client)
+                Self.tiersLoadedAccountID = accountID
+            }
             await app.premiumPurchases.prepare()
             catalogueNote = app.premiumPurchases.message
                 ?? "GreenField’s confirmed Apple Sandbox mappings are available. Apple supplies the checkout price."

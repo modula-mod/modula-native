@@ -252,6 +252,11 @@ struct RootView: View {
             }
         )
         return TabView(selection: reselectable) {
+            // Speed audit #11: badge counts scanned the activity list once per
+            // tab (× 4–5 per body pass). Compute them once, pass them down.
+            let activityCount = activityBadge
+            let draftsCount = draftsBadge
+            let chatsCount = app.messaging.accountUnreadCount ?? 0
             ForEach(navigation.visibleTabs) { tab in
                 NavigationStack(path: navigation.binding(for: tab)) {
                     Group {
@@ -304,7 +309,7 @@ struct RootView: View {
                         }
                     }
                 }
-                .badge(badgeText(for: tab))
+                .badge(badgeText(for: tab, activity: activityCount, drafts: draftsCount, chats: chatsCount))
                 .tag(tab)
             }
         }
@@ -344,8 +349,10 @@ struct RootView: View {
     }
 
     /// Badge per Custom navigation › Badges (count / dot / off).
-    private func badgeText(for tab: AppTab) -> Text? {
-        let count = Self.badgeCount(for: tab, activity: activityBadge, drafts: draftsBadge, chats: app.messaging.accountUnreadCount ?? 0)
+    /// Counts are computed once per body pass by the caller (speed audit #11),
+    /// not re-scanned for every tab.
+    private func badgeText(for tab: AppTab, activity: Int, drafts: Int, chats: Int) -> Text? {
+        let count = Self.badgeCount(for: tab, activity: activity, drafts: drafts, chats: chats)
         guard count > 0 else { return nil }
         switch TabBarCustomization.shared.badgeStyle {
         case .count: return Text(count > 99 ? "99+" : "\(count)")
@@ -367,11 +374,19 @@ struct RootView: View {
     private var draftsBadge: Int { app.drafts.posts.count + app.drafts.stories.count }
 
     /// Unread Activity, quietened by an iOS Focus filter per Settings → Focus.
+    /// Speed audit #11: was two full scans of the event list (unread, then
+    /// mentions) plus two `state(for:)` lookups per call — now one pass.
     private var activityBadge: Int {
         _ = (focusFilterActive, focusHideBadges, focusAllowMentions)
-        let events = app.activity.state(for: .all).events
-        let unread = app.activity.state(for: .all).unreadCount ?? events.filter { !$0.isRead }.count
-        let mentions = events.filter { !$0.isRead && $0.kind.isMention }.count
+        let state = app.activity.state(for: .all)
+        let events = state.events
+        var unread = 0
+        var mentions = 0
+        for event in events where !event.isRead {
+            unread += 1
+            if event.kind.isMention { mentions += 1 }
+        }
+        if let cached = state.unreadCount { unread = cached }
         return ModulaFocusState.activityBadge(unread: unread, unreadMentions: mentions)
     }
 
