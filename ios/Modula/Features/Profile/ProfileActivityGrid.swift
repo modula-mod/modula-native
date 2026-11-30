@@ -15,6 +15,12 @@ enum ProfileActivity {
         let maxPerDay: Int
         let activeDays: Int
         let start: Date
+
+        /// Bounds-safe cell lookup (0 outside the grid).
+        func count(week: Int, day: Int) -> Int {
+            guard counts.indices.contains(week), counts[week].indices.contains(day) else { return 0 }
+            return counts[week][day]
+        }
     }
 
     /// Builds the grid for the window ending today (the current week is the last column).
@@ -29,7 +35,8 @@ enum ProfileActivity {
         for date in dates {
             let day = calendar.startOfDay(for: date)
             guard day >= start, day <= today,
-                  let index = calendar.dateComponents([.day], from: start, to: day).day else { continue }
+                  let index = calendar.dateComponents([.day], from: start, to: day).day,
+                  index >= 0, index < weeks * 7 else { continue }
             counts[index / 7][index % 7] += 1
             total += 1
         }
@@ -136,7 +143,7 @@ struct ProfileActivityGridView: View {
 
     private var selectedText: String? {
         guard let selected else { return nil }
-        let count = grid.counts[selected.week][selected.day]
+        let count = grid.count(week: selected.week, day: selected.day)
         let date = Calendar.current.date(byAdding: .day, value: selected.week * 7 + selected.day, to: grid.start) ?? grid.start
         let day = date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
         return count == 0 ? "No posts on \(day)" : "\(count) post\(count == 1 ? "" : "s") on \(day)"
@@ -147,7 +154,7 @@ struct ProfileActivityGridView: View {
     }
 
     private func cell(week: Int, day: Int, side: CGFloat) -> some View {
-        let count = grid.counts[week][day]
+        let count = grid.count(week: week, day: day)
         let isFuture = (Calendar.current.date(byAdding: .day, value: week * 7 + day, to: grid.start) ?? grid.start) > .now
         let isSelected = selected?.week == week && selected?.day == day
         return RoundedRectangle(cornerRadius: min(4, side * 0.25), style: .continuous)

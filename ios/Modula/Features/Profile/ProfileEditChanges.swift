@@ -66,8 +66,11 @@ enum ProfilePostFilter {
     static func items(_ posts: [SocialPost], mediaOnly: Bool, videoOnly: Bool) -> [SocialPost] {
         var pinned: [SocialPost] = []
         var rest: [SocialPost] = []
+        var seen: Set<SocialPostID> = []
         rest.reserveCapacity(posts.count)
         for post in posts {
+            // A post repeated in a page (e.g. pinned and in the timeline) would give the grid duplicate ids.
+            guard seen.insert(post.id).inserted else { continue }
             if mediaOnly, !post.hasMedia { continue }
             if videoOnly, !isVideo(post) { continue }
             if post.isPinned { pinned.append(post) } else { rest.append(post) }

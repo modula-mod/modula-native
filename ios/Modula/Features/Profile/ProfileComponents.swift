@@ -1304,7 +1304,8 @@ struct ProfileHighlightsRow: View {
     private var ordered: [ProfileHighlightItem] {
         let order = savedOrder
         guard reorderable, !order.isEmpty else { return items }
-        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        // Saved orders can hold a repeated id (e.g. a highlight returned twice); keep the first.
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         // "+ New" stays first; known highlights follow your order; new ones go after.
         return items.enumerated().sorted { a, b in
             let ra = a.element.id == "new" ? -1 : (rank[a.element.id] ?? order.count + a.offset)

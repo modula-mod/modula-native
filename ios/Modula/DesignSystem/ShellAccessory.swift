@@ -1260,7 +1260,7 @@ struct InstalledModulesPanel: View {
             break
         case .recent:
             // Speed audit #18: was order × list.first — an O(n·m) scan per open.
-            let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.moduleId, $0) })
+            let byID = Dictionary(list.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
             list = recentsOrder.compactMap { byID[$0] }
         case .updates:
             list = list.filter { app.catalogue.installations[$0.moduleId]?.status == "updateAvailable" }
