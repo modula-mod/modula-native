@@ -162,6 +162,7 @@
 		C18E871C00879B8E66C5673FC4 /* MolibooLegends.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E871C00879B8E66C5673FC4 /* MolibooLegends.swift */; };
 		C18E871C00879B8E66C5674A02 /* MolibooSeries2.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E871C00879B8E66C5674A02 /* MolibooSeries2.swift */; };
 		C14B413EE2CA03DFFC2B64FF /* CommentRichContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04B413EE2CA03DFFC2B64FF /* CommentRichContent.swift */; };
+		E5AA25C9606F5266F4BA5707 /* CommentSheetExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83D2E4D0E5AA25C9606F5266 /* CommentSheetExtras.swift */; };
 		C1E5CB61344EDF41D45C1B50 /* ModulaComposerExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0E5CB61344EDF41D45C1B50 /* ModulaComposerExtras.swift */; };
 		1497700402B6B3684A340D1E /* ModulaBrowserProgressBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A6B0381497700402B6B368 /* ModulaBrowserProgressBar.swift */; };
 		48F909D5E15179DE23418580 /* ComposerIdeaStarters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86F25E8F48F909D5E15179DE /* ComposerIdeaStarters.swift */; };
@@ -414,6 +415,7 @@
 		D50100000000000000000016 /* SpotlightIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000016 /* SpotlightIndex.swift */; };
 		D50100000000000000000017 /* KeyboardCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000017 /* KeyboardCommands.swift */; };
 		D50100000000000000000018 /* N4DTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000018 /* N4DTests.swift */; };
+		42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 553B63B742BE664695A48D4F /* Round38Tests.swift */; };
 		D50100000000000000000019 /* ShellSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000019 /* ShellSidebar.swift */; };
 		D5010000000000000000001A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001A /* Assets.xcassets */; };
 		D5010000000000000000001B /* ModulaPullActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001B /* ModulaPullActions.swift */; };
@@ -813,6 +815,7 @@
 		C08E871C00879B8E66C5673FC4 /* MolibooLegends.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooLegends.swift; path = DesignSystem/Mascot/MolibooLegends.swift; sourceTree = "<group>"; };
 		C08E871C00879B8E66C5674A02 /* MolibooSeries2.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MolibooSeries2.swift; path = DesignSystem/Mascot/MolibooSeries2.swift; sourceTree = "<group>"; };
 		C04B413EE2CA03DFFC2B64FF /* CommentRichContent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommentRichContent.swift; path = Features/Social/CommentRichContent.swift; sourceTree = "<group>"; };
+		83D2E4D0E5AA25C9606F5266 /* CommentSheetExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommentSheetExtras.swift; path = Features/Social/CommentSheetExtras.swift; sourceTree = "<group>"; };
 		C0E5CB61344EDF41D45C1B50 /* ModulaComposerExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaComposerExtras.swift; path = DesignSystem/AdvancedInteraction/ModulaComposerExtras.swift; sourceTree = "<group>"; };
 		44A6B0381497700402B6B368 /* ModulaBrowserProgressBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaBrowserProgressBar.swift; path = Features/Browser/ModulaBrowserProgressBar.swift; sourceTree = "<group>"; };
 		86F25E8F48F909D5E15179DE /* ComposerIdeaStarters.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerIdeaStarters.swift; path = Features/Creation/Composer/ComposerIdeaStarters.swift; sourceTree = "<group>"; };
@@ -1057,6 +1060,7 @@
 		D40100000000000000000016 /* SpotlightIndex.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SpotlightIndex.swift; path = Features/SystemIntegration/SpotlightIndex.swift; sourceTree = "<group>"; };
 		D40100000000000000000017 /* KeyboardCommands.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KeyboardCommands.swift; path = Features/SystemIntegration/KeyboardCommands.swift; sourceTree = "<group>"; };
 		D40100000000000000000018 /* N4DTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = N4DTests.swift; sourceTree = "<group>"; };
+		553B63B742BE664695A48D4F /* Round38Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round38Tests.swift; path = Round38Tests.swift; sourceTree = "<group>"; };
 		D40100000000000000000019 /* ShellSidebar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellSidebar.swift; path = Features/Sidebar/ShellSidebar.swift; sourceTree = "<group>"; };
 		D4010000000000000000001A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D4010000000000000000001B /* ModulaPullActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPullActions.swift; path = DesignSystem/ModulaPullActions.swift; sourceTree = "<group>"; };
@@ -1417,6 +1421,7 @@
 				A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */,
 				V40100000000000000000003 /* ModuleVersionSwitchTests.swift */,
 				D40100000000000000000018 /* N4DTests.swift */,
+				553B63B742BE664695A48D4F /* Round38Tests.swift */,
 				A40100000000000000000017 /* N4ETests.swift */,
 				C4010000000000000000000C /* N4FTests.swift */,
 				G40100000000000000000007 /* N4GTests.swift */,
@@ -1795,6 +1800,7 @@
 				C08E871C00879B8E66C5673FC4 /* MolibooLegends.swift */,
 				C08E871C00879B8E66C5674A02 /* MolibooSeries2.swift */,
 				C04B413EE2CA03DFFC2B64FF /* CommentRichContent.swift */,
+				83D2E4D0E5AA25C9606F5266 /* CommentSheetExtras.swift */,
 				C0E5CB61344EDF41D45C1B50 /* ModulaComposerExtras.swift */,
 				44A6B0381497700402B6B368 /* ModulaBrowserProgressBar.swift */,
 				86F25E8F48F909D5E15179DE /* ComposerIdeaStarters.swift */,
@@ -2424,6 +2430,7 @@
 				876A4A792369DBEA180D421D /* PremiumTests.swift in Sources */,
 				A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */,
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
+				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
 				A50100000000000000000017 /* N4ETests.swift in Sources */,
 				C5010000000000000000000C /* N4FTests.swift in Sources */,
 				G50100000000000000000007 /* N4GTests.swift in Sources */,
@@ -2683,6 +2690,7 @@
 				C18E871C00879B8E66C5673FC4 /* MolibooLegends.swift in Sources */,
 				C18E871C00879B8E66C5674A02 /* MolibooSeries2.swift in Sources */,
 				C14B413EE2CA03DFFC2B64FF /* CommentRichContent.swift in Sources */,
+				E5AA25C9606F5266F4BA5707 /* CommentSheetExtras.swift in Sources */,
 				C1E5CB61344EDF41D45C1B50 /* ModulaComposerExtras.swift in Sources */,
 				1497700402B6B3684A340D1E /* ModulaBrowserProgressBar.swift in Sources */,
 				48F909D5E15179DE23418580 /* ComposerIdeaStarters.swift in Sources */,
