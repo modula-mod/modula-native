@@ -368,7 +368,12 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         webView.scrollView.refreshControl = refresh
         observations = [
             webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
-                Task { @MainActor in self?.progress = view.estimatedProgress }
+                // Round 30 speed: republish in 2% steps only.
+                Task { @MainActor in
+                    let value = view.estimatedProgress
+                    guard let self, ModulaBrowserProgressStep.shouldPublish(old: self.progress, new: value) else { return }
+                    self.progress = value
+                }
             },
             webView.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
                 Task { @MainActor in self?.isLoading = view.isLoading }
@@ -513,6 +518,8 @@ struct ModulaInAppBrowserView: View {
     @State private var showExtensions = false
     /// Post card minimised to a slim bar (swipe down on its handle / tap the chevron).
     @State private var drawerCollapsed = false
+    /// Round 30: live sideways drag of the address pill (raw translation; drawn rubber-banded).
+    @State private var pillDrag: CGFloat = 0
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1027,6 +1034,8 @@ struct ModulaInAppBrowserView: View {
                     HapticEngine.shared.play(.lightImpact)
                 }
                 .symbolEffect(.rotate, value: page.isLoading)
+                // Round 30: load progress ring.
+                .overlay { ModulaBrowserReloadRing(progress: page.progress, isLoading: page.isLoading) }
                 // Long-press: scroll to top, or reload bypassing the cache.
                 .contextMenu {
                     Button { page.scrollToTop() } label: { Label("Scroll to top", systemImage: "arrow.up.to.line") }
@@ -1104,9 +1113,22 @@ struct ModulaInAppBrowserView: View {
         .padding(.trailing, 4)
         .frame(height: 46)
         .modulaGlass(in: Capsule())
+        // Round 30: the pill follows the swipe and a chevron shows where it will go.
+        .offset(x: ModulaBrowserSwipe.rubber(pillDrag))
+        .overlay(alignment: pillDrag > 0 ? .leading : .trailing) {
+            if (pillDrag > 0 && page.canGoBack) || (pillDrag < 0 && page.canGoForward) {
+                ModulaBrowserSwipeHint(translation: pillDrag)
+                    .offset(x: pillDrag > 0 ? -22 : 22)
+            }
+        }
         // Swipe the address pill sideways: back / forward.
         .simultaneousGesture(
-            DragGesture(minimumDistance: 24).onEnded { value in
+            DragGesture(minimumDistance: 24).onChanged { value in
+                guard abs(value.translation.height) < 40 else { return }
+                pillDrag = value.translation.width
+            }
+            .onEnded { value in
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { pillDrag = 0 }
                 guard abs(value.translation.width) > 70, abs(value.translation.height) < 40 else { return }
                 if value.translation.width > 0, page.canGoBack { page.webView.goBack() }
                 else if value.translation.width < 0, page.canGoForward { page.webView.goForward() }

@@ -349,6 +349,12 @@ struct MolibooWorldView: View {
                             .allowsHitTesting(false)
                             .accessibilityIdentifier("world.speech")
                     }
+                    // Round 30: the most pressing need floats by its head; tap for Care.
+                    if speech == nil, !showWelcome, let need = MolibooNeed.top(careState) {
+                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollY < 90) { showCareSheet = true }
+                            .offset(x: 92, y: -118)
+                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
+                    }
                 }
             }
             .padding(.vertical, ModulaSpacing.md)
