@@ -49,9 +49,14 @@ enum ProfileActivity {
 
     @MainActor
     static func grid(for profileID: String, posts: [(id: String, createdAt: Date)], now: Date = .now) -> Grid {
+        // Round 46 speed: a cheap signature (day, count, first and last post) instead of hashing every post.
         var hasher = Hasher()
         hasher.combine(Calendar.current.startOfDay(for: now))
-        for post in posts { hasher.combine(post.id); hasher.combine(post.createdAt) }
+        hasher.combine(posts.count)
+        hasher.combine(posts.first?.id)
+        hasher.combine(posts.first?.createdAt)
+        hasher.combine(posts.last?.id)
+        hasher.combine(posts.last?.createdAt)
         let signature = hasher.finalize()
         if let hit = memo[profileID], hit.signature == signature { return hit.grid }
         let grid = build(dates: posts.map(\.createdAt), now: now)

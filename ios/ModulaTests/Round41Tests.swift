@@ -1,6 +1,7 @@
 import XCTest
 @testable import Modula
 
+@MainActor
 final class Round41Tests: XCTestCase {
     func testFindsCodes() {
         XCTAssertEqual(MessageOneTimeCode.scan("Your Modula code is 482913"), "482913")

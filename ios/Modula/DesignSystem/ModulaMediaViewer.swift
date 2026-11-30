@@ -1,4 +1,5 @@
 import AVKit
+import ImageIO
 import Photos
 import SwiftUI
 
@@ -544,7 +545,10 @@ enum ModulaImageActions {
             ModulaToastCenter.shared.show("Allow Photos access in Settings to save", symbol: "photo.badge.exclamationmark")
             return
         }
-        guard let bytes = await data(for: url), UIImage(data: bytes) != nil else {
+        // Round 46 speed: check the bytes are an image via ImageIO's header read instead of a full decode.
+        guard let bytes = await data(for: url),
+              let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              CGImageSourceGetCount(source) > 0 else {
             HapticEngine.shared.play(.failure)
             ModulaToastCenter.shared.show("Couldn't load the image", symbol: "exclamationmark.triangle")
             return

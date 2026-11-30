@@ -14,22 +14,19 @@ enum MessageOneTimeCode {
     )
 
     nonisolated(unsafe) private static let pattern = try? NSRegularExpression(pattern: #"(?<![\d\w])(\d{3}[ \-]\d{3}|\d{4,8})(?![\d\w])"#)
-    nonisolated(unsafe) private static var memo: [String: String?] = [:]
-    private static let memoLock = NSLock()
+    /// Round 46: main-actor memo (bubbles call this from `body`), no lock or shared mutable global.
+    @MainActor private static var memo: [String: String?] = [:]
 
     /// The digits of the code, or nil when the text doesn't look like a code message.
     /// Speed: bubbles re-render often; each distinct text is scanned once (bounded memo).
+    @MainActor
     static func extract(_ text: String) -> String? {
         // Cheap rejects first: short enough to be a code text, has a digit.
         guard text.count <= 280, text.contains(where: \.isNumber) else { return nil }
-        memoLock.lock()
-        if let hit = memo[text] { memoLock.unlock(); return hit }
-        memoLock.unlock()
+        if let hit = memo[text] { return hit }
         let found = scan(text)
-        memoLock.lock()
         if memo.count > 400 { memo.removeAll(keepingCapacity: true) }
         memo[text] = .some(found)
-        memoLock.unlock()
         return found
     }
 

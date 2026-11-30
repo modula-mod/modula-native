@@ -557,11 +557,14 @@ private struct ModulaDeliveredStickerView: View {
     let sticker: ModulaSticker
     let client: GreenfieldClient
     var size: CGFloat = 64
-    @State private var bytes: Data?
+    /// Round 46 speed: decoded once, downsampled to the tile size off the main thread. The body used
+    /// to run `UIImage(data:)` (a full decode of the sticker) on every redraw.
+    @State private var image: UIImage?
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         Group {
-            if let bytes, let image = UIImage(data: bytes) {
+            if let image {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 ModulaStickerView(emoji: sticker.emoji, size: size)
@@ -569,8 +572,12 @@ private struct ModulaDeliveredStickerView: View {
         }
         .frame(width: size, height: size)
         .task(id: sticker.asset?.sha256) {
-            guard let asset = sticker.asset else { return }
-            bytes = try? await ModulaSignedStickerCache.shared.image(for: asset, client: client)
+            guard let asset = sticker.asset,
+                  let bytes = try? await ModulaSignedStickerCache.shared.image(for: asset, client: client) else { return }
+            let pixels = size * max(displayScale, 2)
+            image = await Task.detached(priority: .userInitiated) {
+                ModulaRemoteImageDecoder.downsample(data: bytes, maximumPixelSize: pixels) ?? UIImage(data: bytes)
+            }.value
         }
     }
 }

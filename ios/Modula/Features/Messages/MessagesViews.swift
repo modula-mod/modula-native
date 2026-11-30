@@ -4798,19 +4798,16 @@ enum MessageLinkText {
     /// Round 41: phone numbers are detected too and open the dialer (tel:) when tapped.
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue | NSTextCheckingResult.CheckingType.phoneNumber.rawValue)
     /// Round 41 speed: every bubble body pass rebuilt this (markup parse or a data-detector scan).
-    /// Distinct texts are now built once into a bounded memo, like MessageInlineContent.firstURL.
-    nonisolated(unsafe) private static var memo: [String: AttributedString] = [:]
-    private static let memoLock = NSLock()
+    /// Distinct texts are built once into a bounded memo. Round 46: the memo is main-actor isolated
+    /// (its only caller is MessageBubble.body) instead of a locked global.
+    @MainActor private static var memo: [String: AttributedString] = [:]
 
+    @MainActor
     static func attributed(_ text: String) -> AttributedString {
-        memoLock.lock()
-        if let hit = memo[text] { memoLock.unlock(); return hit }
-        memoLock.unlock()
+        if let hit = memo[text] { return hit }
         let built = build(text)
-        memoLock.lock()
         if memo.count > 500 { memo.removeAll(keepingCapacity: true) }
         memo[text] = built
-        memoLock.unlock()
         return built
     }
 
@@ -5556,7 +5553,9 @@ struct MessagesCircleStack: View {
     var body: some View {
         let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         HStack(spacing: -12) {
-            ForEach(Array(people.enumerated()), id: \.offset) { index, item in
+            // Round 46: identity by conversation, so a reorder moves faces instead of rebuilding
+            // (and re-fetching) every avatar.
+            ForEach(Array(people.enumerated()), id: \.element.0) { index, item in
                 ModulaAvatar(initials: item.1.initials, url: item.1.avatarURL, size: 30, name: item.1.displayName)
                     .overlay(Circle().stroke(canvas, lineWidth: 2))
                     .zIndex(Double(people.count - index))

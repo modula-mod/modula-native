@@ -10,16 +10,23 @@ enum HomeLastVisit {
     static let key = "home.lastVisit.leftAt"
 
     /// Installs the background observer once (first read), so the stamp is kept up to date without
-    /// any per-frame or per-row work.
-    nonisolated(unsafe) private static let observer: NSObjectProtocol = NotificationCenter.default.addObserver(
-        forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
-    ) { _ in
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
+    /// any per-frame or per-row work. Round 46: main-actor state instead of a nonisolated global.
+    @MainActor private static var observer: NSObjectProtocol?
+
+    @MainActor
+    static func installObserverIfNeeded() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { _ in
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: HomeLastVisit.key)
+        }
     }
 
     /// When you last left the app (nil on first launch or after 14 days: too old to be useful).
+    @MainActor
     static func previous(defaults: UserDefaults = .standard, now: Date = .now) -> Date? {
-        _ = observer
+        installObserverIfNeeded()
         let stamp = defaults.double(forKey: key)
         guard stamp > 0 else { return nil }
         let date = Date(timeIntervalSince1970: stamp)
@@ -34,10 +41,16 @@ enum HomeLastVisit {
         return posts.first(where: { $0.createdAt <= cutoff })?.id
     }
 
-    static func detail(since cutoff: Date, now: Date = .now) -> String {
+    /// Round 46 speed: one formatter, not one per divider render.
+    @MainActor private static let relativeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
-        return formatter.localizedString(for: cutoff, relativeTo: now)
+        return formatter
+    }()
+
+    @MainActor
+    static func detail(since cutoff: Date, now: Date = .now) -> String {
+        relativeFormatter.localizedString(for: cutoff, relativeTo: now)
     }
 }
 

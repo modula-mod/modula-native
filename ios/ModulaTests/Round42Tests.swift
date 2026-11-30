@@ -1,6 +1,7 @@
 import XCTest
 @testable import Modula
 
+@MainActor
 final class Round42Tests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
