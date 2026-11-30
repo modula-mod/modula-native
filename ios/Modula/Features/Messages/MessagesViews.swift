@@ -325,13 +325,16 @@ struct ConversationListView: View {
                 guard !Task.isCancelled else { return }
                 await app.messaging.searchHistory(app.messaging.conversationQuery)
             }
-            // No realtime route: a quiet 20 s poll keeps rows, unread counts and requests current.
+            // Socket live: message/conversation events drive inbox refreshes, so this is
+            // only a 30 s safety net. Disconnected: the 20 s poll is the fallback that
+            // keeps rows, unread counts and requests current.
             .task(id: "messages.inbox.poll") {
                 #if DEBUG
                 if MessagingDebugFixture.isEnabled { return }
                 #endif
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(20))
+                    let interval: Duration = app.messaging.realtimeConnected ? .seconds(30) : .seconds(20)
+                    try? await Task.sleep(for: interval)
                     guard !Task.isCancelled else { return }
                     await app.messaging.pollInbox()
                 }
@@ -2418,14 +2421,17 @@ struct ConversationView: View {
         }
     }
 
-    /// No websocket/SSE route exists for messages, so an open chat re-reads its newest page every
-    /// 4 s while the app is active. New incoming messages tap a light haptic.
+    /// While the messaging socket is live it pushes message/typing/read events and
+    /// `handleRealtime` refetches on each, so the REST re-read is only a 30 s safety
+    /// net then. The 4 s cadence is the no-socket fallback. New incoming messages
+    /// tap a light haptic.
     private func pollLoop() async {
         #if DEBUG
         if MessagingDebugFixture.isEnabled { return }
         #endif
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(4))
+            let interval: Duration = app.messaging.realtimeConnected ? .seconds(30) : .seconds(4)
+            try? await Task.sleep(for: interval)
             guard !Task.isCancelled else { return }
             guard scenePhase == .active else { continue }
             let added = await app.messaging.pollThread(conversationID)
