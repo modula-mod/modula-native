@@ -36,8 +36,12 @@ final class CommunicationDockUITests: XCTestCase {
     func testDockAcrossModes() throws {
         // 1. Land on Messages (Chat mode home) via deep link.
         app.open(URL(string: "modula://messages/inbox")!)
+        // NOTE: the inbox container identifier ("messages.inbox") does not resolve
+        // as an otherElements entry since the Round 59 hub refactor renders the
+        // inbox inside CommunicationHubPages, so assert on the inbox menu button
+        // instead - it only exists when the inbox is showing.
         XCTAssertTrue(
-            app.otherElements["messages.inbox"].waitForExistence(timeout: 15),
+            app.buttons["messages.inbox.menu"].waitForExistence(timeout: 15),
             "Messages inbox did not appear"
         )
         assertOneDock("chat")
@@ -57,19 +61,24 @@ final class CommunicationDockUITests: XCTestCase {
 
         // 3. Chat state: open Requests, then switch away and back — last route restored.
         app.buttons["communication.dock.requests"].tap()
+        // NOTE: same container-identifier issue as the inbox above - the requests
+        // screen is only identifiable by its empty state when there are no requests.
         XCTAssertTrue(
-            app.otherElements["messages.requests"].waitForExistence(timeout: 10),
+            app.otherElements["messages.empty.requests"].waitForExistence(timeout: 10),
             "Requests view did not open"
         )
         switchMode(to: "communication.mode.voice")
         assertOneDock("voice")
         XCTAssertTrue(app.buttons["communication.dock.favourites"].exists, "Voice: Favourites missing")
         XCTAssertTrue(app.buttons["communication.dock.keypad"].exists, "Voice: Keypad missing")
-        XCTAssertTrue(app.otherElements["calls.home"].waitForExistence(timeout: 10))
+        // calls.home container does not resolve either, and the Recents edit
+        // button only renders when there are recents - the All segment of the
+        // Recents filter proves the calls home is showing.
+        XCTAssertTrue(app.buttons["calls.recents.all"].waitForExistence(timeout: 10))
         switchMode(to: "communication.mode.chat")
         assertOneDock("chat")
         XCTAssertTrue(
-            app.otherElements["messages.requests"].waitForExistence(timeout: 10),
+            app.otherElements["messages.empty.requests"].waitForExistence(timeout: 10),
             "Chat did not restore its last route (Requests) after switching modes"
         )
 
@@ -98,10 +107,9 @@ final class CommunicationDockUITests: XCTestCase {
             app.buttons["communication.mail.more.drafts"].waitForExistence(timeout: 5),
             "More destination did not open"
         )
-        // Each More row exposes the combined "Title, note" accessibility
-        // label (see moreRow), so there is no static text labelled just
-        // "Spam" -- query the row full label instead.
-        XCTAssertTrue(app.staticTexts["Spam, Spam stays here for now"].exists, "Spam is not under More")
+        // The More rows are plain folder buttons now (the folders rework
+        // removed the old Title-note rows), so Spam is the row button itself.
+        XCTAssertTrue(app.buttons["communication.mail.more.spam"].exists, "Spam is not under More")
         XCTAssertTrue(app.staticTexts["Drafts"].exists, "Drafts is not under More")
     }
 
