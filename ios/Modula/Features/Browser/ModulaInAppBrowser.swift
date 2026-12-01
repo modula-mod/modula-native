@@ -354,13 +354,14 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
 
     init(url: URL) {
         self.url = url
-        let configuration = WKWebViewConfiguration()
-        // Reader-safe defaults: a private, non-persistent data store (no cookies or
-        // site data shared with the app or kept after closing), no script-opened
-        // windows, mobile content, fraudulent-site warnings on.
-        // Speed: one shared non-persistent store for every browser opened this session, so a second
-        // visit reuses the web process' caches. Still nothing is written to disk or shared with the app.
-        configuration.websiteDataStore = ModulaBrowserWarmup.sharedStore
+        // Speed: the shared process pool + shared non-persistent store (see
+        // ModulaBrowserWarmup.makeConfiguration) — this page runs in the same
+        // WebContent process the warm-up view already spun up, so opening the
+        // browser doesn't pay for a cold process spawn. Reader-safe defaults:
+        // private store (no cookies or site data shared with the app or kept
+        // after closing), no script-opened windows, mobile content,
+        // fraudulent-site warnings on.
+        let configuration = ModulaBrowserWarmup.makeConfiguration()
         if let rules = ModulaBrowserWarmup.trackerRules, ModulaPreferences.bool("settings.links.blockTrackers", true) {
             configuration.userContentController.add(rules)
         }
@@ -2029,14 +2030,35 @@ private struct ModulaLinkPeek: View {
 // MARK: - Warm-up, tracker blocking, per-site text size
 
 /// Speed: the first WKWebView in a process pays for spinning up the WebContent/Networking
-/// processes. `warm()` (called when a link card or browser entry appears) does that early with a
-/// throwaway view on the shared store; the tracker rule list compiles once in the background.
+/// processes. One static `sharedProcessPool` is used by every browser configuration (see
+/// `makeConfiguration()`) and by the warm-up view, so the warm view's process IS the page's
+/// process. `warm()` is called at app start (idle) and when a link appears on screen; the
+/// tracker rule list compiles once in the background.
 @MainActor
 enum ModulaBrowserWarmup {
     static let sharedStore: WKWebsiteDataStore = .nonPersistent()
+    /// One process pool for every browser web view in the app. A fresh
+    /// WKWebViewConfiguration gets its own default pool — i.e. its own cold
+    /// WebContent process on every browser open — so every browser
+    /// configuration must come from `makeConfiguration()`.
+    static let sharedProcessPool: WKProcessPool = WKProcessPool()
     private(set) static var trackerRules: WKContentRuleList?
     private static var warmView: WKWebView?
     private static var warmed = false
+
+    /// The single way to build a browser web view configuration: shared process
+    /// pool + shared non-persistent store. The data store is unchanged by the
+    /// shared-pool work (private by default; the persistent-cache switch is separate).
+    static func makeConfiguration() -> WKWebViewConfiguration {
+        let configuration = WKWebViewConfiguration()
+        configuration.processPool = sharedProcessPool
+        configuration.websiteDataStore = sharedStore
+        return configuration
+    }
+
+    /// The process pool of the warm-up view's configuration, if one exists.
+    /// Test seam: asserts the warm view really runs in the shared pool.
+    static var warmedViewProcessPool: WKProcessPool? { warmView?.configuration.processPool }
 
     /// Settings → Links → "Clear browsing data": history, cookies/caches of this session's
     /// shared store, and remembered per-site text sizes.
@@ -2049,17 +2071,13 @@ enum ModulaBrowserWarmup {
     static func warm() {
         guard !warmed else { return }
         warmed = true
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = sharedStore
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: makeConfiguration())
         view.loadHTMLString("<html></html>", baseURL: nil)
+        // Kept for the session on purpose: the warm view holds the shared pool's
+        // WebContent process alive, so the first real browser open reuses it
+        // instead of spawning a cold one. A 1x1 blank view costs ~nothing.
         warmView = view
         compileTrackerRules()
-        // Drop the throwaway view once its processes are up.
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
-            warmView = nil
-        }
     }
 
     /// Stable across launches (unlike `hashValue`): changes only when the rule JSON changes.
