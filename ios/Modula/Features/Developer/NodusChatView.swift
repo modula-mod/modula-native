@@ -1383,7 +1383,7 @@ struct NodusChatView: View {
                             .font(.subheadline)
                         HStack(spacing: 8) {
                             Button("Approve") { Task { await model.approveMission(approval) } }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.modulaPrimary)
                                 .controlSize(.small)
                                 .disabled(model.missionBusy)
                             Button("Reject") { Task { await model.rejectMission(approval) } }
