@@ -2295,6 +2295,114 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .all)).map(\.id), ["t1", "t2"])
     }
 
+    // MARK: External mail (server Phase 4 PR 5 read DTOs)
+
+    func testExternalMessageDecoding() {
+        let payload: JSONValue = .object([
+            "id": .string("m-ext"),
+            "body": .string("Please find attached the invoice."),
+            "createdAt": .string("2026-09-01T00:00:00Z"),
+            "externalSender": .object([
+                "address": .string("billing@acme.example"),
+                "displayName": .string("Acme Billing")
+            ]),
+            "hasFullBody": .bool(true),
+            "attachments": .array([
+                .object([
+                    "id": .string("att-1"), "filename": .string("INV-2041.pdf"),
+                    "mimeType": .string("application/pdf"), "byteSize": .number(182_400),
+                    "url": .string("https://api.modula.digital/v1/attachments/att-1")
+                ])
+            ]),
+            "attachmentCount": .number(1)
+        ])
+        let message = InMailPayloadDecoder.message(payload, viewerID: nil)
+        XCTAssertNotNil(message)
+        XCTAssertTrue(message?.isExternal ?? false)
+        XCTAssertEqual(message?.externalSender?.address, "billing@acme.example")
+        XCTAssertEqual(message?.senderDisplayName, "Acme Billing")
+        XCTAssertTrue(message?.hasFullBody ?? false)
+        XCTAssertEqual(message?.attachments.count, 1)
+        XCTAssertEqual(message?.attachments.first?.filename, "INV-2041.pdf")
+        XCTAssertEqual(message?.totalAttachmentCount, 1)
+        XCTAssertNotNil(message?.attachments.first?.platformAttachment)
+        // Current payloads carry no external fields: same decoder, all nil.
+        let internalMessage = InMailPayloadDecoder.message(.object([
+            "id": .string("m-int"), "body": .string("Hello"),
+            "createdAt": .string("2026-09-01T00:00:00Z"),
+            "sender": .object(["id": .string("u1"), "displayName": .string("Sophia")])
+        ]), viewerID: nil)
+        XCTAssertFalse(internalMessage?.isExternal ?? true)
+        XCTAssertFalse(internalMessage?.hasFullBody ?? true)
+        XCTAssertEqual(internalMessage?.attachments.count, 0)
+        XCTAssertEqual(internalMessage?.senderDisplayName, "Sophia")
+    }
+
+    func testExternalSenderFlatFallbackAndDisplay() {
+        // Payloads that carry the address without the wrapper object.
+        let message = InMailPayloadDecoder.message(.object([
+            "id": .string("m-flat"), "body": .string("Hi"),
+            "createdAt": .string("2026-09-01T00:00:00Z"),
+            "senderMailAddress": .string("someone@gmail.com")
+        ]), viewerID: nil)
+        XCTAssertEqual(message?.externalSender?.display, "someone@gmail.com")
+        XCTAssertEqual(InMailExternalSender(address: "a@b.example", displayName: nil).display, "a@b.example")
+        XCTAssertEqual(InMailExternalSender(address: "a@b.example", displayName: "Ada").display, "Ada")
+    }
+
+    func testAttachmentDecodingToleratesUnknownFields() {
+        // Aliased keys, missing id (falls back to filename), missing size/url.
+        let decoded = InMailPayloadDecoder.attachment(.object([
+            "name": .string("notes.txt"), "contentType": .string("text/plain"),
+            "size": .number(512)
+        ]))
+        XCTAssertEqual(decoded?.id, "notes.txt")
+        XCTAssertEqual(decoded?.filename, "notes.txt")
+        XCTAssertEqual(decoded?.byteSize, 512)
+        XCTAssertNil(decoded?.url)
+        XCTAssertNil(decoded?.platformAttachment)
+        // No filename at all: dropped, never fatal.
+        XCTAssertNil(InMailPayloadDecoder.attachment(.object(["id": .string("att-x")])))
+        // Count beyond the imported list is reported, not dropped.
+        let message = InMailPayloadDecoder.message(.object([
+            "id": .string("m-many"), "body": .string("See attached."),
+            "createdAt": .string("2026-09-01T00:00:00Z"),
+            "attachments": .array([.object(["filename": .string("one.pdf")])]),
+            "attachmentCount": .number(11)
+        ]), viewerID: nil)
+        XCTAssertEqual(message?.attachments.count, 1)
+        XCTAssertEqual(message?.totalAttachmentCount, 11)
+    }
+
+    func testExternalThreadDecodingAndDisplayName() {
+        let thread = InMailPayloadDecoder.thread(.object([
+            "id": .string("t-ext"), "subject": .string("Invoice INV-2041"),
+            "preview": .string("Please find attached."),
+            "unread": .bool(true), "updatedAt": .string("2026-09-01T00:00:00Z"),
+            "participants": .array([]),
+            "externalSender": .object([
+                "address": .string("billing@acme.example"),
+                "displayName": .string("Acme Billing")
+            ])
+        ]))
+        XCTAssertEqual(thread?.displaySenderName, "Acme Billing")
+        XCTAssertEqual(thread?.externalSender?.address, "billing@acme.example")
+        // Internal threads keep their participant name.
+        XCTAssertEqual(InMailFixtures.unread.displaySenderName, "Sophia Chen")
+    }
+
+    func testExternalFixtures() {
+        let chain = InMailFixtures.externalChain()
+        XCTAssertTrue(chain[0].isExternal)
+        XCTAssertEqual(chain[0].senderDisplayName, "Acme Billing")
+        XCTAssertTrue(chain[0].hasFullBody)
+        XCTAssertEqual(chain[0].totalAttachmentCount, 1)
+        XCTAssertEqual(chain[0].attachments.first?.symbol, "doc.richtext")
+        XCTAssertFalse(chain[1].isExternal)
+        XCTAssertTrue(chain[1].isOwn)
+        XCTAssertEqual(InMailFixtures.external.displaySenderName, "Acme Billing")
+    }
+
     func testStoreDeleteFolderResetsSelectedCustomFilter() async {
         let fake = FakeInMailRepository()
         fake.folderList = InMailFixtures.folders

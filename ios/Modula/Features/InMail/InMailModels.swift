@@ -165,6 +165,62 @@ struct InMailThreadFolderState: Sendable, Equatable {
     var trashedAt: Date?
 }
 
+// MARK: - External mail (server Phase 4 PR 5 read DTOs)
+//
+// Inbound mail has no actor: `sender_actor_id` is NULL and the sender is an
+// address. The message DTO gains `externalSender: {address, displayName} |
+// null`, `sendStatus`/`sendError` (outbound only, piece (c)), `hasFullBody`,
+// and an `attachments` list. Bodies are plain text only in v1; the message
+// row carries an excerpt (≤20,000 chars, with a trailing marker when
+// truncated) and the full plain text lives server-side. Decoders tolerate
+// both current payloads (no external fields) and future PR-5 payloads.
+
+struct InMailExternalSender: Hashable, Sendable, Equatable {
+    let address: String
+    let displayName: String?
+
+    /// Display name when the sender gave one, else the bare address.
+    /// Never a profile lookup — external correspondents are never actors.
+    var display: String { displayName?.isEmpty == false ? displayName! : address }
+}
+
+struct InMailAttachment: Identifiable, Hashable, Sendable {
+    let id: String
+    let filename: String
+    let mimeType: String?
+    let byteSize: Int?
+    /// Download URL when the server provides one; nil until PR-5 serves it.
+    let url: URL?
+
+    var displaySize: String? {
+        guard let byteSize else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)
+    }
+
+    var symbol: String {
+        guard let mimeType else { return "doc" }
+        if mimeType.hasPrefix("image/") { return "photo" }
+        if mimeType.hasPrefix("video/") { return "film" }
+        if mimeType.hasPrefix("audio/") { return "music.note" }
+        if mimeType == "application/pdf" { return "doc.richtext" }
+        return "doc"
+    }
+
+    /// Platform attachment for the shared viewer. Only usable when a URL is
+    /// present; otherwise the row is listed but not openable.
+    var platformAttachment: ModulaAttachment? {
+        guard let url else { return nil }
+        return ModulaAttachment(
+            id: id,
+            kind: AttachmentKind.resolve(mimeType: mimeType, filename: filename),
+            remoteURL: url,
+            mimeType: mimeType,
+            filename: filename,
+            byteSize: byteSize.map(Int64.init)
+        )
+    }
+}
+
 struct InMailThread: Identifiable, Hashable, Sendable {
     let id: InMailThreadID
     let subject: String
@@ -177,6 +233,15 @@ struct InMailThread: Identifiable, Hashable, Sendable {
     var category: InMailCategory? = nil
     var important: Bool = false
     var trashedAt: Date? = nil
+    /// External correspondent for inbound-mail threads (Phase 4 PR 5).
+    /// Internal threads carry participants instead.
+    var externalSender: InMailExternalSender? = nil
+
+    /// Who to show in the list: the first participant, else the external
+    /// sender, else a generic label.
+    var displaySenderName: String {
+        participants.first?.displayName ?? externalSender?.display ?? "In-Mail"
+    }
 }
 
 struct InMailMessage: Identifiable, Hashable, Sendable {
@@ -186,6 +251,25 @@ struct InMailMessage: Identifiable, Hashable, Sendable {
     let sender: ConversationParticipant
     let createdAt: Date
     let isOwn: Bool
+    /// External sender for inbound mail (Phase 4 PR 5). Nil for internal mail.
+    var externalSender: InMailExternalSender? = nil
+    /// True when `body` is the full plain text, false when it is the excerpt.
+    var hasFullBody: Bool = false
+    /// Imported attachments (≤10 per message in v1). Empty for internal mail.
+    var attachments: [InMailAttachment] = []
+    /// Total attachment count when the server reports more than it imported
+    /// (an 11th attachment is counted, not silently dropped).
+    var attachmentCount: Int? = nil
+
+    var isExternal: Bool { externalSender != nil }
+
+    var totalAttachmentCount: Int { attachmentCount ?? attachments.count }
+
+    /// Who to show as the sender: the external address when present, else
+    /// the participant (internal mail).
+    var senderDisplayName: String {
+        externalSender?.display ?? sender.displayName
+    }
 }
 
 struct InMailDraft: Equatable, Sendable {
@@ -268,7 +352,8 @@ enum InMailPayloadDecoder {
             folder: value["folder"]?.string,
             category: category,
             important: value["important"]?.bool ?? false,
-            trashedAt: trashedAt
+            trashedAt: trashedAt,
+            externalSender: externalSender(from: value)
         )
     }
 
@@ -290,7 +375,41 @@ enum InMailPayloadDecoder {
             body: body,
             sender: sender,
             createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
-            isOwn: viewerID != nil && sender.id == viewerID
+            isOwn: viewerID != nil && sender.id == viewerID,
+            externalSender: externalSender(from: value),
+            hasFullBody: value["hasFullBody"]?.bool ?? false,
+            attachments: (value["attachments"]?.array ?? []).compactMap(attachment),
+            attachmentCount: value["attachmentCount"]?.int ?? value["totalAttachments"]?.int
+        )
+    }
+
+    /// `externalSender: {address, displayName} | null` (PR-5 DTO), with a
+    /// flat `senderMailAddress` fallback for payloads that carry the address
+    /// without the wrapper object. Nil for internal mail either way.
+    static func externalSender(from value: JSONValue) -> InMailExternalSender? {
+        if let object = value["externalSender"], object != .null {
+            guard let address = object["address"]?.string else { return nil }
+            return InMailExternalSender(address: address, displayName: object["displayName"]?.string)
+        }
+        if let address = value["senderMailAddress"]?.string ?? value["sender_mail_address"]?.string {
+            return InMailExternalSender(address: address, displayName: value["senderDisplayName"]?.string)
+        }
+        return nil
+    }
+
+    /// One entry of the `attachments` list. Field names are aliased because
+    /// the PR-5 read DTO is not final yet; unknown entries are dropped, never
+    /// fatal. `id` falls back to the filename so a list is still renderable.
+    static func attachment(_ value: JSONValue) -> InMailAttachment? {
+        let filename = value["filename"]?.string ?? value["name"]?.string
+        guard let filename else { return nil }
+        let urlString = value["url"]?.string ?? value["downloadUrl"]?.string ?? value["href"]?.string
+        return InMailAttachment(
+            id: value["id"]?.string ?? value["attachmentId"]?.string ?? value["attachment_id"]?.string ?? filename,
+            filename: filename,
+            mimeType: value["mimeType"]?.string ?? value["contentType"]?.string ?? value["mime_type"]?.string,
+            byteSize: value["byteSize"]?.int ?? value["size"]?.int ?? value["sizeBytes"]?.int,
+            url: urlString.flatMap(URL.init(string:))
         )
     }
 
@@ -426,6 +545,48 @@ enum InMailFixtures {
         category: .primary,
         important: true
     )
+
+    /// Inbound external thread (DESIGN.md §4): no participants — external
+    /// correspondents are never actors — and an external sender instead.
+    static let external = InMailThread(
+        id: "mail-external",
+        subject: "Invoice INV-2041",
+        participants: [],
+        preview: "Please find attached the invoice for November.",
+        unread: true,
+        updatedAt: now.addingTimeInterval(-1800),
+        folder: "inbox",
+        category: .primary,
+        important: false,
+        externalSender: InMailExternalSender(address: "billing@acme.example", displayName: "Acme Billing")
+    )
+
+    static func externalChain(threadID: InMailThreadID = "mail-external") -> [InMailMessage] {
+        [
+            InMailMessage(
+                id: "im-ext1",
+                subject: "Invoice INV-2041",
+                body: "Please find attached the invoice for November.\n\nKind regards,\nAcme Billing",
+                sender: ConversationParticipant(id: "unknown", handle: "", displayName: "Member", avatarURL: nil),
+                createdAt: now.addingTimeInterval(-1800),
+                isOwn: false,
+                externalSender: InMailExternalSender(address: "billing@acme.example", displayName: "Acme Billing"),
+                hasFullBody: true,
+                attachments: [
+                    InMailAttachment(id: "att-1", filename: "INV-2041.pdf", mimeType: "application/pdf", byteSize: 182_400, url: nil)
+                ],
+                attachmentCount: 1
+            ),
+            InMailMessage(
+                id: "im-ext2",
+                subject: "Re: Invoice INV-2041",
+                body: "Thanks — received and filed.",
+                sender: MessagingFixtures.me,
+                createdAt: now.addingTimeInterval(-900),
+                isOwn: true
+            )
+        ]
+    }
 
     static let folders = InMailFolderList(
         folders: [
