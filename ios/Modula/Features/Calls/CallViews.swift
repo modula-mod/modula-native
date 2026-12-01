@@ -891,12 +891,21 @@ struct CallHeaderButtons: View {
 
     var body: some View {
         // Always visible in 1:1 chats; disabled ("coming soon") until the server turns calls on.
+        // Icons sit inside the chat header's shared glass capsule (no per-button glass).
         HStack(spacing: 0) {
-            button(symbol: "phone", label: "Voice call", kind: .audio)
+            button(symbol: "phone", label: "Call", kind: .audio)
             if showsVideo {
-                button(symbol: "video", label: "Video call", kind: .video)
+                headerGlyphDivider
+                button(symbol: "video", label: "Video Call", kind: .video)
             }
         }
+    }
+
+    private var headerGlyphDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.14))
+            .frame(width: 1, height: 16)
+            .accessibilityHidden(true)
     }
 
     private func button(symbol: String, label: String, kind: CallMediaKind) -> some View {
@@ -906,6 +915,7 @@ struct CallHeaderButtons: View {
         } label: {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
+                .foregroundStyle(Color.primary)
                 .frame(width: Self.cell, height: Self.cell)
                 .contentShape(Rectangle())
         }
