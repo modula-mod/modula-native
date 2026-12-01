@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor @Observable
 final class MessagingStore {
@@ -845,6 +846,38 @@ final class MessagingStore {
         MessagingLocalStore.save(nicknames, "messages.nicknames.v1")
     }
 
+    // MARK: Per-chat bubble colour and quick reactions (device-only; no server contract)
+
+    private(set) var outgoingColorRaw: [ConversationID: String] = MessagingLocalStore.dictionary("messages.outgoingColor.v1")
+    private(set) var quickReactionRaw: [ConversationID: String] = MessagingLocalStore.dictionary("messages.quickReactions.perChat.v1")
+
+    func outgoingColor(for id: ConversationID) -> ChatOutgoingColor {
+        ChatOutgoingColor(stored: outgoingColorRaw[id])
+    }
+
+    func setOutgoingColor(_ color: ChatOutgoingColor, for id: ConversationID) {
+        outgoingColorRaw[id] = color == .default ? nil : color.storage
+        MessagingLocalStore.save(outgoingColorRaw, "messages.outgoingColor.v1")
+        wallpaperRevision += 1
+    }
+
+    /// Colour for sent bubbles: the per-chat customisation, else a shared server theme accent, else default black/white.
+    func bubbleAccent(for id: ConversationID) -> Color? {
+        if let custom = outgoingColor(for: id).fill { return custom }
+        return ChatThemePalette.accent(theme(for: id))
+    }
+
+    func quickReactions(for id: ConversationID) -> [String] {
+        let raw = (quickReactionRaw[id] ?? "").split(separator: ",").map(String.init)
+        return raw.count == 6 ? raw : QuickReactionPrefs.current
+    }
+
+    func setQuickReactions(_ emoji: [String], for id: ConversationID) {
+        let clean = Array(emoji.prefix(6))
+        quickReactionRaw[id] = clean.count == 6 ? clean.joined(separator: ",") : nil
+        MessagingLocalStore.save(quickReactionRaw, "messages.quickReactions.perChat.v1")
+    }
+
     // MARK: Wallpapers (device-only: no server wallpaper capability exists, so nothing syncs)
 
     /// Global default (Settings › Appearance › Chat wallpaper). Neutral (none) unless chosen.
@@ -910,14 +943,37 @@ final class MessagingStore {
         await refreshThread(id)
     }
 
+    /// Fetches the latest page without marking the chat read. Used by the inbox long-press
+    /// preview and by a quiet prefetch of visible rows, so a long-press can show recent
+    /// messages even if the chat has not been opened this session.
+    func loadThreadPreservingReadState(_ id: ConversationID) async {
+        await refreshThread(id, markRead: false)
+    }
+
+    /// Warm the first visible inbox threads so a long-press preview is not stuck with the
+    /// last-message snippet. Never marks chats read.
+    func prefetchInboxThreads(_ ids: [ConversationID], limit: Int = 12) async {
+        guard capabilities.listMessages else { return }
+        var queued = 0
+        for id in ids where queued < limit {
+            if (threads[id] ?? []).count >= 2 { continue }
+            queued += 1
+            await loadThreadPreservingReadState(id)
+        }
+    }
+
     func refreshThread(_ id: ConversationID) async {
+        await refreshThread(id, markRead: true)
+    }
+
+    private func refreshThread(_ id: ConversationID, markRead: Bool) async {
         let hasContent = !(threads[id] ?? []).isEmpty
         threadState[id] = hasContent ? .refreshing : .loading
         do {
             let page = try await repository.conversation(id, cursor: nil)
             mergeLatest(page, into: id)
             threadState[id] = .loaded
-            if capabilities.markRead {
+            if markRead, capabilities.markRead {
                 if (try? await repository.markRead(conversation: id)) != nil { clearUnreadLocally(id) }
             }
         } catch let api as APIError {

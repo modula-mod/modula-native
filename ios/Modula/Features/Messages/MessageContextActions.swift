@@ -365,7 +365,7 @@ struct MessageFocusOverlay: View {
     /// comments and Reels). Picking your current reaction again removes it.
     private var reactionBar: some View {
         ModulaReactionPicker(
-            options: Self.quickReactions.map { emoji in
+            options: app.messaging.quickReactions(for: request.message.conversationID).map { emoji in
                 ModulaEmojiReactionOption(id: emoji, emoji: emoji,
                                           title: currentReaction == emoji ? "Remove \(emoji) reaction" : "React \(emoji)")
             },
