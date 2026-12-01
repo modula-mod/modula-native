@@ -421,10 +421,13 @@ struct ReelQuickMenu: View {
 
 struct ReelFeedTabs: View {
     @Binding var tab: ReelFeedTab
+    /// Compact variant for narrow phones (<388pt), where the full-size control
+    /// would push the "For You" label behind Create (review, 2026-12-01).
+    /// Wider phones keep the non-compact Drafts sizing (Andrei, 2026-11-30).
+    var compact = false
     var body: some View {
         // Shared segmented control, forced dark so it reads over video.
-        // Same non-compact sizing as the Drafts filter bar (Andrei, 2026-11-30).
-        ModulaSegmentedControl("Reels feed", selection: $tab, options: ReelFeedTab.allCases,
+        ModulaSegmentedControl("Reels feed", selection: $tab, options: ReelFeedTab.allCases, compact: compact,
                                identifier: { "reels.tab.\($0.rawValue)" }) { $0.title }
             .fixedSize()
             .environment(\.colorScheme, .dark)

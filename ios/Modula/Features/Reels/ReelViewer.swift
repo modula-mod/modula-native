@@ -41,6 +41,9 @@ struct ReelFeedView: View {
     /// Bottom edge of the top bar in screen space, so page controls
     /// (full-screen button) are laid out below it instead of under it.
     @State private var topBarBottom: CGFloat = 0
+    /// Width of the top bar, measured live: phones narrower than 388pt get the
+    /// compact switcher + tighter margins (see the narrow note below).
+    @State private var topBarWidth: CGFloat = .infinity
     @State private var feedTab: ReelFeedTab = .forYou
     @State private var showsLive = false
 
@@ -99,13 +102,20 @@ struct ReelFeedView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.reels.loadState == .refreshing)
         .safeAreaInset(edge: .top) {
             // Floating glass chrome over a soft scrim instead of a solid band.
+            // Narrow phones (<388pt: measured — full-size tabs ~186pt + Create
+            // ~106pt leave the "For You" glyphs ~6pt behind Create) use the
+            // compact switcher + 4pt margins: the glyphs then clear Create
+            // by ~8.6pt. A few points of empty pill edge may still tuck
+            // behind Create's glass — cosmetic only, never the label — and
+            // no offset is used here: shifting the tabs with .offset broke
+            // the Create menu's tap on narrow phones (verified 2026-12-01).
+            // Wider phones keep the full-size Drafts match (review, 2026-12-01).
+            let narrow = topBarWidth < 388
             ZStack(alignment: .center) {
                 // Truly centred: the switcher sits behind the Back/Create row,
                 // so Create width cannot push it off-centre (review, 2026-12-01).
-                // The row stays on top, so Back and Create keep their taps; on
-                // narrow phones the switcher trailing edge tucks behind Create
-                // instead of colliding with it.
-                ReelFeedTabs(tab: $feedTab)
+                // The row stays on top, so Back and Create keep their taps.
+                ReelFeedTabs(tab: $feedTab, compact: narrow)
                 HStack(spacing: ModulaSpacing.sm) {
                     // Back only when Reels was pushed (Home / Discover / Composer): on the
                     // Reels tab root there is nowhere to go back to, so the button is dead
@@ -142,9 +152,10 @@ struct ReelFeedView: View {
                 }
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.horizontal, narrow ? 4 : ModulaSpacing.sm)
             .padding(.top, 6)
             .padding(.bottom, 6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { topBarWidth = $0 }
             .background {
                 LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.12), .clear], startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(edges: .top)
