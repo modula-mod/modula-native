@@ -30,12 +30,7 @@ struct IntelligenceMissionsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 0) {
-                Picker("Section", selection: $segment) {
-                    ForEach(Segment.allCases, id: \.self) { item in
-                        Text(item.title).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
+                ModulaSegmentedControl("Section", selection: $segment, options: Segment.allCases) { $0.title }
                 .padding(.horizontal)
                 .padding(.vertical, 8)
 
@@ -175,15 +170,10 @@ struct IntelligenceMissionsView: View {
                 }
             } else {
                 List {
-                    Picker("Queue", selection: Binding(
+                    ModulaSegmentedControl("Queue", selection: Binding(
                         get: { store.queueTab },
                         set: { tab in Task { await store.setQueueTab(tab) } }
-                    )) {
-                        ForEach(IntelligenceMissionsStore.QueueTab.allCases, id: \.self) { tab in
-                            Text(tab.title).tag(tab)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    ), options: IntelligenceMissionsStore.QueueTab.allCases) { $0.title }
                     .listRowBackground(Color.clear)
 
                     if store.queueTab == .history {
@@ -342,7 +332,7 @@ struct IntelligenceApprovalRow: View {
                     Button("Approve") {
                         Task { await store.approve(missionId: item.missionId, approvalId: item.approval.id) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.modulaPrimary)
                     .disabled(store.actionInFlight)
                     Button("Reject") {
                         Task { await store.reject(missionId: item.missionId, approvalId: item.approval.id) }

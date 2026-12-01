@@ -295,7 +295,7 @@ struct IntelligenceMissionDetailView: View {
                                 Button("Approve") {
                                     Task { await store.approve(missionId: missionId, approvalId: approval.id) }
                                 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.modulaPrimary)
                                 .disabled(store.actionInFlight)
                                 Button("Reject") {
                                     Task { await store.reject(missionId: missionId, approvalId: approval.id) }
