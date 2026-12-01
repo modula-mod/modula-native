@@ -28,6 +28,12 @@ extension APIError {
     /// production. Folder routes answer 403 CAPABILITY_DISABLED; the UI
     /// degrades to the unfiltered inbox instead of failing.
     var isFoldersDisabled: Bool { code == "CAPABILITY_DISABLED" }
+
+    /// 409 from the send-as path when the caller's mailbox has no usable
+    /// credential (DESIGN.md §3): the UI says the mailbox isn't connected
+    /// yet, and the server enqueues a credential-rotation repair job.
+    /// Never a password hint, never a 500.
+    var isMailboxCredentialUnavailable: Bool { code == "MAILBOX_CREDENTIAL_UNAVAILABLE" }
 }
 
 actor GreenfieldInMailRepository: InMailRepository {
@@ -72,14 +78,30 @@ actor GreenfieldInMailRepository: InMailRepository {
     func send(_ draft: InMailDraft) async throws -> InMailThread {
         guard capabilities.send else { throw APIError.unavailable("Couldn't send message.") }
         let started = Date()
-        let value: JSONValue = try await client.authenticatedJSON(
-            "POST",
-            path: InMailBackendCapabilities.Paths.compose,
-            body: .object([
+        // Internal: `to` is one handle string. Send-as (DESIGN.md §3):
+        // `to`/`cc` are arrays of email addresses, ≤10 total, no BCC v1.
+        // The array shape is the contract PR 4 will serve; the API answers
+        // 409 MAILBOX_CREDENTIAL_UNAVAILABLE when the mailbox has no
+        // usable credential.
+        let body: JSONValue
+        if draft.isExternal {
+            body = .object([
+                "to": .array(draft.parsedToEmails.map(JSONValue.string)),
+                "cc": .array(draft.parsedCcEmails.map(JSONValue.string)),
+                "subject": .string(draft.subject),
+                "body": .string(draft.body)
+            ])
+        } else {
+            body = .object([
                 "to": .string(draft.toHandle),
                 "subject": .string(draft.subject),
                 "body": .string(draft.body)
             ])
+        }
+        let value: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: InMailBackendCapabilities.Paths.compose,
+            body: body
         )
         log(op: "send", id: nil, started: started)
         if let thread = InMailPayloadDecoder.thread(value["thread"] ?? value) { return thread }

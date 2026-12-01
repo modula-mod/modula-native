@@ -338,7 +338,11 @@ final class InMailStore {
     }
 
     func sendDraft() async -> InMailThread? {
-        if let error = InMailValidation.recipient(draft.toHandle) {
+        if draft.isExternal {
+            if let error = InMailValidation.externalRecipients(draft) {
+                sendError = error; sendState = .failed; return nil
+            }
+        } else if let error = InMailValidation.recipient(draft.toHandle) {
             sendError = error; sendState = .failed; return nil
         }
         if let error = InMailValidation.subject(draft.subject) {
@@ -362,6 +366,11 @@ final class InMailStore {
             sendState = .sent
             HapticEngine.shared.play(.success)
             return thread
+        } catch let api as APIError where api.isMailboxCredentialUnavailable {
+            sendState = .failed
+            sendError = "Your mailbox isn't connected yet — try again shortly."
+            HapticEngine.shared.play(.failure)
+            return nil
         } catch {
             sendState = .failed
             sendError = "Couldn't send message."

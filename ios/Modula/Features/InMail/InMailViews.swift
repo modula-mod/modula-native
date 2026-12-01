@@ -520,6 +520,9 @@ struct InMailThreadView: View {
             Text(message.body)
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
+            if let status = message.sendStatus {
+                sendStatusRow(status: status, error: message.sendError)
+            }
             if message.totalAttachmentCount > 0 {
                 InMailAttachmentList(message: message) { attachment in
                     viewingAttachment = InMailViewableAttachment(attachment: attachment)
@@ -528,6 +531,25 @@ struct InMailThreadView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(message.senderDisplayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
+    }
+
+    /// Delivery state of an outbound send-as message (DESIGN.md §3).
+    /// Queued means the API accepted it and the worker will send it;
+    /// failed carries the user-facing reason, never a credential or SMTP
+    /// transcript.
+    private func sendStatusRow(status: InMailSendStatus, error: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(status.label, systemImage: status == .failed ? "exclamationmark.circle" : status == .sent ? "checkmark.circle" : "clock")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(status == .failed ? .red : .secondary)
+            if status == .failed, let error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(status == .failed && error != nil ? "\(status.label): \(error!)" : status.label)
     }
 
     private var reply: some View {
@@ -981,11 +1003,38 @@ struct InMailComposer: View {
         @Bindable var mail = app.inMail
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                field(title: "To") {
-                    TextField("Handle", text: $mail.draft.toHandle)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("inmail.compose.to")
+                ModulaSegmentedControl("Send to", selection: $mail.draft.isExternal, segments: [(false, "Modula user"), (true, "Email address")])
+                    .accessibilityIdentifier("inmail.compose.mode")
+                if mail.draft.isExternal {
+                    field(title: "To") {
+                        TextField("name@example.com, …", text: $mail.draft.toEmailText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.emailAddress)
+                            .accessibilityIdentifier("inmail.compose.toEmail")
+                    }
+                    field(title: "Cc") {
+                        TextField("Cc (optional)", text: $mail.draft.ccEmailText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.emailAddress)
+                            .accessibilityIdentifier("inmail.compose.ccEmail")
+                    }
+                    Text("Up to 10 recipients across To and Cc. No BCC in this version — everyone you add can see each other.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if mail.draft.totalRecipients > 0 {
+                        Text("\(mail.draft.totalRecipients) of \(InMailValidation.maxRecipients) recipients")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    field(title: "To") {
+                        TextField("Handle", text: $mail.draft.toHandle)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("inmail.compose.to")
+                    }
                 }
                 field(title: "Subject") {
                     TextField("Subject", text: $mail.draft.subject)

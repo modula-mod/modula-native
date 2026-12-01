@@ -2403,6 +2403,107 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(InMailFixtures.external.displaySenderName, "Acme Billing")
     }
 
+    // MARK: Send-as (server Phase 4 PR 4 send path)
+
+    func testEmailValidation() {
+        XCTAssertEqual(InMailValidation.emailList("a@b.example, c@d.example "), ["a@b.example", "c@d.example"])
+        XCTAssertEqual(InMailValidation.emailList("  , "), [])
+        XCTAssertTrue(InMailValidation.isValidEmail("ada@lovelace.example"))
+        XCTAssertTrue(InMailValidation.isValidEmail("first.last+tag@sub.domain.co.uk"))
+        XCTAssertFalse(InMailValidation.isValidEmail("not-an-email"))
+        XCTAssertFalse(InMailValidation.isValidEmail("missing-tld@domain"))
+        XCTAssertFalse(InMailValidation.isValidEmail("spaces in@address.example"))
+        XCTAssertFalse(InMailValidation.isValidEmail(String(repeating: "a", count: 250) + "@b.example"))
+        let empty = InMailDraft(isExternal: true, toEmailText: "", ccEmailText: "")
+        XCTAssertNotNil(InMailValidation.externalRecipients(empty))
+        let bad = InMailDraft(isExternal: true, toEmailText: "good@example.com, bad", ccEmailText: "")
+        XCTAssertNotNil(InMailValidation.externalRecipients(bad))
+        let tooMany = InMailDraft(
+            isExternal: true,
+            toEmailText: (1...9).map { "user\($0)@example.com" }.joined(separator: ", "),
+            ccEmailText: "cc1@example.com, cc2@example.com"
+        )
+        XCTAssertEqual(tooMany.totalRecipients, 11)
+        XCTAssertNotNil(InMailValidation.externalRecipients(tooMany))
+        let ok = InMailDraft(isExternal: true, toEmailText: "a@example.com", ccEmailText: "b@example.com")
+        XCTAssertNil(InMailValidation.externalRecipients(ok))
+        XCTAssertEqual(ok.totalRecipients, 2)
+    }
+
+    func testSendStatusDecoding() {
+        let queued = InMailPayloadDecoder.message(.object([
+            "id": .string("m-q"), "body": .string("Hi"),
+            "createdAt": .string("2026-09-01T00:00:00Z"),
+            "sendStatus": .string("queued")
+        ]), viewerID: nil)
+        XCTAssertEqual(queued?.sendStatus, .queued)
+        XCTAssertNil(queued?.sendError)
+        let failed = InMailPayloadDecoder.message(.object([
+            "id": .string("m-f"), "body": .string("Hi"),
+            "createdAt": .string("2026-09-01T00:00:00Z"),
+            "sendStatus": .string("failed"),
+            "sendError": .string("Recipient rejected")
+        ]), viewerID: nil)
+        XCTAssertEqual(failed?.sendStatus, .failed)
+        XCTAssertEqual(failed?.sendError, "Recipient rejected")
+        // Unknown statuses and internal messages: no status, never fatal.
+        let unknown = InMailPayloadDecoder.message(.object([
+            "id": .string("m-u"), "body": .string("Hi"),
+            "createdAt": .string("2026-09-01T00:00:00Z"),
+            "sendStatus": .string("teleported")
+        ]), viewerID: nil)
+        XCTAssertNil(unknown?.sendStatus)
+        XCTAssertEqual(InMailSendStatus.sent.label, "Sent")
+        XCTAssertEqual(InMailSendStatus.failed.label, "Couldn't send")
+    }
+
+    func testStoreExternalSendMapsCredentialUnavailable() async {
+        let fake = FakeInMailRepository()
+        fake.sendError = APIError.rejected(409, "MAILBOX_CREDENTIAL_UNAVAILABLE")
+        fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        store.draft = InMailDraft(subject: "Hi", body: "Hello", isExternal: true, toEmailText: "ada@example.com")
+        let result = await store.sendDraft()
+        XCTAssertNil(result)
+        XCTAssertEqual(store.sendState, .failed)
+        XCTAssertEqual(store.sendError, "Your mailbox isn't connected yet — try again shortly.")
+        // The draft is kept, so the user can retry after reconnecting.
+        XCTAssertEqual(store.draft.body, "Hello")
+        XCTAssertTrue(store.draft.isExternal)
+        let sent = await fake.lastSentDraft
+        XCTAssertTrue(sent?.isExternal ?? false)
+        XCTAssertEqual(sent?.parsedToEmails, ["ada@example.com"])
+    }
+
+    func testStoreExternalSendSucceedsAndClearsDraft() async {
+        let fake = FakeInMailRepository()
+        fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        store.draft = InMailDraft(subject: "Hi", body: "Hello", isExternal: true, toEmailText: "ada@example.com", ccEmailText: "bob@example.com")
+        let result = await store.sendDraft()
+        XCTAssertNotNil(result)
+        XCTAssertEqual(store.sendState, .sent)
+        XCTAssertTrue(store.draft.body.isEmpty)
+        let sent = await fake.lastSentDraft
+        XCTAssertEqual(sent?.totalRecipients, 2)
+    }
+
+    func testExternalDraftPersistsFields() {
+        let record = PersistedInMailDraft(
+            id: "inmail-primary", toHandle: "", subject: "Hi", body: "Hello", lastEdited: Date(),
+            isExternal: true, toEmailText: "ada@example.com", ccEmailText: "bob@example.com"
+        )
+        XCTAssertTrue(record.hasContent)
+        let restored = record.asComposerDraft()
+        XCTAssertTrue(restored.isExternal)
+        XCTAssertEqual(restored.toEmailText, "ada@example.com")
+        XCTAssertEqual(restored.ccEmailText, "bob@example.com")
+        XCTAssertEqual(restored.parsedToEmails, ["ada@example.com"])
+        // Drafts saved before the send-as fields still decode (defaults).
+        let legacy = PersistedInMailDraft(id: "old", toHandle: "sophia.chen", subject: "", body: "", lastEdited: Date())
+        XCTAssertFalse(legacy.asComposerDraft().isExternal)
+    }
+
     func testStoreDeleteFolderResetsSelectedCustomFilter() async {
         let fake = FakeInMailRepository()
         fake.folderList = InMailFixtures.folders
@@ -2431,6 +2532,8 @@ final class FakeInMailRepository: InMailRepository {
     var lastImportant: (thread: InMailThreadID, important: Bool)?
     var createdFolderNames: [String] = []
     var deletedFolderIDs: [InMailFolderID] = []
+    var sendError: Error?
+    var lastSentDraft: InMailDraft?
 
     func cached() async -> InMailPage? { page.items.isEmpty ? nil : page }
 
@@ -2446,6 +2549,8 @@ final class FakeInMailRepository: InMailRepository {
     }
 
     func send(_ draft: InMailDraft) async throws -> InMailThread {
+        lastSentDraft = draft
+        if let sendError { throw sendError }
         guard let thread = page.items.first else { throw APIError.invalidResponse }
         return thread
     }

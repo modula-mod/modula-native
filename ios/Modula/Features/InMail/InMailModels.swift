@@ -270,12 +270,43 @@ struct InMailMessage: Identifiable, Hashable, Sendable {
     var senderDisplayName: String {
         externalSender?.display ?? sender.displayName
     }
+
+    /// Outbound send-as state (piece (c)). Nil for internal/inbound mail.
+    var sendStatus: InMailSendStatus? = nil
+    var sendError: String? = nil
 }
 
 struct InMailDraft: Equatable, Sendable {
     var toHandle: String = ""
     var subject: String = ""
     var body: String = ""
+    /// Send-as mode (piece (c)): composing to external email addresses,
+    /// not to a Modula handle. No BCC in v1.
+    var isExternal: Bool = false
+    /// Comma-separated addresses as typed; parsed by `InMailValidation`.
+    var toEmailText: String = ""
+    var ccEmailText: String = ""
+
+    var parsedToEmails: [String] { InMailValidation.emailList(toEmailText) }
+    var parsedCcEmails: [String] { InMailValidation.emailList(ccEmailText) }
+    var totalRecipients: Int { parsedToEmails.count + parsedCcEmails.count }
+}
+
+/// Delivery state of an outbound send-as message (DESIGN.md §3).
+/// Nil for internal and inbound messages; only outbound send-as rows
+/// carry it. The API returns the thread immediately with `queued`; the
+/// worker flips it to `sent`/`failed` (with a user-facing `sendError`).
+enum InMailSendStatus: String, Hashable, Sendable {
+    case queued, sending, sent, failed
+
+    var label: String {
+        switch self {
+        case .queued: "Queued"
+        case .sending: "Sending…"
+        case .sent: "Sent"
+        case .failed: "Couldn't send"
+        }
+    }
 }
 
 struct InMailPage: Sendable, Equatable {
@@ -379,7 +410,9 @@ enum InMailPayloadDecoder {
             externalSender: externalSender(from: value),
             hasFullBody: value["hasFullBody"]?.bool ?? false,
             attachments: (value["attachments"]?.array ?? []).compactMap(attachment),
-            attachmentCount: value["attachmentCount"]?.int ?? value["totalAttachments"]?.int
+            attachmentCount: value["attachmentCount"]?.int ?? value["totalAttachments"]?.int,
+            sendStatus: (value["sendStatus"]?.string ?? value["send_status"]?.string).flatMap(InMailSendStatus.init(rawValue:)),
+            sendError: value["sendError"]?.string ?? value["send_error"]?.string
         )
     }
 
@@ -472,6 +505,38 @@ enum InMailValidation {
 
     static func body(_ value: String) -> String? {
         if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write a message." }
+        return nil
+    }
+
+    /// Server send-as caps (DESIGN.md §3): ≤10 recipients total in v1,
+    /// no BCC. Addresses are comma-separated as typed.
+    static let maxRecipients = 10
+
+    /// Splits comma-separated addresses, trims, drops empties.
+    static func emailList(_ value: String) -> [String] {
+        value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// RFC-5322-ish check (local part @ domain with a dot), plus the length
+    /// cap. Reuse the API's `normalizeEmail` server-side; this is the
+    /// client-side guard so a typo fails before the send.
+    static func isValidEmail(_ value: String) -> Bool {
+        guard value.count <= 254 else { return false }
+        return value.range(of: "^[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}$", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Validates an external draft: ≥1 To address, every address valid,
+    /// ≤10 recipients across To + Cc.
+    static func externalRecipients(_ draft: InMailDraft) -> String? {
+        let to = draft.parsedToEmails
+        let cc = draft.parsedCcEmails
+        if to.isEmpty { return "Add at least one email address." }
+        if to.contains(where: { !isValidEmail($0) }) || cc.contains(where: { !isValidEmail($0) }) {
+            return "Check the email addresses — one doesn’t look right."
+        }
+        if to.count + cc.count > maxRecipients {
+            return "Send to at most \(maxRecipients) people at once."
+        }
         return nil
     }
 }
