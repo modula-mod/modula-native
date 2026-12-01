@@ -1003,12 +1003,8 @@ struct InMailComposer: View {
         @Bindable var mail = app.inMail
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                Picker("Send to", selection: $mail.draft.isExternal) {
-                    Text("Modula user").tag(false)
-                    Text("Email address").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("inmail.compose.mode")
+                ModulaSegmentedControl("Send to", selection: $mail.draft.isExternal, segments: [(false, "Modula user"), (true, "Email address")])
+                    .accessibilityIdentifier("inmail.compose.mode")
                 if mail.draft.isExternal {
                     field(title: "To") {
                         TextField("name@example.com, …", text: $mail.draft.toEmailText)
