@@ -42,7 +42,7 @@ final class MessagingRealtimeClient {
     private var pump: Task<Void, Never>?
     private var heart: Task<Void, Never>?
     private var heartbeatMs: Int
-    private var session: URLSession?
+    private let session: URLSession = URLSession(configuration: .default)
     var onEvent: ((Event) -> Void)?
     private(set) var isConnected = false
 
@@ -50,6 +50,10 @@ final class MessagingRealtimeClient {
         self.client = client
         self.path = path
         self.heartbeatMs = max(heartbeatMs, 10_000)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     func start() {
@@ -85,8 +89,9 @@ final class MessagingRealtimeClient {
         while !Task.isCancelled {
             do {
                 let request = try await client.webSocketRequest(path: path)
-                let session = URLSession(configuration: .default)
-                self.session = session
+                // One session for the client's lifetime: a reconnect must not
+                // orphan the previous session (an un-invalidated URLSession
+                // keeps its sockets and file descriptors alive forever).
                 let socket = session.webSocketTask(with: request)
                 task = socket
                 socket.resume()

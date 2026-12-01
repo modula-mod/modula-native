@@ -64,6 +64,7 @@ struct CommunityRootView: View {
 struct CommunityHubView: View {
     let route: CommunityRoute
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
     @State private var topic: String?
     @AppStorage("community.directory.sort") private var sortRaw = CommunityDirectorySort.relevant.rawValue
@@ -89,17 +90,8 @@ struct CommunityHubView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ModulaWordmark(height: 22)
-            Text(CommunityCopy.title)
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text(CommunityCopy.subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+        ModulaPageTitle(title: CommunityCopy.title, subtitle: CommunityCopy.subtitle, showsWordmark: true, spacing: 8)
+            .padding(.top, 4)
     }
 
     private var search: some View {
@@ -111,16 +103,9 @@ struct CommunityHubView: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit { Task { await load(reset: true) } }
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    Task { await load(reset: true) }
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear community search")
+            ModulaClearFieldButton(isVisible: !query.isEmpty, title: "Clear community search") {
+                query = ""
+                Task { await load(reset: true) }
             }
         }
         .padding(.leading, 14)
@@ -210,7 +195,7 @@ struct CommunityHubView: View {
                 .contentTransition(.numericText())
             Spacer(minLength: 8)
             Menu {
-                Picker("Sort", selection: Binding(get: { sort }, set: { v in withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { sortRaw = v.rawValue } })) {
+                Picker("Sort", selection: Binding(get: { sort }, set: { v in withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85)) { sortRaw = v.rawValue } })) {
                     ForEach(CommunityDirectorySort.allCases) { option in
                         Label(option.title, systemImage: option.symbol).tag(option)
                     }
@@ -226,7 +211,7 @@ struct CommunityHubView: View {
             .accessibilityLabel("Sort communities, \(sort.title)")
             .accessibilityIdentifier("community.sort")
         }
-        .animation(.snappy, value: count)
+        .animation(reduceMotion ? nil : .snappy, value: count)
     }
 
     private var categoryRail: some View {
@@ -236,11 +221,11 @@ struct CommunityHubView: View {
                 ForEach(categories, id: \.self) { category in
                     let on = topic == category
                     Button {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { topic = on ? nil : category }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { topic = on ? nil : category }
                         HapticEngine.shared.play(.selection)
                     } label: {
                         HStack(spacing: 5) {
-                            if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).transition(.scale.combined(with: .opacity)) }
+                            if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).transition(reduceMotion ? .opacity : .scale.combined(with: .opacity)) }
                             Text(category).font(.subheadline.weight(.semibold)).fixedSize()
                         }
                         .foregroundStyle(on ? Color.modulaOnPrimary : .primary)
@@ -326,6 +311,7 @@ private struct CommunityDirectoryCard: View {
 
 struct CommunityBuildersView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: CommunityBuildersTab = .feed
     @State private var postText = ""
     @State private var postIdempotencyKey = "community-post-\(UUID().uuidString.lowercased())"
@@ -415,20 +401,20 @@ struct CommunityBuildersView: View {
 
     private func facts(_ community: CommunityDetails) -> some View {
         VStack(spacing: 0) {
-            CommunityInfoRow(
+            ModulaInfoRow(
                 symbol: community.summary.visibility == .private ? "lock.fill" : "globe",
                 tint: accent,
                 title: community.summary.visibility == .private ? "Private community" : "Public community",
                 subtitle: community.membershipPolicy == .approval ? "Membership requires approval" : "Open membership"
             )
             Divider().padding(.leading, 64)
-            CommunityInfoRow(symbol: "person.3", tint: accent, title: community.summary.memberCount == 1 ? "1 member" : "\(community.summary.memberCount) members", subtitle: memberSubtitle(community.summary.membership))
+            ModulaInfoRow(symbol: "person.3", tint: accent, title: community.summary.memberCount == 1 ? "1 member" : "\(community.summary.memberCount) members", subtitle: memberSubtitle(community.summary.membership))
             Divider().padding(.leading, 64)
-            CommunityInfoRow(symbol: "calendar", tint: accent, title: app.communities.events.count == 1 ? "1 event" : "\(app.communities.events.count) events", subtitle: "Server-persisted community schedule")
+            ModulaInfoRow(symbol: "calendar", tint: accent, title: app.communities.events.count == 1 ? "1 event" : "\(app.communities.events.count) events", subtitle: "Server-persisted community schedule")
             Divider().padding(.leading, 64)
             Button { showRules = true } label: {
                 HStack(spacing: 0) {
-                    CommunityInfoRow(symbol: "list.bullet.clipboard", tint: accent, title: "Rules & guidelines",
+                    ModulaInfoRow(symbol: "list.bullet.clipboard", tint: accent, title: "Rules & guidelines",
                                      subtitle: community.postingPolicy == .moderators ? "Moderators post · tap to read" : "Members post · tap to read")
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary).padding(.trailing, 14)
                 }
@@ -493,15 +479,17 @@ struct CommunityBuildersView: View {
                 let shown = CommunityMemberFilter.apply(app.communities.members, filter: memberFilter, query: memberQuery)
                 ModulaSearchField(text: $memberQuery, prompt: "Search members")
                     .accessibilityIdentifier("community.members.search")
-                HStack(spacing: 8) {
-                    ForEach(CommunityMemberFilter.allCases) { f in
-                        ModulaChip(title: f.title(count: CommunityMemberFilter.apply(app.communities.members, filter: f, query: "").count),
-                                   selected: memberFilter == f) {
-                            withAnimation(.snappy(duration: 0.22)) { memberFilter = f }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
+                ModulaSegmentedControl(
+                    segments: CommunityMemberFilter.allCases.map { f in
+                        let count = CommunityMemberFilter.apply(app.communities.members, filter: f, query: "").count
+                        return .init(id: f, title: f.title, systemImage: f.symbol,
+                                     badgeCount: count > 0 ? count : nil)
+                    },
+                    selection: $memberFilter,
+                    accessibilityLabel: "Member filter",
+                    identifier: { "community.members.filter.\($0.rawValue)" }
+                )
+                .accessibilityIdentifier("community.members.filters")
                 if shown.isEmpty {
                     Text(memberQuery.isEmpty ? "No one in this group yet." : "No loaded members match “\(memberQuery)”.")
                         .font(.subheadline).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 20)
@@ -596,7 +584,7 @@ struct CommunityBuildersView: View {
                 .modulaPrimaryCTA()
             }
         }
-        .animation(.snappy, value: isMember)
+        .animation(reduceMotion ? nil : .snappy, value: isMember)
         .confirmationDialog("Leave \(community.summary.name)?", isPresented: $confirmLeave, titleVisibility: .visible) {
             Button("Leave community", role: .destructive) {
                 Task {
@@ -857,13 +845,21 @@ enum CommunityDirectorySort: String, CaseIterable, Identifiable {
 enum CommunityMemberFilter: String, CaseIterable, Identifiable {
     case all, staff, members
     var id: String { rawValue }
-    func title(count: Int) -> String {
+    var title: String {
         switch self {
-        case .all: "All \(count)"
-        case .staff: "Staff \(count)"
-        case .members: "Members \(count)"
+        case .all: "All"
+        case .staff: "Staff"
+        case .members: "Members"
         }
     }
+    var symbol: String {
+        switch self {
+        case .all: "person.2"
+        case .staff: "shield"
+        case .members: "person"
+        }
+    }
+    func title(count: Int) -> String { "\(title) \(count)" }
     /// Filters the loaded page(s) of members; staff (owner, admins, moderators) sort first.
     static func apply(_ members: [CommunityMember], filter: CommunityMemberFilter, query: String) -> [CommunityMember] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()

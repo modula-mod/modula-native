@@ -63,6 +63,11 @@ struct ActivityActor: Identifiable, Hashable, Sendable {
     }
 
     var accessibilityName: String { displayName }
+
+    var routeID: String {
+        guard let handle, !handle.isEmpty else { return id }
+        return handle
+    }
 }
 
 enum ActivitySubjectKind: String, Hashable, Sendable {

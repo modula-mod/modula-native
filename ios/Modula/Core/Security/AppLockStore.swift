@@ -20,6 +20,12 @@ final class AppLockStore {
     /// Armed on cold launch and after a real background relock; consumed by the lock
     /// screen so Face ID auto-prompts at most once per foreground.
     private var autoPromptArmed = false
+    /// Speed: Keychain presence of each secret, and the LocalAuthentication availability. The lock
+    /// screen redraws every second (clock) and read `isSlideOnly` / `hasPasscode` / biometrics in
+    /// several places per frame: ~18 Keychain queries and ~5 LAContexts a second. Only this store
+    /// writes the secrets, so it invalidates on every write; availability refreshes on foreground.
+    @ObservationIgnored private var secretPresence: [AppLockSecretKind: Bool] = [:]
+    @ObservationIgnored private var cachedBiometricAvailability: BiometricAvailability?
 
     init(
         credentials: AppLockCredentialStoring = AppLockCredentialStore(),
@@ -63,17 +69,48 @@ final class AppLockStore {
 
     var enabled: Bool { settings.enabled }
     var requiresUnlock: Bool { settings.enabled && isLocked }
-    var biometricAvailability: BiometricAvailability { biometrics.availability() }
+    var biometricAvailability: BiometricAvailability {
+        if let cachedBiometricAvailability { return cachedBiometricAvailability }
+        let value = biometrics.availability()
+        cachedBiometricAvailability = value
+        return value
+    }
+
+    /// Cached Keychain presence; `nil` results (storage errors) are not cached.
+    private func secretExists(_ kind: AppLockSecretKind) -> Bool {
+        if let known = secretPresence[kind] { return known }
+        let value: Bool?
+        switch kind {
+        case .passcode: value = try? credentials.hasPasscode()
+        default: value = try? credentials.hasSecret(kind)
+        }
+        if let value { secretPresence[kind] = value }
+        return value == true
+    }
+
+    private func invalidateSecretCache() { secretPresence = [:] }
     var canUseBiometrics: Bool { settings.biometricsEnabled && biometricAvailability.isUsable }
     var shouldCoverAppSwitcher: Bool { settings.hideInAppSwitcher || requiresUnlock }
 
     func refreshColdLaunchLock() {
+        cachedBiometricAvailability = nil
         guard settings.enabled, hasPasscode || settings.slideOnlyAllowed else {
             isLocked = false
             return
         }
         isLocked = true
         autoPromptArmed = true
+    }
+
+    /// "Lock Now": locks immediately without leaving the app. Only when App Lock is on and there
+    /// is something to unlock with (a passcode, or the user's explicit slide-only choice).
+    @discardableResult
+    func lockNow() -> Bool {
+        guard settings.enabled, !isLocked, hasPasscode || settings.slideOnlyAllowed else { return false }
+        isLocked = true
+        // Face ID prompts straight away, as after a background relock.
+        autoPromptArmed = true
+        return true
     }
 
     func recordBackground() {
@@ -86,6 +123,8 @@ final class AppLockStore {
     }
 
     func evaluateForeground() {
+        // Face ID may have been turned off / re-enrolled in iOS Settings while we were away.
+        cachedBiometricAvailability = nil
         guard settings.enabled else {
             isLocked = false
             return
@@ -104,7 +143,7 @@ final class AppLockStore {
         }
     }
 
-    var hasPasscode: Bool { (try? credentials.hasPasscode()) == true }
+    var hasPasscode: Bool { secretExists(.passcode) }
 
     /// No passcode, pattern or Orbit: the lock screen is a Slide to unlock privacy screen.
     var isSlideOnly: Bool {
@@ -152,6 +191,7 @@ final class AppLockStore {
     }
 
     func setPasscode(_ passcode: String) throws {
+        defer { invalidateSecretCache() }
         try credentials.setPasscode(passcode)
         lastError = nil
         failedAttempts = 0
@@ -166,12 +206,13 @@ final class AppLockStore {
     }
 
     func hasSecret(for method: AppLockMethod) -> Bool {
-        (try? credentials.hasSecret(method.secretKind)) == true
+        secretExists(method.secretKind)
     }
 
     /// Stores a pattern/Orbit verifier (salted PBKDF2, Keychain, this device only) and switches to it.
     func setAlternativeSecret(_ value: String, for method: AppLockMethod) throws {
         guard method != .passcode else { try setPasscode(value); return }
+        defer { invalidateSecretCache() }
         try credentials.setSecret(value, kind: method.secretKind)
         settings.method = method
         persist()
@@ -267,6 +308,8 @@ final class AppLockStore {
         isAuthenticating = true
         let result = await biometrics.authenticate(reason: "Unlock Modula")
         isAuthenticating = false
+        // A failed scan can move Face ID into lockout: re-read availability next time.
+        cachedBiometricAvailability = nil
         autoPromptArmed = false
         switch result {
         case .success:
@@ -292,6 +335,7 @@ final class AppLockStore {
 
     func resetAfterSignOut() {
         try? credentials.clear()
+        invalidateSecretCache()
         settings = .default
         isLocked = false
         failedAttempts = 0
@@ -302,6 +346,7 @@ final class AppLockStore {
     }
 
     func disableAndClearPasscode() throws {
+        defer { invalidateSecretCache() }
         try credentials.clear()
         settings.enabled = false
         settings.slideOnlyAllowed = false

@@ -84,7 +84,7 @@ struct ModulaShareSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                     ShareHeroPreview(payload: payload, post: post)
                     if canMessage {
                         peopleSection
@@ -98,8 +98,8 @@ struct ModulaShareSheet: View {
                 }
                 .animation(motion, value: selectedKeys.isEmpty)
                 .padding(.horizontal, 20)
-                .padding(.top, 4)
-                .padding(.bottom, 12)
+                .padding(.top, ModulaSpacing.xxs)
+                .padding(.bottom, ModulaSpacing.sm)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
@@ -152,7 +152,7 @@ struct ModulaShareSheet: View {
     // MARK: People
 
     private var peopleSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             ModulaGlassSearchField(prompt: "Search people", text: $query)
                 .accessibilityIdentifier("share.people.search")
             if visiblePeople.isEmpty {
@@ -160,17 +160,17 @@ struct ModulaShareSheet: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, ModulaSpacing.sm)
                     .accessibilityIdentifier("share.people.empty")
             } else {
                 // Enhancements-50: dense horizontal people row (avatar + name, check badge).
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 4) {
+                    LazyHStack(alignment: .top, spacing: ModulaSpacing.xxs) {
                         ForEach(visiblePeople) { person in
                             personCell(person)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, ModulaSpacing.xxs)
                 }
                 .modulaHorizontalRail()
                 .scrollClipDisabled()
@@ -200,7 +200,7 @@ struct ModulaShareSheet: View {
                                 .font(.title3)
                                 .symbolRenderingMode(.palette)
                                 .foregroundStyle(.white, accent)
-                                .background(Circle().fill(Color(uiColor: .systemBackground)).padding(2))
+                                .background(Circle().fill(Color(uiColor: .systemBackground)).padding(ModulaSpacing.hairline))
                                 .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
                         }
                     }
@@ -212,7 +212,7 @@ struct ModulaShareSheet: View {
                     .multilineTextAlignment(.center)
                     .frame(width: 72)
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, ModulaSpacing.hairline)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -229,9 +229,9 @@ struct ModulaShareSheet: View {
         return Button {
             toggle(person)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 ModulaAvatar(initials: initials(person.displayName), url: person.avatarURL, size: 44, name: person.displayName)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(person.displayName)
                         .font(.body.weight(.medium))
                         .foregroundStyle(.primary)
@@ -244,7 +244,7 @@ struct ModulaShareSheet: View {
                 Spacer(minLength: 8)
                 check(on: on)
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, ModulaSpacing.xs)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -298,7 +298,7 @@ struct ModulaShareSheet: View {
     // MARK: Bottom bar
 
     private var bottomBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             if let sendError {
                 Text(sendError)
                     .font(.caption)
@@ -314,9 +314,9 @@ struct ModulaShareSheet: View {
             .animation(motion, value: selectedKeys.isEmpty)
             .animation(motion, value: selectedKeys.count)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
         .background {
             if reduceTransparency {
                 Color(uiColor: .systemBackground).ignoresSafeArea(edges: .bottom)
@@ -343,14 +343,14 @@ struct ModulaShareSheet: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(minHeight: 44)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
             .accessibilityLabel("Write a message")
             .accessibilityIdentifier("share.message")
     }
 
     private var sendButton: some View {
         Button(action: sendSelected) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 if sending {
                     ProgressView().controlSize(.small).tint(.white)
                 } else if selectedKeys.count >= 2 {
@@ -438,7 +438,7 @@ struct ModulaShareSheet: View {
                         .accessibilityIdentifier("share.destination.inMail")
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, ModulaSpacing.hairline)
             }
         }
         .modulaHorizontalRail()
@@ -462,7 +462,7 @@ struct ModulaShareSheet: View {
                     .accessibilityLabel("More sharing options")
                     .accessibilityIdentifier("share.destination.systemShare")
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, ModulaSpacing.hairline)
             }
         }
         .modulaHorizontalRail()
@@ -650,7 +650,7 @@ private struct ShareHeroPreview: View {
         HStack(spacing: 14) {
             glyph
                 .frame(width: 60, height: 60)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(kind.uppercased())
                     .font(.caption2.weight(.bold))
                     .tracking(1)
@@ -668,7 +668,7 @@ private struct ShareHeroPreview: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, specular: true)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Share preview, \(payload.title)")
         .accessibilityIdentifier("share.preview")
@@ -715,7 +715,7 @@ private struct ShareHeroPreview: View {
             .font(.title2.weight(.semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(app.appearance.liveAccent.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(app.appearance.liveAccent.gradient, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
     }
 }
 
@@ -735,7 +735,7 @@ struct ShareDestinationRow: View {
     var body: some View {
         Button(action: action) {
             Label {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(destination.title)
                     if let subtitle = destination.subtitle {
                         Text(subtitle)
@@ -871,9 +871,9 @@ struct PeoplePickerRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 ModulaAvatar(initials: String(person.displayName.prefix(1)), size: 36)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(person.displayName)
                         .font(.body.weight(.medium))
                     if let handle = person.handle {

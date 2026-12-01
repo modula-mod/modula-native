@@ -127,8 +127,7 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             Text(step.body)
-                .font(.body)
-                .foregroundStyle(.secondary)
+                .modulaType(.body, color: .secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
@@ -143,8 +142,10 @@ struct OnboardingView: View {
         case .intro:
             ModulaGlassGroup(spacing: ModulaSpacing.sm) {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    ForEach(step.points, id: \.title) { point in
-                        OnboardingChip(title: point.title, symbol: point.symbol, selected: false, action: nil)
+                    // Round 18: the intro points arrive one after another.
+                    ForEach(Array(step.points.enumerated()), id: \.element.title) { index, point in
+                        ModulaChip(title: point.title, symbol: point.symbol, size: .large)
+                            .modulaAppear(delay: reduceMotion ? 0 : 0.15 + Double(index) * 0.09)
                     }
                 }
             }
@@ -162,10 +163,10 @@ struct OnboardingView: View {
                         answers.save()
                     }
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    Text("Your age").font(.headline)
+                    Text("Your age").modulaType(.headline, shrinks: true)
                     OnboardingChipFlow(spacing: ModulaSpacing.xs) {
                         ForEach(OnboardingAnswers.ageRanges, id: \.self) { range in
-                            OnboardingChip(title: range, symbol: nil, selected: answers.ageRange == range) {
+                            ModulaChip(title: range, selected: answers.ageRange == range, size: .large) {
                                 answers.ageRange = answers.ageRange == range ? nil : range
                                 answers.save()
                             }
@@ -177,7 +178,7 @@ struct OnboardingView: View {
         case .source:
             OnboardingChipFlow(spacing: ModulaSpacing.xs) {
                 ForEach(OnboardingAnswers.sources, id: \.title) { source in
-                    OnboardingChip(title: source.title, symbol: source.symbol, selected: answers.source == source.title) {
+                    ModulaChip(title: source.title, selected: answers.source == source.title, symbol: source.symbol, size: .large) {
                         answers.source = answers.source == source.title ? nil : source.title
                         answers.save()
                     }
@@ -189,7 +190,7 @@ struct OnboardingView: View {
             OnboardingLockScreenPreview()
                 .frame(maxWidth: .infinity)
         case .finale:
-            EmptyView()
+            OnboardingFinaleCard(name: name, answers: answers)
         }
     }
 
@@ -263,50 +264,7 @@ struct OnboardingView: View {
     }
 }
 
-// MARK: - Chips
-
-/// Selectable pill. Selected wears the accent CTA; unselected is Liquid Glass
-/// (solid under Reduce Transparency). `action == nil` renders a static info pill.
-struct OnboardingChip: View {
-    let title: String
-    let symbol: String?
-    let selected: Bool
-    let action: (() -> Void)?
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        if let action {
-            Button {
-                HapticEngine.shared.play(.selection)
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.35)) { action() }
-            } label: { label }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? [.isSelected] : [])
-        } else {
-            label.accessibilityElement(children: .combine)
-        }
-    }
-
-    @ViewBuilder
-    private var label: some View {
-        let content = HStack(spacing: ModulaSpacing.xs) {
-            if let symbol { Image(systemName: symbol).font(.body.weight(.semibold)) }
-            Text(title).font(.body.weight(.semibold))
-        }
-        .padding(.horizontal, ModulaSpacing.md)
-        .frame(minHeight: 48)
-        if selected {
-            content.modulaPrimaryCTA().scaleEffect(reduceMotion ? 1 : 1.03)
-        } else if reduceTransparency {
-            content.background(Capsule().fill(Color(uiColor: .secondarySystemBackground)))
-        } else if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            content.modulaGlass(in: Capsule(), interactive: false)
-        }
-    }
-}
+// MARK: - Chips (the chips themselves are the shared `ModulaChip`, Round 23)
 
 /// Wrapping row layout for chips.
 struct OnboardingChipFlow: Layout {
@@ -424,7 +382,7 @@ struct OnboardingLockScreenPreview: View {
                     Spacer()
                     Text("now").font(.caption).foregroundStyle(.secondary)
                 }
-                Text(sample.body).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text(sample.body).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
             }
         }
         .padding(ModulaSpacing.sm)

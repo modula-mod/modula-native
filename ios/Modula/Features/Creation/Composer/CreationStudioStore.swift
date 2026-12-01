@@ -610,49 +610,7 @@ final class CreationStudioStore {
             if !draft.media.isEmpty {
                 draft.state = .uploading
                 persist(debounce: false)
-                for index in draft.media.indices where draft.media[index].remoteAttachmentID == nil {
-                    try Task.checkCancellation()
-                    draft.media[index].uploadState = .uploading
-                    draft.media[index].uploadError = nil
-                    let media = draft.media[index]
-                    let fileURL = mediaStore.fileURL(media)
-                    let checksum = try await Self.sha256(fileURL)
-                    draft.media[index].checksum = checksum
-                    let prepared = PreparedMedia(
-                        id: media.id, kind: media.kind, fileURL: fileURL,
-                        mimeType: media.mimeType ?? "application/octet-stream",
-                        filename: media.originalFilename ?? URL(fileURLWithPath: media.filename).lastPathComponent,
-                        altText: media.altText, byteCount: media.byteCount ?? 0, checksum: checksum,
-                        width: media.pixelWidth, height: media.pixelHeight, duration: media.duration, pageCount: media.pageCount,
-                        uploadSessionID: media.uploadSessionID, pendingAttachmentID: media.pendingAttachmentID
-                    )
-                    let uploaded = try await uploader.upload(
-                        prepared,
-                        progress: { [weak self] fraction in
-                            Task { @MainActor in
-                                guard let self, let live = self.draft.media.firstIndex(where: { $0.id == media.id }) else { return }
-                                self.draft.media[live].uploadProgress = fraction
-                                let completed = Double(self.draft.media.filter { $0.remoteAttachmentID != nil }.count)
-                                self.uploadFraction = (completed + fraction) / Double(max(self.draft.media.count, 1))
-                            }
-                        },
-                        sessionCreated: { [weak self] uploadID, attachmentID in
-                            Task { @MainActor in
-                                guard let self, let live = self.draft.media.firstIndex(where: { $0.id == media.id }) else { return }
-                                self.draft.media[live].uploadSessionID = uploadID
-                                self.draft.media[live].pendingAttachmentID = attachmentID
-                                self.persist(debounce: false)
-                            }
-                        }
-                    )
-                    guard let live = draft.media.firstIndex(where: { $0.id == media.id }) else { continue }
-                    draft.media[live].remoteAttachmentID = uploaded.remoteID
-                    draft.media[live].uploadSessionID = nil
-                    draft.media[live].pendingAttachmentID = nil
-                    draft.media[live].uploadState = .ready
-                    draft.media[live].uploadProgress = 1
-                    persist(debounce: false)
-                }
+                try await uploadPendingMedia()
             }
             draft.state = .publishing
             uploadFraction = nil
@@ -700,18 +658,125 @@ final class CreationStudioStore {
             resetActiveUploads(to: .failed, message: "Sync required")
             draft.state = .failed
             persist(debounce: false)
-            publishError = api.userFacingMessage
+            publishError = Self.publishFailureMessage(api)
             HapticEngine.shared.play(.failure)
             return nil
         } catch {
             resetActiveUploads(to: .failed, message: "Upload failed")
             draft.state = .failed
             persist(debounce: false)
-            publishError = "Couldn't publish your post. Your draft is safe."
+            publishError = Self.publishKeptDraftMessage
             ModulaLog.app.error("create.publish.failed diagnostic=\(String(describing: error), privacy: .private)")
             HapticEngine.shared.play(.failure)
             return nil
         }
+    }
+
+    /// Uploads pending attachments up to `maxConcurrentUploads` at a time.
+    /// A failure in one item doesn't cancel the others in its batch: every
+    /// outcome is applied (successes stay ready) and only the first error is
+    /// thrown, so the existing publish error handling runs with the draft
+    /// intact. Each item keeps its own stored session, so a later retry
+    /// resumes it instead of re-sending bytes.
+    private func uploadPendingMedia() async throws {
+        let pending = draft.media.filter { $0.remoteAttachmentID == nil }
+        guard !pending.isEmpty else { return }
+        let uploader = uploader
+        var firstError: UploadErrorBox?
+        for start in stride(from: 0, to: pending.count, by: Self.maxConcurrentUploads) {
+            try Task.checkCancellation()
+            let chunk = Array(pending[start..<min(start + Self.maxConcurrentUploads, pending.count)])
+            for media in chunk {
+                guard let live = draft.media.firstIndex(where: { $0.id == media.id }) else { continue }
+                draft.media[live].uploadState = .uploading
+                draft.media[live].uploadError = nil
+            }
+            let outcomes = await withTaskGroup(of: MediaUploadOutcome.self) { group in
+                for media in chunk {
+                    let fileURL = mediaStore.fileURL(media)
+                    let progress: @Sendable (Double) -> Void = { [weak self] fraction in
+                        Task { @MainActor in
+                            guard let self, let live = self.draft.media.firstIndex(where: { $0.id == media.id }) else { return }
+                            self.draft.media[live].uploadProgress = fraction
+                            let done = self.draft.media.reduce(0.0) {
+                                $0 + ($1.uploadProgress ?? ($1.remoteAttachmentID != nil ? 1 : 0))
+                            }
+                            self.uploadFraction = done / Double(max(self.draft.media.count, 1))
+                        }
+                    }
+                    let sessionCreated: @Sendable (String, String) -> Void = { [weak self] uploadID, attachmentID in
+                        Task { @MainActor in
+                            guard let self, let live = self.draft.media.firstIndex(where: { $0.id == media.id }) else { return }
+                            self.draft.media[live].uploadSessionID = uploadID
+                            self.draft.media[live].pendingAttachmentID = attachmentID
+                            self.persist(debounce: false)
+                        }
+                    }
+                    group.addTask {
+                        await Self.uploadOne(
+                            media: media, fileURL: fileURL, uploader: uploader,
+                            progress: progress, sessionCreated: sessionCreated
+                        )
+                    }
+                }
+                var results: [MediaUploadOutcome] = []
+                for await outcome in group { results.append(outcome) }
+                return results
+            }
+            for outcome in outcomes {
+                guard let live = draft.media.firstIndex(where: { $0.id == outcome.id }) else { continue }
+                if let uploaded = outcome.uploaded {
+                    draft.media[live].remoteAttachmentID = uploaded.remoteID
+                    draft.media[live].uploadSessionID = nil
+                    draft.media[live].pendingAttachmentID = nil
+                    draft.media[live].uploadState = .ready
+                    draft.media[live].uploadProgress = 1
+                    if let checksum = outcome.checksum { draft.media[live].checksum = checksum }
+                    persist(debounce: false)
+                } else if let error = outcome.error, firstError == nil {
+                    firstError = error
+                }
+            }
+            if let error = firstError { throw error.error }
+        }
+    }
+
+    /// One item's hash + upload, run off the main actor inside the task group.
+    /// Returns the error instead of throwing so a sibling can still finish.
+    private nonisolated static func uploadOne(
+        media: CreationMedia,
+        fileURL: URL,
+        uploader: any MediaUploading,
+        progress: @escaping @Sendable (Double) -> Void,
+        sessionCreated: @escaping @Sendable (String, String) -> Void
+    ) async -> MediaUploadOutcome {
+        do {
+            let checksum = try await sha256(fileURL)
+            let prepared = PreparedMedia(
+                id: media.id, kind: media.kind, fileURL: fileURL,
+                mimeType: media.mimeType ?? "application/octet-stream",
+                filename: media.originalFilename ?? URL(fileURLWithPath: media.filename).lastPathComponent,
+                altText: media.altText, byteCount: media.byteCount ?? 0, checksum: checksum,
+                width: media.pixelWidth, height: media.pixelHeight, duration: media.duration, pageCount: media.pageCount,
+                uploadSessionID: media.uploadSessionID, pendingAttachmentID: media.pendingAttachmentID
+            )
+            let uploaded = try await uploader.upload(prepared, progress: progress, sessionCreated: sessionCreated)
+            return MediaUploadOutcome(id: media.id, uploaded: uploaded, checksum: checksum, error: nil)
+        } catch {
+            return MediaUploadOutcome(id: media.id, uploaded: nil, checksum: nil, error: UploadErrorBox(error))
+        }
+    }
+
+    /// Uploads in flight per batch. Kept at 3: enough to cut a 4-photo publish
+    /// to ~2 sequential rounds, small enough to stay polite on cellular.
+    private static let maxConcurrentUploads = 3
+
+    /// Creation-studio failure copy. The draft stays on disk either way.
+    private nonisolated static let publishKeptDraftMessage = "Couldn't publish your post. Your draft is safe."
+
+    /// Generic server failures use the studio sentence. Specific safe API copy stays specific.
+    private nonisolated static func publishFailureMessage(_ error: APIError) -> String {
+        error.isGenericServerFailure ? publishKeptDraftMessage : error.userFacingMessage
     }
 
     /// Preserve the server IDs for reconciliation on Retry. The uploader reuses a failed
@@ -744,6 +809,20 @@ final class CreationStudioStore {
               let height = values[kCGImagePropertyPixelHeight] as? Int else { return nil }
         return (width, height)
     }
+}
+
+/// One attachment's upload result. `any Error` isn't Sendable, so the error
+/// travels boxed; the box is only ever read on the main actor.
+private struct MediaUploadOutcome: Sendable {
+    var id: String
+    var uploaded: UploadedMedia?
+    var checksum: String?
+    var error: UploadErrorBox?
+}
+
+private final class UploadErrorBox: @unchecked Sendable {
+    let error: any Error
+    init(_ error: any Error) { self.error = error }
 }
 
 enum CreationExitDecision {

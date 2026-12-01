@@ -55,12 +55,16 @@ struct ModulaUnreadIndicator: View {
     var maximum = 99
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let value = ModulaCountBadge.label(for: count, maximum: maximum) {
             Text(value)
                 .font(.caption2.weight(.bold))
                 .monospacedDigit()
+                // Round 22 polish: digits roll instead of snapping when the count changes.
+                .contentTransition(.numericText(value: Double(count)))
+                .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.25), value: count)
                 .padding(.horizontal, 6)
                 .frame(minWidth: 20, minHeight: 20)
                 .background(tone.color(accent: app.appearance.liveAccent), in: Capsule())

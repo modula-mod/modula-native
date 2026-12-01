@@ -119,7 +119,9 @@ enum MolibooWardrobeAssets {
         if url(for: asset) == nil { await ensurePremium() }
         guard let u = url(for: asset) ?? premiumRequest?.bundle.url(forResource: asset, withExtension: "usdz", subdirectory: premiumFolder)
         else { throw LoadError.missing(asset) }
-        let entity = try await Entity(contentsOf: u)
+        // Parse off the main actor (audit #10): same first-open stall as the character loader.
+        // `disableShadows` below runs back on @MainActor, before the entity is attached anywhere.
+        let entity = try await Task.detached(priority: .userInitiated) { try await Entity(contentsOf: u) }.value
         MolibooSceneController.disableShadows(entity)
         return entity
     }

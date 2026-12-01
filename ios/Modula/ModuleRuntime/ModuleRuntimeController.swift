@@ -26,6 +26,10 @@ final class ModuleRuntimeController {
     nonisolated static let supportedCapabilities: Set<String> = ModuleCapabilityBroker.supported
     private var factory: RCTReactNativeFactory?
     private var factoryDelegate: RuntimeDelegate?
+    /// Idle teardown for the RN factory (see scheduleFactoryTeardown).
+    private var factoryTeardownTask: Task<Void, Never>?
+    /// Props from the previous real delivery per session, for duplicate suppression.
+    private var lastDeliveredProps: [String: [String: Any]] = [:]
     private(set) var initializationCount = 0
     /// Keyed by native session ID (never exposed to JS).
     private(set) var sessions: [String: ModuleSession] = [:]
@@ -45,7 +49,24 @@ final class ModuleRuntimeController {
     private(set) var moduleMountMilliseconds: [Double] = []
     private(set) var manifests: [ModuleManifest] = []
     /// Raw bundled manifest JSON per module, for the integrity digest.
-    private(set) var manifestJSON: [String: JSONValue] = [:]
+    /// Round 12 launch: decoded on first use (opening a module), not in `init`, which runs while
+    /// AppEnvironment is built before the first frame. The typed manifests are still decoded up front.
+    var manifestJSON: [String: JSONValue] {
+        if let manifestJSONStorage { return manifestJSONStorage }
+        let decoded = Self.manifestJSONByID(pendingManifestData)
+        manifestJSONStorage = decoded
+        pendingManifestData = nil
+        return decoded
+    }
+    @ObservationIgnored private var manifestJSONStorage: [String: JSONValue]?
+    @ObservationIgnored private var pendingManifestData: Data?
+
+    nonisolated static func manifestJSONByID(_ data: Data?) -> [String: JSONValue] {
+        guard let data, case .array(let items)? = try? JSONDecoder().decode(JSONValue.self, from: data) else { return [:] }
+        var out: [String: JSONValue] = [:]
+        for item in items { if let id = item["id"]?.string { out[id] = item } }
+        return out
+    }
     private(set) var accountID: String?
     private(set) var lastRejectedAction: String?
     /// Injected by AppEnvironment from Product Hub. nil (unit tests, previews) skips the gate.
@@ -62,15 +83,13 @@ final class ModuleRuntimeController {
     init(manifests injected: [ModuleManifest]? = nil, manifestJSON injectedJSON: [String: JSONValue] = [:]) {
         if let injected {
             manifests = injected
-            manifestJSON = injectedJSON
+            manifestJSONStorage = injectedJSON
             return
         }
         if let url = Bundle.main.url(forResource: "manifests", withExtension: "json"),
            let data = try? Data(contentsOf: url), let values = try? JSONDecoder().decode([ModuleManifest].self, from: data) {
             manifests = values
-            if case .array(let items)? = try? JSONDecoder().decode(JSONValue.self, from: data) {
-                for item in items { if let id = item["id"]?.string { manifestJSON[id] = item } }
-            }
+            pendingManifestData = data
         }
     }
 
@@ -273,6 +292,9 @@ final class ModuleRuntimeController {
             initializationMilliseconds = start.duration(to: .now).milliseconds
             ModulaLog.runtime.info("Runtime factory initialized")
         }
+        // A new surface cancels a pending idle teardown.
+        factoryTeardownTask?.cancel()
+        factoryTeardownTask = nil
         session.state = .loadingModule
         let props = initialProperties(for: session)
         let view = factory?.rootViewFactory.view(withModuleName: "ModulaModuleRoot", initialProperties: props)
@@ -350,6 +372,25 @@ final class ModuleRuntimeController {
         sessions.removeValue(forKey: session.id)
         tokens.removeValue(forKey: session.surfaceToken)
         surfaceUpdaters.removeValue(forKey: session.id)
+        lastDeliveredProps.removeValue(forKey: session.id)
+        if sessions.isEmpty { scheduleFactoryTeardown() }
+    }
+
+    /// Speed: the RN factory (JS runtime, bridge threads, heap) used to stay resident
+    /// for the whole app session after one module open. Once the last session is
+    /// gone, tear it down after 60 s idle — long enough that a quick reopen reuses
+    /// it, short enough that it doesn't sit resident all session. The next open
+    /// re-creates it in makeSurface(); tab switches still only suspend (see
+    /// ModuleHost), so this fires only on real unmounts.
+    private func scheduleFactoryTeardown() {
+        factoryTeardownTask?.cancel()
+        factoryTeardownTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            guard let self, !Task.isCancelled, self.sessions.isEmpty else { return }
+            self.factory = nil
+            self.factoryDelegate = nil
+            ModulaLog.runtime.info("Runtime factory torn down after 60 s idle")
+        }
     }
     func update(_ environment: ModuleEnvironment, session: ModuleSession) {
         guard session.isValid, environment != session.environment else { return }
@@ -372,9 +413,31 @@ final class ModuleRuntimeController {
         session.eventSequence += 1
         session.lastEvent = name
         let props = initialProperties(for: session)
+        // Speed: lifecycle events (foreground/background/memory pressure) used to
+        // re-set the entire root-props dict on every session even when nothing had
+        // changed, forcing a JS-side re-render each time. A repeat of the same
+        // event with identical props is a no-op for JS, so skip the updater call.
+        // The full dict is still delivered whenever anything actually changed:
+        // partial delivery is not safe here because appProperties replaces the
+        // whole props object and the JS root component lives outside this repo.
+        if let last = lastDeliveredProps[session.id],
+           name == (last["lifecycle"] as? String),
+           Self.propsEqualIgnoringSequence(props, last) {
+            return props
+        }
+        lastDeliveredProps[session.id] = props
         surfaceUpdaters[session.id]?(props)
         eventObserver?(session.id, props)
         return props
+    }
+
+    /// Deep equality of two root-props dicts, ignoring the monotonically increasing
+    /// `eventSequence` (it changes on every delivery by construction).
+    private nonisolated static func propsEqualIgnoringSequence(_ a: [String: Any], _ b: [String: Any]) -> Bool {
+        var a = a, b = b
+        a.removeValue(forKey: "eventSequence")
+        b.removeValue(forKey: "eventSequence")
+        return NSDictionary(dictionary: a).isEqual(to: b)
     }
     /// Test/diagnostic tap: (native session ID, props delivered to that surface).
     var eventObserver: ((String, [String: Any]) -> Void)?

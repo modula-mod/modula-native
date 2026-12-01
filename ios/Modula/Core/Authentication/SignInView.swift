@@ -124,6 +124,7 @@ struct SignInView: View {
                 focused = .password
             }
             .id(Field.email)
+            AuthEmailSuggestion(email: $email)
 
             VStack(alignment: .trailing, spacing: ModulaSpacing.xxs) {
                 AuthGlassField(

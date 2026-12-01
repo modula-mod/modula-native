@@ -399,8 +399,8 @@ struct MascotHookBeak: Shape {
 struct MolibooLegendLookCard: View {
     let kind: ModulaMascotKind
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        VStack(spacing: 12) {
+        let shape = RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
+        VStack(spacing: ModulaSpacing.sm) {
             ModulaMascotFigure(kind: kind, pose: .still(.happy), size: 64)
                 .frame(width: 128, height: 112)
                 .accessibilityHidden(true)
@@ -413,7 +413,7 @@ struct MolibooLegendLookCard: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 20).padding(.vertical, 18)
+        .padding(.horizontal, 20).padding(.vertical, ModulaLayout.contentInset)
         .frame(maxWidth: .infinity)
         .modulaGlass(in: shape, interactive: false)
         .accessibilityElement(children: .combine)

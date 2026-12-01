@@ -170,7 +170,7 @@ struct MediaSettingsHost: View {
                     symbol: "photo.on.rectangle.angled"
                 )
                 MediaQualityGraphic(quality: videoQuality)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     SettingsFeatureTile(title: "Video", detail: "Quality & mute", symbol: "film", tint: app.appearance.liveAccent)
                     SettingsFeatureTile(title: "Images", detail: "Upload originals", symbol: "photo", tint: app.appearance.liveAccent)
                 }
@@ -211,7 +211,7 @@ struct MediaSettingsHost: View {
                     }
                     Toggle("Start muted", isOn: $muteStart)
                 } footer: {
-                    Text("Auto downloads feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Load video. High always downloads ahead.")
+                    Text("Auto streams feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Play video. High streams ahead except on expensive networks. Streamed videos also play at a lower bitrate in Data saver, and in Auto on cellular.")
                 }
                 if ModulaPiP.isSupported {
                     Section {
@@ -447,7 +447,7 @@ struct MonetisationSettingsHost: View {
                     symbol: "creditcard"
                 )
                 SettingsSceneGraphic(style: .meter)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     SettingsFeatureTile(title: "Plans", detail: "Subscriptions", symbol: "rectangle.stack", tint: app.appearance.liveAccent)
                     SettingsFeatureTile(title: "Payouts", detail: "Creator earnings", symbol: "banknote", tint: app.appearance.liveAccent)
                 }
@@ -512,6 +512,7 @@ struct ChatsSettingsHost: View {
     @AppStorage("settings.links.inspectChatLinks") private var inspectChatLinks = false
     @AppStorage("settings.chats.spellCheck") private var spellCheck = true
     @AppStorage("settings.chats.readReceiptsDisplay") private var readReceiptsDisplay = true
+    @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
     @State private var showsQuickReplies = false
     @State private var browserExtensions = ModulaBrowserExtensions.shared
     @State private var showsBrowserExtensions = false
@@ -549,6 +550,12 @@ struct ChatsSettingsHost: View {
                     }
                 }
                 .sheet(isPresented: $showsQuickReplies) { QuickRepliesManageSheet().modulaSheetStyle() }
+                // Round 15: pinned chats as a grid of avatars at the top of the inbox.
+                SettingsGroup(title: "Inbox") {
+                    ModulaGlassToggleRow(title: "Pinned chats as avatars", detail: "Big avatars at the top, with unread messages above them",
+                                         symbol: "pin.circle", isOn: $pinnedAsGrid)
+                        .accessibilityIdentifier("settings.chats.pinnedGrid")
+                }
                 SettingsAPIFootnote(text: "These change how chats look and behave on this iPhone.")
             }
             .navigationTitle("Chats")

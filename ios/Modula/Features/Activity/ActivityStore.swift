@@ -140,14 +140,14 @@ final class ActivityStore {
 
     func markRead(_ event: ActivityEvent, mode: ActivityMode) async {
         guard !event.isRead else { return }
-        applyLocalRead(event.id, mode: mode, isRead: true)
+        applyLocalRead([event.id], mode: mode, isRead: true)
         #if DEBUG
         if ActivityDebugFixture.isEnabled { return }
         #endif
         do {
             try await repository.markRead(event.id)
         } catch {
-            applyLocalRead(event.id, mode: mode, isRead: false)
+            applyLocalRead([event.id], mode: mode, isRead: false)
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not mark as read."
         }
     }
@@ -203,21 +203,72 @@ final class ActivityStore {
     func clearActionError() { actionError = nil }
 
     func dismiss(_ events: [ActivityEvent], mode: ActivityMode) {
-        for event in events { removeLocally(event.id, mode: mode) }
-        dismissedIDs.formUnion(events.map(\.id))
+        // Speed: one pass over the list for the whole batch (was one pass per removed event).
+        let ids = Set(events.map(\.id))
+        if var state = modes[mode] {
+            state.events.removeAll { ids.contains($0.id) }
+            modes[mode] = state
+        }
+        dismissedIDs.formUnion(ids)
+        persistDismissed()
+    }
+
+    /// Undo for `dismiss`: the events come back in time order and stop being hidden.
+    func restore(_ events: [ActivityEvent], mode: ActivityMode) {
+        let ids = Set(events.map(\.id))
+        dismissedIDs.subtract(ids)
+        persistDismissed()
+        guard var state = modes[mode] else { return }
+        state.events = Self.merging(events, into: state.events)
+        modes[mode] = state
+    }
+
+    /// Puts `restored` back into `events` (newest first), skipping any already there.
+    nonisolated static func merging(_ restored: [ActivityEvent], into events: [ActivityEvent]) -> [ActivityEvent] {
+        let present = Set(events.map(\.id))
+        let missing = restored.filter { !present.contains($0.id) }
+        guard !missing.isEmpty else { return events }
+        return (events + missing).sorted { $0.createdAt > $1.createdAt }
+    }
+
+    private func persistDismissed() {
         UserDefaults.standard.set(Array(dismissedIDs.prefix(800)), forKey: "activity.dismissed.v1")
     }
 
+    /// Marks a whole cluster/section read with one batched call: a single
+    /// optimistic pass over the loaded events, then the repository's
+    /// concurrent per-event POSTs (bounded, 4 in flight). Previously this
+    /// looped `markRead(event)` — one full-array local map *and* one
+    /// sequential POST per event, so a 12-event cluster cost 12 round trips.
+    /// Only IDs that actually fail go back to unread.
     func markRead(_ events: [ActivityEvent], mode: ActivityMode) async {
-        for event in events where !event.isRead { await markRead(event, mode: mode) }
+        let ids = events.filter { !$0.isRead }.map(\.id)
+        guard !ids.isEmpty else { return }
+        applyLocalRead(ids, mode: mode, isRead: true)
+        #if DEBUG
+        if ActivityDebugFixture.isEnabled { return }
+        #endif
+        do {
+            try await repository.markRead(ids)
+        } catch let batchError as ActivityBatchMarkReadError {
+            applyLocalRead(batchError.failedIDs, mode: mode, isRead: false)
+            actionError = "Could not mark some notifications as read."
+        } catch {
+            applyLocalRead(ids, mode: mode, isRead: false)
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not mark as read."
+        }
     }
 
     // MARK: - Local mutations
 
-    private func applyLocalRead(_ id: ActivityEventID, mode: ActivityMode, isRead: Bool) {
+    /// One pass over the loaded events for all given IDs (previously the
+    /// batch path ran one full-array map per event).
+    private func applyLocalRead(_ ids: [ActivityEventID], mode: ActivityMode, isRead: Bool) {
         guard var state = modes[mode] else { return }
+        let targets = Set(ids)
+        guard !targets.isEmpty else { return }
         state.events = state.events.map { event in
-            guard event.id == id else { return event }
+            guard targets.contains(event.id) else { return event }
             return ActivityEvent(
                 id: event.id, kind: event.kind, actor: event.actor, actors: event.actors,
                 createdAt: event.createdAt, isRead: isRead, subject: event.subject, preview: event.preview,

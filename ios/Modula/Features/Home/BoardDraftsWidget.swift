@@ -23,7 +23,7 @@ struct BoardDraftsFace: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             BoardFaceHeader(
                 title: "Drafts",
                 symbol: "doc.text.fill",

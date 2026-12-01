@@ -704,11 +704,11 @@ struct ModulaRichFormattingBar: View {
     private var bar: some View {
         HStack(spacing: 6) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
+                HStack(spacing: ModulaSpacing.hairline) {
                     // The HTML tag tools stay supported when received, but aren't offered in the bar.
                     ForEach(Array(ModulaFormatTool.barGroups.enumerated()), id: \.offset) { index, group in
                         if index > 0 {
-                            Capsule().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 20).padding(.horizontal, 4)
+                            Capsule().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 20).padding(.horizontal, ModulaSpacing.xxs)
                         }
                         ForEach(group.1) { tool in toolButton(tool) }
                     }
@@ -823,7 +823,7 @@ struct ModulaLinkInsertSheet: View {
             }
             HStack {
                 Button("Cancel") { dismiss() }
-                    .padding(.horizontal, 16).frame(height: 40)
+                    .padding(.horizontal, ModulaSpacing.md).frame(height: 40)
                     .modulaGlass(in: Capsule())
                 Spacer()
                 Button(mode == .link ? "Add link" : "Insert") {
@@ -834,7 +834,7 @@ struct ModulaLinkInsertSheet: View {
                 }
                 .font(.headline)
                 .foregroundStyle(valid ? Color.white : Color.secondary)
-                .padding(.horizontal, 18).frame(height: 40)
+                .padding(.horizontal, ModulaLayout.contentInset).frame(height: 40)
                 .modulaGlass(in: Capsule(), tint: valid ? .accentColor : nil, prominent: valid)
                 .disabled(!valid)
             }

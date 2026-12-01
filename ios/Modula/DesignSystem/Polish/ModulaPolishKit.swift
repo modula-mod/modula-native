@@ -282,42 +282,6 @@ struct ModulaAutosaveIndicator: View {
     }
 }
 
-// MARK: - Accent chip
-
-/// Filter chip that uses the live accent when selected, Dynamic-Type aware height.
-struct ModulaAccentChip: View {
-    var title: String
-    var selected: Bool
-    var action: () -> Void
-    @ScaledMetric(relativeTo: .subheadline) private var height: CGFloat = 34
-
-    var body: some View {
-        Button {
-            HapticEngine.shared.play(.selection)
-            action()
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .medium))
-                .padding(.horizontal, ModulaSpacing.md)
-                .frame(minHeight: height)
-        }
-        .buttonStyle(ModulaPressStyle(haptic: nil))
-        .modifier(ChipFill(selected: selected))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private struct ChipFill: ViewModifier {
-        var selected: Bool
-        func body(content: Content) -> some View {
-            if selected {
-                content.modulaPrimaryCTA()
-            } else {
-                content.foregroundStyle(.primary).modulaGlass(in: Capsule(), interactive: true)
-            }
-        }
-    }
-}
-
 // MARK: - Downsampled thumbnail
 
 /// Thumbnail that decodes at display size (ImageIO downsampling + shared memory cache)
@@ -396,13 +360,8 @@ extension View {
     /// `refreshable` plus closure: a soft success haptic and a VoiceOver "Updated"
     /// announcement when the pull finishes (goal-gradient: the gesture visibly completes).
     func modulaRefreshable(_ action: @escaping @Sendable () async -> Void) -> some View {
-        refreshable {
-            await action()
-            await MainActor.run {
-                HapticEngine.shared.play(.drop)
-                UIAccessibility.post(notification: .announcement, argument: "Updated")
-            }
-        }
+        // Round 8: a soft sparkle drops in at the top when the refresh lands (ModulaRefreshEffect).
+        modifier(ModulaRefreshEffect(action: action))
     }
 }
 

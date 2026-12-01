@@ -9,12 +9,28 @@ final class PushPreferencesModel {
     private(set) var loading = false
     var error: String?
 
+    /// Last server-confirmed preferences. The UI runs optimistically ahead of
+    /// the network, so a failed flush reverts to this, not to the optimistic state.
+    private var confirmed: PushPreferences?
+    /// Changes waiting for the debounce window, merged into one PATCH.
+    private var pendingBody: [String: JSONValue] = [:]
+    private var flushTask: Task<Void, Never>?
+    private var flushing = false
+    /// Bumped by `load()` so a flush that was already in flight can't
+    /// overwrite a fresher server state fetched by a pull-to-refresh.
+    private var generation = 0
+
     func load(client: GreenfieldClient) async {
+        flushTask?.cancel()
+        flushTask = nil
+        pendingBody = [:]
+        generation += 1
         loading = true
         defer { loading = false }
         do {
             let value = try await client.authenticatedJSON("GET", path: PushAPI.preferences)
             preferences = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
+            confirmed = preferences
             error = nil
         } catch {
             self.error = Self.message(error, fallback: "Couldn’t load push settings.")
@@ -22,22 +38,67 @@ final class PushPreferencesModel {
     }
 
     /// Optimistic patch with the server version; reverts on failure.
+    /// Rapid toggles are debounced (~400 ms) and coalesced into a single
+    /// PATCH, so flipping several toggles (or dragging quiet hours) can't
+    /// race itself into a 409 that snaps the toggles back. A 409 still
+    /// triggers a full reload — but only after the debounce window.
     func patch(_ body: [String: JSONValue], apply: (inout PushPreferences) -> Void, client: GreenfieldClient) async {
         guard var next = preferences else { return }
-        let previous = next
         apply(&next)
         preferences = next
-        var payload = body
-        payload["expectedVersion"] = .number(Double(previous.version))
+        mergePending(body)
+        if !flushing { scheduleFlush(client: client) }
+    }
+
+    /// Merges a change into the pending PATCH. Category changes merge
+    /// per-key; everything else (enabled, quiet hours) replaces wholesale —
+    /// quiet-hours bodies always carry the full window.
+    private func mergePending(_ body: [String: JSONValue]) {
+        for (key, value) in body {
+            if key == "categories",
+               case .object(let existing) = pendingBody[key],
+               case .object(let incoming) = value {
+                var merged = existing
+                for (category, flag) in incoming { merged[category] = flag }
+                pendingBody[key] = .object(merged)
+            } else {
+                pendingBody[key] = value
+            }
+        }
+    }
+
+    private func scheduleFlush(client: GreenfieldClient) {
+        flushTask?.cancel()
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await self?.flush(client: client)
+        }
+    }
+
+    private func flush(client: GreenfieldClient) async {
+        guard !pendingBody.isEmpty, !flushing, let current = preferences else { return }
+        flushing = true
+        defer { flushing = false }
+        let generationAtStart = generation
+        var payload = pendingBody
+        pendingBody = [:]
+        payload["expectedVersion"] = .number(Double(current.version))
         do {
             let value = try await client.authenticatedJSON("PATCH", path: PushAPI.preferences, body: .object(payload))
+            guard generationAtStart == generation else { return }
             preferences = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
+            confirmed = preferences
             error = nil
         } catch {
-            preferences = previous
+            guard generationAtStart == generation else { return }
+            if let confirmed { preferences = confirmed }
             self.error = Self.message(error, fallback: "Couldn’t save. Check your connection and try again.")
             if case APIError.rejected(409, _)? = error as? APIError { await load(client: client) }
         }
+        // A toggle that landed while this flush was in flight queued a new
+        // pending body; send it after the debounce window.
+        if !pendingBody.isEmpty { scheduleFlush(client: client) }
     }
 
     static func message(_ error: Error, fallback: String) -> String {
@@ -71,10 +132,15 @@ struct PushNotificationSettingsView: View {
                     categoriesGroup(prefs)
                     quietHoursGroup(prefs)
                 } else if model.loading {
-                    ProgressView().frame(maxWidth: .infinity)
+                    ModulaSkeletonCards(cards: 3)
                 }
                 if let error = model.error {
-                    SettingsAPIFootnote(text: error)
+                    ModulaNotice(
+                        tone: .error,
+                        message: error,
+                        actionTitle: "Try Again",
+                        action: { Task { await reload() } }
+                    )
                 }
             } else {
                 SettingsAPIFootnote(text: "Push delivery is switched off in this build until the Modula push service is live. In-app Activity keeps working.")
@@ -92,7 +158,7 @@ struct PushNotificationSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.notifications.push")
         .task { await reload() }
-        .refreshable { await reload() }
+        .modulaRefreshable { await reload() }
         #if DEBUG
         .onChange(of: debugPushEnabled) { _, _ in Task { await reload() } }
         #endif
@@ -116,9 +182,9 @@ struct PushNotificationSettingsView: View {
                         .foregroundStyle(.primary)
                         .symbolEffect(.bounce, value: reduceMotion ? 0 : statusSymbol.hashValue)
                         .frame(width: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(statusTitle).font(.body.weight(.semibold))
-                        Text(statusDetail).font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                        Text(statusTitle).modulaType(.headline, shrinks: true)
+                        Text(statusDetail).modulaType(.caption, color: .secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }
@@ -277,7 +343,7 @@ struct PushNotificationSettingsView: View {
             Image(systemName: symbol)
                 .foregroundStyle(.primary)
                 .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(title)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
@@ -354,7 +420,7 @@ struct PushPrePromptSheet: View {
                         Image(systemName: symbol)
                             .foregroundStyle(.primary)
                             .frame(width: 28)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(title).font(.body.weight(.semibold))
                             Text(detail).font(.caption).foregroundStyle(.secondary)
                         }
@@ -364,7 +430,7 @@ struct PushPrePromptSheet: View {
             }
             .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
             VStack(spacing: ModulaSpacing.xs) {
                 ModulaButton(title: "Turn On Notifications", symbol: "bell") {
                     Task { await app.push.requestPermission() }

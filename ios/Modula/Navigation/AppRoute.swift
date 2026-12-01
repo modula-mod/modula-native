@@ -306,7 +306,15 @@ enum MessagesRoute: Hashable {
     /// Phone-style Calls: Favourites / Recents / Contacts / Keypad (gated on the calls capability).
     case calls
 }
-enum InMailRoute: Hashable { case inbox, compose, thread(String) }
+enum InMailRoute: Hashable {
+    case inbox, compose, thread(String)
+    /// Folder management (list system + custom folders, create/rename/delete).
+    case folders
+    /// Mail Preferences (digests, notifications, push, quiet hours, display).
+    case preferences
+    /// Inbox list locked to one folder (e.g. Sent from the dock, Spam from More).
+    case folder(InMailFolderFilter)
+}
 enum StoriesRoute: Hashable { case root, create, story(String) }
 enum ReelsRoute: Hashable { case feed, reel(String) }
 enum TeamsRoute: Hashable { case root, create, team(String, TeamSection) }
@@ -496,8 +504,13 @@ enum RouteParser {
             return .messages(.direct(p[2]))
         case "in-mail":
             if p.count == 2 { return .messages(.inMail(.inbox)) }
+            if p.count == 4, p[2] == "folder", let folder = InMailFolderFilter(queryValue: p[3]) {
+                return .messages(.inMail(.folder(folder)))
+            }
             guard p.count == 3 else { return nil }
             if p[2] == "new" { return .messages(.inMail(.compose)) }
+            if p[2] == "folders" { return .messages(.inMail(.folders)) }
+            if p[2] == "preferences" { return .messages(.inMail(.preferences)) }
             return validID(p[2]) ? .messages(.inMail(.thread(p[2]))) : nil
         default:
             guard p.count == 2, validID(p[1]) else { return nil }
@@ -660,6 +673,9 @@ enum RouteSerializer {
                 case .inbox: "/messages/in-mail"
                 case .compose: "/messages/in-mail/new"
                 case .thread(let id): "/messages/in-mail/\(id)"
+                case .folders: "/messages/in-mail/folders"
+                case .preferences: "/messages/in-mail/preferences"
+                case .folder(let filter): "/messages/in-mail/folder/\(filter.queryValue)"
                 }
             }
         case .stories(let route):

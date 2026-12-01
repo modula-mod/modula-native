@@ -165,6 +165,18 @@ actor GreenfieldPostRepository: PostRepository {
         )
     }
 
+    /// Round 11: vote on a post poll; returns the post with fresh tallies. Only called when
+    /// `capabilities.pollVote` is on.
+    func votePostPoll(postID: SocialPostID, optionIDs: [String]) async throws -> SocialPost {
+        let value: JSONValue = try await client.authenticatedJSON(
+            "PUT",
+            path: "/v1/posts/\(Self.pathEscaped(postID))/poll/vote",
+            body: .object(["optionIds": .array(optionIDs.map(JSONValue.string))])
+        )
+        guard let post = SocialPayloadDecoder.post(value["post"] ?? value) else { throw APIError.invalidResponse }
+        return post
+    }
+
     /// Vote (or clear with nil) on a comment poll; returns the comment with fresh tallies.
     func voteCommentPoll(commentID: SocialCommentID, postID: SocialPostID, option: Int?) async throws -> SocialComment? {
         let value: JSONValue = try await client.authenticatedJSON(

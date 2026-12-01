@@ -66,19 +66,19 @@ struct MolibooCollectionBrowser: View {
             VStack(alignment: .leading, spacing: 14) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     ModulaGlassGroup(spacing: 8) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             chip("All", selected: family == nil) { family = nil }
                             ForEach(families) { f in chip(f.label, selected: family == f.id) { family = f.id } }
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, ModulaSpacing.md)
                     }
                 }
                 .modulaHorizontalRail()
                 Text("\(shown.count) of \(roster.count)")
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ModulaSpacing.md)
                     .accessibilityIdentifier("moliboo.collection.count")
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                     ForEach(shown) { c in
                         if let kind = c.kind {
                             Button { onSelect(kind) } label: { tile(c, kind: kind) }
@@ -87,9 +87,9 @@ struct MolibooCollectionBrowser: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
             }
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .searchable(text: $search, prompt: "Search Moliboos")
         .navigationTitle("Moliboos")
@@ -98,7 +98,7 @@ struct MolibooCollectionBrowser: View {
     private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 14).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, ModulaSpacing.xs)
         }
         .buttonStyle(.plain)
         .modulaGlass(in: Capsule(), interactive: true, tint: selected ? Color.accentColor.opacity(0.35) : nil)
@@ -107,7 +107,7 @@ struct MolibooCollectionBrowser: View {
 
     private func tile(_ c: MolibooRegistryCharacter, kind: ModulaMascotKind) -> some View {
         let state = MolibooCatalogueQuery.downloadState(c, manager: manager)
-        return VStack(spacing: 4) {
+        return VStack(spacing: ModulaSpacing.xxs) {
             ModulaMascotFigure(kind: kind, pose: .still(), size: 34)
                 .frame(width: 72, height: 66)
             Text(c.name).font(.caption.weight(.bold)).lineLimit(1)
@@ -117,9 +117,9 @@ struct MolibooCollectionBrowser: View {
             }
             .foregroundStyle(.secondary)
         }
-        .padding(8)
+        .padding(ModulaSpacing.xs)
         .frame(maxWidth: .infinity)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(c.name), number \(c.number), \(state.label)")
     }
@@ -138,7 +138,7 @@ struct MolibooCharacterDetailView: View {
                 VStack(spacing: 18) {
                     MolibooAnimatedFigure(kind: kind, size: 120, outfit: kind.supportsWardrobe ? outfit : .empty) { lastReaction = $0 }
                         .frame(height: 240)
-                    VStack(spacing: 4) {
+                    VStack(spacing: ModulaSpacing.xxs) {
                         Text(c.name).font(.system(.title2, design: .rounded).weight(.heavy))
                         Text("#\(c.catalogueNumber) · \(familyName(c)) · \(c.title)")
                             .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
@@ -160,7 +160,7 @@ struct MolibooCharacterDetailView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(c.expressions, id: \.self) { e in
-                                    VStack(spacing: 2) {
+                                    VStack(spacing: ModulaSpacing.hairline) {
                                         ModulaMascotFigure(kind: kind, pose: e.stillPose, size: 26).frame(width: 56, height: 52)
                                         Text(e.title).font(.caption2)
                                     }
@@ -181,7 +181,7 @@ struct MolibooCharacterDetailView: View {
                         Text("Works offline once installed. Built-in art is always kept.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .padding(16)
+                .padding(ModulaSpacing.md)
             }
             .navigationTitle(c.name)
             .accessibilityIdentifier("moliboo.detail.\(c.key)")
@@ -195,13 +195,13 @@ struct MolibooCharacterDetailView: View {
     }
 
     private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(title).font(.headline)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
     }
 
     private func meter(_ title: String, _ value: Double) -> some View {
@@ -226,13 +226,13 @@ struct MolibooCollectionEntry: View {
 
     var body: some View {
         Button { shown = true } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 HStack(spacing: -10) {
                     ForEach([ModulaMascotKind.pip, .somna, .eclipa], id: \.self) { k in
                         ModulaMascotFigure(kind: k, pose: .still(), size: 16).frame(width: 34, height: 32)
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("All Moliboos").font(.subheadline.weight(.semibold))
                     Text("\(MolibooRegistryStore.bundled?.characters.filter { $0.kind != nil }.count ?? 0) characters · personalities, moves and artwork")
                         .font(.caption).foregroundStyle(.secondary)
@@ -240,11 +240,11 @@ struct MolibooCollectionEntry: View {
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.secondary)
             }
-            .padding(12)
+            .padding(ModulaSpacing.sm)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityIdentifier("moliboo.collection.entry")
         .sheet(isPresented: $shown) {
             Group {

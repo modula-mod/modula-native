@@ -1,7 +1,225 @@
 import Foundation
+import SwiftUI
 
 typealias InMailThreadID = String
 typealias InMailMessageID = String
+typealias InMailFolderID = String
+
+// MARK: - Folders (server: migration 106, `inmail-folders.ts`)
+//
+// System folders: inbox, sent, drafts, spam, trash, archive. `all` is a view
+// (everything except spam/trash), not a folder. Important is a boolean
+// flag/view (`?important=`), not a folder. Categories apply to the inbox only;
+// the server defaults an uncategorised inbox query to Primary (NULL reads as
+// primary), so the client always sends a category with folder=inbox.
+// All folder routes are gated by MODULA_MESSAGING_INMAIL_FOLDERS_ENABLED;
+// when the flag is off the server answers 403 CAPABILITY_DISABLED and the UI
+// degrades to the unfiltered inbox (see InMailStore.foldersDisabled).
+
+enum InMailSystemFolder: String, CaseIterable, Hashable, Sendable {
+    case inbox, sent, drafts, spam, trash, archive
+
+    var title: String {
+        switch self {
+        case .inbox: "Inbox"
+        case .sent: "Sent"
+        case .drafts: "Drafts"
+        case .spam: "Spam"
+        case .trash: "Trash"
+        case .archive: "Archive"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .inbox: "tray"
+        case .sent: "paperplane"
+        case .drafts: "doc.badge.plus"
+        case .spam: "exclamationmark.octagon"
+        case .trash: "trash"
+        case .archive: "archivebox"
+        }
+    }
+}
+
+enum InMailCategory: String, CaseIterable, Hashable, Sendable {
+    case primary, social, promotions, updates, forums
+
+    var title: String { rawValue.capitalized }
+}
+
+enum InMailFolderFilter: Hashable, Sendable {
+    case all
+    case system(InMailSystemFolder)
+    case custom(InMailFolderID)
+
+    /// Value for `?folder=` — "all", a system name, or a custom-folder UUID.
+    var queryValue: String {
+        switch self {
+        case .all: "all"
+        case .system(let folder): folder.rawValue
+        case .custom(let id): id
+        }
+    }
+
+    /// Parses a `?folder=` value back: "all", a system name, or a custom UUID.
+    init?(queryValue: String) {
+        if queryValue == "all" { self = .all }
+        else if let system = InMailSystemFolder(rawValue: queryValue) { self = .system(system) }
+        else if !queryValue.isEmpty { self = .custom(queryValue) }
+        else { return nil }
+    }
+
+    var isInbox: Bool {
+        if case .system(.inbox) = self { return true }
+        return false
+    }
+
+    func title(folders: [InMailFolder]) -> String {
+        switch self {
+        case .all: "All Mail"
+        case .system(let folder): folder.title
+        case .custom(let id): folders.first { $0.id == id }?.name ?? "Folder"
+        }
+    }
+}
+
+/// One list request: folder + (inbox only) category + important/unread flags.
+/// `nil` as a whole means "no folder params" — the plain unfiltered list the
+/// server serves while the folders flag is off.
+struct InMailListFilter: Hashable, Sendable, Equatable {
+    var folder: InMailFolderFilter = .system(.inbox)
+    var category: InMailCategory? = .primary
+    var importantOnly = false
+    var unreadOnly = false
+
+    /// Query items for `GET /v1/in-mail`. Category is only sent with
+    /// folder=inbox (the server rejects it otherwise); the inbox always sends
+    /// a category because an uncategorised inbox query silently means Primary.
+    var queryItems: [(String, String)] {
+        var items: [(String, String)] = [("folder", folder.queryValue)]
+        if folder.isInbox, let category {
+            items.append(("category", category.rawValue))
+        }
+        if importantOnly { items.append(("important", "true")) }
+        if unreadOnly { items.append(("unread", "true")) }
+        return items
+    }
+}
+
+/// A folder's parent change. The server treats a missing `parentId` key as
+/// "unchanged" and an explicit null as "top level", so the three states must
+/// stay distinct — a plain optional cannot express "clear the parent".
+enum InMailFolderParentChange: Hashable, Sendable {
+    case unchanged
+    case topLevel
+    case folder(InMailFolderID)
+}
+
+struct InMailFolderCounts: Hashable, Sendable, Equatable {
+    var total = 0
+    var unread = 0
+}
+
+struct InMailFolder: Identifiable, Hashable, Sendable {
+    let id: InMailFolderID
+    let name: String
+    let parentId: InMailFolderID?
+    let colour: String?
+    let counts: InMailFolderCounts
+    let createdAt: Date
+    let updatedAt: Date
+
+    /// `#RRGGBB` colour as a SwiftUI colour, nil when unset or malformed.
+    var colourValue: Color? {
+        guard let colour else { return nil }
+        return Color(inMailHex: colour)
+    }
+
+    /// Nesting depth (root = 0), derived from the parent chain in `folders`.
+    /// A cycle reads as deep rather than looping forever.
+    func depth(in folders: [InMailFolder]) -> Int {
+        var depth = 0
+        var current = parentId
+        var seen = Set<InMailFolderID>([id])
+        while let parent = current, !seen.contains(parent), depth < 5 {
+            seen.insert(parent)
+            depth += 1
+            current = folders.first { $0.id == parent }?.parentId
+        }
+        return depth
+    }
+}
+
+struct InMailFolderList: Sendable, Equatable {
+    var folders: [InMailFolder] = []
+    var system: [InMailSystemFolder: InMailFolderCounts] = [:]
+}
+
+/// Result of `POST /v1/in-mail/:id/move` — the thread's new folder state.
+struct InMailThreadFolderState: Sendable, Equatable {
+    var id: InMailThreadID
+    var folder: String
+    var category: InMailCategory?
+    var important: Bool
+    var trashedAt: Date?
+}
+
+// MARK: - External mail (server Phase 4 PR 5 read DTOs)
+//
+// Inbound mail has no actor: `sender_actor_id` is NULL and the sender is an
+// address. The message DTO gains `externalSender: {address, displayName} |
+// null`, `sendStatus`/`sendError` (outbound only, piece (c)), `hasFullBody`,
+// and an `attachments` list. Bodies are plain text only in v1; the message
+// row carries an excerpt (≤20,000 chars, with a trailing marker when
+// truncated) and the full plain text lives server-side. Decoders tolerate
+// both current payloads (no external fields) and future PR-5 payloads.
+
+struct InMailExternalSender: Hashable, Sendable, Equatable {
+    let address: String
+    let displayName: String?
+
+    /// Display name when the sender gave one, else the bare address.
+    /// Never a profile lookup — external correspondents are never actors.
+    var display: String { displayName?.isEmpty == false ? displayName! : address }
+}
+
+struct InMailAttachment: Identifiable, Hashable, Sendable {
+    let id: String
+    let filename: String
+    let mimeType: String?
+    let byteSize: Int?
+    /// Download URL when the server provides one; nil until PR-5 serves it.
+    let url: URL?
+
+    var displaySize: String? {
+        guard let byteSize else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file)
+    }
+
+    var symbol: String {
+        guard let mimeType else { return "doc" }
+        if mimeType.hasPrefix("image/") { return "photo" }
+        if mimeType.hasPrefix("video/") { return "film" }
+        if mimeType.hasPrefix("audio/") { return "music.note" }
+        if mimeType == "application/pdf" { return "doc.richtext" }
+        return "doc"
+    }
+
+    /// Platform attachment for the shared viewer. Only usable when a URL is
+    /// present; otherwise the row is listed but not openable.
+    var platformAttachment: ModulaAttachment? {
+        guard let url else { return nil }
+        return ModulaAttachment(
+            id: id,
+            kind: AttachmentKind.resolve(mimeType: mimeType, filename: filename),
+            remoteURL: url,
+            mimeType: mimeType,
+            filename: filename,
+            byteSize: byteSize.map(Int64.init)
+        )
+    }
+}
 
 struct InMailThread: Identifiable, Hashable, Sendable {
     let id: InMailThreadID
@@ -10,6 +228,20 @@ struct InMailThread: Identifiable, Hashable, Sendable {
     let preview: String
     let unread: Bool
     let updatedAt: Date
+    /// Server folder state (migration 106). Absent on older payloads.
+    var folder: String? = nil
+    var category: InMailCategory? = nil
+    var important: Bool = false
+    var trashedAt: Date? = nil
+    /// External correspondent for inbound-mail threads (Phase 4 PR 5).
+    /// Internal threads carry participants instead.
+    var externalSender: InMailExternalSender? = nil
+
+    /// Who to show in the list: the first participant, else the external
+    /// sender, else a generic label.
+    var displaySenderName: String {
+        participants.first?.displayName ?? externalSender?.display ?? "In-Mail"
+    }
 }
 
 struct InMailMessage: Identifiable, Hashable, Sendable {
@@ -19,12 +251,62 @@ struct InMailMessage: Identifiable, Hashable, Sendable {
     let sender: ConversationParticipant
     let createdAt: Date
     let isOwn: Bool
+    /// External sender for inbound mail (Phase 4 PR 5). Nil for internal mail.
+    var externalSender: InMailExternalSender? = nil
+    /// True when `body` is the full plain text, false when it is the excerpt.
+    var hasFullBody: Bool = false
+    /// Imported attachments (≤10 per message in v1). Empty for internal mail.
+    var attachments: [InMailAttachment] = []
+    /// Total attachment count when the server reports more than it imported
+    /// (an 11th attachment is counted, not silently dropped).
+    var attachmentCount: Int? = nil
+
+    var isExternal: Bool { externalSender != nil }
+
+    var totalAttachmentCount: Int { attachmentCount ?? attachments.count }
+
+    /// Who to show as the sender: the external address when present, else
+    /// the participant (internal mail).
+    var senderDisplayName: String {
+        externalSender?.display ?? sender.displayName
+    }
+
+    /// Outbound send-as state (piece (c)). Nil for internal/inbound mail.
+    var sendStatus: InMailSendStatus? = nil
+    var sendError: String? = nil
 }
 
 struct InMailDraft: Equatable, Sendable {
     var toHandle: String = ""
     var subject: String = ""
     var body: String = ""
+    /// Send-as mode (piece (c)): composing to external email addresses,
+    /// not to a Modula handle. No BCC in v1.
+    var isExternal: Bool = false
+    /// Comma-separated addresses as typed; parsed by `InMailValidation`.
+    var toEmailText: String = ""
+    var ccEmailText: String = ""
+
+    var parsedToEmails: [String] { InMailValidation.emailList(toEmailText) }
+    var parsedCcEmails: [String] { InMailValidation.emailList(ccEmailText) }
+    var totalRecipients: Int { parsedToEmails.count + parsedCcEmails.count }
+}
+
+/// Delivery state of an outbound send-as message (DESIGN.md §3).
+/// Nil for internal and inbound messages; only outbound send-as rows
+/// carry it. The API returns the thread immediately with `queued`; the
+/// worker flips it to `sent`/`failed` (with a user-facing `sendError`).
+enum InMailSendStatus: String, Hashable, Sendable {
+    case queued, sending, sent, failed
+
+    var label: String {
+        switch self {
+        case .queued: "Queued"
+        case .sending: "Sending…"
+        case .sent: "Sent"
+        case .failed: "Couldn't send"
+        }
+    }
 }
 
 struct InMailPage: Sendable, Equatable {
@@ -47,8 +329,14 @@ struct InMailBackendCapabilities: Sendable, Equatable {
     static let production = InMailBackendCapabilities(list: true, thread: true, send: true, reply: true, unread: true)
 
     enum Paths {
-        static func inbox(cursor: String?) -> String {
+        static func inbox(cursor: String?, filter: InMailListFilter? = nil) -> String {
             var path = "/v1/in-mail?limit=30"
+            if let filter {
+                for (key, value) in filter.queryItems {
+                    guard let encoded = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { continue }
+                    path += "&\(key)=\(encoded)"
+                }
+            }
             if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
                 path += "&cursor=\(encoded)"
             }
@@ -57,6 +345,10 @@ struct InMailBackendCapabilities: Sendable, Equatable {
         static func thread(_ id: String) -> String { "/v1/in-mail/\(escape(id))" }
         static let compose = "/v1/in-mail"
         static func reply(_ id: String) -> String { "/v1/in-mail/\(escape(id))/replies" }
+        static let folders = "/v1/in-mail/folders"
+        static func folder(_ id: String) -> String { "/v1/in-mail/folders/\(escape(id))" }
+        static func move(_ id: String) -> String { "/v1/in-mail/\(escape(id))/move" }
+        static func important(_ id: String) -> String { "/v1/in-mail/\(escape(id))/important" }
 
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
@@ -79,13 +371,20 @@ enum InMailPayloadDecoder {
         let id = value["id"]?.string ?? value["threadId"]?.string
         guard let id else { return nil }
         let participants = (value["participants"]?.array ?? []).compactMap(MessagingPayloadDecoder.participant)
+        let category = value["category"]?.string.flatMap(InMailCategory.init(rawValue:))
+        let trashedAt = value["trashedAt"]?.string.flatMap(MessagingPayloadDecoder.decodeDate)
         return InMailThread(
             id: id,
             subject: value["subject"]?.string ?? "(No subject)",
             participants: participants,
             preview: value["preview"]?.string ?? value["snippet"]?.string ?? "",
             unread: value["unread"]?.bool ?? false,
-            updatedAt: MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string) ?? Date()
+            updatedAt: MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string) ?? Date(),
+            folder: value["folder"]?.string,
+            category: category,
+            important: value["important"]?.bool ?? false,
+            trashedAt: trashedAt,
+            externalSender: externalSender(from: value)
         )
     }
 
@@ -107,7 +406,84 @@ enum InMailPayloadDecoder {
             body: body,
             sender: sender,
             createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
-            isOwn: viewerID != nil && sender.id == viewerID
+            isOwn: viewerID != nil && sender.id == viewerID,
+            externalSender: externalSender(from: value),
+            hasFullBody: value["hasFullBody"]?.bool ?? false,
+            attachments: (value["attachments"]?.array ?? []).compactMap(attachment),
+            attachmentCount: value["attachmentCount"]?.int ?? value["totalAttachments"]?.int,
+            sendStatus: (value["sendStatus"]?.string ?? value["send_status"]?.string).flatMap(InMailSendStatus.init(rawValue:)),
+            sendError: value["sendError"]?.string ?? value["send_error"]?.string
+        )
+    }
+
+    /// `externalSender: {address, displayName} | null` (PR-5 DTO), with a
+    /// flat `senderMailAddress` fallback for payloads that carry the address
+    /// without the wrapper object. Nil for internal mail either way.
+    static func externalSender(from value: JSONValue) -> InMailExternalSender? {
+        if let object = value["externalSender"], object != .null {
+            guard let address = object["address"]?.string else { return nil }
+            return InMailExternalSender(address: address, displayName: object["displayName"]?.string)
+        }
+        if let address = value["senderMailAddress"]?.string ?? value["sender_mail_address"]?.string {
+            return InMailExternalSender(address: address, displayName: value["senderDisplayName"]?.string)
+        }
+        return nil
+    }
+
+    /// One entry of the `attachments` list. Field names are aliased because
+    /// the PR-5 read DTO is not final yet; unknown entries are dropped, never
+    /// fatal. `id` falls back to the filename so a list is still renderable.
+    static func attachment(_ value: JSONValue) -> InMailAttachment? {
+        let filename = value["filename"]?.string ?? value["name"]?.string
+        guard let filename else { return nil }
+        let urlString = value["url"]?.string ?? value["downloadUrl"]?.string ?? value["href"]?.string
+        return InMailAttachment(
+            id: value["id"]?.string ?? value["attachmentId"]?.string ?? value["attachment_id"]?.string ?? filename,
+            filename: filename,
+            mimeType: value["mimeType"]?.string ?? value["contentType"]?.string ?? value["mime_type"]?.string,
+            byteSize: value["byteSize"]?.int ?? value["size"]?.int ?? value["sizeBytes"]?.int,
+            url: urlString.flatMap(URL.init(string:))
+        )
+    }
+
+    static func folders(from value: JSONValue) -> InMailFolderList {
+        let folders = (value["folders"]?.array ?? []).compactMap(folder)
+        var system: [InMailSystemFolder: InMailFolderCounts] = [:]
+        for item in value["system"]?.array ?? [] {
+            guard let id = item["id"]?.string.flatMap(InMailSystemFolder.init(rawValue:)) else { continue }
+            system[id] = counts(from: item)
+        }
+        return InMailFolderList(folders: folders, system: system)
+    }
+
+    static func folder(_ value: JSONValue) -> InMailFolder? {
+        guard let id = value["id"]?.string else { return nil }
+        return InMailFolder(
+            id: id,
+            name: value["name"]?.string ?? "Folder",
+            parentId: value["parentId"]?.string,
+            colour: value["colour"]?.string,
+            counts: counts(from: value["counts"] ?? .null),
+            createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
+            updatedAt: MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string) ?? Date()
+        )
+    }
+
+    static func folderState(from value: JSONValue) -> InMailThreadFolderState? {
+        guard let id = value["id"]?.string else { return nil }
+        return InMailThreadFolderState(
+            id: id,
+            folder: value["folder"]?.string ?? "inbox",
+            category: value["category"]?.string.flatMap(InMailCategory.init(rawValue:)),
+            important: value["important"]?.bool ?? false,
+            trashedAt: value["trashedAt"]?.string.flatMap(MessagingPayloadDecoder.decodeDate)
+        )
+    }
+
+    private static func counts(from value: JSONValue) -> InMailFolderCounts {
+        InMailFolderCounts(
+            total: value["total"]?.int ?? 0,
+            unread: value["unread"]?.int ?? 0
         )
     }
 }
@@ -130,6 +506,66 @@ enum InMailValidation {
     static func body(_ value: String) -> String? {
         if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Write a message." }
         return nil
+    }
+
+    /// Server send-as caps (DESIGN.md §3): ≤10 recipients total in v1,
+    /// no BCC. Addresses are comma-separated as typed.
+    static let maxRecipients = 10
+
+    /// Splits comma-separated addresses, trims, drops empties.
+    static func emailList(_ value: String) -> [String] {
+        value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// RFC-5322-ish check (local part @ domain with a dot), plus the length
+    /// cap. Reuse the API's `normalizeEmail` server-side; this is the
+    /// client-side guard so a typo fails before the send.
+    static func isValidEmail(_ value: String) -> Bool {
+        guard value.count <= 254 else { return false }
+        return value.range(of: "^[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}$", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Validates an external draft: ≥1 To address, every address valid,
+    /// ≤10 recipients across To + Cc.
+    static func externalRecipients(_ draft: InMailDraft) -> String? {
+        let to = draft.parsedToEmails
+        let cc = draft.parsedCcEmails
+        if to.isEmpty { return "Add at least one email address." }
+        if to.contains(where: { !isValidEmail($0) }) || cc.contains(where: { !isValidEmail($0) }) {
+            return "Check the email addresses — one doesn’t look right."
+        }
+        if to.count + cc.count > maxRecipients {
+            return "Send to at most \(maxRecipients) people at once."
+        }
+        return nil
+    }
+}
+
+enum InMailFolderValidation {
+    /// Server: name is 1–40 chars, unique under the same parent (409 otherwise).
+    static let maxNameLength = 40
+
+    static func name(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "Give the folder a name." }
+        if trimmed.count > maxNameLength { return "Folder names are at most 40 characters." }
+        return nil
+    }
+
+    /// Folder colour palette (server accepts any `#RRGGBB`).
+    static let colours = ["#E5484D", "#F76B15", "#FFB224", "#46A758", "#0090FF", "#8E4EC6", "#D6409F", "#697177"]
+}
+
+extension Color {
+    /// Parses `#RRGGBB`; nil when malformed. Used for folder colours.
+    init?(inMailHex hex: String) {
+        var cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.hasPrefix("#") { cleaned.removeFirst() }
+        guard cleaned.count == 6, let value = UInt64(cleaned, radix: 16) else { return nil }
+        let red = Double((value >> 16) & 0xFF) / 255
+        let green = Double((value >> 8) & 0xFF) / 255
+        let blue = Double(value & 0xFF) / 255
+        self.init(red: red, green: green, blue: blue)
     }
 }
 
@@ -161,6 +597,80 @@ enum InMailFixtures {
         preview: String(repeating: "Long body preview. ", count: 8),
         unread: true,
         updatedAt: now.addingTimeInterval(-400)
+    )
+
+    static let important = InMailThread(
+        id: "mail-important",
+        subject: "Contract for review",
+        participants: [MessagingFixtures.sophia],
+        preview: "Please review the attached contract before Friday.",
+        unread: true,
+        updatedAt: now.addingTimeInterval(-3600),
+        folder: "inbox",
+        category: .primary,
+        important: true
+    )
+
+    /// Inbound external thread (DESIGN.md §4): no participants — external
+    /// correspondents are never actors — and an external sender instead.
+    static let external = InMailThread(
+        id: "mail-external",
+        subject: "Invoice INV-2041",
+        participants: [],
+        preview: "Please find attached the invoice for November.",
+        unread: true,
+        updatedAt: now.addingTimeInterval(-1800),
+        folder: "inbox",
+        category: .primary,
+        important: false,
+        externalSender: InMailExternalSender(address: "billing@acme.example", displayName: "Acme Billing")
+    )
+
+    static func externalChain(threadID: InMailThreadID = "mail-external") -> [InMailMessage] {
+        [
+            InMailMessage(
+                id: "im-ext1",
+                subject: "Invoice INV-2041",
+                body: "Please find attached the invoice for November.\n\nKind regards,\nAcme Billing",
+                sender: ConversationParticipant(id: "unknown", handle: "", displayName: "Member", avatarURL: nil),
+                createdAt: now.addingTimeInterval(-1800),
+                isOwn: false,
+                externalSender: InMailExternalSender(address: "billing@acme.example", displayName: "Acme Billing"),
+                hasFullBody: true,
+                attachments: [
+                    InMailAttachment(id: "att-1", filename: "INV-2041.pdf", mimeType: "application/pdf", byteSize: 182_400, url: nil)
+                ],
+                attachmentCount: 1
+            ),
+            InMailMessage(
+                id: "im-ext2",
+                subject: "Re: Invoice INV-2041",
+                body: "Thanks — received and filed.",
+                sender: MessagingFixtures.me,
+                createdAt: now.addingTimeInterval(-900),
+                isOwn: true
+            )
+        ]
+    }
+
+    static let folders = InMailFolderList(
+        folders: [
+            InMailFolder(
+                id: "folder-work", name: "Work", parentId: nil, colour: "#0090FF",
+                counts: InMailFolderCounts(total: 3, unread: 1),
+                createdAt: now.addingTimeInterval(-86_400), updatedAt: now
+            ),
+            InMailFolder(
+                id: "folder-receipts", name: "Receipts", parentId: "folder-work", colour: "#46A758",
+                counts: InMailFolderCounts(total: 1, unread: 0),
+                createdAt: now.addingTimeInterval(-43_200), updatedAt: now
+            )
+        ],
+        system: [
+            .inbox: InMailFolderCounts(total: 5, unread: 2),
+            .sent: InMailFolderCounts(total: 2, unread: 0),
+            .trash: InMailFolderCounts(total: 1, unread: 0)
+        ]
     )
 
     static func chain(threadID: InMailThreadID = "mail-sophia") -> [InMailMessage] {

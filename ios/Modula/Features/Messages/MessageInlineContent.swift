@@ -1,4 +1,5 @@
 @preconcurrency import LinkPresentation
+import AVKit
 import SwiftUI
 import Photos
 import UIKit
@@ -9,9 +10,12 @@ import UIKit
 /// off — or with Data saver on for link previews — nothing is fetched.
 enum MessageInlineContent: Equatable, Sendable {
     case image(URL)
+    /// A direct video file link (.mp4/.mov/.m4v): a poster tile that plays full screen.
+    case video(URL)
     case link(URL)
 
     private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "webp", "heic", "avif"]
+    private static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
 
     /// One shared detector (NSDataDetector matching is thread-safe) + a bounded memo: the inbox
     /// filters, thread search scopes and every bubble render ask for the same strings repeatedly.
@@ -37,7 +41,10 @@ enum MessageInlineContent: Equatable, Sendable {
     }
 
     static func classify(_ url: URL) -> MessageInlineContent {
-        imageExtensions.contains(url.pathExtension.lowercased()) ? .image(url) : .link(url)
+        let ext = url.pathExtension.lowercased()
+        if imageExtensions.contains(ext) { return .image(url) }
+        if videoExtensions.contains(ext) { return .video(url) }
+        return .link(url)
     }
 
     static func detect(
@@ -48,6 +55,7 @@ enum MessageInlineContent: Equatable, Sendable {
         guard let url = firstURL(in: text) else { return nil }
         switch classify(url) {
         case .image(let image): return inlineMedia ? .image(image) : (linkPreviews ? .link(image) : nil)
+        case .video(let video): return inlineMedia ? .video(video) : (linkPreviews ? .link(video) : nil)
         case .link(let link): return linkPreviews ? .link(link) : nil
         }
     }
@@ -89,9 +97,139 @@ struct MessageInlineContentView: View {
                         .accessibilityHidden(true)
                 }
             }
+        case .video(let url):
+            MessageInlineVideoTile(url: url)
         case .link(let url):
             MessageLinkPreview(url: url)
                 .frame(maxWidth: 280)
+        }
+    }
+}
+
+/// A video link in a chat: a poster frame (grabbed off the main thread, skipped in Data saver) with a glass play
+/// button. Tapping plays it full screen in the system player (scrubbing, PiP and AirPlay come with it).
+struct MessageInlineVideoTile: View {
+    let url: URL
+    /// Known length (video attachments carry it); shown as a glass badge.
+    var durationMs: Int? = nil
+    /// width / height when the server sent dimensions, so portrait clips aren't letterboxed into a landscape tile.
+    var aspect: CGFloat? = nil
+    @State private var poster: UIImage?
+    @State private var playing: MessageLinkTarget?
+
+    /// Posters are small and reused as the thread scrolls; NSCache is thread-safe and drops under memory pressure.
+    nonisolated(unsafe) private static let posters: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.countLimit = 40
+        return cache
+    }()
+
+    var body: some View {
+        Button {
+            HapticEngine.shared.play(.navigation)
+            playing = MessageLinkTarget(url: url)
+        } label: {
+            ZStack {
+                if let poster {
+                    Image(uiImage: poster).resizable().scaledToFill()
+                } else {
+                    Color.primary.opacity(0.06)
+                }
+                Image(systemName: "play.fill")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(.ultraThinMaterial, in: Circle())
+            }
+            .frame(width: Self.tileSize(aspect: aspect).width, height: Self.tileSize(aspect: aspect).height)
+            .overlay(alignment: .bottomTrailing) {
+                if let label = Self.durationLabel(ms: durationMs) {
+                    Text(label)
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(8)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Self.durationLabel(ms: durationMs).map { "Video, \($0)" } ?? "Video from \(url.host() ?? "link")")
+        .accessibilityHint("Plays full screen")
+        .accessibilityIdentifier("messages.inlineVideo")
+        .task(id: url) {
+            if let cached = Self.posters.object(forKey: url as NSURL) { poster = cached; return }
+            guard !ModulaPreferences.dataSaver else { return }
+            let image = await Self.makePoster(url)
+            guard !Task.isCancelled, let image else { return }
+            Self.posters.setObject(image, forKey: url as NSURL)
+            poster = image
+        }
+        .fullScreenCover(item: $playing) { target in
+            MessageInlineVideoPlayer(url: target.url)
+        }
+    }
+
+    /// "0:42", "12:05", "1:02:03"; nil when unknown or zero.
+    nonisolated static func durationLabel(ms: Int?) -> String? {
+        guard let ms, ms > 0 else { return nil }
+        let total = (ms + 500) / 1000
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// 220 wide for landscape/unknown; portrait clips are 150 wide and up to 240 tall.
+    nonisolated static func tileSize(aspect: CGFloat?) -> CGSize {
+        guard let aspect, aspect > 0 else { return CGSize(width: 220, height: 150) }
+        if aspect >= 1 { return CGSize(width: 220, height: max(110, min(220, 220 / aspect))) }
+        return CGSize(width: 150, height: min(240, 150 / aspect))
+    }
+
+    /// First frame (0.3 s in), downsampled, generated off the main actor.
+    nonisolated static func makePoster(_ url: URL) async -> UIImage? {
+        await Task.detached(priority: .utility) { () -> UIImage? in
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 600, height: 600)
+            guard let result = try? await generator.image(at: CMTime(seconds: 0.3, preferredTimescale: 600)) else { return nil }
+            return UIImage(cgImage: result.image)
+        }.value
+    }
+}
+
+/// Full-screen system player for a chat video link.
+struct MessageInlineVideoPlayer: View {
+    let url: URL
+    @State private var player: AVPlayer?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let player {
+                    VideoPlayer(player: player).ignoresSafeArea(edges: .bottom)
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(.black, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .onAppear {
+            guard player == nil else { return }
+            let next = AVPlayer(url: url)
+            player = next
+            next.play()
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
         }
     }
 }

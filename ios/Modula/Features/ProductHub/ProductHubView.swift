@@ -46,12 +46,57 @@ final class ProductHubStore {
     /// A PREVIOUS_GOOD game may run only while its exact signed package closure
     /// remains trusted by GreenField for this account.
     private var eligibleRollbackReleases: [String: String] = [:]
+    /// Eligibility outcomes cached by (account, module, active release, installed
+    /// version, rollback candidate). A hit means nothing about the installation
+    /// changed since the last check, so the descriptor + package-plan round trips
+    /// are skipped entirely; re-checks happen only on a version/install change.
+    /// Trade-off, by design: a server-side revocation of the active release is
+    /// not noticed until the next version/install change. The launch gate stays
+    /// fail-closed — a release with no cached outcome is not eligible.
+    private struct EligibilityCacheKey: Hashable {
+        var accountID: String?
+        var moduleId: String
+        var releaseId: String?
+        var version: String?
+        var rollbackReleaseId: String?
+    }
+    private struct EligibilityCacheValue {
+        var gameReleaseId: String? = nil
+        var moduleReleaseId: String? = nil
+        var rollbackReleaseId: String? = nil
+    }
+    private var eligibilityCache: [EligibilityCacheKey: EligibilityCacheValue] = [:]
+    /// In-flight eligibility pass, shared so concurrent loads coalesce onto one pass.
+    private var eligibilityTask: Task<Void, Never>?
+    /// Set while a pass is running and another load asked for a re-check; the pass
+    /// runs once more so the newer snapshot is evaluated.
+    private var eligibilityRerunRequested = false
+    /// Max descriptor / package-plan requests in flight during the eligibility pass.
+    private static let maxEligibilityInFlight = 5
+    /// One module's local eligibility inputs, snapshotted before the network pass.
+    /// Only plain identifiers cross into the parallel fetch tasks; all store
+    /// reads and all eligibility decisions stay on the MainActor.
+    private struct EligibilityWorkItem {
+        var moduleId: String
+        var isGame: Bool
+        var active: ModuleCachedRelease?
+        var installedVersion: String?
+        var rollbackCandidate: ModuleCachedRelease?
+        var cacheKey: EligibilityCacheKey
+    }
+    /// A package-closure check the descriptor pass decided is needed.
+    private struct EligibilityClosureNeed {
+        var moduleId: String
+        var isRollback: Bool
+        var release: ModuleCachedRelease
+    }
     private(set) var loading = false
     private(set) var loaded = false
     var error: String?
-    /// Poll cadence while the server settles a lifecycle change; tests shorten it.
-    var settlePollInterval: Duration = .milliseconds(900)
-    var settleAttempts = 30
+    /// First poll delay while the server settles a lifecycle change; later polls
+    /// double it (capped at 2.4 s, so a full wait is ~31 s). Tests shorten it.
+    var settlePollInterval: Duration = .milliseconds(300)
+    var settleAttempts = 15
     /// Override in tests. Production scans Application Support and ~/Developer/modula-dev-modules.
     var localDevRoots: [URL] = ProductHubStore.defaultLocalDevRoots()
     /// Account-scoped catalogue metadata for previously verified web games.
@@ -76,7 +121,29 @@ final class ProductHubStore {
     /// Modules the account has installed (any non-removed state).
     var installedIDs: Set<String> { Set(installations.values.filter(\.isPresent).map(\.moduleId)) }
 
+    /// In-flight catalogue load. Launch fires `load()` from bootstrap,
+    /// `onAccountChange`, RootView and the dock; concurrent callers await the
+    /// same load instead of returning immediately with empty data (the old
+    /// `loading` bool) or re-running the full sequential load.
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+
     func load() async {
+        if let inFlight = loadTask { await inFlight.value; return }
+        // Created on @MainActor, so the task runs on the main actor; no
+        // suspension point sits between the check above and this assignment.
+        // `defer` clears the handle on every exit so a later refresh can never
+        // find a stale completed task and silently no-op.
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.runLoad()
+        }
+        loadTask = task
+        defer { loadTask = nil }
+        await task.value
+    }
+
+    /// The actual load; see `load()` for the in-flight dedup.
+    private func runLoad() async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
@@ -94,7 +161,11 @@ final class ProductHubStore {
             products = try await client.catalogue()
             loaded = true
             installations = await Self.installations(client: client, previous: installations)
-            await refreshPackageEligibility()
+            // The cheap part (products + installed IDs) is what the UI needs to
+            // paint. Eligibility (descriptors + package plans) runs off the
+            // critical path in the background; the launch gate stays fail-closed
+            // until it lands.
+            refreshPackageEligibilityInBackground()
             saveOfflineGameCatalogue()
         } catch {
             self.error = "Product catalogue is unavailable. Pull to refresh."
@@ -165,6 +236,7 @@ final class ProductHubStore {
         eligibleGameReleases = [:]
         eligibleModulePackageReleases = [:]
         eligibleRollbackReleases = [:]
+        eligibilityCache = [:]
     }
 
     func product(_ id: String) -> CatalogueProduct? { products.first { $0.moduleId == id } }
@@ -240,62 +312,247 @@ final class ProductHubStore {
 
     func refreshInstallations() async {
         installations = await Self.installations(client: client, previous: installations)
-        await refreshPackageEligibility()
+        await refreshPackageEligibility(forceFresh: true)
         restoreLocalDevelopmentInstallations()
     }
 
-    private func refreshPackageEligibility() async {
-        eligibleGameReleases = [:]
-        eligibleModulePackageReleases = [:]
-        eligibleRollbackReleases = [:]
-        for product in products where product.productKind == "game" && product.betaClassification != "local-development" {
-            guard installations[product.moduleId]?.isRunnable == true,
-                  let descriptor = try? await client.installedDistributionDescriptor(product.moduleId),
-                  descriptor["moduleId"]?.string == product.moduleId,
-                  descriptor["launchEligible"]?.bool == true,
-                  descriptor["currentRelease"]?["trust"]?["verified"]?.bool == true,
-                  descriptor["currentRelease"]?["revoked"]?.bool == false,
-                  let releaseID = descriptor["currentRelease"]?["releaseId"]?.string,
-                  descriptor["permissionReview"]?["releaseId"]?.string == releaseID,
-                  descriptor["permissionReview"]?["status"]?.string == "approved" else { continue }
+    /// Runs the eligibility pass, coalescing concurrent requests onto one
+    /// in-flight pass. `forceFresh` waits out any pass that may have snapshotted
+    /// pre-change state and then runs a new one; used after an install, update
+    /// or uninstall changed versions.
+    private func refreshPackageEligibility(forceFresh: Bool = false) async {
+        while let running = eligibilityTask {
+            eligibilityTask = nil
+            await running.value
+            if !forceFresh { return }
+        }
+        let task = startEligibilityTask()
+        eligibilityTask = task
+        await task.value
+    }
+
+    /// Starts the eligibility pass in the background unless one is already
+    /// running (in which case it is asked to run once more for the newer snapshot).
+    private func refreshPackageEligibilityInBackground() {
+        guard eligibilityTask == nil else {
+            eligibilityRerunRequested = true
+            return
+        }
+        eligibilityTask = startEligibilityTask()
+    }
+
+    private func startEligibilityTask() -> Task<Void, Never> {
+        Task {
+            repeat {
+                eligibilityRerunRequested = false
+                await runEligibilityPass()
+            } while eligibilityRerunRequested
+            eligibilityTask = nil
+        }
+    }
+
+    /// One eligibility evaluation. Descriptors and package plans are fetched
+    /// with at most `maxEligibilityInFlight` requests in flight; entries whose
+    /// (module, release, version) key is unchanged reuse the cached outcome
+    /// with no network at all. All local store reads and all eligibility
+    /// decisions run here on the MainActor; only the network fetches run
+    /// concurrently. Results replace the three eligible maps atomically, so
+    /// readers never see a half-cleared map.
+    private func runEligibilityPass() async {
+        let accountID = accountID
+        let greenfield = client
+        let snapshotProducts = products
+        let snapshotInstallations = installations
+
+        // Phase 0 — local snapshot: which entries need a network check.
+        var newGameEligible: [String: String] = [:]
+        var newModuleEligible: [String: String] = [:]
+        var newRollbackEligible: [String: String] = [:]
+        var misses: [EligibilityWorkItem] = []
+        for product in snapshotProducts where product.betaClassification != "local-development" {
+            guard snapshotInstallations[product.moduleId]?.isRunnable == true else { continue }
             let active = activation?.active(accountID: accountID, moduleId: product.moduleId)
-            if let active, active.releaseId == releaseID,
-               !(await trustedPackageClosure(for: active)) { continue }
-            eligibleGameReleases[product.moduleId] = releaseID
-            guard let accountID, let activation else { continue }
-            let candidate = active?.version == installations[product.moduleId]?.version
-                ? activation.store.release(in: .previousGood, accountID: accountID, moduleId: product.moduleId)
-                : active
-            guard let candidate, candidate.accountID == accountID,
-                  candidate.releaseId != releaseID,
-                  candidate.hostManifest.runtime == "web-game",
-                  (try? activation.store.verifiedGameEntry(for: candidate)) != nil else { continue }
-            guard await trustedPackageClosure(for: candidate) else { continue }
-            eligibleRollbackReleases[product.moduleId] = candidate.releaseId
+            let installedVersion = snapshotInstallations[product.moduleId]?.version
+            if product.productKind == "game" {
+                let candidate: ModuleCachedRelease?
+                if let accountID, let activation {
+                    candidate = active?.version == installedVersion
+                        ? activation.store.release(in: .previousGood, accountID: accountID, moduleId: product.moduleId)
+                        : active
+                } else {
+                    candidate = nil
+                }
+                let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
+                                              releaseId: active?.releaseId, version: installedVersion,
+                                              rollbackReleaseId: candidate?.releaseId)
+                if let cached = eligibilityCache[key] {
+                    if let releaseId = cached.gameReleaseId { newGameEligible[product.moduleId] = releaseId }
+                    if let releaseId = cached.rollbackReleaseId { newRollbackEligible[product.moduleId] = releaseId }
+                } else {
+                    misses.append(EligibilityWorkItem(moduleId: product.moduleId, isGame: true, active: active,
+                                                      installedVersion: installedVersion, rollbackCandidate: candidate,
+                                                      cacheKey: key))
+                }
+            } else if product.productKind == "module" {
+                // Local pre-checks mirror the network pass: without an active
+                // release, a package digest, or a matching version there is
+                // nothing to verify, and no descriptor fetch is spent on it.
+                guard let active, active.modulePackageSha256 != nil,
+                      active.version == installedVersion else { continue }
+                let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
+                                              releaseId: active.releaseId, version: installedVersion,
+                                              rollbackReleaseId: nil)
+                if let cached = eligibilityCache[key] {
+                    if let releaseId = cached.moduleReleaseId { newModuleEligible[product.moduleId] = releaseId }
+                } else {
+                    misses.append(EligibilityWorkItem(moduleId: product.moduleId, isGame: false, active: active,
+                                                      installedVersion: installedVersion, rollbackCandidate: nil,
+                                                      cacheKey: key))
+                }
+            }
         }
-        guard let accountID, let activation else { return }
-        for product in products where product.productKind == "module" && product.betaClassification != "local-development" {
-            guard installations[product.moduleId]?.isRunnable == true,
-                  let active = activation.active(accountID: accountID, moduleId: product.moduleId),
-                  let packageDigest = active.modulePackageSha256,
-                  active.version == installations[product.moduleId]?.version,
-                  let descriptor = try? await client.installedDistributionDescriptor(product.moduleId),
-                  descriptor["moduleId"]?.string == product.moduleId,
-                  descriptor["launchEligible"]?.bool == true,
-                  descriptor["permissionReview"]?["status"]?.string == "approved",
-                  descriptor["currentRelease"]?["releaseId"]?.string == active.releaseId,
-                  descriptor["currentRelease"]?["trust"]?["verified"]?.bool == true,
-                  descriptor["currentRelease"]?["trust"]?["signatureState"]?.string == "verified",
-                  descriptor["currentRelease"]?["trust"]?["publisherVerified"]?.bool == true,
-                  descriptor["currentRelease"]?["revoked"]?.bool == false,
-                  descriptor["currentRelease"]?["artifacts"]?.array?.contains(where: {
-                      $0["digest"]?.string == packageDigest &&
-                      $0["immutable"]?.bool == true &&
-                      $0["requiredForOfflineLaunch"]?.bool == true
-                  }) == true,
-                  (try? activation.store.frontendData(for: active)) != nil else { continue }
-            eligibleModulePackageReleases[product.moduleId] = active.releaseId
+
+        // Phase 1 — descriptors, bounded-parallel. A failed fetch leaves the
+        // entry uncached so the next load retries it.
+        var descriptors: [String: JSONValue] = [:]
+        var start = 0
+        while start < misses.count {
+            let end = min(start + Self.maxEligibilityInFlight, misses.count)
+            let chunk = Array(misses[start..<end])
+            start = end
+            await withTaskGroup(of: (String, JSONValue?).self) { group in
+                for item in chunk {
+                    let moduleId = item.moduleId
+                    group.addTask { [greenfield] in
+                        (moduleId, try? await greenfield.installedDistributionDescriptor(moduleId))
+                    }
+                }
+                for await (moduleId, descriptor) in group {
+                    if let descriptor { descriptors[moduleId] = descriptor }
+                }
+            }
         }
+
+        // Phase 2 — descriptor guards (MainActor). Fully evaluated entries are
+        // cached, eligible or not; entries whose fetch failed stay uncached.
+        var gameReleaseIDs: [String: String] = [:]
+        var closureNeeds: [EligibilityClosureNeed] = []
+        for item in misses {
+            guard let descriptor = descriptors[item.moduleId] else { continue }
+            if item.isGame {
+                guard descriptor["moduleId"]?.string == item.moduleId,
+                      descriptor["launchEligible"]?.bool == true,
+                      descriptor["currentRelease"]?["trust"]?["verified"]?.bool == true,
+                      descriptor["currentRelease"]?["revoked"]?.bool == false,
+                      let releaseID = descriptor["currentRelease"]?["releaseId"]?.string,
+                      descriptor["permissionReview"]?["releaseId"]?.string == releaseID,
+                      descriptor["permissionReview"]?["status"]?.string == "approved" else {
+                    eligibilityCache[item.cacheKey] = EligibilityCacheValue()
+                    continue
+                }
+                gameReleaseIDs[item.moduleId] = releaseID
+                if let active = item.active, active.releaseId == releaseID {
+                    closureNeeds.append(EligibilityClosureNeed(moduleId: item.moduleId, isRollback: false, release: active))
+                }
+                if let candidate = item.rollbackCandidate,
+                   let accountID, candidate.accountID == accountID,
+                   candidate.releaseId != releaseID,
+                   candidate.hostManifest.runtime == "web-game",
+                   (try? activation?.store.verifiedGameEntry(for: candidate)) != nil {
+                    closureNeeds.append(EligibilityClosureNeed(moduleId: item.moduleId, isRollback: true, release: candidate))
+                }
+            } else {
+                guard let active = item.active,
+                      let packageDigest = active.modulePackageSha256,
+                      active.version == item.installedVersion,
+                      descriptor["moduleId"]?.string == item.moduleId,
+                      descriptor["launchEligible"]?.bool == true,
+                      descriptor["permissionReview"]?["status"]?.string == "approved",
+                      descriptor["currentRelease"]?["releaseId"]?.string == active.releaseId,
+                      descriptor["currentRelease"]?["trust"]?["verified"]?.bool == true,
+                      descriptor["currentRelease"]?["trust"]?["signatureState"]?.string == "verified",
+                      descriptor["currentRelease"]?["trust"]?["publisherVerified"]?.bool == true,
+                      descriptor["currentRelease"]?["revoked"]?.bool == false,
+                      descriptor["currentRelease"]?["artifacts"]?.array?.contains(where: {
+                          $0["digest"]?.string == packageDigest &&
+                          $0["immutable"]?.bool == true &&
+                          $0["requiredForOfflineLaunch"]?.bool == true
+                      }) == true,
+                      (try? activation?.store.frontendData(for: active)) != nil else {
+                    eligibilityCache[item.cacheKey] = EligibilityCacheValue()
+                    continue
+                }
+                newModuleEligible[item.moduleId] = active.releaseId
+                eligibilityCache[item.cacheKey] = EligibilityCacheValue(moduleReleaseId: active.releaseId)
+            }
+        }
+
+        // Phase 3 — package-install plans for the closure checks the descriptor
+        // pass actually needs, bounded-parallel. The plan body mirrors
+        // `trustedPackageClosure`; only the fetch runs concurrently, the
+        // eligibility decision stays on the MainActor below.
+        var closurePlans: [String: JSONValue] = [:]
+        start = 0
+        while start < closureNeeds.count {
+            let end = min(start + Self.maxEligibilityInFlight, closureNeeds.count)
+            let chunk = Array(closureNeeds[start..<end])
+            start = end
+            await withTaskGroup(of: (String, JSONValue?).self) { group in
+                for need in chunk {
+                    let moduleId = need.release.moduleId
+                    let version = need.release.version
+                    let key = "\(need.moduleId)#\(need.isRollback)"
+                    group.addTask { [greenfield] in
+                        let body: JSONValue = .object([
+                            "platform": .string("ios"), "hostVersion": .string(ModulaHost.version),
+                            "version": .string(version), "cachedPublicDigests": .array([]),
+                        ])
+                        let plan = try? await greenfield.authenticatedJSON(
+                            "POST", path: "/v1/modules/\(moduleId)/package-install-plan", body: body)
+                        return (key, plan)
+                    }
+                }
+                for await (key, plan) in group {
+                    if let plan { closurePlans[key] = plan }
+                }
+            }
+        }
+        var closureEligible: [String: Bool] = [:]
+        for need in closureNeeds {
+            let key = "\(need.moduleId)#\(need.isRollback)"
+            closureEligible[key] = closurePlans[key].map { RollbackPackageClosure.isEligible($0, for: need.release) } ?? false
+        }
+
+        // Phase 4 — apply closure outcomes. A failed active closure keeps the
+        // game ineligible AND skips its rollback, exactly as before.
+        for item in misses where item.isGame {
+            guard let releaseID = gameReleaseIDs[item.moduleId] else { continue }
+            var value = EligibilityCacheValue()
+            if let active = item.active, active.releaseId == releaseID {
+                guard closureEligible["\(item.moduleId)#false"] == true else {
+                    eligibilityCache[item.cacheKey] = value
+                    continue
+                }
+                newGameEligible[item.moduleId] = releaseID
+                value.gameReleaseId = releaseID
+            } else {
+                newGameEligible[item.moduleId] = releaseID
+                value.gameReleaseId = releaseID
+            }
+            if let candidate = item.rollbackCandidate,
+               closureEligible["\(item.moduleId)#true"] == true {
+                newRollbackEligible[item.moduleId] = candidate.releaseId
+                value.rollbackReleaseId = candidate.releaseId
+            }
+            eligibilityCache[item.cacheKey] = value
+        }
+
+        // A pass that started under another account drops its results. (Cache
+        // writes above are keyed by account, so they stay namespaced.)
+        guard self.accountID == accountID else { return }
+        eligibleGameReleases = newGameEligible
+        eligibleModulePackageReleases = newModuleEligible
+        eligibleRollbackReleases = newRollbackEligible
     }
 
     private func trustedPackageClosure(for release: ModuleCachedRelease) async -> Bool {
@@ -455,7 +712,15 @@ final class ProductHubStore {
         lifecycleErrors[id] = nil
         defer { operations[id] = nil }
         do {
-            let discovered = try await preparePackagePlan(id, version: product(id)?.latestVersion)
+            // Same as `switchVersion`: the review sheet already fetched this
+            // plan and the user consented to it; the server still enforces
+            // the lock (packageLockSha256 below).
+            let discovered: PackageInstallPlan?
+            if let approvedPlan {
+                discovered = approvedPlan
+            } else {
+                discovered = try await preparePackagePlan(id, version: product(id)?.latestVersion)
+            }
             guard discovered?.lockSha256 == approvedPlan?.lockSha256 else {
                 lifecycleErrors[id] = "The package download plan changed. Review its size and dependencies again."
                 return false
@@ -485,6 +750,14 @@ final class ProductHubStore {
         }
     }
 
+    /// Drops cached eligibility outcomes for one module. Called when its
+    /// server-side state changes without a version/install change (a permission
+    /// review approval), so the next pass re-checks instead of serving the
+    /// pre-approval outcome.
+    private func invalidateEligibility(for id: String) {
+        eligibilityCache = eligibilityCache.filter { $0.key.moduleId != id }
+    }
+
     /// Approves the module's full permission list, including ones an earlier review left denied.
     @discardableResult
     func allowPermissions(_ id: String, permissions: [String]) async -> Bool {
@@ -494,6 +767,7 @@ final class ProductHubStore {
         defer { operations[id] = nil }
         do {
             try await client.reviewModulePermissions(id, approvedPermissions: permissions, idempotencyKey: Self.key("permissions", id))
+            invalidateEligibility(for: id)
             await refreshInstallations()
             await activateVerifiedFrontend(id)
             return true
@@ -562,7 +836,17 @@ final class ProductHubStore {
         defer { operations[id] = nil }
         let verb = preview.isDowngrade ? "downgrade" : "update"
         do {
-            let discovered = try await preparePackagePlan(id, version: preview.toVersion)
+            // The review sheet fetched this plan moments ago and the user
+            // consented to exactly it; re-fetching it here cost a round trip
+            // on every switch. The server still enforces the lock
+            // (packageLockSha256 below), so a changed plan is still rejected.
+            // Without a reviewed plan, fetch and compare as before.
+            let discovered: PackageInstallPlan?
+            if let approvedPlan {
+                discovered = approvedPlan
+            } else {
+                discovered = try await preparePackagePlan(id, version: preview.toVersion)
+            }
             guard discovered?.lockSha256 == approvedPlan?.lockSha256 else {
                 lifecycleErrors[id] = "The package download plan changed. Review its size and dependencies again."
                 return false
@@ -739,28 +1023,74 @@ final class ProductHubStore {
         }
     }
 
-    /// Polls installations until `done` holds. An installation that lands disabled is
-    /// enabled once; failure states end the wait with an error.
+    /// Polls the per-module installation descriptor until `done` holds, with
+    /// exponential back-off from `settlePollInterval` (doubled each poll,
+    /// capped at 2.4 s). An installation that lands disabled is enabled once;
+    /// failure states end the wait with an error. The descriptor carries no
+    /// lifecycle failure state, so a not-enabled install — and any failed or
+    /// unusable descriptor fetch — is resolved against the full installed
+    /// list, exactly as before; the common path (install settles in a few
+    /// polls) never fetches the full list at all.
     private func settle(_ id: String, until done: (ModuleInstallation?) -> Bool) async throws -> Bool {
         var enableRequested = false
+        var delay = settlePollInterval
         for attempt in 0..<settleAttempts {
-            if attempt > 0 { try await Task.sleep(for: settlePollInterval) }
-            let items = try await client.installedModules()
-            installations = Dictionary(items.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
-            restoreLocalDevelopmentInstallations()
-            let current = installations[id]
-            if done(current) { return true }
-            if current?.status == "failed" || current?.status == "incompatible" || current?.status == "quarantined" {
-                lifecycleErrors[id] = "The module couldn’t be set up (\(current?.status ?? "failed")). Try again."
-                return false
+            if attempt > 0 {
+                try await Task.sleep(for: delay)
+                delay = min(delay + delay, .milliseconds(2400))
             }
-            if current?.needsEnable == true, !enableRequested {
-                enableRequested = true
-                try await client.enableModule(id, idempotencyKey: Self.key("enable", id))
+            var current: ModuleInstallation?
+            var needsList = false
+            do {
+                let descriptor = try await client.installedDistributionDescriptor(id)
+                current = Self.installation(fromDescriptor: descriptor, moduleId: id)
+                if let current {
+                    installations[id] = current
+                    restoreLocalDevelopmentInstallations()
+                    if done(current) { return true }
+                } else {
+                    needsList = true
+                }
+            } catch APIError.rejected(404, _) {
+                // No descriptor: the installation is gone.
+                installations[id] = nil
+                restoreLocalDevelopmentInstallations()
+                if done(nil) { return true }
+                needsList = true
+            } catch {
+                needsList = true
+            }
+            if needsList || current?.needsEnable == true {
+                let items = try await client.installedModules()
+                installations = Dictionary(items.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+                restoreLocalDevelopmentInstallations()
+                let listed = installations[id]
+                if done(listed) { return true }
+                if listed?.status == "failed" || listed?.status == "incompatible" || listed?.status == "quarantined" {
+                    lifecycleErrors[id] = "The module couldn’t be set up (\(listed?.status ?? "failed")). Try again."
+                    return false
+                }
+                if listed?.needsEnable == true, !enableRequested {
+                    enableRequested = true
+                    try await client.enableModule(id, idempotencyKey: Self.key("enable", id))
+                }
             }
         }
         lifecycleErrors[id] = "This is taking longer than usual. Pull to refresh in a moment."
         return false
+    }
+
+    /// The per-module installation descriptor as a `ModuleInstallation`, for
+    /// settle polling. `enabled` maps to `enabled` / `installedDisabled`; the
+    /// descriptor carries no lifecycle failure state. Returns nil when the
+    /// descriptor is not for this module.
+    private nonisolated static func installation(fromDescriptor descriptor: JSONValue, moduleId: String) -> ModuleInstallation? {
+        guard descriptor["moduleId"]?.string == moduleId else { return nil }
+        return ModuleInstallation(
+            moduleId: moduleId,
+            status: descriptor["enabled"]?.bool == true ? "enabled" : "installedDisabled",
+            version: descriptor["currentRelease"]?["version"]?.string
+        )
     }
 
     /// Cache-first activation of a verified Product UI frontend. Bundled RN modules stay
@@ -1615,7 +1945,7 @@ struct ProductRankedList: View {
                             .foregroundStyle(index < 3 ? app.appearance.liveAccent : .secondary).frame(width: 28)
                         ProductArtwork(product: product, size: 52)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
+                            Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                             Text(product.publisherName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 6)
@@ -1640,7 +1970,9 @@ struct ProductShelf: View {
     var action: (CatalogueProduct) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Round 52 speed: lazy, so a long "All Modules" shelf builds cards as they scroll in (it built
+        // every ProductCard up front). Outside a scroll view this lays out like the old VStack.
+        LazyVStack(alignment: .leading, spacing: 12) {
             ModulaSectionHeader(title: title, subtitle: subtitle)
             ForEach(Array(products.enumerated()), id: \.element.id) { index, product in
                 ProductCard(product: product, installed: installedIDs.contains(product.id)) { action(product) }
@@ -1734,9 +2066,8 @@ struct ProductHubView: View {
     }
 
     private var visible: [CatalogueProduct] {
-        query.isEmpty ? app.catalogue.products : app.catalogue.products.filter {
-            $0.name.localizedCaseInsensitiveContains(query) || $0.description.localizedCaseInsensitiveContains(query)
-        }
+        // Round 11: every word, any order, name matches first (see ProductHubSearch).
+        ProductHubSearch.rank(app.catalogue.products, query: query)
     }
 
     var body: some View {

@@ -63,7 +63,7 @@ struct ComposeMediaAttachEntry: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             entryChip(
                 mode: .library,
                 title: "Photo",
@@ -154,24 +154,24 @@ struct ComposeMediaAttachStage: View {
     var body: some View {
         Group {
             if let mode = stage.mode {
-                VStack(spacing: 12) {
+                VStack(spacing: ModulaSpacing.sm) {
                     header(mode)
                     content(mode)
                 }
-                .padding(12)
+                .padding(ModulaSpacing.sm)
                 .frame(maxWidth: .infinity)
                 .background {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(accent.opacity(scheme == .dark ? 0.10 : 0.05))
                 }
                 .modulaGlass(
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous),
+                    in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
                     interactive: false,
                     tint: accent.opacity(0.18),
                     specular: true
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .strokeBorder(accent.opacity(0.28), lineWidth: 0.9)
                 }
                 .transition(reduceMotion ? .opacity : .asymmetric(
@@ -186,7 +186,7 @@ struct ComposeMediaAttachStage: View {
             if let photoLibrary {
                 NavigationStack {
                     gridView(photoLibrary, expandable: false)
-                        .padding(.horizontal, 2)
+                        .padding(.horizontal, ModulaSpacing.hairline)
                         .navigationTitle("Library")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
@@ -222,8 +222,8 @@ struct ComposeMediaAttachStage: View {
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(mode == item ? Color.white : Color.primary.opacity(0.78))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.vertical, ModulaSpacing.xs)
                     .background {
                         if mode == item {
                             Capsule().fill(accent)
@@ -322,7 +322,7 @@ struct ComposeMediaAttachStage: View {
     }
 
     private var legacyLibrarySurface: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Pick photos or videos. Modula only sees what you choose.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -360,7 +360,7 @@ private struct ComposeMediaLibraryPickerLabel: View {
         HStack(spacing: 10) {
             Image(systemName: "photo.stack.fill")
                 .font(.title3.weight(.semibold))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text("Choose from Library")
                     .font(.body.weight(.semibold))
                 Text(maxSelectionCount > 1 ? "Up to \(maxSelectionCount) items" : "One item")
@@ -374,9 +374,9 @@ private struct ComposeMediaLibraryPickerLabel: View {
         }
         .foregroundStyle(Color.primary)
         .padding(14)
-        .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(accent.opacity(0.18), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .strokeBorder(accent.opacity(0.35), lineWidth: 0.9)
         }
     }

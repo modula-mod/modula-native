@@ -46,7 +46,7 @@ struct ContextCatalogPage: View {
                     Text("Latest action: \(latestAction)").font(.caption).foregroundStyle(.secondary)
                     Text("Long-press this source")
                         .frame(maxWidth: .infinity, minHeight: 88)
-                        .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                        .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.tile))
                         .modulaContextMenu(actions: actions) { latestAction = $0.title }
                 }
                 CatalogLabSection(title: "Context Menu + Preview") {
@@ -73,7 +73,7 @@ struct ContextCatalogPage: View {
                     ) {
                         Label("Edge source", systemImage: "hand.tap")
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
-                            .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .background(TintShapeStyle().opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.control))
                     } preview: {
                         Text("A deliberately longer preview verifies wrapping, Dynamic Type, bottom-edge placement, and bounded actions without clipping.")
                             .fixedSize(horizontal: false, vertical: true)
@@ -131,7 +131,7 @@ struct ReactionsCatalogPage: View {
                     onSelect: { selection = $0 },
                     onOverflow: { selection = .surprise }
                 )
-                    .padding(.vertical, 12)
+                    .padding(.vertical, ModulaSpacing.sm)
                 Text("Drag horizontally across reactions, then release to commit. VoiceOver users can select each reaction as a button.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -177,12 +177,12 @@ struct OverlaysCatalogPage: View {
     }
 
     private func overlayCard(_ title: String, binding: Binding<Bool>) -> some View {
-        VStack(spacing: 12) {
+        VStack(spacing: ModulaSpacing.sm) {
             Image(systemName: "square.stack.3d.up").font(.largeTitle)
             Text(title).font(.headline)
             Button("Close") { binding.wrappedValue = false }
         }
-        .padding(24)
+        .padding(ModulaSpacing.lg)
         .frame(maxWidth: 300)
         .modulaMaterial(.floating, in: RoundedRectangle(cornerRadius: ModulaRadius.large), depth: .overlay)
     }
@@ -217,7 +217,7 @@ struct SheetsCatalogPage: View {
         } source: {
             Label("Morph", systemImage: "sparkles")
                 .font(.headline)
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 .frame(minHeight: ModulaLayout.minimumTouch)
                 .background(.tint, in: Capsule())
                 .foregroundStyle(.white)

@@ -25,6 +25,7 @@ struct ModuleDetailV2View: View {
     @State private var versionPackagePlan: PackageInstallPlan?
     @State private var installFeedback: String?
     @State private var isSaved = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var product: CatalogueProduct? { app.catalogue.product(moduleID) }
     private var manifest: ModuleManifest? { app.runtime.manifests.first { $0.id == moduleID } }
@@ -47,12 +48,24 @@ struct ModuleDetailV2View: View {
         }
         .task(id: moduleID) {
             isSaved = ProductHubSaved.contains(moduleID)
-            if !app.catalogue.loaded { await app.catalogue.load() }
-            await app.catalogue.loadListing(moduleID)
+            // The listing fetch does not depend on the catalogue load; fetch
+            // both together instead of waiting for the load first. (The load
+            // itself no longer waits on the eligibility sweep.)
+            if !app.catalogue.loaded {
+                async let catalogueLoad: Void = app.catalogue.load()
+                async let listingLoad: Void = app.catalogue.loadListing(moduleID)
+                await catalogueLoad
+                await listingLoad
+            } else {
+                await app.catalogue.loadListing(moduleID)
+            }
         }
         .task(id: installedVersion) {
-            if installedVersion != nil { await app.catalogue.loadVersions(moduleID) }
-            await loadPermissionGrants()
+            // Versions and permission grants are independent: fetch them together.
+            async let versions: Void = loadVersionsIfInstalled()
+            async let grants: Void = loadPermissionGrants()
+            await versions
+            await grants
         }
         .modulaImmersiveSystemNavigation()
         .toolbar {
@@ -257,7 +270,7 @@ struct ModuleDetailV2View: View {
             .task(id: section) {
                 guard let anchor = anchor(for: section) else { return }
                 try? await Task.sleep(for: .milliseconds(250))
-                withAnimation { proxy.scrollTo(anchor, anchor: .top) }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(anchor, anchor: .top) }
             }
         }
         .modulaCanvas()
@@ -434,7 +447,7 @@ struct ModuleDetailV2View: View {
         .buttonStyle(.plain)
         .modulaPrimaryCTA()
         .disabled(!action.isEnabled)
-        .animation(.snappy, value: action)
+        .animation(reduceMotion ? nil : .snappy, value: action)
         .accessibilityLabel(action.title)
         .accessibilityHint(action == .install ? "Installs to your Modula account" : "")
         .accessibilityIdentifier("module.primary")
@@ -468,7 +481,7 @@ struct ModuleDetailV2View: View {
             .accessibilityLabel(state.primaryAction.title)
             .accessibilityIdentifier("module.bottom.primary")
             Button {
-                withAnimation { scroll.scrollTo("module.ratings", anchor: .top) }
+                withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("module.ratings", anchor: .top) }
                 HapticEngine.shared.play(.selection)
             } label: {
                 VStack(spacing: 2) {
@@ -519,10 +532,9 @@ struct ModuleDetailV2View: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             Text(message).font(.subheadline)
             Spacer(minLength: 0)
-            Button {
+            ModulaCloseButton(title: "Dismiss", size: 28, style: .inline) {
                 app.catalogue.lifecycleErrors[moduleID] = nil
-            } label: { Image(systemName: "xmark").font(.caption.bold()) }
-            .accessibilityLabel("Dismiss")
+            }
         }
         .padding(ModulaSpacing.sm)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
@@ -566,7 +578,7 @@ struct ModuleDetailV2View: View {
     // MARK: Sections
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+        ModulaSectionHeader(title: title).fixedSize(horizontal: true, vertical: false)
     }
 
     private func whatsNew(_ product: CatalogueProduct, scroll: ScrollViewProxy) -> some View {
@@ -578,7 +590,7 @@ struct ModuleDetailV2View: View {
                 // pushing a second copy of this page (open() would stack it).
                 if installed {
                     Button("Version History") {
-                        withAnimation { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
+                        withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo(ModuleDetailSection.versionHistory, anchor: .top) }
                         HapticEngine.shared.play(.selection)
                     }
                     .font(.subheadline.weight(.semibold))
@@ -682,7 +694,7 @@ struct ModuleDetailV2View: View {
             Text(text)
                 .lineLimit(expandedDescription ? nil : 3)
             if text.count > 140 {
-                Button(expandedDescription ? "less" : "more") { withAnimation { expandedDescription.toggle() } }
+                Button(expandedDescription ? "less" : "more") { withAnimation(reduceMotion ? nil : .default) { expandedDescription.toggle() } }
                     .font(.subheadline.weight(.semibold))
             }
             // Feature chips, each backed by a real fact — never a claim the listing
@@ -824,7 +836,7 @@ struct ModuleDetailV2View: View {
                         }
                         if declared.count > 4 {
                             Button(showAllPermissions ? "Show fewer" : "Show all \(declared.count) permissions") {
-                                withAnimation { showAllPermissions.toggle() }
+                                withAnimation(reduceMotion ? nil : .default) { showAllPermissions.toggle() }
                             }
                             .font(.subheadline.weight(.semibold))
                             .accessibilityIdentifier("module.permissions.toggle")
@@ -1013,6 +1025,10 @@ struct ModuleDetailV2View: View {
     private func grantColor(_ permission: String) -> Color {
         guard let installationGrants else { return .secondary }
         return installationGrants.contains(permission) ? .green : .orange
+    }
+
+    private func loadVersionsIfInstalled() async {
+        if installedVersion != nil { await app.catalogue.loadVersions(moduleID) }
     }
 
     private func loadPermissionGrants() async {
@@ -1247,7 +1263,7 @@ private struct ModulePermissionReviewSheet: View {
                     .modulaPrimaryCTA()
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .background(.bar)
+                    .background { ModulaEdgeBlur(edge: .bottom, solid: 0.5).padding(.top, -24) }
                     .accessibilityIdentifier(operation == .download ? "module.download.confirm" : "module.install.confirm")
                     .disabled(!planLoaded || planError != nil)
             }

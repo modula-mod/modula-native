@@ -276,7 +276,7 @@ struct NodusLibraryBrowser: View {
             model.select(conversation)
             dismiss()
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 HStack {
                     if let tint = NodusChatTint(rawValue: placement?.color ?? ""), tint != .accent {
                         Circle().fill(tint.color(accent: app.appearance.liveAccent)).frame(width: 8, height: 8)
@@ -295,7 +295,7 @@ struct NodusLibraryBrowser: View {
                 if let note = placement?.note, !note.isEmpty {
                     Text(note).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     if let project = model.library.project(for: conversation.id) {
                         Label(project.name, systemImage: project.symbol)
                     }
@@ -468,7 +468,7 @@ private struct NodusLibraryEditor: View {
 
     private var symbolPicker: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ForEach(NodusLibrarySnapshot.symbols, id: \.self) { item in
                     Button {
                         symbol = item
@@ -528,7 +528,7 @@ struct NodusChatSettingsSheet: View {
                 }
                 Section("Reply budget") {
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(model.thinkStep.title).font(.body.weight(.semibold))
                             Text(model.thinkStep.detail).font(.caption).foregroundStyle(.secondary)
                         }
@@ -567,7 +567,7 @@ struct NodusChatSettingsSheet: View {
                             model.input = current.isEmpty ? prompt.body : current + "\n" + prompt.body
                             dismiss()
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(prompt.title)
                                 Text(prompt.body).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
@@ -579,8 +579,7 @@ struct NodusChatSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close")
+                    ModulaCloseButton(style: .toolbar)
                 }
             }
             .onAppear {

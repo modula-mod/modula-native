@@ -52,7 +52,9 @@ final class ModulaPhotoLibraryModel: ObservableObject {
         if registered { PHPhotoLibrary.shared().unregisterChangeObserver(observer); registered = false }
     }
 
-    private var options: PHFetchOptions {
+    private var options: PHFetchOptions { Self.fetchOptions(includeVideos: includeVideos) }
+
+    nonisolated static func fetchOptions(includeVideos: Bool) -> PHFetchOptions {
         let o = PHFetchOptions()
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         o.predicate = includeVideos
@@ -61,27 +63,52 @@ final class ModulaPhotoLibraryModel: ObservableObject {
         return o
     }
 
-    func reload() {
+    private var albumGeneration = 0
+
+    /// `refreshAlbums: false` when only the selected album changed (the album list itself didn't).
+    func reload(refreshAlbums: Bool = true) {
+        // The grid's fetch result is lazy and cheap: show it straight away.
         if let collection = album?.collection {
             assets = PHAsset.fetchAssets(in: collection, options: options)
         } else {
             assets = PHAsset.fetchAssets(with: options)
         }
+        if album == nil {
+            album = ModulaPhotoAlbum(id: "recents", title: "Recents", count: assets.count, collection: nil)
+        }
+        // Speed: counting every smart album and user album (one fetch each) used to run on the main thread on
+        // open and on every library change, stalling the attachment tray. It now runs in the background.
+        guard refreshAlbums || albums.isEmpty else { return }
+        albumGeneration += 1
+        let generation = albumGeneration
+        let includeVideos = includeVideos
+        Task { [weak self] in
+            let box = await Task.detached(priority: .userInitiated) { Self.buildAlbums(includeVideos: includeVideos) }.value
+            guard let self, generation == self.albumGeneration else { return }
+            self.albums = box.list
+            if self.album?.id == "recents", let fresh = box.list.first { self.album = fresh }
+        }
+    }
+
+    /// PhotoKit fetches are thread-safe; the box only carries the result back to the main actor.
+    private struct AlbumList: @unchecked Sendable { let list: [ModulaPhotoAlbum] }
+
+    nonisolated private static func buildAlbums(includeVideos: Bool) -> AlbumList {
+        let options = fetchOptions(includeVideos: includeVideos)
         var list: [ModulaPhotoAlbum] = [ModulaPhotoAlbum(id: "recents", title: "Recents", count: PHAsset.fetchAssets(with: options).count, collection: nil)]
         var smart: [PHAssetCollectionSubtype] = [.smartAlbumFavorites, .smartAlbumSelfPortraits, .smartAlbumScreenshots, .smartAlbumPanoramas, .smartAlbumLivePhotos]
         if includeVideos { smart.insert(.smartAlbumVideos, at: 1) }
         for subtype in smart {
             PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil).enumerateObjects { c, _, _ in
-                let n = PHAsset.fetchAssets(in: c, options: self.options).count
+                let n = PHAsset.fetchAssets(in: c, options: options).count
                 if n > 0 { list.append(ModulaPhotoAlbum(id: c.localIdentifier, title: c.localizedTitle ?? "Album", count: n, collection: c)) }
             }
         }
         PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil).enumerateObjects { c, _, _ in
-            let n = PHAsset.fetchAssets(in: c, options: self.options).count
+            let n = PHAsset.fetchAssets(in: c, options: options).count
             if n > 0 { list.append(ModulaPhotoAlbum(id: c.localIdentifier, title: c.localizedTitle ?? "Album", count: n, collection: c)) }
         }
-        albums = list
-        if album == nil { album = list.first }
+        return AlbumList(list: list)
     }
 
 
@@ -172,7 +199,7 @@ struct ModulaPhotoGrid: View {
                 ForEach(model.albums) { album in
                     Button {
                         model.album = album
-                        model.reload()
+                        model.reload(refreshAlbums: false)
                         HapticEngine.shared.play(.selection)
                     } label: {
                         Label("\(album.title) (\(album.count))", systemImage: album.id == model.album?.id ? "checkmark" : "photo.on.rectangle")
@@ -200,15 +227,37 @@ struct ModulaPhotoGrid: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Expand library")
             }
+            // Round 39: n/max counter + Clear while picking several; Add is black/white, never the accent.
+            if let counter = ComposeSelectionCounter.text(count: selection.count, max: maxSelection) {
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { selection = [] }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(verbatim: counter).monospacedDigit()
+                        Image(systemName: "xmark").font(.caption2.weight(.bold))
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+                .accessibilityLabel("Clear selection")
+                .accessibilityValue("\(selection.count) of \(maxSelection) selected")
+                .accessibilityIdentifier("photogrid.clear")
+            }
             Button {
                 onAdd()
             } label: {
                 Text(selection.isEmpty ? "Add" : "Add \(selection.count)")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(selection.isEmpty ? Color.primary.opacity(0.75) : .white)
+                    .foregroundStyle(selection.isEmpty ? Color.primary.opacity(0.75) : Color.modulaOnPrimary)
+                    .contentTransition(.numericText())
                     .padding(.horizontal, 14).frame(height: 34)
-                    .background { if !selection.isEmpty { Capsule().fill(accent) } }
-                    .modulaGlass(in: Capsule(), interactive: !selection.isEmpty, tint: selection.isEmpty ? nil : accent, prominent: !selection.isEmpty)
+                    .background { if !selection.isEmpty { Capsule().fill(Color.modulaPrimaryFill) } }
+                    .modulaGlass(in: Capsule(), interactive: !selection.isEmpty, prominent: !selection.isEmpty)
             }
             .buttonStyle(.plain)
             .disabled(selection.isEmpty)

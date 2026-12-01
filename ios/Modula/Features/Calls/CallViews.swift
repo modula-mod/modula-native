@@ -34,7 +34,8 @@ struct CallOverlayHost: ViewModifier {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                             .zIndex(11)
                     } else {
-                        CallReturnPill(session: session)
+                        // Round 12: glass pill with Mute and End on it (was a green "return to call" capsule).
+                        CallMinimisedPill(session: session)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                             .zIndex(11)
                     }
@@ -108,7 +109,7 @@ struct CallScreen: View {
                 topBar
                     .opacity(controlsHidden ? 0 : 1)
                     .allowsHitTesting(!controlsHidden)
-                if !showsRemoteVideo { identity.padding(.top, 48) }
+                if !showsRemoteVideo { identity.padding(.top, 48).transition(.opacity) }
                 Spacer(minLength: 24)
                 controls
                     .padding(.bottom, 28)
@@ -124,6 +125,10 @@ struct CallScreen: View {
             }
         }
         .animation(hideAnimation, value: controlsHidden)
+        // Polish: ringing → connecting → active morphs (answer buttons give way to the control rows,
+        // the remote video fades up) instead of snapping between layouts.
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: session.phase)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: showsRemoteVideo)
         .onChange(of: session.phase) { _, newPhase in
             // Never hide the answer buttons, and never hide on the ended screen.
             if newPhase == .incomingRinging { controlsHidden = false }
@@ -132,6 +137,24 @@ struct CallScreen: View {
         // Dark for this subtree only; `preferredColorScheme` would flip the whole window.
         .environment(\.colorScheme, .dark)
         .accessibilityIdentifier("calls.screen")
+        // Round 12: what's happening while the link drops, and how long Modula keeps trying.
+        .overlay(alignment: .top) {
+            if session.phase == .reconnecting {
+                CallReconnectingBanner(graceMs: calls.capabilities.reconnectGraceMs)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 60)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        // Round 12: incoming-call quick actions sit above Decline / Accept.
+        .overlay(alignment: .bottom) {
+            if session.phase == .incomingRinging {
+                CallIncomingQuickActions(session: session)
+                    .padding(.bottom, 150)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.3), value: session.phase == .reconnecting)
     }
 
     @ViewBuilder
@@ -148,9 +171,11 @@ struct CallScreen: View {
             ZStack {
                 Color.black
                 if let url = record.other.avatarURL {
-                    AsyncImage(url: url) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: { Color.clear }
+                    // Speed: the shared avatar cache, downsampled (it's blurred 60 pt anyway) instead of an
+                    // uncached full-size AsyncImage download every time the call screen appears.
+                    ModulaRemoteImage(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 240) { phase in
+                        if case .success(let image) = phase { Image(uiImage: image).resizable().scaledToFill() } else { Color.clear }
+                    }
                     .blur(radius: 60)
                     .opacity(0.55)
                 }
@@ -170,6 +195,8 @@ struct CallScreen: View {
         GeometryReader { proxy in
             CallVideoView(track: track, mirrored: media?.isFrontCamera ?? true)
                 .frame(width: CallSelfViewCorner.width, height: CallSelfViewCorner.height)
+                // Round 12: the self-view turns over when the camera flips.
+                .modifier(CallFlipCameraEffect(isFront: media?.isFrontCamera ?? true))
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18)))
                 .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
@@ -213,7 +240,7 @@ struct CallScreen: View {
                 if reduceMotion {
                     snap()
                 } else {
-                    withAnimation(.smooth(duration: 0.25)) { snap() }
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { snap() }
                 }
             }
     }
@@ -223,13 +250,13 @@ struct CallScreen: View {
     /// Tapping anywhere (including the pill) brings the controls back.
     private var hiddenStatusPill: some View {
         VStack(alignment: .center, spacing: 2) {
-            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
             CallStatusText(session: session).font(.caption)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
+        .modulaGlass(in: Capsule(), interactive: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, 12)
         .transition(.opacity)
@@ -244,7 +271,7 @@ struct CallScreen: View {
                     Image(systemName: "chevron.down")
                         .font(.body.weight(.semibold))
                         .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .modulaGlass(in: Circle(), interactive: true)
                 }
                 .buttonStyle(CallPressStyle())
                 .accessibilityLabel("Minimise call")
@@ -252,8 +279,13 @@ struct CallScreen: View {
             Spacer()
             if showsRemoteVideo {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    CallStatusText(session: session).font(.caption)
+                    Text(record.other.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.trailing)
+                    HStack(spacing: 6) {
+                        if session.phase == .active, let quality = media?.linkQuality {
+                            CallQualityBadge(quality: quality, compact: true)
+                        }
+                        CallStatusText(session: session).font(.caption)
+                    }
                 }
             }
         }
@@ -263,11 +295,16 @@ struct CallScreen: View {
 
     private var identity: some View {
         VStack(spacing: 14) {
-            CallAvatar(party: record.other, size: 112)
+            ModulaAvatar(initials: record.other.initials, url: record.other.avatarURL, size: 112, name: record.other.name)
+                // Background, so the ripple never changes the screen's layout.
+                .background {
+                    CallRingingPulse(active: session.phase == .incomingRinging || session.phase == .outgoingRinging, diameter: 112)
+                }
             VStack(spacing: 4) {
                 Text(record.other.name)
                     .font(.title2.weight(.semibold))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
                     .minimumScaleFactor(0.7)
                 if !record.other.handle.isEmpty {
                     Text("@\(record.other.handle)")
@@ -279,8 +316,13 @@ struct CallScreen: View {
             CallStatusText(session: session)
                 .font(.callout)
                 .foregroundStyle(.white.opacity(0.75))
+            if session.phase == .active, let quality = media?.linkQuality {
+                CallQualityBadge(quality: quality)
+                    .transition(.opacity)
+            }
         }
         .foregroundStyle(.white)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: media?.linkQuality)
         .accessibilityElement(children: .combine)
     }
 
@@ -296,6 +338,7 @@ struct CallScreen: View {
                 CallControlButton(symbol: "phone.down.fill", title: "Decline", style: .destructive) { calls.hangUp() }
                 CallControlButton(symbol: record.mediaKind == .video ? "video.fill" : "phone.fill", title: "Accept", style: .accept) { calls.answer() }
             }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
         } else if isEnded {
             CallControlButton(symbol: "phone.down.fill", title: "Ended", style: .destructive) {}
                 .disabled(true)
@@ -304,8 +347,10 @@ struct CallScreen: View {
             VStack(spacing: 28) {
                 if showKeypad {
                     inCallKeypad
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                 } else if showAudioPanel {
                     audioPanel
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                 } else {
                     VStack(spacing: 28) {
                         HStack(spacing: 22) {
@@ -341,9 +386,13 @@ struct CallScreen: View {
                     }
                     // Media controls wait for the engine; End is always available.
                     .disabled(media == nil)
+                    .transition(.opacity)
                 }
                 CallControlButton(symbol: "phone.down.fill", title: "End", style: .destructive) { calls.hangUp() }
             }
+            // Polish: keypad and audio panels cross-fade in place of the control rows instead of snapping.
+            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: showKeypad)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: showAudioPanel)
         }
     }
 
@@ -356,6 +405,9 @@ struct CallScreen: View {
                 .font(.title3.monospacedDigit())
                 .foregroundStyle(.white)
                 .lineLimit(1)
+                // No truncation: a long tone string shrinks to fit instead of ending in "…".
+                .minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
                 .frame(height: 30)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(80), spacing: 12), count: 3), spacing: 12) {
                 ForEach([("1", ""), ("2", "ABC"), ("3", "DEF"),
@@ -384,13 +436,8 @@ struct CallScreen: View {
     private var audioPanel: some View {
         VStack(spacing: 16) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Audio output")
-                        .font(.subheadline.weight(.semibold))
-                    Text(CallMediaEngine.currentAudioRouteName())
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
+                // Round 12: live route with an icon (AirPods, speaker, car…); it used to be read once.
+                CallAudioRouteLabel()
                 Spacer()
                 CallAudioRoutePicker()
             }
@@ -453,6 +500,75 @@ private enum CallSelfViewCorner: Equatable {
     }
 }
 
+/// Signal bars for the live link quality. The full badge spells out the state only when it isn't good, so a
+/// healthy call stays quiet; `compact` is just the bars (video top bar).
+struct CallQualityBadge: View {
+    let quality: CallLinkQuality
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "cellularbars", variableValue: quality.bars)
+                .font(compact ? .caption : .footnote)
+                .symbolRenderingMode(.hierarchical)
+            if !compact, quality != .good {
+                Text(quality.label).font(.footnote.weight(.semibold))
+            }
+        }
+        .foregroundStyle(.white.opacity(quality == .poor ? 1 : 0.8))
+        .padding(.horizontal, compact || quality == .good ? 0 : 10)
+        .padding(.vertical, compact || quality == .good ? 0 : 5)
+        .background {
+            if !compact, quality != .good { Capsule().fill(.ultraThinMaterial) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(quality.label)
+    }
+}
+
+/// Soft rings that ripple out from the avatar while a call rings (incoming or outgoing). Phase-driven at 30 fps and
+/// paused when not ringing; under Reduce Motion a single still ring marks the ringing state instead.
+struct CallRingingPulse: View {
+    let active: Bool
+    let diameter: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 23 speed: no ripple frames while the app is in the background (CallKit shows its own UI).
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        Group {
+            if !active {
+                Color.clear
+            } else if reduceMotion {
+                Circle().stroke(.white.opacity(0.28), lineWidth: 1.5).frame(width: diameter * 1.25, height: diameter * 1.25)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: scenePhase != .active)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { i in
+                            let p = Self.phase(t, ring: i)
+                            Circle()
+                                .stroke(.white.opacity(0.32 * (1 - p)), lineWidth: 1.5)
+                                .frame(width: diameter, height: diameter)
+                                .scaleEffect(1 + 0.75 * p)
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: diameter * 1.8, height: diameter * 1.8)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// 0…1 progress of ring `ring` (three rings, evenly staggered over a 2.4 s cycle).
+    nonisolated static func phase(_ t: TimeInterval, ring: Int) -> Double {
+        let cycle = 2.4
+        let shifted = t / cycle + Double(ring) / 3
+        return shifted - shifted.rounded(.down)
+    }
+}
+
 struct CallStatusText: View {
     let session: CallManager.Session
 
@@ -484,29 +600,6 @@ struct CallStatusText: View {
                 Text("Connected")
             }
         }
-    }
-}
-
-struct CallAvatar: View {
-    let party: CallParty
-    let size: CGFloat
-
-    var body: some View {
-        ZStack {
-            Circle().fill(.white.opacity(0.12))
-            if let url = party.avatarURL {
-                AsyncImage(url: url) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Text(party.initials).font(.system(size: size * 0.36, weight: .semibold))
-                }
-            } else {
-                Text(party.initials).font(.system(size: size * 0.36, weight: .semibold))
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .accessibilityHidden(true)
     }
 }
 
@@ -557,7 +650,8 @@ struct CallControlButton: View {
     private var background: some View {
         switch style {
         case .toggle(let on):
-            if on { Circle().fill(.white) } else { Circle().fill(.ultraThinMaterial) }
+            // Round 12: off = Liquid Glass, on = solid white (black glyph).
+            if on { Circle().fill(.white) } else { Color.clear.modulaGlass(in: Circle(), interactive: false) }
         case .destructive:
             Circle().fill(Color.red)
         case .accept:
@@ -575,31 +669,6 @@ struct CallPressStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1)
             .opacity(configuration.isPressed ? 0.85 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
-}
-
-struct CallReturnPill: View {
-    let session: CallManager.Session
-
-    var body: some View {
-        Button {
-            CallManager.shared.isMinimized = false
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: session.record.mediaKind == .video ? "video.fill" : "phone.fill")
-                Text(session.record.other.name).lineLimit(1)
-                Text("·")
-                CallStatusText(session: session)
-            }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(Color.green.opacity(0.92), in: Capsule())
-        }
-        .buttonStyle(CallPressStyle())
-        .padding(.top, 4)
-        .accessibilityLabel("Return to call with \(session.record.other.name)")
     }
 }
 
@@ -642,6 +711,7 @@ struct CallFloatingVideoWindow: View {
                 if record.mediaKind == .video, let local = media?.localVideoTrack, media?.isCameraOn == true {
                     CallVideoView(track: local, mirrored: media?.isFrontCamera ?? true)
                         .frame(width: 56, height: 76)
+                        .modifier(CallFlipCameraEffect(isFront: media?.isFrontCamera ?? true))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.25)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -693,7 +763,7 @@ struct CallFloatingVideoWindow: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
-                .background(destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+                .background { if destructive { Circle().fill(Color.red) } else { Color.clear.modulaGlass(in: Circle(), interactive: false) } }
         }
         .buttonStyle(CallPressStyle())
         .accessibilityLabel(label)
@@ -812,15 +882,30 @@ struct CallVideoView: UIViewRepresentable {
 /// Voice and video buttons for a 1:1 chat header. Rendered only when the server reports calls
 /// enabled for this build's protocol; otherwise nothing is drawn (no disabled placeholder).
 struct CallHeaderButtons: View {
+    /// Round 60: one cell size for every glyph in the chat header's glass group.
+    static let cell: CGFloat = 40
     let conversationID: String
+    /// When false, only the voice-call button is shown (video lives in the thread overflow).
+    var showsVideo = true
     private var calls: CallManager { CallManager.shared }
 
     var body: some View {
         // Always visible in 1:1 chats; disabled ("coming soon") until the server turns calls on.
-        HStack(spacing: 4) {
-            button(symbol: "phone", label: "Voice call", kind: .audio)
-            button(symbol: "video", label: "Video call", kind: .video)
+        // Icons sit inside the chat header's shared glass capsule (no per-button glass).
+        HStack(spacing: 0) {
+            button(symbol: "phone", label: "Call", kind: .audio)
+            if showsVideo {
+                headerGlyphDivider
+                button(symbol: "video", label: "Video Call", kind: .video)
+            }
         }
+    }
+
+    private var headerGlyphDivider: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.14))
+            .frame(width: 1, height: 16)
+            .accessibilityHidden(true)
     }
 
     private func button(symbol: String, label: String, kind: CallMediaKind) -> some View {
@@ -830,8 +915,9 @@ struct CallHeaderButtons: View {
         } label: {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
-                .frame(width: 36, height: 36)
-                .contentShape(Circle())
+                .foregroundStyle(Color.primary)
+                .frame(width: Self.cell, height: Self.cell)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(calls.session != nil || !calls.capabilities.allows(kind))
@@ -849,36 +935,39 @@ struct CallHistoryRow: View {
     let onCallBack: (CallMediaKind) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        // Round 60: one compact line for every call event (missed, cancelled, answered):
+        // glyph, title · time, then an optional call-back glyph inside the same capsule.
+        HStack(spacing: 6) {
             Image(systemName: symbol)
-                .font(.footnote.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(Color.secondary)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(CallCopy.historyTitle(record))
-                    .font(.footnote.weight(.semibold))
-                    .fontWeight(CallCopy.isMissed(record) ? .bold : .semibold)
-                    .foregroundStyle(Color.primary)
-                Text(record.createdAt, style: .time)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+                .frame(width: 16)
+            Text(CallCopy.historyTitle(record))
+                .font(.caption.weight(CallCopy.isMissed(record) ? .bold : .semibold))
+                .foregroundStyle(Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("·").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
+            Text(record.createdAt, style: .time)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
             if canCallBack {
                 Button {
                     onCallBack(record.mediaKind)
                 } label: {
                     Image(systemName: record.mediaKind == .video ? "video.fill" : "phone.fill")
-                        .font(.footnote.weight(.semibold))
-                        .frame(width: 30, height: 30)
-                        .background(.thinMaterial, in: Circle())
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(CallPressStyle())
+                .padding(.leading, 2)
                 .accessibilityLabel(record.mediaKind == .video ? "Video call back" : "Call back")
             }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, canCallBack ? 6 : 14)
-        .padding(.vertical, 7)
+        .padding(.leading, 12)
+        .padding(.trailing, canCallBack ? 4 : 12)
+        .padding(.vertical, canCallBack ? 2 : 6)
         .modulaGlass(in: Capsule(), interactive: false)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
@@ -899,6 +988,7 @@ struct CallHistoryRow: View {
 /// hidden recents, recent dials, contacts — works locally. Modula call IDs are app IDs, not
 /// phone numbers.
 struct CallsHomeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     enum Tab: String, CaseIterable, Identifiable {
         case favourites, recents, contacts, keypad
         var id: String { rawValue }
@@ -922,7 +1012,13 @@ struct CallsHomeView: View {
 
     @Environment(AppEnvironment.self) private var app
     @AppStorage("calls.tab") private var tabRaw = Tab.recents.rawValue
-    private var tab: Tab { Tab(rawValue: tabRaw) ?? .recents }
+    /// Round 59: the Voice hub picks the tab itself (Recents is Voice's home); nil reads the stored tab.
+    private let forcedTab: Tab?
+    private var tab: Tab { forcedTab ?? Tab(rawValue: tabRaw) ?? .recents }
+
+    init(forcedTab: Tab? = nil) {
+        self.forcedTab = forcedTab
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -951,9 +1047,10 @@ struct CallsHomeView: View {
         }
         // t232u: the glass pill floats straight over content: no band, no blur behind it.
         .modifier(CallsScrollEdges())
-        .navigationTitle(tab == .keypad ? "" : tab.title)
-        .navigationBarTitleDisplayMode(tab == .contacts ? .large : .inline)
-        .animation(.snappy(duration: 0.22), value: tab)
+        // Round 59: every tab has its title (Keypad was blank), inline like the rest of the hub.
+        .navigationTitle(tab.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: tab)
         .task {
             await app.messaging.probeCapabilities()
             await app.messaging.loadInboxIfNeeded()
@@ -1201,14 +1298,22 @@ struct CallsRecentGroup: Identifiable, Hashable {
     var latest: CallRecord { records[0] }
 }
 
+/// Round 44: Recents are split into Today / Yesterday / This Week / Earlier sections.
+struct CallsRecentSection: Identifiable, Hashable {
+    let title: String
+    var groups: [CallsRecentGroup]
+    var id: String { title }
+}
+
 enum CallsRecentGrouping {
-    static func groups(_ records: [CallRecord]) -> [CallsRecentGroup] {
+    static func groups(_ records: [CallRecord], calendar: Calendar = .current) -> [CallsRecentGroup] {
+        // Round 44 speed: one Calendar for the whole pass (Calendar.current builds a fresh value per access).
         var out: [CallsRecentGroup] = []
         for record in records {
             if let last = out.last?.latest,
                last.conversationID == record.conversationID, last.mediaKind == record.mediaKind,
                CallCopy.isMissed(last) == CallCopy.isMissed(record), last.direction == record.direction,
-               Calendar.current.isDate(last.createdAt, inSameDayAs: record.createdAt) {
+               calendar.isDate(last.createdAt, inSameDayAs: record.createdAt) {
                 out[out.count - 1].records.append(record)
             } else {
                 out.append(CallsRecentGroup(records: [record]))
@@ -1216,9 +1321,31 @@ enum CallsRecentGrouping {
         }
         return out
     }
+
+    static func sectionTitle(for date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+        if let weekAgo = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)), date >= weekAgo { return "This Week" }
+        return "Earlier"
+    }
+
+    /// Groups (newest first) bucketed into consecutive day sections, order kept.
+    static func sections(_ groups: [CallsRecentGroup], now: Date = .now, calendar: Calendar = .current) -> [CallsRecentSection] {
+        var out: [CallsRecentSection] = []
+        for group in groups {
+            let title = sectionTitle(for: group.latest.createdAt, now: now, calendar: calendar)
+            if out.last?.title == title {
+                out[out.count - 1].groups.append(group)
+            } else {
+                out.append(CallsRecentSection(title: title, groups: [group]))
+            }
+        }
+        return out
+    }
 }
 
 struct CallsRecentsList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @State private var missedOnly = false
     /// Voice / video filter (nil = both), remembered across launches.
@@ -1226,6 +1353,8 @@ struct CallsRecentsList: View {
     @State private var editing = false
     @State private var confirmClear = false
     @State private var detail: CallsContact?
+    /// Round 12: Call Details for one Recents row (all the calls it groups).
+    @State private var callDetail: CallsRecentGroup?
     @State private var noteFor: CallRecord?
     @State private var noteText = ""
     private var notes: CallNotesStore { CallNotesStore.shared }
@@ -1234,13 +1363,14 @@ struct CallsRecentsList: View {
         let kindFilter = CallMediaKind(rawValue: kindFilterRaw)
         let items = app.calls.recents.filter { (!missedOnly || CallCopy.isMissed($0)) && (kindFilter == nil || $0.mediaKind == kindFilter) }
         let groups = CallsRecentGrouping.groups(items)
+        let missedCount = CallCopy.recentMissedCount(app.calls.recents)
         VStack(spacing: 6) {
             HStack(spacing: 10) {
                 ModulaSegmentedControl("Recents filter", selection: $missedOnly,
-                                       segments: [(false, "All"), (true, "Missed")], identifier: { $0 ? "calls.recents.missed" : "calls.recents.all" })
+                                       segments: [(false, "All"), (true, CallCopy.missedSegmentTitle(count: missedCount))], identifier: { $0 ? "calls.recents.missed" : "calls.recents.all" })
                 if !app.calls.recents.isEmpty {
                     Menu {
-                        Picker("Call type", selection: Binding(get: { kindFilterRaw }, set: { v in withAnimation(.snappy) { kindFilterRaw = v } })) {
+                        Picker("Call type", selection: Binding(get: { kindFilterRaw }, set: { v in withAnimation(reduceMotion ? nil : .snappy) { kindFilterRaw = v } })) {
                             Label("Voice and video", systemImage: "phone.and.waveform").tag("")
                             Label("Voice", systemImage: "phone.fill").tag(CallMediaKind.audio.rawValue)
                             Label("Video", systemImage: "video.fill").tag(CallMediaKind.video.rawValue)
@@ -1255,7 +1385,7 @@ struct CallsRecentsList: View {
                     .accessibilityLabel("Call type filter")
                     .accessibilityValue(kindFilter == .video ? "Video" : (kindFilter == .audio ? "Voice" : "Voice and video"))
                     .accessibilityIdentifier("calls.recents.kind")
-                    Button(editing ? "Done" : "Edit") { withAnimation(.snappy) { editing.toggle() } }
+                    Button(editing ? "Done" : "Edit") { withAnimation(reduceMotion ? nil : .snappy) { editing.toggle() } }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, 14).frame(minHeight: 36)
@@ -1277,6 +1407,9 @@ struct CallsRecentsList: View {
                 CallsStatsCard(records: app.calls.recents)
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .modulaAppear()
+                // Round 24: the people you call most, one tap to call again.
+                CallsFrequentStrip(records: app.calls.recents)
+                    .padding(.horizontal, ModulaLayout.contentInset)
             }
             if groups.isEmpty {
                 ModulaEmptyState(
@@ -1287,17 +1420,26 @@ struct CallsRecentsList: View {
                 .frame(maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(groups) { group in
+                    ForEach(CallsRecentGrouping.sections(groups)) { section in
+                    Section {
+                    ForEach(section.groups) { group in
                         row(group)
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button("Delete", systemImage: "trash", role: .destructive) { hide(group) }
                             }
                             .swipeActions(edge: .leading) {
+                                // Round 12: missed / unanswered calls get Call Back first.
+                                if CallDetailCopy.needsCallBack(group.latest) {
+                                    Button("Call Back", systemImage: group.latest.mediaKind == .video ? "video.fill" : "phone.fill") {
+                                        CallsActions.call(group.latest.conversationID, kind: group.latest.mediaKind, app: app)
+                                    }
+                                }
                                 Button("Note", systemImage: "note.text") { editNote(group.latest) }
                                     .tint(.gray)
                             }
                             .contextMenu {
+                                Button("Call Details", systemImage: "info.circle") { callDetail = group }
                                 Button(notes.note(for: group.latest.id) == nil ? "Add Note" : "Edit Note", systemImage: "note.text") { editNote(group.latest) }
                                 Button("Voice Call", systemImage: "phone") { CallsActions.call(group.latest.conversationID, kind: .audio, app: app) }
                                 Button("Video Call", systemImage: "video") { CallsActions.call(group.latest.conversationID, kind: .video, app: app) }
@@ -1305,7 +1447,15 @@ struct CallsRecentsList: View {
                                 Button("Delete", systemImage: "trash", role: .destructive) { hide(group) }
                             }
                     }
-                    .onDelete { offsets in for i in offsets { hide(groups[i]) } }
+                    .onDelete { offsets in for i in offsets { hide(section.groups[i]) } }
+                    } header: {
+                        Text(section.title)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .textCase(nil)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -1316,15 +1466,18 @@ struct CallsRecentsList: View {
         .refreshable { await app.calls.loadRecents() }
         .confirmationDialog("Clear all recents on this iPhone?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear All Recents", role: .destructive) {
-                for record in app.calls.recents { app.calls.hideRecent(record.id) }
-                editing = false
+                withAnimation(reduceMotion ? nil : .snappy) {
+                    app.calls.hideRecents(app.calls.recents.map(\.id))
+                    editing = false
+                }
             }
         }
         .sheet(item: $detail) { contact in CallsContactCard(contact: contact) }
+        .sheet(item: $callDetail) { group in CallDetailSheet(records: group.records) }
         .alert("Call Note", isPresented: Binding(get: { noteFor != nil }, set: { if !$0 { noteFor = nil } }), presenting: noteFor) { record in
             TextField("What was it about?", text: $noteText, axis: .vertical)
             Button("Save") {
-                withAnimation(.snappy) { notes.set(noteText, for: record.id) }
+                withAnimation(reduceMotion ? nil : .snappy) { notes.set(noteText, for: record.id) }
                 HapticEngine.shared.play(.success)
             }
             if notes.note(for: record.id) != nil {
@@ -1342,7 +1495,7 @@ struct CallsRecentsList: View {
     }
 
     private func hide(_ group: CallsRecentGroup) {
-        for record in group.records { app.calls.hideRecent(record.id) }
+        withAnimation(reduceMotion ? nil : .snappy) { app.calls.hideRecents(group.records.map(\.id)) }
     }
 
     private func row(_ group: CallsRecentGroup) -> some View {
@@ -1426,6 +1579,7 @@ struct CallsRecentsList: View {
 // MARK: Favourites
 
 struct CallsFavouritesList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @State private var picking = false
     @State private var editing = false
@@ -1437,7 +1591,7 @@ struct CallsFavouritesList: View {
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 if !favourites.isEmpty {
-                    Button(editing ? "Done" : "Edit") { withAnimation(.snappy) { editing.toggle() } }
+                    Button(editing ? "Done" : "Edit") { withAnimation(reduceMotion ? nil : .snappy) { editing.toggle() } }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         .padding(.horizontal, 14).frame(minHeight: 36)
                         .modulaGlass(in: Capsule(), interactive: true)
@@ -1722,10 +1876,13 @@ struct CallsContactsList: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .listSectionSpacing(4)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search name or @handle")
+            // Round 59: search is always a field below the title, never in its place.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search name or @handle")
             .overlay(alignment: .trailing) {
                 if showsIndex {
+                    // Round 59: kept clear of the floating dock so the bottom letters stay reachable.
                     CallsSectionIndex(letters: letters) { letter in proxy.scrollTo("section-\(letter)", anchor: .top) }
+                        .padding(.bottom, CallsHomeView.barClearance)
                 }
             }
         }
@@ -1734,11 +1891,7 @@ struct CallsContactsList: View {
     }
 
     private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline.weight(.bold))
-            .foregroundStyle(.primary)
-            .textCase(nil)
-            .accessibilityAddTraits(.isHeader)
+        ModulaSectionHeader(title: text, style: .caption)
     }
 
     /// Shared full-width swipeable segmented rail (edge fades), plus your contact labels.
@@ -1805,8 +1958,8 @@ struct CallsSectionIndex: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(letters, id: \.self) { letter in
-                Text(letter).font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary)
-                    .frame(width: 20, height: rowHeight)
+                Text(letter).font(.system(size: 11, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                    .frame(width: 22, height: rowHeight)
             }
         }
         .padding(.vertical, 6)
@@ -1974,7 +2127,9 @@ struct CallsContactCard: View {
     let contact: CallsContact
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirmBlock = false
+    @State private var showsAllCalls = false
 
     private var recents: [CallRecord] {
         app.calls.recents.filter { $0.conversationID == contact.conversationID || $0.other.id == contact.personID }
@@ -1984,12 +2139,14 @@ struct CallsContactCard: View {
     }
 
     var body: some View {
+        // Speed: filter the history once per render (it was filtered twice).
+        let history = recents
         NavigationStack {
             ScrollView {
                 VStack(spacing: 20) {
                     identity
                     actions
-                    if !recents.isEmpty { recentCalls }
+                    if !history.isEmpty { recentCalls(history) }
                     if !groups.isEmpty { sharedGroups }
                     CallsContactExtrasSection(contact: contact)
                     manage
@@ -2032,17 +2189,39 @@ struct CallsContactCard: View {
         }
     }
 
-    private var recentCalls: some View {
+    private func recentCalls(_ history: [CallRecord]) -> some View {
         section("Recent calls") {
-            ForEach(recents.prefix(6)) { record in
+            Text(CallCopy.historySummary(history))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(showsAllCalls ? Array(history) : Array(history.prefix(6))) { record in
                 HStack(spacing: 10) {
                     Image(systemName: record.mediaKind == .video ? "video" : (CallCopy.isMissed(record) ? "phone.down" : "phone"))
                         .frame(width: 22).foregroundStyle(.secondary)
-                    Text(CallCopy.historyTitle(record)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(CallCopy.historyTitle(record)).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        if let note = CallNotesStore.shared.note(for: record.id) {
+                            Label(note, systemImage: "note.text")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     Spacer(minLength: 8)
                     Text(record.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(minHeight: 36)
+                .transition(.opacity)
+            }
+            if history.count > 6 {
+                Button(showsAllCalls ? "Show fewer" : "Show all \(history.count)") {
+                    withAnimation(reduceMotion ? nil : .snappy) { showsAllCalls.toggle() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             }
         }
     }
@@ -2342,6 +2521,7 @@ struct CallsGreenCallButton: View {
 /// Apple Phone-style full-screen keypad. The field takes a numeric Modula call ID or, via the "@"
 /// key (or holding *), an @handle typed with the system keyboard with live search and avatars.
 struct CallsKeypad: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @AppStorage("calls.keypad.tones") private var tones = true
     @Environment(\.accessibilityReduceMotion) private var keypadReduceMotion
@@ -2396,8 +2576,8 @@ struct CallsKeypad: View {
         }
         .sheet(item: $speedDialDigit) { CallsSpeedDialPicker(digit: $0.id) }
         .sheet(isPresented: $showsPreferences) { CallsPreferencesSheet() }
-        .animation(.snappy(duration: 0.2), value: handleMode)
-        .animation(.snappy(duration: 0.15), value: entry.isEmpty)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: handleMode)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: entry.isEmpty)
         .accessibilityIdentifier("calls.keypad")
     }
 
@@ -2777,7 +2957,7 @@ struct CallIDSettingsRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Modula call ID").font(.headline)
                     Text(app.calls.capabilities.callIDs ? (app.calls.myCallID ?? "Not claimed") : "Coming soon")
-                        .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -2938,7 +3118,7 @@ struct ModulaConnectMark: View {
         .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
         .onAppear {
             guard animated, !reduceMotion else { return }
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.1)) { lit = true }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.7, dampingFraction: 0.8).delay(0.1)) { lit = true }
         }
         .accessibilityHidden(true)
     }
@@ -3507,6 +3687,7 @@ struct CallsPreferencesSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pickingBlock = false
     @State private var speedDigit: SpeedDigit?
+    @AppStorage(CallPictureInPicturePreference.key) private var autoPictureInPicture = true
 
     struct SpeedDigit: Identifiable { let id: String }
 
@@ -3525,6 +3706,14 @@ struct CallsPreferencesSheet: View {
                     .listRowBackground(CallsRowGlass())
                 } footer: {
                     Text("Used by swipe-to-call, Recently called and speed dial. Each contact can override it.")
+                }
+
+                Section {
+                    Toggle("Picture in Picture when you leave Modula", isOn: $autoPictureInPicture)
+                        .tint(.accentColor)
+                        .listRowBackground(CallsRowGlass())
+                } footer: {
+                    Text("During a video call, going home keeps the other person on screen in a floating window. You can always pop it out yourself with Pop out.")
                 }
 
                 Section {
@@ -3795,7 +3984,15 @@ final class ModulaNumberStore {
         }
     }
 
-    var shareLink: URL { URL(string: "https://modula.digital/n/\(state.number)")! }
+    /// Digits (and a leading +) only, percent-safe: a number typed with spaces, brackets or letters can never
+    /// crash the share sheet / QR code with a nil URL.
+    var shareLink: URL { Self.shareLink(for: state.number) }
+
+    nonisolated static func shareLink(for number: String) -> URL {
+        let cleaned = String(number.filter { $0.isASCII && ($0.isNumber || $0 == "+") })
+        let base = URL(string: "https://modula.digital/n/")!
+        return cleaned.isEmpty ? base : base.appendingPathComponent(cleaned)
+    }
 
     func regenerate() {
         adopt(Self.generate())
@@ -3938,9 +4135,9 @@ struct ModulaNumberSheet: View {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 650))
             HapticEngine.shared.play(.success)
-            withAnimation(.easeOut(duration: 0.25)) { glow = true }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { glow = true }
             try? await Task.sleep(for: .milliseconds(700))
-            withAnimation(.easeOut(duration: 0.6)) { glow = false }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.6)) { glow = false }
         }
         app.navigation.flash("New number: \(ModulaNumberStore.grouped(number))", symbol: "arrow.clockwise")
     }
@@ -3996,10 +4193,10 @@ struct ModulaNumberSheet: View {
             actionButton(copied ? "Copied" : "Copy", copied ? "checkmark" : "doc.on.doc", bounce: 0) {
                 UIPasteboard.general.string = store.number
                 app.navigation.flash("Number copied", symbol: "doc.on.doc")
-                withAnimation(.snappy) { copied = true }
+                withAnimation(reduceMotion ? nil : .snappy) { copied = true }
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.6))
-                    withAnimation(.snappy) { copied = false }
+                    withAnimation(reduceMotion ? nil : .snappy) { copied = false }
                 }
             }
             ShareLink(item: store.shareLink, subject: Text("My Modula Number"),
@@ -4109,7 +4306,7 @@ struct ModulaNumberSheet: View {
                 .keyboardType(model.secretKind == .code ? .numberPad : .default)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                Button { withAnimation(.snappy) { revealSecret.toggle() } } label: {
+                Button { withAnimation(reduceMotion ? nil : .snappy) { revealSecret.toggle() } } label: {
                     Image(systemName: revealSecret ? "eye.slash" : "eye")
                         .contentTransition(.symbolEffect(.replace))
                         .foregroundStyle(.secondary)
@@ -4128,7 +4325,7 @@ struct ModulaNumberSheet: View {
                         .frame(height: 4)
                 }
             }
-            .animation(.snappy, value: hint.level)
+            .animation(reduceMotion ? nil : .snappy, value: hint.level)
             Text(hint.text).font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
@@ -4150,7 +4347,7 @@ struct ModulaNumberSheet: View {
 
     private var temporarySection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ModulaNumberSectionHeader(title: "Temporary numbers")
+            ModulaSectionHeader(title: "Temporary numbers", style: .caption).padding(.leading, 16)
             ForEach(store.temporaries) { temp in
                 ModulaTemporaryNumberCard(temp: temp) {
                     UIPasteboard.general.string = temp.number
@@ -4270,22 +4467,13 @@ struct ModulaNumberCard<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let header { ModulaNumberSectionHeader(title: header) }
+            if let header { ModulaSectionHeader(title: header, style: .caption).padding(.leading, 16) }
             VStack(spacing: 0) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             if let footer { ModulaNumberSectionFooter(text: footer) }
         }
-    }
-}
-
-struct ModulaNumberSectionHeader: View {
-    let title: String
-    var body: some View {
-        Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            .padding(.leading, 16)
-            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -4326,7 +4514,7 @@ struct ModulaNumberDigits: View {
                         .contentTransition(reduceMotion || hidden ? .opacity : .numericText(value: Double(char.wholeNumberValue ?? 0)))
                         .animation(reduceMotion ? .easeInOut(duration: 0.2)
                                    : .spring(response: 0.55, dampingFraction: 0.78).delay(Double(index) * 0.045), value: shown)
-                        .animation(.easeInOut(duration: 0.25), value: hidden)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: hidden)
                 }
             }
         }
@@ -4378,6 +4566,7 @@ enum ModulaNumberSecretStrength {
 
 /// Temporary number as a glass card with a countdown ring (time or uses left).
 struct ModulaTemporaryNumberCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let temp: ModulaNumberStore.Temporary
     let onCopy: () -> Void
     let onDelete: () -> Void
@@ -4392,7 +4581,7 @@ struct ModulaTemporaryNumberCard: View {
                     Circle().trim(from: 0, to: left)
                         .stroke(Color.primary, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .rotationEffect(.degrees(-90))
-                        .animation(.easeInOut(duration: 0.6), value: left)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: left)
                     Image(systemName: temp.expires != nil ? "clock" : "number")
                         .font(.caption.weight(.semibold))
                 }
@@ -4409,10 +4598,10 @@ struct ModulaTemporaryNumberCard: View {
                 if temp.isActive {
                     Button {
                         onCopy()
-                        withAnimation(.snappy) { copied = true }
+                        withAnimation(reduceMotion ? nil : .snappy) { copied = true }
                         Task { @MainActor in
                             try? await Task.sleep(for: .seconds(1.4))
-                            withAnimation(.snappy) { copied = false }
+                            withAnimation(reduceMotion ? nil : .snappy) { copied = false }
                         }
                     } label: {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")

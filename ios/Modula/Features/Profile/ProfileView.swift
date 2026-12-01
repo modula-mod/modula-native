@@ -17,6 +17,9 @@ struct ProfileView: View {
     @State private var editingHighlight: StoryHighlightRef?
     /// Raw content offset: drives the top-bar title so it only appears once the big name is under it.
     @State private var scrollOffset: CGFloat = 0
+    /// Round 15: the own-profile checklist card, hidden for good once dismissed.
+    @AppStorage("profile.strength.dismissed.v1") private var strengthDismissed = false
+    @State private var mutualsMemo = ProfileMutualsMemo()
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
@@ -241,7 +244,8 @@ struct ProfileView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ModulaScrollProgressReader()
                         .modulaScrollsToTopOnReselect(.profile)
-                    content
+                    // Crash fix (30 Nov logs): type-erased so the chrome's concrete view type stays shallow.
+                    AnyView(content)
                         .padding(.top, -(ProfileFullBleedMetrics.windowSafeAreaTop + 44))
                         // Clear the tab bar + home indicator so the last post never hides under chrome.
                         .padding(.bottom, shellChromeMetrics.contentBottomInset + 64)
@@ -250,6 +254,8 @@ struct ProfileView: View {
             .modulaScrollProgressTracking(collapseDistance: 96, progress: $headerProgress)
             .modulaSoftScrollEdge()
             .modulaFreezesScrollDuringReactions()
+            // Round 13: Back to top once you're a couple of screens into the posts.
+            .modulaBackToTop(.profile, identifier: "profile.backToTop")
             .modifier(ProfileTopEdgeEffectHidden())
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
@@ -309,12 +315,15 @@ struct ProfileView: View {
             // One progressive top blur for the whole page: strongest at the very top, fading to
             // clear, identical at rest and while scrolling. When the tabs pin it simply grows to
             // sit under them; the tabs are drawn above it, crisp on their own glass.
-            ProfileTopProgressiveBlur(
-                height: ProfileFullBleedMetrics.windowSafeAreaTop + 44
-                    + (shelfPinned ? ProfileTopProgressiveBlur.pinnedShelfExtent : ProfileTopProgressiveBlur.restingFade),
+            ModulaEdgeBlur(
+                edge: .top,
                 tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                extendsIntoSafeArea: false,
+                solid: 0.45,
                 reduceTransparency: navReduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
+            .frame(height: ProfileFullBleedMetrics.windowSafeAreaTop + 44
+                    + (shelfPinned ? ModulaEdgeBlur.pinnedShelfExtent : ModulaEdgeBlur.restingFade))
             // The cover bleeds to the top edge at rest: the blur only fades in once the cover's
             // bottom scrolls up under the header (Andy t195u).
             .opacity(shelfPinned ? 1 : topBlurOpacity)
@@ -328,7 +337,7 @@ struct ProfileView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: shelfPinned)
+        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.15), value: shelfPinned)
         .ignoresSafeArea(edges: .top)
         .modulaCanvas()
         .environment(\.profileAccentColor, profile?.presentation.accent?.color)
@@ -531,10 +540,32 @@ struct ProfileView: View {
 
     // MARK: - Overview
 
+    // Crash fix (30 Nov device logs, EXC_BAD_ACCESS stack-guard in
+    // swift_getTypeByMangledName under ProfileView.overview / metrics): the overview's single
+    // giant nested view type overflowed the main-thread stack while its metadata was demangled
+    // (and Debug frames held it all inline). Each block is now its own AnyView-erased subtree.
     private func overview(_ profile: ModulaProfile) -> some View {
         LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-            hero(profile)
+            AnyView(hero(profile))
 
+            AnyView(overviewDetails(profile))
+
+            Section {
+                AnyView(shelfContent(profile))
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.leading, leadingInteractionInset)
+                    .padding(.trailing, trailingInteractionInset)
+                    .padding(.top, 8)
+            } header: {
+                AnyView(shelfBar(profile))
+            }
+        }
+        .task(id: profile.id) {
+            await loadMutuals(profile)
+        }
+    }
+
+    private func overviewDetails(_ profile: ModulaProfile) -> some View {
             VStack(alignment: .leading, spacing: 14) {
                 if app.profile.visitorPreviewActive, isOwnProfile {
                     ProfileVisitorPreviewBanner {
@@ -560,13 +591,32 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                metrics(profile)
+                AnyView(metrics(profile))
                     .modulaPageEntrance(delay: 0.08)
 
-                heroActions(profile)
+                AnyView(heroActions(profile))
                     .modulaPageEntrance(delay: 0.1)
 
-                highlights(profile)
+                if isOwnProfile, !app.profile.visitorPreviewActive, !strengthDismissed {
+                    let strength = ProfileStrength.evaluate(profile)
+                    if !strength.isComplete {
+                        ProfileStrengthCard(strength: strength, onAction: { step in
+                            HapticEngine.shared.play(.selection)
+                            if step == .firstPost {
+                                app.navigation.flash("Tap + to share your first post", symbol: "square.and.pencil")
+                            } else {
+                                openSection(.edit)
+                            }
+                        }, onDismiss: {
+                            withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy) { strengthDismissed = true }
+                            HapticEngine.shared.play(.selection)
+                        })
+                        .transition(.opacity)
+                        .modulaPageEntrance(delay: 0.11)
+                    }
+                }
+
+                AnyView(highlights(profile))
                     .modulaPageEntrance(delay: 0.12)
 
                 // Levels & badges wait on Greenfield: flag-gated and fed `nil` until a producer exists.
@@ -596,27 +646,25 @@ struct ProfileView: View {
                         .modulaPageEntrance(delay: 0.15)
                 }
 
-                linksPreviewSection(profile)
+                // Round 43: 12-week posting heatmap from the posts already loaded (memoised per profile).
+                if session.posts.items.count >= 3 {
+                    let activity = ProfileActivity.grid(
+                        for: String(describing: profile.id),
+                        posts: session.posts.items.map { (id: $0.id, createdAt: $0.createdAt) }
+                    )
+                    if activity.total >= 3 {
+                        ProfileActivityGridView(grid: activity)
+                            .modulaPageEntrance(delay: 0.16)
+                    }
+                }
+
+                AnyView(linksPreviewSection(profile))
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.leading, leadingInteractionInset)
             .padding(.trailing, trailingInteractionInset)
             .padding(.top, 14)
             .padding(.bottom, 14)
-
-            Section {
-                shelfContent(profile)
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.leading, leadingInteractionInset)
-                    .padding(.trailing, trailingInteractionInset)
-                    .padding(.top, 8)
-            } header: {
-                shelfBar(profile)
-            }
-        }
-        .task(id: profile.id) {
-            await loadMutuals(profile)
-        }
     }
 
     private func hero(_ profile: ModulaProfile) -> some View {
@@ -791,10 +839,16 @@ struct ProfileView: View {
         let mine = app.profile.session(for: .me, handleHint: accountHandle).following.items
         let theirs = session.followers.items
         guard !mine.isEmpty, !theirs.isEmpty else { return [] }
-        let followed = Set(mine.map { $0.handle.lowercased() })
-        return theirs.filter {
-            followed.contains($0.handle.lowercased())
-                && $0.handle.caseInsensitiveCompare(accountHandle) != .orderedSame
+        // Speed (round 15): this ran on every body pass — and scrolling the header re-runs the body —
+        // lower-casing and hashing both lists each time. Memoised on the lists' identity.
+        let key = ProfileMutualsMemo.Key(mine: mine.count, mineLast: mine.last?.id, theirs: theirs.count,
+                                         theirsFirst: theirs.first?.id, theirsLast: theirs.last?.id, viewer: accountHandle)
+        return mutualsMemo.value(for: key) {
+            let followed = Set(mine.map { $0.handle.lowercased() })
+            return theirs.filter {
+                followed.contains($0.handle.lowercased())
+                    && $0.handle.caseInsensitiveCompare(accountHandle) != .orderedSame
+            }
         }
     }
 
@@ -832,7 +886,7 @@ struct ProfileView: View {
     // MARK: - Sticky shelf (Posts / Media / Modules / Saved·Liked)
 
     private var shelfTabs: [ProfileShelfTab] {
-        isOwnProfile ? [.posts, .replies, .media, .reels, .modules, .liked, .saved] : [.posts, .replies, .media, .reels, .modules, .liked]
+        ProfileShelfTab.visible(isOwnProfile: isOwnProfile)
     }
 
     @State private var shelfPinned = false
@@ -899,7 +953,7 @@ struct ProfileView: View {
             }
         }
         .id(selected)
-        .transition(.asymmetric(
+        .transition(ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 10)),
             removal: .opacity
         ))
@@ -916,9 +970,11 @@ struct ProfileView: View {
     }
 
     private func postsShelf(_ profile: ModulaProfile, mediaOnly: Bool, videoOnly: Bool = false) -> some View {
-        let all = ProfilePinnedOrdering.pinnedFirst(session.posts.items.isEmpty ? session.overviewPreviewPosts : session.posts.items)
-        let media = mediaOnly ? all.filter { $0.hasMedia } : all
-        let items = videoOnly ? media.filter { [.video, .movie].contains($0.kind) || $0.media.contains(where: \.isVideo) } : media
+        let items = ProfilePostFilter.items(
+            session.posts.items.isEmpty ? session.overviewPreviewPosts : session.posts.items,
+            mediaOnly: mediaOnly,
+            videoOnly: videoOnly
+        )
         return VStack(alignment: .leading, spacing: 12) {
             if items.isEmpty {
                 if case .loading = session.posts.loadState {
@@ -1106,7 +1162,7 @@ struct ProfileView: View {
                 }
             }
             .id(selected)
-            .transition(.asymmetric(
+            .transition(ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
                 insertion: .opacity.combined(with: .offset(y: 10)),
                 removal: .opacity
             ))
@@ -1688,7 +1744,9 @@ struct ProfileView: View {
     }
 
     private func refreshCurrent() async {
-        await app.profile.refresh(
+        // refresh() already fetched and applied the first posts page above, so
+        // fetching it again here was the same GET twice, back-to-back.
+        let postsFresh = await app.profile.refresh(
             identity,
             handleHint: userID,
             accountHandle: accountHandle,
@@ -1697,7 +1755,9 @@ struct ProfileView: View {
         guard let handle = profile?.handle ?? accountHandle ?? userID else { return }
         switch section {
         case .posts:
-            await app.profile.refreshPosts(identity, handle: handle)
+            if !postsFresh {
+                await app.profile.refreshPosts(identity, handle: handle)
+            }
         case .modules:
             await app.profile.loadModulesIfNeeded(
                 identity,
@@ -2001,11 +2061,22 @@ private struct ProfileActivityShareView: UIViewControllerRepresentable {
 }
 
 /// Sticky profile shelf tabs. Posts / Media / Modules are real data; Saved (own) opens
-/// the Saved library; Liked (others) is a stub until likes are public.
-private enum ProfileShelfTab: String, Hashable, Identifiable {
+/// the Saved library. Replies and Likes need API support that doesn't exist yet.
+enum ProfileShelfTab: String, Hashable, Identifiable {
     case posts, replies, media, reels, modules, saved, liked
 
     var id: String { rawValue }
+
+    /// Capability-gated: Replies and Likes were always-empty placeholder tabs (profile posts
+    /// carry no parent field and likes aren't public). They come back when the API says so.
+    static func visible(isOwnProfile: Bool, repliesAvailable: Bool = false, publicLikesAvailable: Bool = false) -> [ProfileShelfTab] {
+        var tabs: [ProfileShelfTab] = [.posts]
+        if repliesAvailable { tabs.append(.replies) }
+        tabs += [.media, .reels, .modules]
+        if publicLikesAvailable { tabs.append(.liked) }
+        if isOwnProfile { tabs.append(.saved) }
+        return tabs
+    }
 
     var title: String {
         switch self {
@@ -2036,8 +2107,6 @@ private enum ProfileShelfTab: String, Hashable, Identifiable {
 }
 
 
-/// Profile uses the shared top progressive blur.
-private typealias ProfileTopProgressiveBlur = ModulaTopProgressiveBlur
 
 
 /// The system top scroll-edge blur also covered the pinned tabs (they sit right under the

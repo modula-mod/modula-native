@@ -28,16 +28,7 @@ struct ModulaGlassSheetScaffold<Content: View>: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 38, height: 38)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .modulaGlass(in: Circle(), interactive: true, specular: true)
-                    .accessibilityLabel("Close")
+                    ModulaCloseButton(size: 38)
                     .accessibilityIdentifier("\(identifier).close")
                 }
                 content()
@@ -99,30 +90,6 @@ struct ModulaGlassToggleRow: View {
 }
 
 /// Glass action row: icon, title, optional detail and a chevron.
-struct ModulaGlassActionRow: View {
-    let title: String
-    var detail: String?
-    var symbol: String
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ModulaGlassSheetIcon(symbol: symbol)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
-                }
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 struct ModulaGlassSheetIcon: View {
     let symbol: String
     @Environment(AppEnvironment.self) private var app
@@ -206,7 +173,7 @@ struct HomeSummarySheet: View {
                             if i > 0 { ModulaGlassRowDivider() }
                             HStack(spacing: 12) {
                                 ModulaAvatar(initials: String(name.prefix(2)).uppercased(), size: 32, name: name)
-                                Text(name).font(.body.weight(.medium)).lineLimit(1)
+                                Text(name).font(.body.weight(.medium)).lineLimit(2)
                                 Spacer()
                                 if i == 0 { Image(systemName: "crown.fill").foregroundStyle(.yellow).accessibilityLabel("Most posts") }
                             }
@@ -278,17 +245,18 @@ struct HomeFeedsSheet: View {
                 .accessibilityIdentifier("home.feeds.hide-modules")
             }
             ModulaGlassSheetSection {
-                ModulaGlassActionRow(title: "Manage following", detail: "Find people to follow or unfollow", symbol: "person.2") {
+                ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true) {
                     dismiss()
                     app.navigation.open(.discover(.people))
                     HapticEngine.shared.play(.navigation)
                 }
                 .accessibilityIdentifier("home.feeds.following")
                 ModulaGlassRowDivider()
-                ModulaGlassActionRow(
+                ModulaListRow(
                     title: "Muted words",
-                    detail: app.home.mutedWords.isEmpty ? "Hide posts that mention a word or #tag" : "\(app.home.mutedWords.count) muted",
-                    symbol: "text.badge.xmark"
+                    subtitle: app.home.mutedWords.isEmpty ? "Hide posts that mention a word or #tag" : "\(app.home.mutedWords.count) muted",
+                    symbol: "text.badge.xmark",
+                    insets: true
                 ) {
                     dismiss()
                     app.navigation.open(.settings(.safety(.muted)))
@@ -315,7 +283,8 @@ struct HomeFeedsSheet: View {
                     .background(Circle().fill(selected ? AnyShapeStyle(accent.gradient) : AnyShapeStyle(accent.opacity(0.12))))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(feed.heroSubtitle).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(feed.feedBlurb).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                    // No truncation: the blurb wraps to as many lines as it needs (was cut at two).
+                    Text(feed.feedBlurb).font(.caption2).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -375,6 +344,19 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case focus, decide, quote, breathe, water, yearProgress
     case habit, calculator, converter, photoFrame
     case molibooCare, drafts
+    case trending
+    /// Round 16: on-device Mood journal and Tally counter (BoardRound16Widgets.swift).
+    case mood, tally
+    /// Round 19: Sticky note and Next Event (BoardRound19Widgets.swift).
+    case sticky, nextEvent
+    /// Round 29: Dice and Moon phase (BoardRound29Widgets.swift).
+    case dice, moonPhase
+    /// Round 40: Month calendar and Weekend countdown (BoardRound40Widgets.swift).
+    case month, weekend
+    /// Round 48: Checklist and Day (BoardRound48Widgets.swift).
+    case checklist, dayLeft
+    /// Round 56: Week number and Days since (BoardRound56Widgets.swift).
+    case weekNumber, daysSince
     var id: Self { self }
 
     var title: String {
@@ -409,6 +391,19 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: "Photo Frame"
         case .molibooCare: "Moliboo Care"
         case .drafts: "Drafts"
+        case .trending: "Trending"
+        case .mood: "Mood"
+        case .tally: "Tally"
+        case .sticky: "Sticky"
+        case .nextEvent: "Next Event"
+        case .dice: "Dice"
+        case .moonPhase: "Moon"
+        case .month: "Month"
+        case .weekend: "Weekend"
+        case .checklist: "Checklist"
+        case .dayLeft: "Day"
+        case .weekNumber: "Week"
+        case .daysSince: "Since"
         }
     }
 
@@ -444,6 +439,19 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: "photo.fill"
         case .molibooCare: "heart.fill"
         case .drafts: "doc.text.fill"
+        case .trending: "number"
+        case .mood: "face.smiling"
+        case .tally: "plus.forwardslash.minus"
+        case .sticky: "note"
+        case .nextEvent: "calendar.badge.clock"
+        case .dice: "die.face.5"
+        case .moonPhase: "moonphase.waxing.gibbous"
+        case .month: "calendar"
+        case .weekend: "sun.max"
+        case .checklist: "checklist"
+        case .dayLeft: "sun.horizon"
+        case .weekNumber: "calendar.badge.clock"
+        case .daysSince: "calendar.badge.checkmark"
         }
     }
 
@@ -452,7 +460,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .clock: "Analog or digital, with seconds"
         case .worldClock: "Three cities at a glance"
         case .activity: "Your time in Modula today"
-        case .weather: "Forecast (needs location, coming soon)"
+        case .weather: "Forecast (needs a weather service, coming soon)"
         case .today: "Date, week and day progress"
         case .notes: "A note you pin to the Board"
         case .battery: "Battery level and charging"
@@ -461,8 +469,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .streak: "Days in a row"
         case .quickActions: "Write, search, chats, calls"
         case .modules: "Jump into your modules"
-        case .nowPlaying: "Music controls (coming soon)"
-        case .photos: "On this day (coming soon)"
+        case .nowPlaying: "Apple Music: what's playing, with controls"
+        case .photos: "On this day: a photo from past years"
         case .countdown: "Days until something good"
         case .stopwatch: "Start, stop, lap"
         case .callsFavourites: "Call your favourites"
@@ -479,6 +487,19 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: "A photo from your library"
         case .molibooCare: "Streak, coins and your next achievement"
         case .drafts: "Unfinished posts — pick up where you left off"
+        case .trending: "Top tags people are posting right now"
+        case .mood: "Log how today feels, see your week"
+        case .tally: "Count anything — tap +, hold to reset"
+        case .sticky: "A coloured sticky note, a little tilted"
+        case .nextEvent: "Your next calendar event and how soon it is"
+        case .dice: "Tap to roll two dice"
+        case .moonPhase: "Tonight's moon phase and the next full moon"
+        case .month: "This month at a glance, today highlighted"
+        case .weekend: "How long until the weekend"
+        case .checklist: "Up to five things for today — tap to tick"
+        case .dayLeft: "How much of your waking day is left"
+        case .weekNumber: "Week number, day of the week and weeks left this year"
+        case .daysSince: "Days since a date you pick"
         }
     }
 
@@ -502,6 +523,21 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .photoFrame: [.small, .medium, .large, .tall, .circle]
         case .molibooCare: [.small, .medium]
         case .drafts: [.medium]
+        case .trending: [.medium, .large]
+        case .mood: [.medium, .small, .large, .circle, .pill]
+        case .tally: [.small, .circle, .medium, .pill]
+        case .sticky: [.small, .medium, .large, .tall]
+        case .nextEvent: [.medium, .small, .large, .pill]
+        case .dice: [.small, .medium, .circle, .pill]
+        case .moonPhase: [.small, .circle, .medium, .large, .pill]
+        case .month: [.large, .small, .medium, .circle, .pill, .tall]
+        case .weekend: [.small, .medium, .circle, .pill]
+        case .checklist: [.medium, .small, .large, .tall, .circle, .pill]
+        case .dayLeft: [.small, .medium, .circle, .pill]
+        case .weekNumber: [.small, .circle, .medium, .pill]
+        case .daysSince: [.small, .circle, .medium, .pill]
+        case .photos: [.small, .medium, .large, .tall, .circle]
+        case .nowPlaying: [.medium, .small, .large, .pill]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -509,7 +545,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     var defaultSize: BoardWidgetSize { sizes[0] }
 
     /// Widgets whose data source isn't available yet show an honest placeholder.
-    var isGated: Bool { self == .weather || self == .nowPlaying || self == .photos }
+    var isGated: Bool { self == .weather }
 }
 
 struct BoardWidget: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -531,6 +567,18 @@ struct BoardPage: Codable, Identifiable, Equatable, Sendable {
 }
 
 struct BoardLayout: Codable, Equatable, Sendable {
+    /// Moves a widget to the end of another page. False when either is missing or it's already there.
+    @discardableResult
+    mutating func moveWidget(_ id: String, toPage pageID: String) -> Bool {
+        guard let to = pages.firstIndex(where: { $0.id == pageID }),
+              let from = pages.firstIndex(where: { page in page.widgets.contains { $0.id == id } }),
+              from != to,
+              let j = pages[from].widgets.firstIndex(where: { $0.id == id }) else { return false }
+        let moving = pages[from].widgets.remove(at: j)
+        pages[to].widgets.append(moving)
+        return true
+    }
+
     var pages: [BoardPage]
     /// "spectral" or a nature scene raw value; "none" for the plain canvas.
     var wallpaper = "spectral"
@@ -645,13 +693,35 @@ final class BoardStore {
     }
 
     private func save() {
+        pendingSave?.cancel()
+        pendingSave = nil
         if let data = try? JSONEncoder().encode(layout) { UserDefaults.standard.set(data, forKey: Self.key) }
+    }
+
+    /// Speed: a live drag reorders on every slot crossing, and each step used to JSON-encode the whole Board
+    /// into UserDefaults on the main thread. Saves are now coalesced (one write ~0.35 s after the last change)
+    /// and flushed when the app leaves the foreground, so nothing is lost.
+    private var pendingSave: Task<Void, Never>?
+
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        pendingSave = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            self?.save()
+        }
+    }
+
+    /// Writes any coalesced change now (background / scene phase changes, tests).
+    func flush() {
+        guard pendingSave != nil else { return }
+        save()
     }
 
     func mutate(_ change: (inout BoardLayout) -> Void) {
         change(&layout)
         if layout.pages.isEmpty { layout.pages = [BoardPage(name: "Board", widgets: [])] }
-        save()
+        scheduleSave()
     }
 
     func add(_ widget: BoardWidget, page: Int) {
@@ -659,8 +729,43 @@ final class BoardStore {
     }
 
     func remove(_ id: String) {
+        var removed: RemovedWidget?
+        for page in layout.pages {
+            if let j = page.widgets.firstIndex(where: { $0.id == id }) { removed = RemovedWidget(widget: page.widgets[j], pageID: page.id, index: j) }
+        }
         mutate { layout in for i in layout.pages.indices { layout.pages[i].widgets.removeAll { $0.id == id } } }
+        lastRemoved = removed
     }
+
+    // MARK: Undo remove (a removed widget, its page and slot, kept until the next removal or Undo)
+
+    struct RemovedWidget: Equatable, Sendable {
+        let widget: BoardWidget
+        let pageID: String
+        let index: Int
+    }
+
+    private(set) var lastRemoved: RemovedWidget?
+
+    /// Puts the last removed widget back where it was (or on the first page if its page is gone).
+    @discardableResult
+    func undoRemove() -> Bool {
+        guard let removed = lastRemoved else { return false }
+        lastRemoved = nil
+        guard widget(removed.widget.id) == nil else { return false }
+        mutate { layout in
+            if let p = layout.pages.firstIndex(where: { $0.id == removed.pageID }) {
+                layout.pages[p].widgets.insert(removed.widget, at: min(max(removed.index, 0), layout.pages[p].widgets.count))
+            } else if !layout.pages.isEmpty {
+                layout.pages[0].widgets.append(removed.widget)
+            } else {
+                layout.pages = [BoardPage(name: "Board", widgets: [removed.widget])]
+            }
+        }
+        return true
+    }
+
+    func clearUndo() { lastRemoved = nil }
 
     func update(_ widget: BoardWidget) {
         mutate { layout in
@@ -709,6 +814,9 @@ final class BoardStore {
 
     func reset() { mutate { $0 = .default } }
 
+    /// Undo for Delete Page / Reset Board: puts a whole earlier layout back.
+    func restore(_ snapshot: BoardLayout) { mutate { $0 = snapshot } }
+
     // MARK: Stopwatches (model state, so edit mode / page swipes / relaunch don't reset them)
 
     private static let stopwatchKey = "board.stopwatch.v1"
@@ -749,6 +857,7 @@ final class BoardStore {
     }
 
     func appResigned() {
+        flush()
         guard let since = activeSince else { return }
         activeSince = nil
         let key = "board.activity.\(Self.dayKey(Date()))"
@@ -792,16 +901,27 @@ enum BoardGridPacker {
         return result
     }
 
+    /// Occupancy is one bitmask per row (no `Set<[Int]>` heap allocations per cell). A widget wider than the
+    /// grid is clamped to the grid width instead of trapping on an empty `0...(columns - w)` range.
     static func pack(_ widgets: [BoardWidget], columns: Int = 4) -> (slots: [String: Slot], rows: Int) {
-        var occupied = Set<[Int]>()
+        let columns = min(max(columns, 1), 63)
+        var occupied: [UInt64] = []
         var slots: [String: Slot] = [:]
+        slots.reserveCapacity(widgets.count)
         var rows = 0
         for widget in widgets {
-            let (w, h) = widget.size.span
+            let w = min(max(widget.size.span.0, 1), columns)
+            let h = max(widget.size.span.1, 1)
+            let rowMask: UInt64 = (UInt64(1) << UInt64(w)) - 1
             var y = 0
             search: while true {
-                for x in 0...(columns - w) where fits(x, y, w, h, occupied) {
-                    for dx in 0..<w { for dy in 0..<h { occupied.insert([x + dx, y + dy]) } }
+                if occupied.count < y + h { occupied.append(contentsOf: repeatElement(0, count: y + h - occupied.count)) }
+                for x in 0...(columns - w) {
+                    let mask = rowMask << UInt64(x)
+                    var free = true
+                    for dy in 0..<h where occupied[y + dy] & mask != 0 { free = false; break }
+                    guard free else { continue }
+                    for dy in 0..<h { occupied[y + dy] |= mask }
                     slots[widget.id] = Slot(x: x, y: y, w: w, h: h)
                     rows = max(rows, y + h)
                     break search
@@ -810,11 +930,6 @@ enum BoardGridPacker {
             }
         }
         return (slots, rows)
-    }
-
-    private static func fits(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ occupied: Set<[Int]>) -> Bool {
-        for dx in 0..<w { for dy in 0..<h where occupied.contains([x + dx, y + dy]) { return false } }
-        return true
     }
 }
 
@@ -873,6 +988,7 @@ struct BoardWidgetChrome<Content: View>: View {
     let size: BoardWidgetSize
     var tint: String = "glass"
     @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         GeometryReader { geo in
@@ -885,9 +1001,21 @@ struct BoardWidgetChrome<Content: View>: View {
                 .scaleEffect(scale)
                 .frame(width: fitted.width, height: fitted.height)
                 .background { BoardTint(rawValue: tint)?.fill }
+                // Round 19: on wallpapers (forced dark) plain glass gets a smoky tint and a soft top sheen,
+                // so faces read clearly over bright wallpaper patches.
+                .background {
+                    if tint == "glass" && scheme == .dark {
+                        ZStack {
+                            Color.black.opacity(0.22)
+                            LinearGradient(colors: [Color.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center)
+                        }
+                    }
+                }
                 .clipShape(shape)
                 .modulaGlass(in: shape, interactive: false)
                 .overlay(shape.boardHairline(Color.white.opacity(0.14), lineWidth: 0.7))
+                // Round 8: light travelling round the glass edge (moves at Full only; a still highlight otherwise).
+                .modulaGlassShimmer(shape, tint: .white.opacity(0.9), lineWidth: 1, movesOnlyAtFull: true)
                 .contentShape(shape)
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
         }
@@ -909,7 +1037,8 @@ struct BoardFaceHeader: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: symbol).font(.system(size: 12, weight: .bold))
-            Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            // Round 40: wraps onto a second line instead of shrinking or cutting off.
+            Text(title).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let trailing {
                 Text(trailing).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
@@ -955,11 +1084,29 @@ struct BoardWidgetView: View {
             case .yearProgress: BoardYearFace(size: size)
             case .habit: BoardHabitFace(size: size, widgetID: widget.id, title: widget.setting("title", "Read 10 pages"))
             case .calculator: BoardCalculatorFace(size: size)
-            case .converter: BoardConverterFace(size: size, category: widget.setting("category", "length"))
+            case .converter: BoardConverterFace(size: size, category: widget.setting("category", "length"), widgetID: widget.id)
             case .photoFrame: BoardPhotoFrameFace(size: size, widgetID: widget.id)
             case .molibooCare: BoardMolibooCareFace(size: size)
             case .drafts: BoardDraftsFace(size: size)
-            case .weather, .nowPlaying, .photos: BoardGatedFace(kind: shownKind, size: size)
+            case .trending: BoardTrendingFace(size: size)
+            case .mood: BoardMoodFace(size: size)
+            case .tally: BoardTallyFace(size: size, widgetID: widget.id, title: widget.setting("title", "Tally"))
+            case .sticky: BoardStickyFace(size: size, widgetID: widget.id, text: widget.setting("text", ""),
+                                          paper: BoardStickyPaper(rawValue: widget.setting("paper", "lemon")) ?? .lemon)
+            case .nextEvent: BoardNextEventFace(size: size)
+            case .dice: BoardDiceFace(size: size)
+            case .moonPhase: BoardMoonFace(size: size)
+            case .month: BoardMonthFace(size: size)
+            case .weekend: BoardWeekendFace(size: size)
+            case .checklist: BoardChecklistFace(size: size, widgetID: widget.id, itemsSetting: widget.setting("items", ""),
+                                                daily: widget.setting("daily", "1") == "1")
+            case .dayLeft: BoardDayLeftFace(size: size, startHour: Int(widget.setting("start", "7")) ?? 7,
+                                            endHour: Int(widget.setting("end", "23")) ?? 23)
+            case .weekNumber: BoardWeekFace(size: size)
+            case .daysSince: BoardSinceFace(size: size, title: widget.setting("title", "Since"), start: widget.setting("date", ""))
+            case .photos: BoardMemoriesFace(size: size)
+            case .nowPlaying: BoardNowPlayingFace(size: size)
+            case .weather: BoardGatedFace(kind: shownKind, size: size)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1012,9 +1159,11 @@ struct BoardClockFace: View {
     let style: String
     let size: BoardWidgetSize
     var showsSeconds = true
+    /// Round 29 speed: no per-second ticks while the app isn't active.
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: showsSeconds ? 1 : 30)) { ctx in
+        TimelineView(.periodic(from: .now, by: showsSeconds && scenePhase == .active ? 1 : 30)) { ctx in
             let now = ctx.date
             switch BoardFamily(size) {
             case .inline:
@@ -1124,7 +1273,7 @@ struct BoardWorldClock: View {
                 HStack(spacing: 18) {
                     ForEach(cities.prefix(3), id: \.identifier) { tz in
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(Self.city(tz)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(Self.city(tz)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(2)
                             Text(time(now, tz)).font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit()
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1300,8 +1449,25 @@ struct BoardActivityFace: View {
 
 struct BoardStreakFace: View {
     let size: BoardWidgetSize
+    /// Round 8: confetti the first time the streak reaches 3, 7, 14, 30… days.
+    @State private var milestone = 0
+
     var body: some View {
         let streak = max(BoardStore.shared.streak, MascotProgressStore.shared.streak)
+        content(streak)
+            .modulaBurst(trigger: milestone, style: BoardFamily(size) == .round ? .stars : .confetti)
+            .task(id: streak) {
+                let key = "board.streak.celebrated"
+                guard let hit = ModulaMilestones.newlyReached(streak, among: ModulaMilestones.streakDays,
+                                                              celebrated: UserDefaults.standard.integer(forKey: key)) else { return }
+                UserDefaults.standard.set(hit, forKey: key)
+                try? await Task.sleep(for: .milliseconds(600))
+                milestone = hit
+            }
+    }
+
+    @ViewBuilder
+    private func content(_ streak: Int) -> some View {
         switch BoardFamily(size) {
         case .wide, .big, .tall:
             VStack(alignment: .leading, spacing: 12) {
@@ -1472,6 +1638,7 @@ struct BoardNotesFace: View {
 }
 
 struct BoardMolibooFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: BoardWidgetSize
     @State private var pets = 0
     @State private var bounce = false
@@ -1481,7 +1648,7 @@ struct BoardMolibooFace: View {
     var body: some View {
         face
             .scaleEffect(bounce ? 1.08 : 1, anchor: .bottom)
-            .animation(.spring(response: 0.22, dampingFraction: 0.42), value: bounce)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.42), value: bounce)
             .overlay(alignment: .top) {
                 if let reaction {
                     Text(reaction)
@@ -1501,16 +1668,18 @@ struct BoardMolibooFace: View {
                 bounce = true
                 HapticEngine.shared.play(.lightImpact)
                 let line = Self.reactions.randomElement() ?? "♥"
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { reaction = line }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) { reaction = line }
                 let count = pets
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(140))
                     bounce = false
                     try? await Task.sleep(for: .milliseconds(1000))
-                    if pets == count { withAnimation(.easeOut(duration: 0.25)) { reaction = nil } }
+                    if pets == count { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { reaction = nil } }
                 }
             }
             .accessibilityAction(named: "Pet Moliboo") { pets += 1; HapticEngine.shared.play(.lightImpact) }
+            // Round 8: 2D hearts float up with every pat (haptic already played above).
+            .modulaBurst(trigger: pets, style: .hearts, colors: ModulaBurstPalette.hearts, haptic: false)
     }
 
     @ViewBuilder
@@ -1518,30 +1687,35 @@ struct BoardMolibooFace: View {
         let hour = Calendar.current.component(.hour, from: Date())
         let line = HomeMolibooGreeting.mood(hour: hour, streak: MascotProgressStore.shared.streak)
         switch BoardFamily(size) {
+        // Round 19: figure sizes now fit their tiles. MolibooEmptyArt lays out about 2.6× `size` wide and
+        // 2× tall, so the old 84 / 112 / 150 overflowed and pushed the line of text out of the tile.
         case .round, .inline:
-            MolibooEmptyArt(mood: .happy, size: size == .pill ? 52 : 92)
+            MolibooEmptyArt(mood: .happy, size: size == .pill ? 30 : 64)
         case .square:
-            VStack(spacing: 6) {
-                MolibooEmptyArt(mood: .happy, size: 84)
+            VStack(spacing: 4) {
+                MolibooEmptyArt(mood: .happy, size: 44)
                 Text(line).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
-                    .lineLimit(2).minimumScaleFactor(0.7)
+                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(BoardMetrics.padding)
+            .padding(12)
         case .wide:
-            HStack(spacing: 14) {
-                MolibooEmptyArt(mood: .happy, size: 112)
+            HStack(spacing: 10) {
+                MolibooEmptyArt(mood: .happy, size: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Moliboo").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(line).font(.system(size: 17, weight: .semibold)).minimumScaleFactor(0.7)
+                    Text(line).font(.system(size: 17, weight: .semibold)).minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
             .padding(BoardMetrics.padding)
         case .big, .tall:
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Spacer(minLength: 0)
-                MolibooEmptyArt(mood: .happy, size: 150)
-                Text(line).font(.system(size: 19, weight: .semibold)).multilineTextAlignment(.center).minimumScaleFactor(0.7)
+                MolibooEmptyArt(mood: .happy, size: size == .tall ? 64 : 96)
+                Text(line).font(.system(size: 19, weight: .semibold)).multilineTextAlignment(.center).minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("\(MascotProgressStore.shared.streak)-day streak").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
@@ -1570,15 +1744,21 @@ struct BoardConnectFace: View {
                 Text("Connect").font(.system(size: 14, weight: .semibold))
             }
         default:
-            VStack(alignment: .leading, spacing: 4) {
-                ModulaConnectMark(size: 36, animated: false)
-                Spacer(minLength: 0)
+            // Round 19: the number keeps its full line height (it was clipped at the bottom of small tiles).
+            VStack(alignment: .leading, spacing: 2) {
+                ModulaConnectMark(size: size == .small ? 30 : 36, animated: false)
+                Spacer(minLength: 4)
                 Text("Modula Number").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                Text(shown.isEmpty ? "Get yours" : shown).font(.system(size: size == .small ? 24 : 32, weight: .bold, design: .rounded))
-                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                    .minimumScaleFactor(0.7)
+                Text(shown.isEmpty ? "Get yours" : shown).font(.system(size: size == .small ? 22 : 30, weight: .bold, design: .rounded))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.45)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 2)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(BoardMetrics.padding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            .padding(.horizontal, BoardMetrics.padding)
+            .padding(.top, BoardMetrics.padding)
+            .padding(.bottom, BoardMetrics.padding - 2)
         }
     }
 }
@@ -1615,6 +1795,7 @@ struct BoardGatedFace: View {
 // MARK: Battery
 
 struct BoardBatteryFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: BoardWidgetSize
     @State private var level: Float = UIDevice.current.batteryLevel
     @State private var charging = UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full
@@ -1668,7 +1849,7 @@ struct BoardBatteryFace: View {
             Circle().trim(from: 0, to: CGFloat(max(0, level)))
                 .stroke(tint, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.spring(response: 0.6, dampingFraction: 0.8), value: level)
+                .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.8), value: level)
             VStack(spacing: 2) {
                 Image(systemName: charging ? "bolt.fill" : "iphone").font(.system(size: 16, weight: .bold))
                     .symbolEffect(.pulse, options: .repeating, isActive: charging)
@@ -1704,7 +1885,7 @@ struct BoardMessagesFace: View {
                         HStack(spacing: 10) {
                             let p = c.participants.first
                             ModulaAvatar(initials: p?.initials ?? "?", url: p?.avatarURL, size: 36, name: c.title)
-                            Text(c.title).font(.system(size: 15, weight: c.isUnread ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                            Text(c.title).font(.system(size: 15, weight: c.isUnread ? .bold : .medium)).lineLimit(2).minimumScaleFactor(0.8)
                             Spacer(minLength: 4)
                             if c.isUnread { Circle().fill(Color.primary).frame(width: 8, height: 8) }
                         }
@@ -1743,7 +1924,7 @@ struct BoardModulesFace: View {
                             } label: {
                                 VStack(spacing: 4) {
                                     ProductArtwork(product: product, size: 52)
-                                    Text(product.name).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                                    Text(product.name).font(.system(size: 11, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.7)
                                 }
                             }
                             .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
@@ -1780,25 +1961,48 @@ struct BoardQuickActions: View {
                 ForEach(Self.all.prefix(4), id: \.0) { item in button(item, diameter: 60, labelled: false) }
             }
             .padding(size == .circle ? 26 : BoardMetrics.padding)
+        // Round 19: medium / large / tall fill the tile with glass action tiles (no dead space under a row of circles).
         case .wide:
-            VStack(alignment: .leading, spacing: 14) {
-                BoardFaceHeader(title: "Quick Actions", symbol: "bolt.fill")
-                HStack(spacing: 0) {
-                    ForEach(Self.all.prefix(4), id: \.0) { item in button(item, diameter: 52, labelled: true).frame(maxWidth: .infinity) }
-                }
-                Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                ForEach(Self.all.prefix(4), id: \.0) { item in tile(item) }
             }
-            .padding(BoardMetrics.padding)
+            .padding(12)
         case .big, .tall:
-            VStack(alignment: .leading, spacing: 16) {
-                BoardFaceHeader(title: "Quick Actions", symbol: "bolt.fill")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: size == .tall ? 2 : 4), spacing: 18) {
-                    ForEach(Self.all, id: \.0) { item in button(item, diameter: 56, labelled: true) }
+            let columns = size == .tall ? 2 : 4
+            VStack(spacing: 10) {
+                ForEach(0..<(Self.all.count / columns), id: \.self) { row in
+                    HStack(spacing: 10) {
+                        ForEach(Self.all[(row * columns)..<((row + 1) * columns)], id: \.0) { item in tile(item) }
+                    }
                 }
+            }
+            .padding(12)
+        }
+    }
+
+    /// A glass tile with the action's black/white disc and its name; fills its share of the face.
+    private func tile(_ item: (String, String, AppRoute)) -> some View {
+        Button {
+            HapticEngine.shared.play(.navigation)
+            app?.navigation.push(item.2)
+        } label: {
+            VStack(spacing: 6) {
+                Spacer(minLength: 0)
+                Image(systemName: item.1).font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color.modulaOnPrimary)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Color.modulaPrimaryFill))
+                Text(item.0).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
             }
-            .padding(BoardMetrics.padding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.6))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+        .accessibilityLabel(item.0)
     }
 
     private func button(_ item: (String, String, AppRoute), diameter: CGFloat, labelled: Bool) -> some View {
@@ -1812,7 +2016,7 @@ struct BoardQuickActions: View {
                     .frame(width: diameter, height: diameter)
                     .background(Circle().fill(Color.modulaPrimaryFill))
                 if labelled {
-                    Text(item.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(item.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).minimumScaleFactor(0.8)
                 }
             }
         }
@@ -1870,7 +2074,7 @@ struct BoardFavouritesFace: View {
         } label: {
             VStack(spacing: 5) {
                 ModulaAvatar(initials: c.initials, url: c.avatarURL, size: d, name: c.name)
-                if labelled { Text(c.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.7) }
+                if labelled { Text(c.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).minimumScaleFactor(0.7) }
             }
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .selection))
@@ -1930,6 +2134,9 @@ struct BoardCountdownFace: View {
 }
 
 struct BoardStopwatchFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Round 29 speed: the 10 Hz readout drops to 1 Hz while the app isn't active.
+    @Environment(\.scenePhase) private var scenePhase
     let size: BoardWidgetSize
     var widgetID: String = ""
     private var state: BoardStopwatchState { BoardStore.shared.stopwatch(widgetID) }
@@ -1939,11 +2146,11 @@ struct BoardStopwatchFace: View {
     private func update(_ change: (inout BoardStopwatchState) -> Void) {
         var next = state
         change(&next)
-        withAnimation(.snappy) { BoardStore.shared.setStopwatch(widgetID, next) }
+        withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(widgetID, next) }
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: started == nil ? 60 : 0.1)) { ctx in
+        TimelineView(.periodic(from: .now, by: started == nil ? 60 : (scenePhase == .active ? 0.1 : 1))) { ctx in
             let total = state.total(at: ctx.date)
             let family = BoardFamily(size)
             Group {
@@ -1983,7 +2190,7 @@ struct BoardStopwatchFace: View {
                     .padding(BoardMetrics.padding)
                 }
             }
-            .animation(.snappy, value: laps)
+            .animation(reduceMotion ? nil : .snappy, value: laps)
         }
     }
 
@@ -2040,6 +2247,8 @@ struct BoardView: View {
     // Reopens on the page you last looked at.
     @AppStorage("board.lastPage") private var page = 0
     @State private var showsGallery = false
+    /// Round 32: wallpaper picker with live preview.
+    @State private var showsWallpaperPicker = false
     @State private var configuringID: BoardConfigTarget?
     @State private var renaming = false
     @State private var pageName = ""
@@ -2058,17 +2267,24 @@ struct BoardView: View {
     var body: some View {
         let layout = store.layout
         GeometryReader { outer in
-            let bottomClearance = outer.safeAreaInsets.bottom + 44
+            let topClearance = outer.safeAreaInsets.top
+            let bottomClearance = BoardEdges.bottomClearance(safeBottom: outer.safeAreaInsets.bottom, pages: layout.pages.count)
+            let edgeTint = BoardWallpaper.edgeTint(layout.wallpaper)
             ZStack {
                 BoardWallpaper(name: layout.wallpaper).ignoresSafeArea()
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
-                        pageView(boardPage, at: index, bottomClearance: bottomClearance).tag(index)
+                        pageView(boardPage, at: index, topClearance: topClearance, bottomClearance: bottomClearance).tag(index)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                // Widgets scroll under the floating glass tab bar (so it reads as glass, not a slab).
-                .ignoresSafeArea(.container, edges: .bottom)
+                // Round 19: widgets scroll under the glass navigation bar and the floating tab bar, and the
+                // shared progressive blur (ModulaEdgeBlur) takes them out gradually at both edges instead of a hard cut.
+                .ignoresSafeArea(.container, edges: [.top, .bottom])
+            }
+            .overlay(alignment: .top) {
+                ModulaEdgeBlur(edge: .top, tint: edgeTint)
+                    .frame(height: BoardEdges.topBlurHeight)
             }
             .overlay(alignment: .top) {
                 // Progressive blur under the inline nav bar (same component as
@@ -2085,20 +2301,26 @@ struct BoardView: View {
                 .allowsHitTesting(false)
             }
             .overlay(alignment: .bottom) {
-                if layout.pages.count > 1 {
-                    ZStack(alignment: .bottom) {
-                        BoardHeaderBlur(edge: .bottom)
-                            .frame(height: 96)
-                        pageDots(count: layout.pages.count).padding(.bottom, 10)
+                ZStack(alignment: .bottom) {
+                    ModulaEdgeBlur(edge: .bottom, tint: edgeTint)
+                        .frame(height: BoardEdges.bottomBlurHeight)
+                    if layout.pages.count > 1 {
+                        BoardPageDots(count: layout.pages.count, page: $page).padding(.bottom, 12)
                     }
                 }
             }
         }
+        .toolbarBackground(.hidden, for: .navigationBar)
         .environment(\.colorScheme, layout.wallpaper == "none" ? systemScheme : .dark)
         .navigationTitle(layout.pages.indices.contains(page) ? layout.pages[page].name : "Board")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .sheet(isPresented: $showsGallery) { BoardWidgetGallery(page: min(page, max(0, store.layout.pages.count - 1))) }
+        .sheet(isPresented: $showsWallpaperPicker) {
+            BoardWallpaperPicker(current: store.layout.wallpaper) { name in
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = name } }
+            }
+        }
         .sheet(item: $configuringID) { target in BoardWidgetSettingsSheet(widgetID: target.id) }
         .alert("Rename Page", isPresented: $renaming) {
             TextField("Name", text: $pageName)
@@ -2121,26 +2343,46 @@ struct BoardView: View {
             if page >= store.layout.pages.count { page = 0 }
             store.appBecameActive()
         }
+        .overlay(alignment: .bottom) { undoPill }
+        .task(id: store.lastRemoved?.widget.id) {
+            // The Undo pill stays for 5 s after a removal.
+            guard let shown = store.lastRemoved?.widget.id else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, store.lastRemoved?.widget.id == shown else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { store.clearUndo() }
+        }
+        .onDisappear { store.flush(); store.clearUndo() }
         .onChange(of: phase) { _, p in
             if p == .active { store.appBecameActive() } else if p == .background { store.appResigned() }
         }
         .accessibilityIdentifier("board.root")
     }
 
-    private func pageDots(count: Int) -> some View {
-        HStack(spacing: 7) {
-            ForEach(0..<count, id: \.self) { i in
-                Capsule()
-                    .fill(Color.white.opacity(i == page ? 0.95 : 0.4))
-                    .frame(width: i == page ? 18 : 7, height: 7)
-                    .onTapGesture { withAnimation(.snappy) { page = i } }
+    /// "Widget removed · Undo": glass pill above the page dots; Undo puts it back in its old slot.
+    @ViewBuilder
+    private var undoPill: some View {
+        if let removed = store.lastRemoved {
+            HStack(spacing: 12) {
+                Image(systemName: removed.widget.kind.symbol).font(.subheadline.weight(.semibold))
+                Text("\(removed.widget.kind.title) removed")
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    HapticEngine.shared.play(.success)
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78)) { _ = store.undoRemove() }
+                } label: {
+                    Text("Undo").font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.modulaPrimary)
+                .accessibilityIdentifier("board.undoRemove")
             }
+            .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
+            .modulaGlass(in: Capsule(), interactive: false)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, store.layout.pages.count > 1 ? 64 : 28)
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            .accessibilityElement(children: .contain)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .modulaGlass(in: Capsule(), interactive: false)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: page)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Page \(page + 1) of \(count)")
     }
 
     @ToolbarContentBuilder
@@ -2159,7 +2401,7 @@ struct BoardView: View {
                     Divider()
                     Button("New Page", systemImage: "plus.rectangle.on.rectangle") {
                         store.mutate { $0.pages.append(BoardPage(name: "Page \($0.pages.count + 1)", widgets: [])) }
-                        withAnimation(.snappy) { page = store.layout.pages.count - 1 }
+                        withAnimation(reduceMotion ? nil : .snappy) { page = store.layout.pages.count - 1 }
                     }
                     Button("Rename Page", systemImage: "character.cursor.ibeam") {
                         pageName = store.layout.pages.indices.contains(page) ? store.layout.pages[page].name : ""
@@ -2168,25 +2410,37 @@ struct BoardView: View {
                     if store.layout.pages.count > 1 {
                         Button("Delete Page", systemImage: "trash", role: .destructive) {
                             let index = page
-                            withAnimation(.snappy) { page = max(0, index - 1) }
+                            let before = store.layout
+                            let name = before.pages.indices.contains(index) ? before.pages[index].name : "Page"
+                            withAnimation(reduceMotion ? nil : .snappy) { page = max(0, index - 1) }
                             store.mutate { if $0.pages.indices.contains(index) { $0.pages.remove(at: index) } }
+                            // New: a deleted page (and every widget on it) can be brought back.
+                            offerLayoutUndo("“\(name)” deleted", symbol: "trash", snapshot: before, page: index)
                         }
                     }
                     Divider()
                     Menu("Wallpaper", systemImage: "photo.artframe") {
-                        Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(.easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
+                        Button("Choose Wallpaper…", systemImage: "rectangle.on.rectangle") { showsWallpaperPicker = true }
+                        Divider()
+                        Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
                             Text("Spectral").tag("spectral")
+                            ForEach(ModulaMeshPalette.allCases) { palette in Text(palette.title).tag("mesh.\(palette.rawValue)") }
                             ForEach(NatureWallpaperView.Kind.allCases, id: \.rawValue) { kind in
                                 Text(MessagesWallpaperTheme(rawValue: kind.rawValue)?.title ?? kind.rawValue.capitalized).tag(kind.rawValue)
                             }
                             Text("None").tag("none")
                         }
+                        Divider()
+                        BoardEffectsMenuPicker()
                     }
                     Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
                     Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
+                        let before = store.layout
+                        let previousPage = page
                         dragID = nil
                         page = 0
-                        withAnimation(.spring) { store.reset() }
+                        withAnimation(reduceMotion ? nil : .spring) { store.reset() }
+                        offerLayoutUndo("Board reset", symbol: "arrow.counterclockwise", snapshot: before, page: previousPage)
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.body.weight(.semibold))
@@ -2202,18 +2456,38 @@ struct BoardView: View {
         }
     }
 
+    /// Toast with Undo that restores `snapshot` and returns to `page`.
+    private func offerLayoutUndo(_ message: String, symbol: String, snapshot: BoardLayout, page target: Int) {
+        ModulaToastCenter.shared.show(message, symbol: symbol, actionTitle: "Undo") {
+            HapticEngine.shared.play(.success)
+            withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8)) {
+                store.restore(snapshot)
+                page = min(max(0, target), max(0, snapshot.pages.count - 1))
+            }
+        }
+    }
+
+    private func moveToPage(_ widget: BoardWidget, pageID: String) {
+        guard let target = store.layout.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        HapticEngine.shared.play(.success)
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8)) {
+            store.mutate { _ = $0.moveWidget(widget.id, toPage: pageID) }
+            page = target
+        }
+    }
+
     private func startEditing() {
         guard !editing else { return }
         HapticEngine.shared.play(.success)
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { editing = true }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.72)) { editing = true }
     }
 
     private func stopEditing() {
         dragID = nil
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { editing = false }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { editing = false }
     }
 
-    private func pageView(_ boardPage: BoardPage, at index: Int, bottomClearance: CGFloat) -> some View {
+    private func pageView(_ boardPage: BoardPage, at index: Int, topClearance: CGFloat, bottomClearance: CGFloat) -> some View {
         GeometryReader { geo in
             let inset = ModulaLayout.contentInset
             let cell = max(40, (geo.size.width - inset * 2 - Self.gap * 3) / 4)
@@ -2237,7 +2511,9 @@ struct BoardView: View {
                                             onRemove: { remove(widget.id) },
                                             onLongPress: { startEditing() },
                                             onDuplicate: { duplicate(widget, page: boardPage.id) },
-                                            onEditBoard: { startEditing() })
+                                            onEditBoard: { startEditing() },
+                                            moveTargets: store.layout.pages.filter { $0.id != boardPage.id }.map { BoardPageTarget(id: $0.id, name: $0.name) },
+                                            onMoveToPage: { moveToPage(widget, pageID: $0) })
                                 .frame(width: frame.width, height: frame.height)
                                 .offset(x: origin.x, y: origin.y)
                                 .zIndex(isDragged ? 10 : 0)
@@ -2248,7 +2524,7 @@ struct BoardView: View {
                     }
                 }
                 .padding(.horizontal, inset)
-                .padding(.top, 14)
+                .padding(.top, topClearance + 14)
                 .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8), value: widgets)
                 if widgets.isEmpty { emptyPage }
                 Color.clear.frame(height: bottomClearance)
@@ -2260,7 +2536,7 @@ struct BoardView: View {
                 // Only the visible page drives the top blur.
                 if index == page { topScroll = offset }
             }
-            .modulaSoftScrollEdge()
+            // No system soft edge here: ModulaEdgeBlur draws both Board edges (one component, no double blur).
             .scrollDismissesKeyboard(.interactively)
             .scrollDisabled(dragID != nil)
             .contentShape(Rectangle())
@@ -2293,12 +2569,12 @@ struct BoardView: View {
                 guard Date().timeIntervalSince(lastSwap) > 0.22,
                       let target = frames.first(where: { $0.key != id && $0.value.insetBy(dx: 10, dy: 10).contains(center) })?.key else { return }
                 lastSwap = Date()
-                withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) { store.reorder(id, onto: target, page: pageID) }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.78)) { store.reorder(id, onto: target, page: pageID) }
                 HapticEngine.shared.play(.selection)
             }
             .onEnded { _ in
                 guard dragID != nil else { return }
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.8)) {
                     dragID = nil
                     dragTranslation = .zero
                 }
@@ -2309,7 +2585,7 @@ struct BoardView: View {
         var copy = widget
         copy.id = UUID().uuidString
         HapticEngine.shared.play(.success)
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.78)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78)) {
             store.mutate { layout in
                 guard let p = layout.pages.firstIndex(where: { $0.id == pageID }),
                       let i = layout.pages[p].widgets.firstIndex(where: { $0.id == widget.id }) else { return }
@@ -2322,7 +2598,7 @@ struct BoardView: View {
         if dragID == id { dragID = nil }
         if configuringID?.id == id { configuringID = nil }
         HapticEngine.shared.play(.warning)
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.82)) { store.remove(id) }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.82)) { store.remove(id) }
     }
 
     private var emptyPage: some View {
@@ -2334,6 +2610,9 @@ struct BoardView: View {
         }
         .padding(28)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        // Round 8: hero glass catches the light and tilts with the iPhone (budgeted by Settings › Effects).
+        .modulaGlassShimmer(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .modulaMotionTilt()
         .padding(.horizontal, ModulaLayout.contentInset)
         .modulaAppear()
     }
@@ -2353,7 +2632,9 @@ struct BoardView: View {
         case .moliboo: app.navigation.push(.settings(.moliboo))
         case .molibooCare: app.navigation.push(.settings(.moliboo))
         case .drafts: resumeLatestDraft()
-        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter: break
+        case .trending: app.navigation.push(.discover(.topics))
+        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
+        case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend, .dayLeft, .weekNumber: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
     }
@@ -2381,6 +2662,9 @@ struct BoardView: View {
     }
 }
 
+/// Another Board page, as offered by "Move to Page".
+struct BoardPageTarget: Identifiable, Hashable, Sendable { let id: String; let name: String }
+
 /// Sheet item that carries only the id, so the sheet re-reads the live widget (or closes if it's gone).
 struct BoardConfigTarget: Identifiable, Hashable { let id: String }
 
@@ -2399,6 +2683,9 @@ struct BoardWidgetTile: View {
     @Environment(\.scenePhase) private var tileScenePhase
     var onDuplicate: (() -> Void)? = nil
     var onEditBoard: (() -> Void)? = nil
+    /// Other pages this widget can move to ("Move to Page" in the long-press menu).
+    var moveTargets: [BoardPageTarget] = []
+    var onMoveToPage: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(spacing: 6) {
@@ -2420,7 +2707,7 @@ struct BoardWidgetTile: View {
                             }
                         }
                         .padding(.trailing, 7)
-                        .animation(.snappy, value: stackIndex)
+                        .animation(reduceMotion ? nil : .snappy, value: stackIndex)
                     }
                     .onChange(of: kinds.count) { _, count in if stackIndex >= count { stackIndex = 0 } }
                     // Auto-rotate (Edit Widget › Smart Stack): flips every 8 s while visible and not editing; a manual
@@ -2441,13 +2728,8 @@ struct BoardWidgetTile: View {
             .scaleEffect(lifted ? 1.06 : 1)
             .shadow(color: .black.opacity(lifted ? 0.35 : 0.12), radius: lifted ? 18 : 6, y: lifted ? 10 : 3)
             if showsLabel {
-                Text(widget.stack.isEmpty ? widget.kind.title : "Smart Stack")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .frame(height: labelRoom - 6)
+                // Round 19: a glass chip instead of faint floating white text (legible on "None" in light mode too).
+                BoardWidgetLabel(title: widget.stack.isEmpty ? widget.kind.title : "Smart Stack", height: labelRoom - 6)
                     .opacity(lifted ? 0 : 1)
             }
         }
@@ -2474,7 +2756,8 @@ struct BoardWidgetTile: View {
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
         .modifier(BoardTileMenu(enabled: !editing, onEdit: onTap, onEditBoard: onEditBoard ?? onLongPress,
-                                onDuplicate: onDuplicate, onRemove: onRemove))
+                                onDuplicate: onDuplicate, onRemove: onRemove,
+                                moveTargets: moveTargets, onMoveToPage: onMoveToPage))
         .modifier(BoardJiggle(active: editing && !lifted && !reduceMotion, seed: widget.id, size: widget.size))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(widget.kind.title)
@@ -2492,6 +2775,8 @@ struct BoardTileMenu: ViewModifier {
     let onEditBoard: () -> Void
     let onDuplicate: (() -> Void)?
     let onRemove: () -> Void
+    var moveTargets: [BoardPageTarget] = []
+    var onMoveToPage: ((String) -> Void)? = nil
 
     func body(content: Content) -> some View {
         if enabled {
@@ -2499,6 +2784,13 @@ struct BoardTileMenu: ViewModifier {
                 Button("Edit Widget", systemImage: "info.circle") { onEdit() }
                 Button("Edit Board", systemImage: "square.grid.2x2") { onEditBoard() }
                 if let onDuplicate { Button("Duplicate", systemImage: "plus.square.on.square") { onDuplicate() } }
+                if let onMoveToPage, !moveTargets.isEmpty {
+                    Menu("Move to Page", systemImage: "rectangle.portrait.and.arrow.right") {
+                        ForEach(moveTargets) { target in
+                            Button(target.name) { onMoveToPage(target.id) }
+                        }
+                    }
+                }
                 Divider()
                 Button("Remove Widget", systemImage: "minus.circle", role: .destructive) { onRemove() }
             }
@@ -2532,7 +2824,8 @@ struct BoardJiggle: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: !active)) { ctx in
+        // Speed: 30 fps is plenty for a ±1° rock and halves the per-tile redraws while editing a full Board.
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !active)) { ctx in
             let t = ctx.date.timeIntervalSince(since)
             let envelope = active ? min(1, t / 0.18) : 0
             let swing = sin(t * 2 * .pi / 0.28 + phase)
@@ -2548,33 +2841,27 @@ struct BoardJiggle: ViewModifier {
 struct BoardWallpaper: View {
     let name: String
     var body: some View {
-        if name == "spectral" {
-            SpectralRibbonsView(intensity: 0.75)
-        } else if let kind = NatureWallpaperView.Kind(rawValue: name) {
-            NatureWallpaperView(kind: kind)
-        } else {
-            Color(uiColor: .systemBackground)
+        Group {
+            if name == "spectral" {
+                SpectralRibbonsView(intensity: 0.75)
+            } else if let palette = Self.meshPalette(name) {
+                ModulaAnimatedMeshBackground(palette: palette)
+            } else if let kind = NatureWallpaperView.Kind(rawValue: name) {
+                NatureWallpaperView(kind: kind)
+            } else {
+                Color(uiColor: .systemBackground)
+            }
         }
+        // Round 8: the wallpaper drifts a little as you tilt the iPhone (Full effects only).
+        .modulaMotionTilt(parallax: name == "none" ? 0 : 12)
+    }
+
+    /// Round 8 animated mesh wallpapers are stored as "mesh.<palette>".
+    nonisolated static func meshPalette(_ name: String) -> ModulaMeshPalette? {
+        guard name.hasPrefix("mesh.") else { return nil }
+        return ModulaMeshPalette(rawValue: String(name.dropFirst(5)))
     }
 }
-
-/// Progressive blur for the Board shell — content fades instead of being cut
-/// off under a floating element. A thin rename of the existing
-/// `MolibooProgressiveHeaderBlur` (same module, same masked-material stack,
-/// same Reduce Transparency fallback) — same visuals, Board-appropriate name,
-/// zero duplication. The Board's top edge is a system navigation bar, so only
-/// the bottom fade is applied (behind the page dots); the top fade comes from
-/// `.modulaSoftScrollEdge()` on the page ScrollView.
-struct BoardHeaderBlur: View {
-    /// `.top` for a pinned header, `.bottom` for the page dots / floating
-    /// home button (gradients flip, same as the Moliboo original).
-    var edge: VerticalEdge = .top
-
-    var body: some View {
-        MolibooProgressiveHeaderBlur(edge: edge)
-    }
-}
-
 
 // MARK: Gallery and settings
 
@@ -2598,7 +2885,8 @@ struct BoardWidgetGallery: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(BoardWidgetCategory.allCases) { c in
-                    let count = c == .all ? BoardWidgetKind.allCases.count : BoardWidgetKind.allCases.filter { $0.category == c }.count
+                    // Round 32 speed: counts are built once.
+                    let count = BoardGalleryFacts.categoryCounts[c] ?? 0
                     Button {
                         withAnimation(galleryReduceMotion ? nil : .snappy(duration: 0.25)) { category = c }
                         HapticEngine.shared.play(.selection)
@@ -2625,8 +2913,15 @@ struct BoardWidgetGallery: View {
             ScrollView {
                 LazyVStack(spacing: 18) {
                     categoryBar.padding(.horizontal, -ModulaLayout.contentInset)
-                    ForEach(kinds) { kind in
+                    let shownKinds = kinds
+                    ForEach(shownKinds) { kind in
                         card(kind).transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    }
+                    // Round 32: say so when a search finds nothing.
+                    if shownKinds.isEmpty {
+                        ModulaEmptyState(title: "No widgets match", message: "Try another word or category.", symbol: "square.dashed")
+                            .padding(.top, 24)
+                            .accessibilityIdentifier("board.gallery.empty")
                     }
                     if !BoardWidgetRegistry.declared.isEmpty {
                         Text("Module widgets appear here when your modules offer them.").font(.footnote).foregroundStyle(.secondary)
@@ -2657,18 +2952,29 @@ struct BoardWidgetGallery: View {
                     Text(kind.blurb).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
+                // Round 32: how many of this widget your Board already has.
+                let onBoard = BoardGalleryFacts.onBoardCount(kind, in: BoardStore.shared.layout)
+                if onBoard > 0 {
+                    Label(onBoard == 1 ? "On Board" : "On Board ×\(onBoard)", systemImage: "checkmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .modulaGlass(in: Capsule(), interactive: false)
+                        .accessibilityIdentifier("board.gallery.onBoard.\(kind.rawValue)")
+                }
             }
             BoardWidgetChrome(size: size) { BoardWidgetView(widget: preview) }
                 .frame(width: CGFloat(w) * unit + CGFloat(w - 1) * 8, height: CGFloat(h) * unit * 0.85)
                 .frame(maxWidth: .infinity)
                 .allowsHitTesting(false)
-                .animation(.spring(response: 0.4, dampingFraction: 0.78), value: size)
+                .animation(galleryReduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.78), value: size)
             ModulaSegmentedControl(segments: kind.sizes.map { .init(id: $0, title: $0.title) },
                                    selection: Binding(get: { size }, set: { sizes[kind] = $0 }),
                                    accessibilityLabel: "\(kind.title) size",
                                    identifier: { "board.gallery.\(kind.rawValue).\($0.rawValue)" })
             Button {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) {
+                withAnimation(galleryReduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.75)) {
                     BoardStore.shared.add(BoardWidget(kind: kind, size: size), page: page)
                     added = kind
                 }
@@ -2687,6 +2993,7 @@ struct BoardWidgetGallery: View {
 }
 
 struct BoardWidgetSettingsSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let widgetID: String
     @Environment(\.dismiss) private var dismiss
     private var store: BoardStore { BoardStore.shared }
@@ -2700,7 +3007,7 @@ struct BoardWidgetSettingsSheet: View {
                         BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) { BoardWidgetView(widget: widget) }
                             .frame(width: CGFloat(w) * 78 + CGFloat(w - 1) * 8, height: CGFloat(h) * 70)
                             .frame(maxWidth: .infinity)
-                            .animation(.spring(response: 0.45, dampingFraction: 0.78), value: widget)
+                            .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.78), value: widget)
                         group("Size and shape") {
                             ModulaSegmentedControl(segments: widget.kind.sizes.map { .init(id: $0, title: $0.title) },
                                                    selection: Binding(get: { widget.size }, set: { v in var copy = widget; copy.size = v; store.update(copy) }),
@@ -2712,7 +3019,7 @@ struct BoardWidgetSettingsSheet: View {
                                     ForEach(BoardTint.allCases) { t in
                                         let on = widget.setting("tint", "glass") == t.rawValue
                                         Button {
-                                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { set(widget, "tint", t.rawValue) }
+                                            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { set(widget, "tint", t.rawValue) }
                                             HapticEngine.shared.play(.selection)
                                         } label: {
                                             VStack(spacing: 6) {
@@ -2835,6 +3142,42 @@ struct BoardWidgetSettingsSheet: View {
         case .habit:
             group("Habit") {
                 TextField("What do you want to do daily?", text: binding(widget, "title", "Read 10 pages"))
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+        case .sticky:
+            group("Sticky note") {
+                TextField("Write something", text: binding(widget, "text", ""), axis: .vertical)
+                    .lineLimit(2...6)
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                ModulaSegmentedControl(segments: BoardStickyPaper.allCases.map { .init(id: $0.rawValue, title: $0.title) },
+                                       selection: binding(widget, "paper", "lemon"), accessibilityLabel: "Paper colour", identifier: { "board.sticky.\($0)" })
+            }
+        case .checklist:
+            group("Checklist") {
+                TextField("One thing per line (up to five)", text: binding(widget, "items", ""), axis: .vertical)
+                    .lineLimit(3...6)
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                ModulaSegmentedControl(segments: [.init(id: "1", title: "Clear each morning"), .init(id: "0", title: "Keep ticks")],
+                                       selection: binding(widget, "daily", "1"), accessibilityLabel: "When ticks clear", identifier: { "board.checklist.daily.\($0)" })
+            }
+        case .daysSince:
+            group("Days since") {
+                TextField("What are you counting from?", text: binding(widget, "title", "Since"))
+                    .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                DatePicker("Start date", selection: Binding(get: {
+                    BoardISO.date(widget.setting("date", "")) ?? Date()
+                }, set: { d in set(widget, "date", BoardISO.formatter.string(from: d)) }), in: ...Date(), displayedComponents: .date)
+            }
+        case .dayLeft:
+            group("Your day") {
+                ModulaSegmentedControl(segments: ["6", "7", "8", "9"].map { .init(id: $0, title: "From \($0)") },
+                                       selection: binding(widget, "start", "7"), accessibilityLabel: "Day starts", identifier: { "board.day.start.\($0)" })
+                ModulaSegmentedControl(segments: ["21", "22", "23", "24"].map { .init(id: $0, title: $0 == "24" ? "To midnight" : "To \($0)") },
+                                       selection: binding(widget, "end", "23"), accessibilityLabel: "Day ends", identifier: { "board.day.end.\($0)" })
+            }
+        case .tally:
+            group("What are you counting?") {
+                TextField("Tally", text: binding(widget, "title", "Tally"))
                     .padding(12).modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         case .converter:
@@ -2986,6 +3329,8 @@ struct CallScreenPreview: View {
     @State private var camera = true
     @State private var pulse = false
     @State private var started = Date()
+    /// Tap the bars in an active state to cycle good → fair → weak (the real screen reads WebRTC stats).
+    @State private var demoQuality: CallLinkQuality = .good
 
     private let party = CallParty(id: "preview", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil)
 
@@ -3092,16 +3437,10 @@ struct CallScreenPreview: View {
     private var identity: some View {
         VStack(spacing: 14) {
             ZStack {
-                if isRinging && !reduceMotion {
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle().stroke(.white.opacity(0.25), lineWidth: 1.5)
-                            .frame(width: 112, height: 112)
-                            .scaleEffect(pulse ? 1.9 : 1)
-                            .opacity(pulse ? 0 : 0.8)
-                            .animation(.easeOut(duration: 2.2).repeatForever(autoreverses: false).delay(Double(i) * 0.7), value: pulse)
-                    }
-                }
-                CallAvatar(party: party, size: 112)
+                // Same ripple component as the real call screen (one component per type).
+                CallRingingPulse(active: isRinging, diameter: 112)
+                    .frame(width: 112, height: 112)
+                ModulaAvatar(initials: party.initials, url: party.avatarURL, size: 112, name: party.name)
                     .overlay(alignment: .bottomTrailing) {
                         if state == .onHold {
                             Image(systemName: "pause.fill").font(.caption.weight(.bold)).foregroundStyle(.black)
@@ -3111,6 +3450,17 @@ struct CallScreenPreview: View {
             }
             Text(party.name).font(.title2.weight(.semibold))
             status.font(.callout).foregroundStyle(.white.opacity(0.75))
+            if state == .activeVoice {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                        demoQuality = demoQuality == .good ? .fair : (demoQuality == .fair ? .poor : .good)
+                    }
+                } label: {
+                    CallQualityBadge(quality: demoQuality)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Cycles the preview connection quality")
+            }
         }
         .foregroundStyle(.white)
     }
@@ -3182,7 +3532,7 @@ struct CallScreenPreview: View {
     private var bannerScene: some View {
         VStack {
             HStack(spacing: 12) {
-                CallAvatar(party: party, size: 44)
+                ModulaAvatar(initials: party.initials, url: party.avatarURL, size: 44, name: party.name)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(party.name).font(.subheadline.weight(.semibold))
                     Text("Modula voice call").font(.caption).foregroundStyle(.white.opacity(0.7))
@@ -3320,7 +3670,7 @@ struct BoardFocusFace: View {
             if done { next = BoardStopwatchState() }
             else if let s = next.started { next.elapsed += Date().timeIntervalSince(s); next.started = nil }
             else { next.started = Date() }
-            withAnimation(.snappy) { BoardStore.shared.setStopwatch(key, next) }
+            withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(key, next) }
             HapticEngine.shared.play(running ? .selection : .mediumImpact)
         } label: {
             Image(systemName: done ? "arrow.counterclockwise" : running ? "pause.fill" : "play.fill")
@@ -3334,7 +3684,7 @@ struct BoardFocusFace: View {
         .accessibilityLabel(done ? "Restart" : running ? "Pause" : "Start")
         if !done, state.elapsed > 0 || state.started != nil, size != .circle {
             Button {
-                withAnimation(.snappy) { BoardStore.shared.setStopwatch(key, BoardStopwatchState()) }
+                withAnimation(reduceMotion ? nil : .snappy) { BoardStore.shared.setStopwatch(key, BoardStopwatchState()) }
                 HapticEngine.shared.play(.selection)
             } label: {
                 Image(systemName: "xmark").font(.system(size: d * 0.32, weight: .bold))
@@ -3422,7 +3772,7 @@ struct BoardQuoteFace: View {
                     .font(.system(size: size == .small ? 16 : size == .medium ? 19 : 26, weight: .semibold, design: .serif))
                     .minimumScaleFactor(0.55)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Text("— \(q.1)").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                Text("— \(q.1)").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
             }
             .padding(BoardMetrics.padding)
         }
@@ -3461,7 +3811,7 @@ struct BoardBreatheFace: View {
                 Text(running ? (inhale ? "Breathe in" : "Breathe out") : "Tap to breathe")
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.4), value: inhale)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: inhale)
                 Spacer(minLength: 0)
             }
             .padding(size == .circle ? 24 : BoardMetrics.padding)
@@ -3673,7 +4023,7 @@ struct BoardHabitFace: View {
             case .inline:
                 HStack(spacing: 12) {
                     tick(today, d: 38)
-                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                    Text(title).font(.system(size: 17, weight: .semibold)).lineLimit(2)
                     Spacer(minLength: 0)
                     Label("\(run)", systemImage: "flame.fill").font(.system(size: 17, weight: .bold, design: .rounded)).monospacedDigit()
                         .foregroundStyle(run > 0 ? .orange : .secondary)
@@ -3744,6 +4094,7 @@ struct BoardCalculatorFace: View {
     @State private var stored: Double?
     @State private var op: String?
     @State private var fresh = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let rows: [[String]] = [["C", "±", "%", "÷"], ["7", "8", "9", "×"], ["4", "5", "6", "−"], ["1", "2", "3", "+"], ["0", ".", "⌫", "="]]
 
@@ -3754,7 +4105,7 @@ struct BoardCalculatorFace: View {
                 .lineLimit(1).minimumScaleFactor(0.4)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .contentTransition(.numericText())
-                .animation(.snappy(duration: 0.15), value: display)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: display)
                 .textSelection(.enabled)
                 .accessibilityLabel("Result \(display)")
             ForEach(Self.rows, id: \.self) { row in
@@ -3839,6 +4190,8 @@ enum BoardUnitCategory: String, CaseIterable, Identifiable {
 struct BoardConverterFace: View {
     let size: BoardWidgetSize
     let category: String
+    /// Remembers the chosen pair of units per widget and category (they reset to km → mi on every launch).
+    var widgetID: String = ""
     @State private var input = "1"
     @State private var from = 0
     @State private var to = 1
@@ -3870,7 +4223,7 @@ struct BoardConverterFace: View {
                         .accessibilityIdentifier("board.converter.done")
                 }
             }
-            .animation(.snappy(duration: 0.2), value: focused)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: focused)
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     TextField("0", text: $input)
@@ -3908,7 +4261,33 @@ struct BoardConverterFace: View {
             }
         }
         .padding(BoardMetrics.padding)
-        .onChange(of: category) { _, _ in from = 0; to = 1 }
+        .onAppear { restoreUnits() }
+        .onChange(of: category) { _, _ in from = 0; to = 1; restoreUnits() }
+        .onChange(of: from) { _, _ in saveUnits() }
+        .onChange(of: to) { _, _ in saveUnits() }
+    }
+
+    nonisolated static func unitsKey(widgetID: String, category: String) -> String { "board.converter.\(widgetID).\(category)" }
+
+    /// "from,to" indices, validated against the category's unit list.
+    nonisolated static func decodeUnits(_ raw: String?, count: Int) -> (from: Int, to: Int)? {
+        guard let parts = raw?.split(separator: ","), parts.count == 2,
+              let f = Int(parts[0]), let t = Int(parts[1]),
+              (0..<count).contains(f), (0..<count).contains(t) else { return nil }
+        return (f, t)
+    }
+
+    private func restoreUnits() {
+        guard !widgetID.isEmpty,
+              let saved = Self.decodeUnits(UserDefaults.standard.string(forKey: Self.unitsKey(widgetID: widgetID, category: category)), count: cat.units.count)
+        else { return }
+        if from != saved.from { from = saved.from }
+        if to != saved.to { to = saved.to }
+    }
+
+    private func saveUnits() {
+        guard !widgetID.isEmpty else { return }
+        UserDefaults.standard.set("\(from),\(to)", forKey: Self.unitsKey(widgetID: widgetID, category: category))
     }
 
     private func unitMenu(_ units: [(String, Dimension)], selection: Binding<Int>) -> some View {
@@ -4019,6 +4398,7 @@ struct BoardPhotoPickerButton: View {
 }
 
 struct BoardPhotoFrameFace: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: BoardWidgetSize
     let widgetID: String
     @AppStorage(BoardPhotoStore.versionKey) private var raw = ""
@@ -4041,7 +4421,7 @@ struct BoardPhotoFrameFace: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .animation(.easeOut(duration: 0.3), value: image != nil)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: image != nil)
             .task(id: "\(token ?? "")|\(Int(max(g.size.width, g.size.height)))") {
                 guard let token, g.size.width > 0 else { image = nil; return }
                 image = await BoardPhotoStore.image(widgetID, token: token, maxPixels: max(g.size.width, g.size.height) * scale)
@@ -4069,10 +4449,27 @@ extension BoardWidgetKind {
     var category: BoardWidgetCategory {
         switch self {
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress: .time
-        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts: .productivity
-        case .activity, .streak, .breathe, .water, .habit: .wellbeing
+        case .notes, .quickActions, .modules, .focus, .calculator, .converter, .battery, .drafts, .tally, .sticky: .productivity
+        case .nextEvent, .month, .weekend, .dayLeft, .weekNumber, .daysSince: .time
+        case .checklist: .productivity
+        case .dice, .moonPhase: .fun
+        case .activity, .streak, .breathe, .water, .habit, .mood: .wellbeing
         case .messages, .callsFavourites, .connectNumber: .people
         case .moliboo, .decide, .quote, .photoFrame, .photos, .nowPlaying, .weather, .molibooCare: .fun
+        case .trending: .people
         }
+    }
+}
+
+
+/// Board › Wallpaper › Effects: the app-wide Off / Subtle / Full intensity as a menu picker.
+struct BoardEffectsMenuPicker: View {
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
+
+    var body: some View {
+        Picker("Effects", selection: Binding(get: { ModulaEffectsIntensity.stored(intensityRaw) }, set: { intensityRaw = $0.rawValue })) {
+            ForEach(ModulaEffectsIntensity.allCases) { Text($0.title).tag($0) }
+        }
+        .accessibilityIdentifier("board.effects")
     }
 }
