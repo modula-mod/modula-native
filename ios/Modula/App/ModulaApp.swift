@@ -41,6 +41,19 @@ struct ModulaApp: App {
                 #if DEBUG
                 .task {
                     guard let url = DebugSettingsHarness.browserURL else { return }
+                    if ProcessInfo.processInfo.arguments.contains("--debug-browser-preconnect") {
+                        // DEBUG measurement only: simulate a visible link —
+                        // preconnect to this host now, so the tap 2 s later
+                        // can reuse the cached DNS. Compare against the same
+                        // binary without this flag. The task fires on first
+                        // frame, when the app may still be activating and
+                        // the preconnect's active-app gate refuses it, so
+                        // request again a second later: the repeat is a
+                        // dedup no-op when the first one already went out.
+                        ModulaBrowserPreconnect.request(url)
+                        try? await Task.sleep(for: .seconds(1))
+                        ModulaBrowserPreconnect.request(url)
+                    }
                     if ProcessInfo.processInfo.arguments.contains("--debug-browser-preload") {
                         // DEBUG measurement only: start the preload now (no safety
                         // verdict — the harness runs without a session), then present
@@ -48,7 +61,12 @@ struct ModulaApp: App {
                         ModulaBrowserPreload.request(url, safetyCheck: { true })
                         try? await Task.sleep(for: .seconds(12))
                     } else {
-                        try? await Task.sleep(for: .seconds(2))
+                        // 3 s, not 2: the preconnect arm above waits 1 s for the
+                        // app to activate before its retry, so it presents at
+                        // ~3 s after first frame — the control must present at
+                        // the same point, or the A/B would compare different
+                        // warm-up time instead of the preconnect itself.
+                        try? await Task.sleep(for: .seconds(3))
                     }
                     var source: ModulaBrowserSource?
                     if let id = DebugSettingsHarness.browserPostID,

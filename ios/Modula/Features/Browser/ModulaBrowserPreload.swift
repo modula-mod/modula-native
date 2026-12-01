@@ -39,8 +39,9 @@ import WebKit
 /// browser (`take(for:)`); a stale, failed, or not-yet-started preload falls
 /// back to a normal cold load.
 ///
-/// Follow-up (not this PR): the later preconnect step must not double-connect
-/// when a preload is already active for the same host.
+/// Follow-up (built in PR 4, `ModulaBrowserPreconnect`): the preconnect
+/// step must not double-connect when a preload is already active for the
+/// same host — see `hasActiveLoad(forHost:)` below.
 @MainActor
 enum ModulaBrowserPreload {
     enum State: Equatable { case waiting, loading, ready, failed }
@@ -64,6 +65,17 @@ enum ModulaBrowserPreload {
     /// Test seams: the URL / state of the held preload, if any.
     static var currentURL: URL? { current?.url }
     static var currentState: State? { current?.state }
+
+    /// Preconnect coordination (browser speed, PR 4): true while a preload is
+    /// actually loading — or ready — for this host, i.e. a live connection
+    /// already exists for the host, so a transport preconnect would
+    /// double-connect. A merely `.waiting` preload has not connected to
+    /// anything yet, so it does not block a preconnect: the preconnect's DNS
+    /// result is then reused by the preload's own load a moment later.
+    static func hasActiveLoad(forHost host: String) -> Bool {
+        guard let current, current.state == .loading || current.state == .ready else { return false }
+        return current.url.host?.lowercased() == host.lowercased()
+    }
 
     /// Reset everything (tests only).
     static func resetForTests() {
