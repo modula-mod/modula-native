@@ -1056,6 +1056,10 @@ struct CallsHomeView: View {
             await app.messaging.loadInboxIfNeeded()
             await CallsDirectory.loadGraph(app)
         }
+        // Group element (see CommunicationDock): without this, this identifier
+        // replaces the identifiers of the content inside, and no otherElements
+        // entry exists for the calls screen.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calls.home")
     }
 
