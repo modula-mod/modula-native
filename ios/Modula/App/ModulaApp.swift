@@ -41,7 +41,15 @@ struct ModulaApp: App {
                 #if DEBUG
                 .task {
                     guard let url = DebugSettingsHarness.browserURL else { return }
-                    try? await Task.sleep(for: .seconds(2))
+                    if ProcessInfo.processInfo.arguments.contains("--debug-browser-preload") {
+                        // DEBUG measurement only: start the preload now (no safety
+                        // verdict — the harness runs without a session), then present
+                        // once it has had time to load.
+                        ModulaBrowserPreload.request(url, safetyCheck: { true })
+                        try? await Task.sleep(for: .seconds(12))
+                    } else {
+                        try? await Task.sleep(for: .seconds(2))
+                    }
                     var source: ModulaBrowserSource?
                     if let id = DebugSettingsHarness.browserPostID,
                        let post = try? await GreenfieldPostRepository(client: environment.client).post(id: id) {
