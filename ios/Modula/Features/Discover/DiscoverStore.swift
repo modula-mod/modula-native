@@ -66,6 +66,10 @@ final class DiscoverStore {
     private(set) var actionError: String?
     private(set) var visitedScopes: Set<DiscoverRoute> = [.trending]
     var followBusyID: String?
+    /// Search generation (speed audit #6): incremented on every performSearch call.
+    /// Responses whose generation is no longer current are dropped, so a slow reply
+    /// for an old query/scope can never overwrite fresher results.
+    private var searchGeneration = 0
 
     init(client: GreenfieldClient) {
         self.repository = GreenfieldDiscoverRepository(client: client)
@@ -206,10 +210,12 @@ final class DiscoverStore {
     }
 
     func performSearch(query: String, section: SearchSection?) async {
+        searchGeneration += 1
+        let generation = searchGeneration
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         search.query = trimmed
         if section == .topics {
-            await searchTopics(query: trimmed)
+            await searchTopics(query: trimmed, generation: generation)
             return
         }
         guard !trimmed.isEmpty else {
@@ -227,10 +233,14 @@ final class DiscoverStore {
         defer { ModulaSignpost.end("Search", "search") }
         do {
             let page = try await repository.search(query: trimmed, entityType: Self.entityType(section), cursor: nil)
+            // A newer search has started since this one was issued — drop the stale reply
+            // instead of letting it overwrite the fresher results.
+            guard generation == searchGeneration else { return }
             search.results = page.results
             search.nextCursor = page.nextCursor
             search.loadState = .loaded
         } catch let api as APIError {
+            guard generation == searchGeneration else { return }
             if hasContent {
                 search.loadState = .loaded
                 search.lastError = api.userFacingMessage
@@ -240,6 +250,7 @@ final class DiscoverStore {
                 search.lastError = api.userFacingMessage
             }
         } catch {
+            guard generation == searchGeneration else { return }
             let message = "Unable to search."
             search.loadState = hasContent ? .loaded : .failed(message)
             if !hasContent { search.lastError = message }
@@ -273,6 +284,12 @@ final class DiscoverStore {
         visitedScopes = [.trending]
         followBusyID = nil
         actionError = nil
+        searchGeneration = 0
+        // Drop the repository's cached pages (dashboard, search) so the next account is
+        // never served the previous account's data. Unstructured Task matches the
+        // AppEnvironment pattern for async work from this sync reset path; it runs
+        // before any post-sign-in Discover load can start.
+        Task { await repository.clearCaches() }
     }
 
     func clearActionError() { actionError = nil }
@@ -331,6 +348,10 @@ final class DiscoverStore {
         people.loadState = hasContent ? .refreshing : .loading
         people.lastError = nil
         do {
+            // Refresh stays fresh: re-fetch the dashboard once, then serve People from
+            // that fresh cache (repository.people() reads dashboardCache instead of
+            // re-fetching /v1/discover). One network fetch either way.
+            _ = try await repository.dashboard()
             let page = try await repository.people(cursor: nil)
             people.items = page.items
             people.nextCursor = page.nextCursor
@@ -349,6 +370,8 @@ final class DiscoverStore {
         topics.loadState = hasContent ? .refreshing : .loading
         topics.lastError = nil
         do {
+            // Same as refreshPeople: one fresh dashboard fetch, then serve from its cache.
+            _ = try await repository.dashboard()
             let page = try await repository.topics(cursor: nil)
             topics.items = page.items
             topics.nextCursor = page.nextCursor
@@ -386,8 +409,12 @@ final class DiscoverStore {
         modules.loadState = hasContent ? .refreshing : .loading
         modules.lastError = nil
         do {
-            let page = try await repository.modules(cursor: nil)
-            let featured = (try? await repository.dashboard())?.featuredModules ?? []
+            // Speed audit #4: fetch the modules page and the dashboard (needed only for
+            // featured modules) concurrently instead of one after the other.
+            async let modulesPage = repository.modules(cursor: nil)
+            async let dashboard = repository.dashboard()
+            let page = try await modulesPage
+            let featured = (try? await dashboard)?.featuredModules ?? []
             modules.items = page.items
             modules.nextCursor = page.nextCursor
             modules.featured = featured.compactMap { GreenfieldDiscoverRepository.resolve($0, in: page.items) }
@@ -460,8 +487,9 @@ final class DiscoverStore {
         }
     }
 
-    private func searchTopics(query: String) async {
+    private func searchTopics(query: String, generation: Int) async {
         await loadIfNeeded(.topics)
+        guard generation == searchGeneration else { return }
         let matches: [DiscoverTopic]
         if query.isEmpty {
             matches = topics.items
@@ -476,3 +504,4 @@ final class DiscoverStore {
         search.lastError = nil
     }
 }
+

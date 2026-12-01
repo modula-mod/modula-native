@@ -1,0 +1,222 @@
+import SwiftUI
+
+/// Round 47: "Changed by you": every device preference whose stored value differs from the
+/// shipped default (keys and defaults come from `ModulaPreferences.Key`, the one source of truth),
+/// so you can see at a glance what you've tuned, jump to it, or put it back.
+/// Device-local only: nothing here talks to the server.
+@MainActor
+enum SettingsChangedDefaults {
+    enum Value: Equatable {
+        case bool(Bool), string(String), double(Double)
+    }
+
+    struct Entry: Identifiable, Equatable {
+        let key: String
+        let title: String
+        let symbol: String
+        let route: SettingsRoute
+        let fallback: Value
+        var id: String { key }
+    }
+
+    private typealias K = ModulaPreferences.Key
+
+    static let entries: [Entry] = [
+        Entry(key: K.batteryDataSaver, title: "Data Saver", symbol: "leaf.fill", route: .battery(.root), fallback: .bool(false)),
+        Entry(key: K.batteryPauseAutoplayOnLowPower, title: "Pause Autoplay in Low Power", symbol: "battery.25percent", route: .battery(.root), fallback: .bool(true)),
+        Entry(key: K.batteryReduceMotionExtra, title: "Extra Motion Reduction", symbol: "figure.walk.motion", route: .battery(.root), fallback: .bool(false)),
+        Entry(key: "settings.network.autoplayCellular", title: "Autoplay on Cellular", symbol: "antenna.radiowaves.left.and.right", route: .battery(.root), fallback: .bool(true)),
+        Entry(key: K.networkPreferWiFiUploads, title: "Prefer Wi‑Fi for Uploads", symbol: "wifi", route: .network(.root), fallback: .bool(true)),
+        Entry(key: K.networkPreloadMedia, title: "Preload Media", symbol: "arrow.down.circle", route: .network(.root), fallback: .bool(true)),
+        Entry(key: K.mediaVideoQuality, title: "Video Quality", symbol: "film", route: .media(.root), fallback: .string("auto")),
+        Entry(key: K.mediaMuteStart, title: "Start Videos Muted", symbol: "speaker.slash.fill", route: .media(.root), fallback: .bool(true)),
+        Entry(key: K.mediaHighResUploads, title: "High‑Resolution Uploads", symbol: "photo.badge.arrow.down", route: .media(.root), fallback: .bool(true)),
+        Entry(key: K.mediaSaveOriginals, title: "Keep Original File Data", symbol: "doc.badge.gearshape", route: .media(.root), fallback: .bool(false)),
+        Entry(key: K.audioAutoplayPreviews, title: "Autoplay Audio Previews", symbol: "play.circle", route: .audio(.root), fallback: .bool(false)),
+        Entry(key: K.audioHapticOnPlay, title: "Haptic on Play", symbol: "waveform", route: .audio(.root), fallback: .bool(true)),
+        Entry(key: K.audioRaiseToListen, title: "Raise to Listen", symbol: "ear", route: .audio(.root), fallback: .bool(false)),
+        Entry(key: K.audioVoicePlaybackSpeed, title: "Voice Message Speed", symbol: "gauge.with.dots.needle.33percent", route: .audio(.root), fallback: .double(1.0)),
+        Entry(key: K.chatsLinkPreviews, title: "Link Previews", symbol: "link", route: .chats(.root), fallback: .bool(true)),
+        Entry(key: K.linksOpenInApp, title: "Open Links in App", symbol: "safari", route: .chats(.root), fallback: .bool(true)),
+        Entry(key: K.chatsPreviewMedia, title: "Inline Media in Chats", symbol: "photo.on.rectangle", route: .chats(.root), fallback: .bool(true)),
+        Entry(key: K.chatsReadReceiptsDisplay, title: "Show Read Receipts", symbol: "checkmark.circle", route: .chats(.root), fallback: .bool(true)),
+        Entry(key: K.feedDefaultMode, title: "Home Feed Default", symbol: "rectangle.stack.fill", route: .feed(.root), fallback: .string("following")),
+        Entry(key: K.feedMediaOnly, title: "Media‑Only Feed", symbol: "photo.stack", route: .feed(.root), fallback: .bool(false)),
+        Entry(key: K.feedHideModulePosts, title: "Hide Module Posts", symbol: "shippingbox", route: .feed(.root), fallback: .bool(false)),
+        Entry(key: K.feedShowReplies, title: "Show Reply Threads", symbol: "arrowshape.turn.up.left", route: .feed(.root), fallback: .bool(true)),
+        Entry(key: K.finderIncludeModules, title: "Search Includes Modules", symbol: "magnifyingglass", route: .finder(.root), fallback: .bool(true)),
+        Entry(key: K.finderPeopleFirst, title: "People First in Search", symbol: "person.2", route: .finder(.root), fallback: .bool(false)),
+        Entry(key: K.focusHideBadges, title: "Hide Badges in Focus", symbol: "moon.fill", route: .focus(.root), fallback: .bool(false)),
+        Entry(key: K.focusDimActivity, title: "Dim Activity in Focus", symbol: "moon.fill", route: .focus(.root), fallback: .bool(true)),
+        Entry(key: K.focusAllowMentions, title: "Allow Mentions in Focus", symbol: "at", route: .focus(.root), fallback: .bool(true)),
+        Entry(key: K.gesturesDoubleTapLike, title: "Double‑Tap to Like", symbol: "heart", route: .gestures(.root), fallback: .bool(true)),
+        Entry(key: K.gesturesEdgeBack, title: "Edge Swipe to Go Back", symbol: "hand.draw.fill", route: .gestures(.root), fallback: .bool(true)),
+        Entry(key: K.gesturesShakeUndo, title: "Shake to Undo", symbol: "iphone.radiowaves.left.and.right", route: .gestures(.root), fallback: .bool(false)),
+        Entry(key: K.gesturesSwipeReply, title: "Swipe to Reply", symbol: "arrowshape.turn.up.left.fill", route: .gestures(.root), fallback: .bool(true)),
+        Entry(key: K.keyboardCapsLock, title: "Auto‑Capitalise", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
+        Entry(key: K.keyboardPeriodShortcut, title: "Autocorrect", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
+        Entry(key: K.keyboardSwipe, title: "Swipe Between Tools", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
+        Entry(key: K.languageTranslationHints, title: "Translation Hints", symbol: "globe", route: .language(.root), fallback: .bool(true)),
+        Entry(key: K.translateShowButton, title: "Show Translate Button", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),
+        Entry(key: K.translateAutoDetect, title: "Detect Language", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),
+        Entry(key: K.translateTarget, title: "Translate To", symbol: "character.bubble", route: .translate(.root), fallback: .string("system")),
+        Entry(key: K.personalisationCaptionSize, title: "Caption Size", symbol: "textformat.size", route: .personalisation(.root), fallback: .string("standard")),
+        Entry(key: K.personalisationModuleSuggestions, title: "Module Suggestions", symbol: "slider.horizontal.3", route: .personalisation(.root), fallback: .bool(true)),
+        Entry(key: K.personalisationSuggestedPeople, title: "Suggested People", symbol: "person.crop.circle.badge.plus", route: .personalisation(.root), fallback: .bool(true)),
+        Entry(key: K.photosAutoSaveStories, title: "Offer to Save Stories", symbol: "photo", route: .photos(.root), fallback: .bool(false)),
+        Entry(key: K.photosLimitedLibraryHint, title: "Explain Limited Library", symbol: "photo", route: .photos(.root), fallback: .bool(true)),
+        Entry(key: K.cameraGrid, title: "Camera Grid", symbol: "camera.fill", route: .camera(.root), fallback: .bool(true)),
+        Entry(key: K.cameraMirrorFront, title: "Mirror Front Camera", symbol: "camera.fill", route: .camera(.root), fallback: .bool(true)),
+        Entry(key: K.cameraSaveCapture, title: "Save Captures to Photos", symbol: "camera.fill", route: .camera(.root), fallback: .bool(true)),
+        Entry(key: K.cameraFormat, title: "Capture Format", symbol: "camera.fill", route: .camera(.root), fallback: .string("heic")),
+        Entry(key: K.sharingCopyAsLink, title: "Copy as Link", symbol: "square.and.arrow.up", route: .sharing(.root), fallback: .bool(false)),
+        Entry(key: K.sharingIncludeHandle, title: "Include Your Handle", symbol: "square.and.arrow.up", route: .sharing(.root), fallback: .bool(true)),
+        Entry(key: K.sharingPreferNativeSheet, title: "Use the System Share Sheet", symbol: "square.and.arrow.up", route: .sharing(.root), fallback: .bool(true)),
+        Entry(key: K.timeRelative, title: "Relative Timestamps", symbol: "clock", route: .timeUnits(.root), fallback: .bool(true)),
+        Entry(key: K.timeUse24h, title: "24‑Hour Clock", symbol: "clock", route: .timeUnits(.root), fallback: .bool(false)),
+        Entry(key: K.unitsDistance, title: "Distance Units", symbol: "ruler", route: .timeUnits(.root), fallback: .string("metric")),
+        Entry(key: K.unitsTemperature, title: "Temperature Units", symbol: "thermometer.medium", route: .timeUnits(.root), fallback: .string("c")),
+        Entry(key: K.creatorShowInsightsHint, title: "Insights Hint", symbol: "chart.line.uptrend.xyaxis", route: .creator(.root), fallback: .bool(true)),
+        Entry(key: K.creatorDefaultAudience, title: "Default Audience", symbol: "person.3", route: .creator(.root), fallback: .string("public")),
+    ]
+
+    /// The stored value, or nil when the key was never written (so it is on its default).
+    static func current(_ entry: Entry, in defaults: UserDefaults = .standard) -> Value? {
+        guard let object = defaults.object(forKey: entry.key) else { return nil }
+        switch entry.fallback {
+        case .bool: return (object as? Bool).map(Value.bool)
+        case .string: return (object as? String).map(Value.string)
+        case .double: return (object as? Double).map(Value.double)
+        }
+    }
+
+    static func isChanged(_ entry: Entry, in defaults: UserDefaults = .standard) -> Bool {
+        guard let value = current(entry, in: defaults) else { return false }
+        return value != entry.fallback
+    }
+
+    static func changed(in defaults: UserDefaults = .standard) -> [Entry] {
+        entries.filter { isChanged($0, in: defaults) }
+    }
+
+    /// Removing the key puts every `@AppStorage` / `ModulaPreferences` reader back on its default.
+    static func reset(_ entry: Entry, in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: entry.key)
+        if entry.key == K.gesturesEdgeBack || entry.key == K.gesturesShakeUndo { ModulaRuntimePreferences.apply() }
+    }
+
+    static func resetAll(in defaults: UserDefaults = .standard) {
+        changed(in: defaults).forEach { reset($0, in: defaults) }
+    }
+
+    static func describe(_ value: Value) -> String {
+        switch value {
+        case .bool(let on): return on ? "On" : "Off"
+        case .double(let number): return number.formatted(.number.precision(.fractionLength(0...2))) + "×"
+        case .string(let raw):
+            let names = [
+                "c": "Celsius", "f": "Fahrenheit", "heic": "HEIC", "jpeg": "JPEG", "for-you": "For You",
+                "onlyMe": "Only Me", "close": "Close Friends"
+            ]
+            if let name = names[raw] { return name }
+            return raw.replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+}
+
+/// The "Changed by you" sheet, opened from Settings → Help, Legal & About.
+struct SettingsChangedDefaultsSheet: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var changed = SettingsChangedDefaults.changed()
+    @State private var confirmsResetAll = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if changed.isEmpty {
+                        ModulaEmptyState(title: "Everything is on its default", message: "Settings you change on this device show up here, so you can find them again or put them back.", symbol: "checkmark.seal")
+                            .frame(minHeight: 280)
+                    } else {
+                        SettingsGroup(title: "Changed by You", subtitle: "Only this device. Resetting puts a setting back to how Modula ships.") {
+                            ForEach(changed) { entry in
+                                row(entry)
+                                if entry.id != changed.last?.id { SettingsDivider() }
+                            }
+                        }
+                        .accessibilityIdentifier("settings.changed.list")
+
+                        Button(role: .destructive) { confirmsResetAll = true } label: {
+                            Text("Reset All \(changed.count) to Default")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
+                        .modulaGlass(in: Capsule(), interactive: true)
+                        .accessibilityIdentifier("settings.changed.resetAll")
+                    }
+                }
+                .padding(16)
+                .animation(reduceMotion ? nil : .snappy, value: changed)
+            }
+            .navigationTitle("Changed Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .confirmationDialog("Reset \(changed.count) settings to their defaults?", isPresented: $confirmsResetAll, titleVisibility: .visible) {
+                Button("Reset All", role: .destructive) {
+                    SettingsChangedDefaults.resetAll()
+                    HapticEngine.shared.play(.success)
+                    changed = SettingsChangedDefaults.changed()
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .modulaSheetStyle()
+    }
+
+    private func row(_ entry: SettingsChangedDefaults.Entry) -> some View {
+        let now = SettingsChangedDefaults.current(entry).map(SettingsChangedDefaults.describe) ?? "—"
+        let shipped = SettingsChangedDefaults.describe(entry.fallback)
+        return HStack(spacing: 12) {
+            Button {
+                HapticEngine.shared.play(.selection)
+                dismiss()
+                app.navigation.open(.settings(entry.route))
+            } label: {
+                HStack(spacing: 12) {
+                    SettingsIconTile(symbol: entry.symbol)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.title).font(.body).foregroundStyle(.primary)
+                        Text("\(now) · default \(shipped)").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(entry.title), \(now), default \(shipped)")
+            .accessibilityHint("Opens this setting")
+
+            Button("Reset") {
+                SettingsChangedDefaults.reset(entry)
+                HapticEngine.shared.play(.selection)
+                changed = SettingsChangedDefaults.changed()
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .modulaGlass(in: Capsule(), interactive: true)
+            .accessibilityLabel("Reset \(entry.title)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}

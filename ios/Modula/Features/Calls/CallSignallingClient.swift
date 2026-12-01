@@ -115,6 +115,11 @@ final class CallSignallingClient {
         isOpen = false
         heart?.cancel(); heart = nil
         task = nil
+        // The socket is dead: invalidate its session here, not only in close().
+        // Otherwise a client discarded without close() orphans an
+        // un-invalidated URLSession — one leaked session per dropped call
+        // socket, the same shape as the messaging-socket leak.
+        session?.invalidateAndCancel(); session = nil
         onEvent?(.closed(code: code))
     }
 

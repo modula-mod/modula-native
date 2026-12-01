@@ -44,13 +44,19 @@ enum SettingsRegistry {
     static func search(query: String, includeDeveloper: Bool) -> [SettingsDestination] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return visibleRoots(includeDeveloper: includeDeveloper) }
-        return destinations.filter { destination in
-            if destination.availability == .developerOnly && !includeDeveloper { return false }
-            let haystack = ([destination.title, destination.subtitle] + destination.searchTerms)
-                .joined(separator: " ")
-                .lowercased()
-            return haystack.contains(trimmed.lowercased())
+        // Round 25 speed: the lower-cased haystacks are built once, not per destination per keystroke.
+        let needle = trimmed.lowercased()
+        return zip(destinations, haystacks).compactMap { destination, haystack in
+            if destination.availability == .developerOnly && !includeDeveloper { return nil }
+            return haystack.contains(needle) ? destination : nil
         }
+    }
+
+    /// Title + subtitle + search terms per destination, lower-cased once (same order as `destinations`).
+    static let haystacks: [String] = destinations.map { destination in
+        ([destination.title, destination.subtitle] + destination.searchTerms)
+            .joined(separator: " ")
+            .lowercased()
     }
 
     static func visibleRoots(includeDeveloper: Bool) -> [SettingsDestination] {

@@ -525,7 +525,7 @@ private struct DraftAttachmentCatalogCard: View {
         HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: symbol).frame(width: 36, height: 36).background(.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: ModulaRadius.small))
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                 Text(status).font(.caption).foregroundStyle(state == .failed ? .red : .secondary)
                 if state == .uploading { ProgressView(value: progress) }
             }

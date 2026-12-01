@@ -47,9 +47,9 @@ struct StoryRing: View {
     private var plusBadge: some View {
         Image(systemName: "plus")
             .font(.system(size: 11, weight: .heavy))
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.modulaOnPrimary)
             .frame(width: 20, height: 20)
-            .background(accent, in: Circle())
+            .background(Color.modulaPrimaryFill, in: Circle())
             .overlay(Circle().stroke(ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas, lineWidth: 2.5))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .accessibilityHidden(true)
@@ -138,9 +138,13 @@ struct StoryTray: View {
     }
 
     var body: some View {
+        // Speed: the de-duplicated row is built once per render. It used to be rebuilt three
+        // times (ForEach, composer check, suggestions), and the suggestions walked every Home feed.
+        let displayGroups = self.displayGroups
+        let suggestions: [SocialAuthor] = compact ? [] : self.suggestedAuthors(excluding: displayGroups)
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: compact ? 8 : 10) {
-                if showsComposer {
+                if showsComposer(displayGroups) {
                     Button(action: onCreate ?? {}) {
                         trayCell(
                             avatar: StoryAvatar(
@@ -209,7 +213,7 @@ struct StoryTray: View {
                 // Nobody you follow has a story up: show people from your feed as dashed
                 // "suggested" rings (tap → profile) so the row isn't just "Your story".
                 if !compact {
-                    ForEach(suggestedAuthors) { author in
+                    ForEach(suggestions) { author in
                         Button {
                             app.navigation.push(.profile(author.id, .overview))
                             HapticEngine.shared.play(.navigation)
@@ -269,7 +273,7 @@ struct StoryTray: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(secondary ? Color.secondary : Color.primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.9)
+                .minimumScaleFactor(0.65)
                 .frame(width: labelWidth)
         }
         .frame(minWidth: 44, minHeight: 44)
@@ -284,7 +288,7 @@ struct StoryTray: View {
 
     /// People from your feeds shown after real stories while the row is short. Never you,
     /// never someone already in the row, never a test fixture, one entry per person.
-    private var suggestedAuthors: [SocialAuthor] {
+    private func suggestedAuthors(excluding displayGroups: [StoryGroup]) -> [SocialAuthor] {
         let shown = displayGroups.filter { !$0.isOwn }
         let room = max(0, 6 - shown.count)
         guard room > 0 else { return [] }
@@ -308,7 +312,7 @@ struct StoryTray: View {
             .map { $0 }
     }
 
-    private var showsComposer: Bool {
+    private func showsComposer(_ displayGroups: [StoryGroup]) -> Bool {
         onCreate != nil && !displayGroups.contains(where: \.isOwn)
     }
 }
@@ -484,11 +488,12 @@ struct StoryCenteredCarousel: View {
                     Text(own?.hasStories == true ? "Add to story" : "Add story")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
+                    // Action buttons are black/white, never the accent.
                     Image(systemName: "plus")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.modulaOnPrimary)
                         .frame(width: 32, height: 32)
-                        .background(app.appearance.liveAccent, in: Circle())
+                        .background(Color.modulaPrimaryFill, in: Circle())
                 }
                 .padding(.leading, 16)
                 .padding(.trailing, 6)
@@ -770,6 +775,11 @@ struct StoryViewer: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("settings.personalisation.storyAutoAdvance") private var storyAutoAdvance = true
+    @AppStorage(StoryQuickReactionOrder.storageKey) private var recentReactionsRaw = ""
+    /// Fixed for the life of the viewer so buttons never jump under your finger.
+    @State private var reactionRowOrder: [String]?
+    /// Round 14: paused on purpose (space bar / VoiceOver), so a Paused chip says why nothing moves.
+    @State private var manuallyPaused = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var replyFocused: Bool
     @State private var engine: StoryProgressEngine
@@ -848,6 +858,9 @@ struct StoryViewer: View {
                 .accessibilityIdentifier("story.failed")
             }
             chrome(item)
+            if manuallyPaused && engine.isPaused && !holding {
+                pausedChip
+            }
         }
         .scaleEffect(1 - min(dismissDrag, 500) / 500 * 0.2)
         .offset(y: dismissDrag * 0.5)
@@ -927,10 +940,11 @@ struct StoryViewer: View {
             let current = currentItem?.id ?? initialID
             engine.resize(count: ids.count, keepingIndex: ids.firstIndex(of: current))
         }
-        .onChange(of: engine.index) { _, _ in
+        .onChange(of: engine.index) { _, index in
             replyDraft = ""
             reactedLocally = currentItem?.viewerReaction != nil
             replyFocused = false
+            prefetchUpcoming(from: index)
         }
         .onChange(of: replyFocused) { _, focused in
             if focused {
@@ -939,7 +953,10 @@ struct StoryViewer: View {
                 engine.resume()
             }
         }
-        .onAppear { engine.autoAdvance = storyAutoAdvance }
+        .onAppear {
+            engine.autoAdvance = storyAutoAdvance
+            prefetchUpcoming(from: engine.index)
+        }
         .onChange(of: scenePhase) { _, phase in
             engine.isAppActive = phase == .active
             if phase != .active { engine.pause() } else if !holding, !replyFocused { engine.resume() }
@@ -971,16 +988,17 @@ struct StoryViewer: View {
         .onKeyPress(.rightArrow) { guard !replyFocused else { return .ignored }; goNext(); return .handled }
         .onKeyPress(.space) {
             guard !replyFocused else { return .ignored }
-            if engine.isPaused { engine.resume() } else { engine.pause() }
+            togglePause()
             return .handled
+        }
+        .onChange(of: engine.isPaused) { _, paused in
+            if !paused { manuallyPaused = false }
         }
         .onKeyPress(.escape) { guard !replyFocused else { return .ignored }; app.navigation.close(); return .handled }
         .accessibilityActions {
             Button("Previous") { goPrevious() }
             Button("Next") { goNext() }
-            Button(engine.isPaused ? "Resume" : "Pause") {
-                if engine.isPaused { engine.resume() } else { engine.pause() }
-            }
+            Button(engine.isPaused ? "Resume" : "Pause") { togglePause() }
             Button("Close") { app.navigation.close() }
             if canReply, let item {
                 Button("Reply") { reply(item) }
@@ -1003,6 +1021,21 @@ struct StoryViewer: View {
         app.stories.capabilities.reply && app.messaging.capabilities.send
     }
 
+    /// Speed: the next photo stories are fetched and decoded while the current one plays,
+    /// so a tap forward shows the image straight away instead of "Loading story…".
+    /// Same cache key and pixel size as `content(_:)`, so the viewer reuses the decode.
+    private func prefetchUpcoming(from index: Int) {
+        guard !ModulaPreferences.dataSaver, ModulaPreferences.preloadMedia else { return }
+        for item in StoryPrefetchPlan.upcomingImages(in: group.items, after: index) {
+            ModulaImagePrefetcher.prefetch(
+                url: item.media?.url,
+                cacheKey: "story:\(item.id)",
+                maximumPixelSize: ModulaFeedImage.maxPixels,
+                client: app.client
+            )
+        }
+    }
+
     private func advanceProgress(by delta: TimeInterval) {
         guard progressActive else { return }
         // Clamp so a long frame gap (e.g. after unpausing) never skips a story.
@@ -1013,6 +1046,37 @@ struct StoryViewer: View {
 
     private var currentItem: StoryItem? {
         group.items.indices.contains(engine.index) ? group.items[engine.index] : nil
+    }
+
+    private func togglePause() {
+        if engine.isPaused {
+            engine.resume()
+            manuallyPaused = false
+        } else {
+            engine.pause()
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { manuallyPaused = true }
+        }
+        HapticEngine.shared.play(.selection)
+    }
+
+    /// Round 14: shown only for a deliberate pause; tap to play again.
+    private var pausedChip: some View {
+        Button { togglePause() } label: {
+            Label("Paused", systemImage: "pause.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .fixedSize()
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(minHeight: 44)
+                .modulaGlass(in: Capsule(), interactive: true)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+        .transition(.opacity)
+        .accessibilityLabel("Paused")
+        .accessibilityHint("Plays the story again")
+        .accessibilityIdentifier("story.paused")
     }
 
     private func goPrevious() {
@@ -1030,7 +1094,7 @@ struct StoryViewer: View {
             switch item.kind {
             case .image:
                 if let url = item.media?.url {
-                    ModulaRemoteImage(url: url, cacheKey: "story:\(item.id)", retryID: retryID) { phase in
+                    ModulaRemoteImage(url: url, cacheKey: "story:\(item.id)", maximumPixelSize: ModulaFeedImage.maxPixels, retryID: retryID) { phase in
                         switch phase {
                         case .success(let image):
                             Image(uiImage: image)
@@ -1133,6 +1197,7 @@ struct StoryViewer: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                         HStack(spacing: 6) {
                             if group.items.count > 1 {
                                 Text("\(engine.index + 1) of \(group.items.count)")
@@ -1176,7 +1241,7 @@ struct StoryViewer: View {
                 Text(caption)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.white)
-                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background {
@@ -1193,7 +1258,7 @@ struct StoryViewer: View {
 
             if replyFocused, let item, !item.isOwn {
                 quickReactions(item)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
             if let sentReceipt {
@@ -1261,9 +1326,11 @@ struct StoryViewer: View {
     /// Quick reactions: shown on the story locally and sent to the author as a reply when replies are available.
     private func quickReactions(_ item: StoryItem) -> some View {
         HStack(spacing: 4) {
-            ForEach(Self.quickEmoji, id: \.self) { emoji in
+            // Round 14: your recent quick reactions lead the row.
+            ForEach(reactionRowOrder ?? Self.quickEmoji, id: \.self) { emoji in
                 Button {
                     LocalEmojiReactionStore.shared.set(emoji, for: "story:\(item.id)")
+                    recentReactionsRaw = StoryQuickReactionOrder.recording(emoji, into: recentReactionsRaw)
                     reactedLocally = true
                     if app.stories.capabilities.react, !item.isOwn {
                         Task { _ = await app.stories.setReaction(itemID: item.id, emoji: emoji) }
@@ -1281,6 +1348,8 @@ struct StoryViewer: View {
                     HapticEngine.shared.play(.success)
                     Task {
                         try? await Task.sleep(for: .seconds(1.1))
+                        // Bug fix: a second quick reaction inside 1.1 s was cut short by the first one's timer.
+                        guard burstEmoji == emoji else { return }
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { burstEmoji = nil }
                     }
                 } label: {
@@ -1291,6 +1360,11 @@ struct StoryViewer: View {
             }
         }
         .padding(.horizontal, 12)
+        .onAppear {
+            if reactionRowOrder == nil {
+                reactionRowOrder = StoryQuickReactionOrder.ordered(Self.quickEmoji, recentRaw: recentReactionsRaw)
+            }
+        }
     }
 
     private func reactButton(_ item: StoryItem?) -> some View {
@@ -1421,10 +1495,10 @@ struct StoryViewer: View {
 
     private func showSentReceipt(_ text: String) {
         HapticEngine.shared.play(.success)
-        withAnimation(.easeOut(duration: 0.2)) { sentReceipt = text }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { sentReceipt = text }
         Task {
             try? await Task.sleep(for: .seconds(2))
-            if sentReceipt == text { withAnimation(.easeOut(duration: 0.25)) { sentReceipt = nil } }
+            if sentReceipt == text { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { sentReceipt = nil } }
         }
     }
 
@@ -1479,6 +1553,14 @@ struct StoryViewer: View {
                 app.navigation.flash("Couldn’t send report", symbol: "exclamationmark.triangle")
             }
         }
+    }
+}
+
+enum StoryPrefetchPlan {
+    /// The next `limit` photo stories after `index` (text and video items need no decode).
+    static func upcomingImages(in items: [StoryItem], after index: Int, limit: Int = 2) -> [StoryItem] {
+        guard index + 1 < items.count else { return [] }
+        return Array(items[(index + 1)...].filter { $0.kind == .image && $0.media?.url != nil }.prefix(limit))
     }
 }
 
@@ -1559,9 +1641,34 @@ enum StoryFilterEngine {
 
     @MainActor
     static func apply(_ filter: StoryFilter, to image: UIImage, intensity: Double = 1) -> UIImage {
-        guard filter.id != "none", intensity > 0.01, let cg = image.cgImage else { return image }
+        applySync(filter.id, to: image, intensity: intensity)
+    }
+
+    /// Speed: renders the look on a background executor. A full-resolution (2160 px) Core Image render used to
+    /// run on the main actor on every filter change / slider settle, and the ~20 live strip thumbnails were all
+    /// rendered on main when a photo was picked (a visible hitch as the editor opened).
+    static func applyAsync(_ filterID: String, to image: UIImage, intensity: Double = 1) async -> UIImage {
+        guard filterID != "none", intensity > 0.01 else { return image }
+        return await Task.detached(priority: .userInitiated) { applySync(filterID, to: image, intensity: intensity) }.value
+    }
+
+    /// Strip thumbnails for every look, rendered off the main actor in one pass.
+    static func thumbnails(for thumb: UIImage, filterIDs: [String]) async -> [String: UIImage] {
+        await Task.detached(priority: .utility) {
+            var thumbs: [String: UIImage] = [:]
+            thumbs.reserveCapacity(filterIDs.count)
+            for id in filterIDs {
+                if Task.isCancelled { break }
+                thumbs[id] = applySync(id, to: thumb, intensity: 1)
+            }
+            return thumbs
+        }.value
+    }
+
+    nonisolated static func applySync(_ filterID: String, to image: UIImage, intensity: Double = 1) -> UIImage {
+        guard filterID != "none", intensity > 0.01, let cg = image.cgImage else { return image }
         let source = CIImage(cgImage: cg)
-        var output = ciApply(filter.id, to: source).cropped(to: source.extent)
+        var output = ciApply(filterID, to: source).cropped(to: source.extent)
         if intensity < 0.99 {
             output = source.applyingFilter("CIDissolveTransition", parameters: [
                 kCIInputTargetImageKey: output,
@@ -1749,31 +1856,62 @@ extension StoryFilterEngine {
     nonisolated(unsafe) private static let fxContext = CIContext(options: [.useSoftwareRenderer: false])
 
     /// Person mask for "Blur back", computed once per photo (segmentation is the slow step).
-    @MainActor private static var maskCache: (image: UIImage, mask: CIImage)?
+    @MainActor private static var maskCache: (image: UIImage, mask: UIImage)?
 
-    @MainActor
-    private static func personMask(for source: UIImage?, fallback: CIImage) -> CIImage? {
-        if let source, let cached = maskCache, cached.image === source { return cached.mask }
-        let input = source?.cgImage.map { CIImage(cgImage: $0) } ?? fallback
+    /// Vision person segmentation (the slowest step of "Blur back"); safe on any executor.
+    nonisolated static func segmentPerson(_ image: UIImage) -> UIImage? {
+        guard let cg = image.cgImage else { return nil }
         let seg = CIFilter.personSegmentation()
-        seg.inputImage = input
+        seg.inputImage = CIImage(cgImage: cg)
         seg.qualityLevel = 1
         guard let raw = seg.outputImage,
-              let cg = fxContext.createCGImage(raw, from: raw.extent) else { return nil }
-        let mask = CIImage(cgImage: cg)
+              let mask = fxContext.createCGImage(raw, from: raw.extent) else { return nil }
+        return UIImage(cgImage: mask)
+    }
+
+    @MainActor
+    private static func personMask(for source: UIImage?, fallback: UIImage) -> UIImage? {
+        if let source, let cached = maskCache, cached.image === source { return cached.mask }
+        guard let mask = segmentPerson(source ?? fallback) else { return nil }
+        if let source { maskCache = (source, mask) }
+        return mask
+    }
+
+    /// Same mask, but a cache miss segments on a background executor.
+    @MainActor
+    static func personMaskAsync(for source: UIImage?, fallback: UIImage) async -> UIImage? {
+        if let source, let cached = maskCache, cached.image === source { return cached.mask }
+        let input = source ?? fallback
+        guard let mask = await Task.detached(priority: .userInitiated, operation: { segmentPerson(input) }).value else { return nil }
         if let source { maskCache = (source, mask) }
         return mask
     }
 
     @MainActor
     static func applyFX(_ fx: StoryFX, to image: UIImage, maskSource: UIImage? = nil) -> UIImage {
+        guard !fx.isIdentity else { return image }
+        let mask = fx[.blur] > 0.01 ? personMask(for: maskSource, fallback: image) : nil
+        return applyFXSync(fx, to: image, mask: mask)
+    }
+
+    /// Speed: effects (blur back, glow, grain…) render on a background executor; only the mask cache lookup
+    /// touches the main actor. Finishes the round-1 move of the filter render off main.
+    @MainActor
+    static func applyFXAsync(_ fx: StoryFX, to image: UIImage, maskSource: UIImage? = nil) async -> UIImage {
+        guard !fx.isIdentity else { return image }
+        let mask = fx[.blur] > 0.01 ? await personMaskAsync(for: maskSource, fallback: image) : nil
+        return await Task.detached(priority: .userInitiated) { applyFXSync(fx, to: image, mask: mask) }.value
+    }
+
+    nonisolated static func applyFXSync(_ fx: StoryFX, to image: UIImage, mask maskImage: UIImage?) -> UIImage {
         guard !fx.isIdentity, let cg = image.cgImage else { return image }
         let source = CIImage(cgImage: cg)
         let extent = source.extent
         var out = source
 
         if fx[.blur] > 0.01 {
-            if let mask = personMask(for: maskSource, fallback: out) {
+            if let maskCG = maskImage?.cgImage {
+                let mask = CIImage(cgImage: maskCG)
                 let scaled = mask.transformed(by: CGAffineTransform(scaleX: extent.width / mask.extent.width, y: extent.height / mask.extent.height))
                 let blurred = out.clampedToExtent().applyingGaussianBlur(sigma: 4 + 22 * fx[.blur]).cropped(to: extent)
                 let blend = CIFilter.blendWithMask()
@@ -1989,6 +2127,14 @@ struct StoryGradientBG: Identifiable, Hashable, Sendable {
         .init(id: "aurora", title: "Aurora", hexes: ["#0F2027", "#2C5364", "#36D1DC"]),
         .init(id: "peach", title: "Peach", hexes: ["#FFECD2", "#FCB69F"]),
         .init(id: "noir", title: "Noir", hexes: ["#232526", "#414345"]),
+        // Round 8: richer backgrounds (three-stop, same family as the chat / Board mesh palettes).
+        .init(id: "lagoon", title: "Lagoon", hexes: ["#0BA5A4", "#5EE7DF", "#2F80ED"]),
+        .init(id: "nebula", title: "Nebula", hexes: ["#2B1055", "#7597DE", "#C471F5"]),
+        .init(id: "lava", title: "Lava Lamp", hexes: ["#F83600", "#FE8C00", "#F9D423"]),
+        .init(id: "sorbet", title: "Sorbet", hexes: ["#FBC2EB", "#A6C1EE", "#FDE2C9"]),
+        .init(id: "midnight", title: "Midnight", hexes: ["#0F0C29", "#302B63", "#24243E"]),
+        .init(id: "citrus", title: "Citrus", hexes: ["#D4FC79", "#96E6A1", "#F6D365"]),
+        .init(id: "holo", title: "Holo", hexes: ["#A1FFCE", "#FAFFD1", "#E0C3FC"]),
         // Solid colours
         .init(id: "solid.black", title: "Black", hexes: ["#000000", "#000000"]),
         .init(id: "solid.white", title: "White", hexes: ["#F7F7F7", "#F7F7F7"]),
@@ -2048,6 +2194,17 @@ enum StoryMusicCatalog {
         ("Golden Hour", "Sunroom"), ("Low Battery", "Lo-Fi Lab"), ("Afterglow", "Night Bus"),
         ("Paper Planes", "Loft Tapes"), ("Slow Motion", "Velvet Room"),
     ]
+}
+
+/// Speed: picked photos are decoded straight to the editor's working size with ImageIO, off the
+/// main actor. `UIImage(data:)` + a thumbnail pass decoded the full original first (a 48 MP photo
+/// is ~190 MB of pixels) on the main thread, which stalled the picker dismissal.
+enum StoryPhotoDecoder {
+    nonisolated static func decode(_ data: Data, maxPixel: CGFloat) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: maxPixel) ?? UIImage(data: data)
+        }.value
+    }
 }
 
 /// Decodes GIF data into an animated UIImage (frames capped for memory).
@@ -4096,7 +4253,8 @@ struct StoryCreateView: View {
         guard let item = items.first else { return }
         cutoutItems = []
         sheet = nil
-        guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let image = await StoryPhotoDecoder.decode(data, maxPixel: 2160) else {
             toast = "Couldn’t open that photo."
             return
         }
@@ -4312,8 +4470,11 @@ struct StoryCreateView: View {
         refilterTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(40))
             guard !Task.isCancelled, let sourceImage else { return }
-            let filtered = StoryFilterEngine.apply(filter, to: sourceImage, intensity: filterIntensity)
-            filteredPreview = fx.isIdentity ? filtered : StoryFilterEngine.applyFX(fx, to: filtered, maskSource: sourceImage)
+            let filtered = await StoryFilterEngine.applyAsync(filter.id, to: sourceImage, intensity: filterIntensity)
+            guard !Task.isCancelled, sourceImage === self.sourceImage else { return }
+            let finished = fx.isIdentity ? filtered : await StoryFilterEngine.applyFXAsync(fx, to: filtered, maskSource: sourceImage)
+            guard !Task.isCancelled, sourceImage === self.sourceImage else { return }
+            filteredPreview = finished
             scheduleBake(delay: 0)
         }
     }
@@ -4352,13 +4513,13 @@ struct StoryCreateView: View {
         gradientBG = nil
         collageLayout = nil
         collageImages = []
-        filteredPreview = StoryFilterEngine.apply(filter, to: base, intensity: filterIntensity)
+        filteredPreview = await StoryFilterEngine.applyAsync(filter.id, to: base, intensity: filterIntensity)
         withAnimation(spring) { showsCamera = false }
         HapticEngine.shared.play(.success)
         scheduleBake(delay: 0)
         if let thumb = await base.byPreparingThumbnail(ofSize: CGSize(width: 140, height: 140)) {
-            var thumbs: [String: UIImage] = [:]
-            for item in StoryFilter.catalog { thumbs[item.id] = StoryFilterEngine.apply(item, to: thumb) }
+            let thumbs = await StoryFilterEngine.thumbnails(for: thumb, filterIDs: StoryFilter.catalog.map(\.id))
+            guard sourceImage === base else { return }
             filterThumbs = thumbs
         }
     }
@@ -4368,8 +4529,9 @@ struct StoryCreateView: View {
         collagePickerItems = []
         var images: [UIImage] = []
         for item in items {
-            if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                images.append(await downsampled(image, maxPixel: 1440))
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let image = await StoryPhotoDecoder.decode(data, maxPixel: 1440) {
+                images.append(image)
             }
         }
         let slots = (collageLayout ?? .grid).slots
@@ -4575,7 +4737,7 @@ struct StoryCreateView: View {
         guard let item = items.first else { return }
         pickerItems = []
         if let data = try? await item.loadTransferable(type: Data.self),
-           let image = UIImage(data: data) {
+           let image = await StoryPhotoDecoder.decode(data, maxPixel: 2160) {
             await accept(image: image)
             return
         }
@@ -4673,8 +4835,11 @@ struct StoryCreateView: View {
             return
         }
         do {
-            let data = try Data(contentsOf: app.draftMedia.fileURL(media))
-            if let image = UIImage(data: data) {
+            // Speed: read and decode the draft photo off the main actor, at the editor's working
+            // size (it used to decode the full original on main and filter at full size).
+            let fileURL = app.draftMedia.fileURL(media)
+            let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: fileURL) }.value
+            if let image = await StoryPhotoDecoder.decode(data, maxPixel: 2160) {
                 sourceImage = image
                 filteredPreview = image
                 showsCamera = false

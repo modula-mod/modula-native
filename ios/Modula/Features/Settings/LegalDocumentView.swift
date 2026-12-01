@@ -40,12 +40,12 @@ struct LegalDocumentView: View {
 
     private var draftNotice: some View {
         ModulaCard {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
                 Image(systemName: "pencil.and.outline")
                     .font(.title3)
                     .foregroundStyle(.primary)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text("Draft")
                         .font(.headline)
                     Text("This is a working draft that describes how Modula works today. It hasn’t been finalised and may change before release.")
@@ -84,14 +84,14 @@ struct LegalDocumentView: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             ModulaCard {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     ForEach(Array(section.paragraphs.enumerated()), id: \.offset) { _, paragraph in
                         Text(paragraph)
                             .font(.body)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !section.bullets.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             ForEach(Array(section.bullets.enumerated()), id: \.offset) { _, bullet in
                                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                                     Circle()

@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 struct DiscoverSearchEntry: View {
     var compact: Bool = false
@@ -18,9 +19,7 @@ struct DiscoverSearchEntry: View {
                     Image(systemName: "magnifyingglass")
                         .font(.subheadline.weight(.semibold))
                     if !compact {
-                        Text("Search people, posts, topics")
-                            .font(.subheadline)
-                            .lineLimit(1)
+                        DiscoverSearchRollingHint()
                         Spacer(minLength: 4)
                     }
                 }
@@ -62,6 +61,8 @@ struct DiscoverSearchEntry: View {
 struct DiscoverTopicCard: View {
     let topic: DiscoverTopic
     var rank: Int?
+    /// In a grid the card fills its column so gutters stay equal; in a rail it keeps its fixed 168 pt width.
+    var fillsWidth: Bool = false
     var action: () -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
@@ -94,13 +95,14 @@ struct DiscoverTopicCard: View {
                 }
                 .padding(14)
             }
-            .frame(width: 168, height: 132 * app.appearance.density.spacingScale)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(width: fillsWidth ? nil : 168, height: 132 * app.appearance.density.spacingScale)
+            .frame(maxWidth: fillsWidth ? .infinity : nil)
+            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                     .stroke(LinearGradient(colors: [.white.opacity(0.28), .white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
             .modulaHeroSource("topic", key: topic.id)
         }
         .buttonStyle(.modulaPressTilt)
@@ -185,7 +187,7 @@ struct DiscoverPersonRow: View {
                         HStack(spacing: 6) {
                             Text(person.displayName)
                                 .font(.body.weight(.semibold))
-                                .lineLimit(1)
+                                .lineLimit(2)
                             if person.isVerified {
                                 Image(systemName: "checkmark.seal.fill")
                                     .font(.caption)
@@ -196,7 +198,7 @@ struct DiscoverPersonRow: View {
                         Text("@\(person.handle)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                         if let bio = person.bio {
                             Text(bio)
                                 .font(.caption)
@@ -257,11 +259,11 @@ struct DiscoverPersonCard: View {
                         .shadow(color: accent.opacity(0.35), radius: 8, y: 2)
                     Text(person.displayName)
                         .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(2)
                     Text("@\(person.handle)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 .frame(width: 118)
                 .contentShape(Rectangle())
@@ -359,7 +361,7 @@ struct DiscoverTopicShelf: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Trending now").font(.title3.bold())
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: ModulaSpacing.gutter) {
                     ForEach(Array(topics.enumerated()), id: \.element.id) { item in
                         DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { onOpen(item.element) }
                             .modulaCarouselReveal()
@@ -440,6 +442,7 @@ struct DiscoverModuleShelf: View {
 
 struct DiscoverSkeleton: View {
     var kind: Kind
+    var fillsWidth: Bool = false
     enum Kind { case topic, person, post, module }
 
     var body: some View {
@@ -449,9 +452,10 @@ struct DiscoverSkeleton: View {
     @ViewBuilder private var shape: some View {
         switch kind {
         case .topic:
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                 .fill(Color.primary.opacity(0.06))
-                .frame(width: 168, height: 132)
+                .frame(width: fillsWidth ? nil : 168, height: 132)
+                .frame(maxWidth: fillsWidth ? .infinity : nil)
         case .person:
             HStack {
                 Circle().fill(Color.primary.opacity(0.08)).frame(width: 44, height: 44)
@@ -477,24 +481,45 @@ struct DiscoverSkeleton: View {
 
 enum DiscoverSearchRecents {
     private static let key = "discover.search.recents.v1"
-    static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    /// Speed (round 13): Search's typeahead and the idle list read recents on every keystroke and
+    /// body pass; they now come from memory, and UserDefaults is only touched on load and change.
+    private static let cache = OSAllocatedUnfairLock<[String]?>(initialState: nil)
+
+    static func load() -> [String] {
+        if let hit = cache.withLock({ $0 }) { return hit }
+        let stored = UserDefaults.standard.stringArray(forKey: key) ?? []
+        cache.withLock { $0 = stored }
+        return stored
+    }
+
+    private static func store(_ items: [String]) {
+        cache.withLock { $0 = items }
+        UserDefaults.standard.set(items, forKey: key)
+    }
+
     static func record(_ query: String) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return }
         var items = load().filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
         items.insert(trimmed, at: 0)
-        UserDefaults.standard.set(Array(items.prefix(12)), forKey: key)
+        store(Array(items.prefix(12)))
     }
-    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+    static func clear() {
+        cache.withLock { $0 = [] }
+        UserDefaults.standard.removeObject(forKey: key)
+    }
     static func remove(_ query: String) {
-        UserDefaults.standard.set(load().filter { $0 != query }, forKey: key)
+        store(load().filter { $0 != query })
     }
+    /// Tests only: forget the in-memory copy so the next load re-reads UserDefaults.
+    static func resetCacheForTesting() { cache.withLock { $0 = nil } }
 }
 
 struct DiscoverSearchIdle: View {
     var onPickRecent: (String) -> Void
     var onPickSuggestion: (String) -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recentsVersion = 0
     private var recents: [String] { _ = recentsVersion; return DiscoverSearchRecents.load() }
     private var suggestions: [String] {
@@ -508,7 +533,7 @@ struct DiscoverSearchIdle: View {
                     Text("Recent").font(.title3.bold()); Spacer()
                     Button("Clear") {
                         DiscoverSearchRecents.clear()
-                        withAnimation(.snappy) { recentsVersion += 1 }
+                        withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                         HapticEngine.shared.play(.selection)
                     }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -526,7 +551,7 @@ struct DiscoverSearchIdle: View {
                     .overlay(alignment: .trailing) {
                         Button {
                             DiscoverSearchRecents.remove(item)
-                            withAnimation(.snappy) { recentsVersion += 1 }
+                            withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Image(systemName: "xmark")
@@ -542,7 +567,7 @@ struct DiscoverSearchIdle: View {
                     .contextMenu {
                         Button("Remove", systemImage: "trash", role: .destructive) {
                             DiscoverSearchRecents.remove(item)
-                            withAnimation(.snappy) { recentsVersion += 1 }
+                            withAnimation(reduceMotion ? nil : .snappy) { recentsVersion += 1 }
                         }
                     }
                 }

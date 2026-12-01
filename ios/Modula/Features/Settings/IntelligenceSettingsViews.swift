@@ -61,7 +61,7 @@ struct IntelligenceSettingsRootView: View {
                         Text("No saved prompts yet.").font(.subheadline).foregroundStyle(.secondary)
                     }
                     ForEach(library.prompts) { prompt in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(prompt.title).font(.body.weight(.medium))
                             Text(prompt.body).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
@@ -83,7 +83,7 @@ struct IntelligenceSettingsRootView: View {
                     }
                     .disabled(promptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                .padding(12)
+                .padding(ModulaSpacing.sm)
             }
             SettingsGroup(title: "Memory", subtitle: "Confirmed local memory. Not model training.") {
                 VStack(spacing: 0) {
@@ -91,17 +91,17 @@ struct IntelligenceSettingsRootView: View {
                     SettingsDivider()
                     labeled("Archived", value: "\(memory.items.filter { !$0.active }.count)")
                     if memory.items.isEmpty {
-                        Text("No stored memory.").font(.subheadline).foregroundStyle(.secondary).padding(12)
+                        Text("No stored memory.").font(.subheadline).foregroundStyle(.secondary).padding(ModulaSpacing.sm)
                     } else {
                         ForEach(memory.items.prefix(6)) { item in
                             SettingsDivider()
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(item.text).font(.subheadline).lineLimit(2)
                                 Text(item.active ? item.kind.displayName : "Archived").font(.caption).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, ModulaSpacing.sm)
+                            .padding(.vertical, ModulaSpacing.xs)
                         }
                     }
                 }
@@ -143,7 +143,7 @@ struct IntelligenceSettingsRootView: View {
             Text(value).foregroundStyle(.secondary)
         }
         .font(.body)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .frame(minHeight: 44)
     }
 
@@ -175,7 +175,7 @@ struct IntelligenceModelsSettingsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: ModulaSpacing.lg) {
                 SettingsGroup(
                     title: "Providers",
                     subtitle: "Product list excludes the deterministic test fixture. Diagnostics stay under Developer."
@@ -183,7 +183,7 @@ struct IntelligenceModelsSettingsView: View {
                     if !loaded {
                         ProgressView()
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
+                            .padding(.vertical, ModulaSpacing.lg)
                     } else if rows.isEmpty {
                         ContentUnavailableView(
                             "No models available",
@@ -198,7 +198,7 @@ struct IntelligenceModelsSettingsView: View {
                                     Image(systemName: row.executionKind == .local ? "iphone" : "cloud")
                                         .frame(width: 28)
                                         .foregroundStyle(.primary)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                         Text(displayName(for: row.id))
                                             .font(.body.weight(.medium))
                                         Text(subtitle(for: row))
@@ -288,15 +288,15 @@ struct IntelligenceKnowledgeSettingsView: View {
                     SettingsGroup(title: collection.name, subtitle: collection.isReadOnly ? "System · read-only" : "On this iPhone") {
                         VStack(alignment: .leading, spacing: 0) {
                             if items.isEmpty {
-                                Text("No documents in this collection.").font(.subheadline).foregroundStyle(.secondary).padding(12)
+                                Text("No documents in this collection.").font(.subheadline).foregroundStyle(.secondary).padding(ModulaSpacing.sm)
                             }
                             ForEach(items) { item in
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(item.title).font(.body.weight(.medium))
                                     Text(item.sourceName).font(.caption).foregroundStyle(.secondary)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, ModulaSpacing.sm)
                                 .padding(.vertical, 10)
                             }
                         }
@@ -331,7 +331,7 @@ struct IntelligencePrivacySettingsView: View {
             }
             Section("Privacy levels") {
                 ForEach(IntelligencePrivacy.allCases, id: \.self) { policy in
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(policyTitle(policy))
                         Text(policyDetail(policy))
                             .font(.footnote)
@@ -386,12 +386,12 @@ struct IntelligenceToolsSettingsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: ModulaSpacing.lg) {
                 SettingsGroup(title: "Registered tools", subtitle: "Descriptors only — tools are not executed from Settings.") {
                     if !loaded {
                         ProgressView()
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
+                            .padding(.vertical, ModulaSpacing.lg)
                     } else if rows.isEmpty {
                         ContentUnavailableView(
                             "No tools registered",
@@ -406,7 +406,7 @@ struct IntelligenceToolsSettingsView: View {
                                     Image(systemName: "wrench.and.screwdriver")
                                         .frame(width: 28)
                                         .foregroundStyle(.primary)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                         Text(row.title)
                                             .font(.body.weight(.medium))
                                         Text(row.detail)

@@ -266,6 +266,23 @@ final class NavigationCoordinator {
     }
     func home() { spatial.close(); selectedTab = .home; paths[.home] = []; roots[.home] = .home(.following) }
 
+    /// Sign-out / account switch: drop EVERY tab's navigation state, not just Home's.
+    /// `home()` only clears the home tab, so a pushed chat (with its live 4 s poll loop)
+    /// or profile on another tab stayed mounted under the next account. Also closes
+    /// spatial layers (sidebar / profile sheet / dock), any presented sheet, and the
+    /// pending auth-return route. Called from `AppEnvironment.performSignOut()`.
+    func resetAllForSignOut() {
+        spatial.close()
+        sidebarPresented = false
+        presented = nil
+        pendingReturnRoute = nil
+        composeOrigin = nil
+        selectedTab = .home
+        paths = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, [AppRoute]()) })
+        roots = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, $0.defaultRoute) })
+        roots[.home] = .home(.following)
+    }
+
     /// Authenticated destinations call this instead of opening login ad-hoc.
     func requestAuthentication(returningTo route: AppRoute) {
         pendingReturnRoute = route

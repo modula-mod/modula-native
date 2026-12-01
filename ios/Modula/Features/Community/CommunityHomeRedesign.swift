@@ -57,9 +57,18 @@ struct CommunityHomeRedesignView: View {
     let route: CommunityRoute
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
+    /// A `refreshAll` pull-to-refresh in flight. Without this, a double pull
+    /// doubled the whole four-way fan-out below.
+    @State private var isRefreshingHome = false
     @State private var topic: String?
-    @State private var feedSort: CommunityHomeRedesignFeedSort = .top
+    /// Round 14: the post order you picked sticks between visits (was reset to Top every time).
+    @AppStorage("community.home.feedSort") private var feedSortRaw = CommunityHomeRedesignFeedSort.top.rawValue
+    private var feedSort: CommunityHomeRedesignFeedSort { CommunityHomeRedesignFeedSort(rawValue: feedSortRaw) ?? .top }
+    private var feedSortBinding: Binding<CommunityHomeRedesignFeedSort> {
+        Binding(get: { CommunityHomeRedesignFeedSort(rawValue: feedSortRaw) ?? .top }, set: { feedSortRaw = $0.rawValue })
+    }
     @AppStorage("community.directory.sort") private var sortRaw = CommunityDirectorySort.relevant.rawValue
 
     private var scope: CommunityHubScope { route.hubScope ?? .forYou }
@@ -73,13 +82,18 @@ struct CommunityHomeRedesignView: View {
                 header.modulaAppear()
                 search.modulaAppear(delay: 0.05)
                 scopes.modulaAppear(delay: 0.1)
+                if scope == .forYou {
+                    // Round 11: who to follow + what people are tagging.
+                    ModulaFollowSuggestionsRail()
+                    ModulaTrendingTagsRow()
+                }
                 scopeBody.modulaAppear(delay: 0.15)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 28)
         }
         .modulaSoftScrollEdge()
-        .refreshable { await refreshAll() }
+        .modulaRefreshable { await refreshAll() }
         .task { await loadHome() }
         .task(id: scope) { await load(reset: true) }
         .toolbar { composeToolbar }
@@ -88,22 +102,9 @@ struct CommunityHomeRedesignView: View {
     // MARK: - Header and search
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ModulaWordmark(height: 22)
-            Text(CommunityCopy.title)
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-            Text(CommunityCopy.subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            if !apiLive {
-                Text(CommunityLocalCopy.preview)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(accent)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
+        ModulaPageTitle(title: CommunityCopy.title, subtitle: CommunityCopy.subtitle,
+                        note: apiLive ? nil : CommunityLocalCopy.preview, showsWordmark: true, spacing: 8)
+            .padding(.top, 4)
     }
 
     @ViewBuilder
@@ -436,7 +437,7 @@ struct CommunityHomeRedesignView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("community.home.posts.see-all")
             }
-            ModulaSegmentedControl("Post order", selection: $feedSort,
+            ModulaSegmentedControl("Post order", selection: feedSortBinding,
                                    options: CommunityHomeRedesignFeedSort.allCases, symbol: { $0.symbol },
                                    identifier: { "community.home.feed.\($0.rawValue)" }) { $0.title }
             postsList
@@ -472,6 +473,8 @@ struct CommunityHomeRedesignView: View {
 
     @ViewBuilder
     private var postsList: some View {
+        // Speed (round 14): sort/filter once per pass (the empty check and the list each re-sorted).
+        let feedPosts = self.feedPosts
         if app.discover.posts.loadState == .loading && app.discover.posts.items.isEmpty {
             ProgressView("Loading posts…")
                 .frame(maxWidth: .infinity)
@@ -586,7 +589,7 @@ struct CommunityHomeRedesignView: View {
                 .contentTransition(.numericText())
             Spacer(minLength: 8)
             Menu {
-                Picker("Sort", selection: Binding(get: { sort }, set: { v in withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { sortRaw = v.rawValue } })) {
+                Picker("Sort", selection: Binding(get: { sort }, set: { v in withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85)) { sortRaw = v.rawValue } })) {
                     ForEach(CommunityDirectorySort.allCases) { option in
                         Label(option.title, systemImage: option.symbol).tag(option)
                     }
@@ -602,7 +605,7 @@ struct CommunityHomeRedesignView: View {
             .accessibilityLabel("Sort communities, \(sort.title)")
             .accessibilityIdentifier("community.home.sort")
         }
-        .animation(.snappy, value: count)
+        .animation(reduceMotion ? nil : .snappy, value: count)
     }
 
     private var categoryRail: some View {
@@ -612,11 +615,11 @@ struct CommunityHomeRedesignView: View {
                 ForEach(categories, id: \.self) { category in
                     let on = topic == category
                     Button {
-                        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { topic = on ? nil : category }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { topic = on ? nil : category }
                         HapticEngine.shared.play(.selection)
                     } label: {
                         HStack(spacing: 5) {
-                            if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).transition(.scale.combined(with: .opacity)) }
+                            if on { Image(systemName: "checkmark").font(.caption.weight(.bold)).transition(reduceMotion ? .opacity : .scale.combined(with: .opacity)) }
                             Text(category).font(.subheadline.weight(.semibold)).fixedSize()
                         }
                         .foregroundStyle(on ? Color.modulaOnPrimary : .primary)
@@ -637,16 +640,24 @@ struct CommunityHomeRedesignView: View {
     // MARK: - Loading and navigation
 
     private func loadHome() async {
-        await app.discover.loadIfNeeded(.trending)
-        await app.discover.loadIfNeeded(.posts)
-        await app.stories.loadIfNeeded()
+        // Speed: these three loads are independent — they used to run one after
+        // another on every Community home open.
+        async let trending: Void = app.discover.loadIfNeeded(.trending)
+        async let posts: Void = app.discover.loadIfNeeded(.posts)
+        async let stories: Void = app.stories.loadIfNeeded()
+        _ = await (trending, posts, stories)
     }
 
     private func refreshAll() async {
-        await load(reset: true)
-        await app.discover.refresh(.trending)
-        await app.discover.refresh(.posts)
-        await app.stories.refresh()
+        guard !isRefreshingHome else { return }
+        isRefreshingHome = true
+        defer { isRefreshingHome = false }
+        // Speed: four sequential refreshes became one parallel fan-out.
+        async let directory: Void = load(reset: true)
+        async let trending: Void = app.discover.refresh(.trending)
+        async let posts: Void = app.discover.refresh(.posts)
+        async let stories: Void = app.stories.refresh()
+        _ = await (directory, trending, posts, stories)
     }
 
     private func load(reset: Bool) async {

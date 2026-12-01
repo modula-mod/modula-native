@@ -58,7 +58,7 @@ struct NodusWorkspaceView: View {
     ) -> some View {
         Button(action: action) {
             Label {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(title)
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 }

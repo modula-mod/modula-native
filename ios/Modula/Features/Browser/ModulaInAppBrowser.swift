@@ -155,8 +155,29 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     var desktopSite = false
     /// Scrolling down hides the bottom controls; scrolling up (or reaching the top) shows them.
     var barsHidden = false
+    /// Where the reader stopped last time on this page; drives the "Resume reading" pill.
+    var resumeEntry: ModulaBrowserReadingPosition.Entry?
+    @ObservationIgnored private var resumeChecked = false
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var lastOffsetY: CGFloat = 0
+    /// Set once torn down; teardown is idempotent (close + disappear both call it).
+    @ObservationIgnored private var tornDown = false
+
+    /// Speed: a dismissed browser used to keep its web content process, JS and
+    /// media running until the navigation stack discarded the view. Mirrors the
+    /// WebGameHost teardown (stop, suspend media, blank, nil delegates). Called
+    /// on disappear — not on close — so the dismiss animation can still snapshot
+    /// the live page for its warp transition.
+    func tearDown() {
+        guard !tornDown else { return }
+        tornDown = true
+        webView.stopLoading()
+        webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+        webView.loadHTMLString("", baseURL: nil)
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        observations.removeAll()
+    }
 
     func adjustZoom(_ delta: CGFloat?) {
         zoom = delta.map { min(max(zoom + $0, 0.5), 2.0) } ?? 1
@@ -200,6 +221,37 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         if allow { reload() }
     }
 
+    /// Saves where the reader is on the current page (or forgets it when back near the top).
+    func saveReadingPosition() {
+        let scroll = webView.scrollView
+        let y = scroll.contentOffset.y + scroll.adjustedContentInset.top
+        ModulaBrowserReadingPosition.save(url, offset: Double(y), contentHeight: Double(scroll.contentSize.height))
+    }
+
+    /// First finished load of a page: offer to jump back to where the reader stopped.
+    fileprivate func offerResumeIfNeeded() {
+        guard !resumeChecked else { return }
+        resumeChecked = true
+        guard let entry = ModulaBrowserReadingPosition.entry(for: url) else { return }
+        let scroll = webView.scrollView
+        // Only when the page opened at the top (the site didn't restore a position itself).
+        guard scroll.contentOffset.y + scroll.adjustedContentInset.top < 200 else { return }
+        resumeEntry = entry
+    }
+
+    func resumeReading(animated: Bool) {
+        guard let entry = resumeEntry else { return }
+        resumeEntry = nil
+        let scroll = webView.scrollView
+        let height = scroll.contentSize.height
+        // The page may have reflowed (fonts, ads, text size): use the fraction when the height moved.
+        let target = entry.offset < height * 0.9 ? entry.offset : entry.fraction * height
+        let maxY = max(height - scroll.bounds.height + scroll.adjustedContentInset.bottom, 0)
+        let y = min(CGFloat(target), maxY) - scroll.adjustedContentInset.top
+        scroll.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
+        HapticEngine.shared.play(.selection)
+    }
+
     func scrollToTop() {
         let scroll = webView.scrollView
         scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: true)
@@ -225,6 +277,7 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     private func trackScroll(_ y: CGFloat, atTop: Bool) {
         let delta = y - lastOffsetY
         lastOffsetY = y
+        if resumeEntry != nil, y > 400 { resumeEntry = nil }
         if atTop { if barsHidden { barsHidden = false }; return }
         if delta > 12, !barsHidden { barsHidden = true } else if delta < -12, barsHidden { barsHidden = false }
     }
@@ -333,7 +386,12 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         webView.scrollView.refreshControl = refresh
         observations = [
             webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
-                Task { @MainActor in self?.progress = view.estimatedProgress }
+                // Round 30 speed: republish in 2% steps only.
+                Task { @MainActor in
+                    let value = view.estimatedProgress
+                    guard let self, ModulaBrowserProgressStep.shouldPublish(old: self.progress, new: value) else { return }
+                    self.progress = value
+                }
             },
             webView.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
                 Task { @MainActor in self?.isLoading = view.isLoading }
@@ -406,6 +464,9 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         Task { @MainActor in
             self.failure = nil
             if let url = webView.url { ModulaBrowserHistory.record(url, title: webView.title) }
+            // Give the layout a beat to settle before reading the offset.
+            try? await Task.sleep(for: .milliseconds(350))
+            self.offerResumeIfNeeded()
         }
     }
 
@@ -475,6 +536,8 @@ struct ModulaInAppBrowserView: View {
     @State private var showExtensions = false
     /// Post card minimised to a slim bar (swipe down on its handle / tap the chevron).
     @State private var drawerCollapsed = false
+    /// Round 30: live sideways drag of the address pill (raw translation; drawn rubber-banded).
+    @State private var pillDrag: CGFloat = 0
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -542,6 +605,12 @@ struct ModulaInAppBrowserView: View {
                     .opacity(hasDrawer ? Double(smooth(clamped, from: 0.55, to: 1)) : Double(clamped))
                     .allowsHitTesting(clamped > 0.9)
                     .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: page.barsHidden)
+                if let entry = page.resumeEntry, clamped > 0.9, reader == nil, page.failure == nil {
+                    resumePill(entry)
+                        .frame(maxWidth: .infinity)
+                        .offset(y: (hasDrawer ? top - 60 : height - safe.bottom - 62) - 52)
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
                 if let manifest = page.extensionPrompt.first, clamped > 0.9, reader == nil {
                     extensionPromptCard(manifest)
                         .padding(.horizontal, 12)
@@ -549,13 +618,9 @@ struct ModulaInAppBrowserView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 if let toast {
-                    Text(toast)
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .modulaGlass(in: Capsule(), interactive: false)
+                    ModulaInlineToast(text: toast)
                         .padding(.top, safe.top + 12)
                         .transition(.move(edge: .top).combined(with: .opacity))
-                        .accessibilityAddTraits(.isStaticText)
                 }
             }
             .frame(width: proxy.size.width, height: height, alignment: .top)
@@ -636,6 +701,7 @@ struct ModulaInAppBrowserView: View {
         }
         .accessibilityIdentifier("browser")
         .accessibilityAction(.escape) { close() }
+        .onDisappear { page.tearDown() }
     }
 
     // MARK: Layout & transition
@@ -668,7 +734,38 @@ struct ModulaInAppBrowserView: View {
         }
     }
 
+    /// "Resume reading · 40%": glass pill; tap to jump back, ✕ (or scrolling) to dismiss.
+    private func resumePill(_ entry: ModulaBrowserReadingPosition.Entry) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy) { page.resumeReading(animated: !reduceMotion) }
+            } label: {
+                Label("Resume reading · \(Int((entry.fraction * 100).rounded()))%", systemImage: "arrow.down.to.line")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .minimumScaleFactor(0.8)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("browser.resume")
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy) { page.resumeEntry = nil }
+            } label: {
+                Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss resume reading")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .task(id: entry.page) {
+            // Not a nag: it goes away on its own.
+            try? await Task.sleep(for: .seconds(8))
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { page.resumeEntry = nil }
+        }
+    }
+
     private func close() {
+        page.saveReadingPosition()
         if reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) { fade = 0 } completion: { onClose() }
         } else {
@@ -781,15 +878,7 @@ struct ModulaInAppBrowserView: View {
     }
 
     private var progressBar: some View {
-        GeometryReader { proxy in
-            Capsule()
-                .fill(Color.primary)
-                .frame(width: proxy.size.width * page.progress, height: 2.5)
-                .opacity(page.isLoading && page.progress < 1 ? 1 : 0)
-                .animation(.easeOut(duration: 0.2), value: page.progress)
-        }
-        .frame(height: 2.5)
-        .accessibilityHidden(true)
+        ModulaBrowserProgressBar(progress: page.progress, isLoading: page.isLoading)
     }
 
     /// Pull down from the top edge to dismiss (the page keeps its own scroll).
@@ -811,7 +900,7 @@ struct ModulaInAppBrowserView: View {
                             if reduceMotion {
                                 close()
                             } else {
-                                withAnimation(.easeIn(duration: 0.2)) { pullOffset = 1400 } completion: { onClose() }
+                                withAnimation(reduceMotion ? nil : .easeIn(duration: 0.2)) { pullOffset = 1400 } completion: { onClose() }
                             }
                         } else {
                             withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { pullOffset = 0 }
@@ -847,7 +936,7 @@ struct ModulaInAppBrowserView: View {
 
     private func drawer(post: SocialPost, source: ModulaBrowserSource, layout: BrowserDrawerLayout, top: CGFloat, progress p: CGFloat, safeBottom: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Capsule().fill(Color.secondary.opacity(0.45)).frame(width: 36, height: 5)
+            ModulaSheetHandle(topPadding: 0, bottomPadding: 0)
                 .frame(maxWidth: .infinity)
                 .opacity(Double(p))
                 // Once docked under the page: swipe down to a slim bar, up to expand.
@@ -865,7 +954,7 @@ struct ModulaInAppBrowserView: View {
             HStack(spacing: 10) {
                 ModulaAvatar(initials: post.author?.initials ?? "?", url: post.author?.avatarURL, size: 38)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(post.author?.displayName ?? "Post").font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(post.author?.displayName ?? "Post").font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
                     if let handle = post.author?.handle {
                         Text("@\(handle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
@@ -949,8 +1038,7 @@ struct ModulaInAppBrowserView: View {
     private var bottomBar: some View {
         ModulaGlassGroup(spacing: 10) {
             HStack(spacing: 10) {
-                ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 46) { close() }
-                    .accessibilityIdentifier("browser.close")
+                ModulaCloseButton(size: 46, identifier: "browser.close") { close() }
                 domainPill
                 ModulaGlassIconButton(
                     title: page.isLoading ? "Stop loading" : "Reload",
@@ -961,6 +1049,8 @@ struct ModulaInAppBrowserView: View {
                     HapticEngine.shared.play(.lightImpact)
                 }
                 .symbolEffect(.rotate, value: page.isLoading)
+                // Round 30: load progress ring.
+                .overlay { ModulaBrowserReloadRing(progress: page.progress, isLoading: page.isLoading) }
                 // Long-press: scroll to top, or reload bypassing the cache.
                 .contextMenu {
                     Button { page.scrollToTop() } label: { Label("Scroll to top", systemImage: "arrow.up.to.line") }
@@ -1005,7 +1095,7 @@ struct ModulaInAppBrowserView: View {
                         Text(title)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -1038,9 +1128,22 @@ struct ModulaInAppBrowserView: View {
         .padding(.trailing, 4)
         .frame(height: 46)
         .modulaGlass(in: Capsule())
+        // Round 30: the pill follows the swipe and a chevron shows where it will go.
+        .offset(x: ModulaBrowserSwipe.rubber(pillDrag))
+        .overlay(alignment: pillDrag > 0 ? .leading : .trailing) {
+            if (pillDrag > 0 && page.canGoBack) || (pillDrag < 0 && page.canGoForward) {
+                ModulaBrowserSwipeHint(translation: pillDrag)
+                    .offset(x: pillDrag > 0 ? -22 : 22)
+            }
+        }
         // Swipe the address pill sideways: back / forward.
         .simultaneousGesture(
-            DragGesture(minimumDistance: 24).onEnded { value in
+            DragGesture(minimumDistance: 24).onChanged { value in
+                guard abs(value.translation.height) < 40 else { return }
+                pillDrag = value.translation.width
+            }
+            .onEnded { value in
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8)) { pillDrag = 0 }
                 guard abs(value.translation.width) > 70, abs(value.translation.height) < 40 else { return }
                 if value.translation.width > 0, page.canGoBack { page.webView.goBack() }
                 else if value.translation.width < 0, page.canGoForward { page.webView.goForward() }
@@ -1183,9 +1286,9 @@ struct ModulaInAppBrowserView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(chat.senderName.map { "Shared by \($0)" } ?? "Shared in a chat")
                         .font(.footnote.weight(.semibold))
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let title = chat.chatTitle, !title.isEmpty, title != chat.senderName {
-                        Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text(title).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
@@ -1304,7 +1407,7 @@ struct ModulaInAppBrowserView: View {
         readerLoading = true
         defer { readerLoading = false }
         if let article = await page.extractReader() {
-            withAnimation(.easeInOut(duration: 0.25)) { reader = article }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { reader = article }
             HapticEngine.shared.play(.selection)
         } else {
             show("Reader isn’t available for this page")
@@ -1526,7 +1629,7 @@ private struct ModulaReaderView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 if let byline = article.byline, !byline.isEmpty {
-                    Text(byline).lineLimit(1)
+                    Text(byline).fixedSize(horizontal: false, vertical: true)
                     Text("·")
                 }
                 Text("\(readingMinutes) min read")
@@ -1657,27 +1760,69 @@ enum ModulaBrowserHistory {
         var title: String?
         var visitedAt: Date
         var id: String { url.absoluteString }
+        /// Page title, else host, else the full address.
+        var displayTitle: String { title?.isEmpty == false ? title! : (url.host ?? url.absoluteString) }
+    }
+
+    /// Round 55: History grouped by day for the History sheet.
+    struct DaySection: Identifiable {
+        let title: String
+        let entries: [Entry]
+        var id: String { title }
     }
 
     private static let key = "browser.history.v1"
+    /// Round 55: decoded once per launch on the main actor (every page load and both history sheets
+    /// used to re-decode up to 150 entries of JSON).
+    @MainActor private static var cached: [Entry]?
 
-    static func load() -> [Entry] {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    @MainActor static func load() -> [Entry] {
+        if let cached { return cached }
+        let decoded = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
+        cached = decoded
+        return decoded
     }
 
-    static func record(_ url: URL, title: String?) {
+    @MainActor private static func store(_ items: [Entry]) {
+        cached = items
+        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    @MainActor static func record(_ url: URL, title: String?) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         var items = load().filter { $0.url != url }
         items.insert(Entry(url: url, title: title, visitedAt: .now), at: 0)
-        if let data = try? JSONEncoder().encode(Array(items.prefix(150))) { UserDefaults.standard.set(data, forKey: key) }
+        store(Array(items.prefix(150)))
     }
 
-    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
+    @MainActor static func clear() {
+        cached = []
+        UserDefaults.standard.removeObject(forKey: key)
+        // Clearing history also forgets where you stopped reading.
+        ModulaBrowserReadingPosition.clearAll()
+    }
 
-    static func remove(_ ids: Set<String>) {
-        let items = load().filter { !ids.contains($0.id) }
-        if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: key) }
+    @MainActor static func remove(_ ids: Set<String>) {
+        store(load().filter { !ids.contains($0.id) })
+    }
+
+    /// Round 55: "Clear Last Hour" / "Clear Today" — drops visits at or after `date`.
+    @MainActor static func remove(since date: Date) {
+        store(load().filter { $0.visitedAt < date })
+    }
+
+    /// Today / Yesterday / Earlier, newest first, empty groups dropped.
+    static func sections(_ entries: [Entry], now: Date = .now, calendar: Calendar = .current) -> [DaySection] {
+        let today = calendar.startOfDay(for: now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        var todays: [Entry] = [], yesterdays: [Entry] = [], earlier: [Entry] = []
+        for entry in entries {
+            if entry.visitedAt >= today { todays.append(entry) }
+            else if entry.visitedAt >= yesterday { yesterdays.append(entry) }
+            else { earlier.append(entry) }
+        }
+        return [DaySection(title: "Today", entries: todays), DaySection(title: "Yesterday", entries: yesterdays), DaySection(title: "Earlier", entries: earlier)]
+            .filter { !$0.entries.isEmpty }
     }
 }
 
@@ -1685,6 +1830,7 @@ private struct ModulaBrowserHistoryView: View {
     var onOpen: (URL) -> Void
     @State private var entries = ModulaBrowserHistory.load()
     @State private var query = ""
+    @State private var confirmsClear = false
     @Environment(\.dismiss) private var dismiss
 
     /// Search by title or address (local only).
@@ -1702,25 +1848,9 @@ private struct ModulaBrowserHistoryView: View {
                 } else if shown.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
-                ForEach(shown) { entry in
-                    Button { onOpen(entry.url) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.title?.isEmpty == false ? entry.title! : (entry.url.host ?? entry.url.absoluteString)).lineLimit(1)
-                            Text("\(entry.url.host ?? "") · \(entry.visitedAt.formatted(.relative(presentation: .named)))")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) {
-                            ModulaBrowserHistory.remove([entry.id])
-                            entries.removeAll { $0.id == entry.id }
-                            HapticEngine.shared.play(.selection)
-                        } label: { Label("Delete", systemImage: "trash") }
-                    }
-                    .contextMenu {
-                        Button { UIPasteboard.general.url = entry.url } label: { Label("Copy link", systemImage: "link") }
-                        ShareLink(item: entry.url) { Label("Share", systemImage: "square.and.arrow.up") }
+                ForEach(ModulaBrowserHistory.sections(shown)) { section in
+                    Section(section.title) {
+                        ForEach(section.entries) { entry in historyRow(entry) }
                     }
                 }
             }
@@ -1730,14 +1860,49 @@ private struct ModulaBrowserHistoryView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .destructiveAction) {
-                    Button("Clear", role: .destructive) {
-                        ModulaBrowserHistory.clear()
-                        entries = []
-                        HapticEngine.shared.play(.success)
-                    }
-                    .disabled(entries.isEmpty)
+                    Button("Clear", role: .destructive) { confirmsClear = true }
+                        .disabled(entries.isEmpty)
                 }
             }
+            .confirmationDialog("Clear history", isPresented: $confirmsClear, titleVisibility: .visible) {
+                Button("Clear Last Hour", role: .destructive) { clear(since: Date().addingTimeInterval(-3_600)) }
+                Button("Clear Today", role: .destructive) { clear(since: Calendar.current.startOfDay(for: .now)) }
+                Button("Clear All History", role: .destructive) {
+                    ModulaBrowserHistory.clear()
+                    entries = []
+                    HapticEngine.shared.play(.success)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("History stays on this device only.")
+            }
+        }
+    }
+
+    private func clear(since date: Date) {
+        ModulaBrowserHistory.remove(since: date)
+        entries = ModulaBrowserHistory.load()
+        HapticEngine.shared.play(.success)
+    }
+
+    private func historyRow(_ entry: ModulaBrowserHistory.Entry) -> some View {
+        Button { onOpen(entry.url) } label: {
+            ModulaLinkRow(
+                title: entry.displayTitle,
+                subtitle: "\(entry.url.host ?? "") · \(entry.visitedAt.formatted(.relative(presentation: .named)))"
+            )
+        }
+        .foregroundStyle(.primary)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                ModulaBrowserHistory.remove([entry.id])
+                entries.removeAll { $0.id == entry.id }
+                HapticEngine.shared.play(.selection)
+            } label: { Label("Delete", systemImage: "trash") }
+        }
+        .contextMenu {
+            Button { UIPasteboard.general.url = entry.url } label: { Label("Copy link", systemImage: "link") }
+            ShareLink(item: entry.url) { Label("Share", systemImage: "square.and.arrow.up") }
         }
     }
 }
@@ -1803,7 +1968,7 @@ struct ModulaRichLinkCard: View {
                         Text(title)
                             .font(.caption)
                             .foregroundStyle(.white)
-                            .lineLimit(1)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -1828,7 +1993,7 @@ struct ModulaRichLinkCard: View {
             Text("From \(preview.domain)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 12)
         }
         .contentShape(Rectangle())
@@ -1897,6 +2062,13 @@ enum ModulaBrowserWarmup {
         }
     }
 
+    /// Stable across launches (unlike `hashValue`): changes only when the rule JSON changes.
+    nonisolated static func trackerRuleIdentifier(for json: String) -> String {
+        var hash: UInt64 = 5381
+        for byte in json.utf8 { hash = (hash &* 33) &+ UInt64(byte) }
+        return "modula.trackers.v2." + String(hash, radix: 36)
+    }
+
     /// A small, cheap block list of well-known ad/tracker hosts (third-party loads only).
     private static func compileTrackerRules() {
         let hosts = [
@@ -1910,9 +2082,21 @@ enum ModulaBrowserWarmup {
             ["trigger": ["url-filter": "^https?://([a-z0-9-]+\\.)*\(NSRegularExpression.escapedPattern(for: host))", "load-type": ["third-party"]],
              "action": ["type": "block"]]
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: rules), let json = String(data: data, encoding: .utf8) else { return }
-        WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "modula.trackers.v1", encodedContentRuleList: json) { list, _ in
-            Task { @MainActor in trackerRules = list }
+        guard let data = try? JSONSerialization.data(withJSONObject: rules), let json = String(data: data, encoding: .utf8),
+              let store = WKContentRuleListStore.default() else { return }
+        // Speed: the compiled list is cached on disk by WebKit. Look it up first (a cheap read) and
+        // only compile when this exact rule set has never been compiled. Before, every launch
+        // recompiled it on first browser open, and that first page loaded without tracker rules.
+        let identifier = trackerRuleIdentifier(for: json)
+        store.lookUpContentRuleList(forIdentifier: identifier) { cached, _ in
+            if let cached {
+                Task { @MainActor in trackerRules = cached }
+                return
+            }
+            // Re-fetch the store here rather than capture it (it isn't Sendable).
+            WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, _ in
+                Task { @MainActor in trackerRules = list }
+            }
         }
     }
 }
@@ -1932,6 +2116,62 @@ enum ModulaBrowserSiteZoom {
         if all.count > 200, let drop = all.keys.first(where: { $0 != id }) { all[drop] = nil }
         UserDefaults.standard.set(all, forKey: key)
     }
+}
+
+/// "Resume reading": where you stopped on a long page, remembered per page (no fragment), most
+/// recent first, capped. Stays on device; the browser's own website data is still non-persistent.
+enum ModulaBrowserReadingPosition {
+    static let key = "browser.readingPositions.v1"
+    /// Below this the page is treated as "at the top" and nothing is kept.
+    static let minimumOffset: Double = 600
+    static let capacity = 60
+
+    struct Entry: Codable, Equatable, Sendable {
+        var page: String
+        var offset: Double
+        var fraction: Double
+    }
+
+    /// scheme://host/path?query, lowercased host, no fragment and no trailing slash, so `#section`
+    /// jumps and `www.` variants map to the same page.
+    static func pageKey(_ url: URL) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = parts.host?.lowercased() else { return nil }
+        parts.fragment = nil
+        var path = parts.percentEncodedPath
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        let query = parts.percentEncodedQuery.map { "?" + $0 } ?? ""
+        return host.replacingOccurrences(of: "www.", with: "", options: .anchored) + (path == "/" ? "" : path) + query
+    }
+
+    /// Pure update used by `save` (and tests): moves the page to the front, drops it when the
+    /// reader is back near the top, and keeps at most `capacity` pages.
+    static func updated(_ entries: [Entry], page: String, offset: Double, contentHeight: Double) -> [Entry] {
+        var list = entries.filter { $0.page != page }
+        if offset >= minimumOffset, contentHeight > 0 {
+            list.insert(Entry(page: page, offset: offset, fraction: min(max(offset / contentHeight, 0), 1)), at: 0)
+        }
+        return Array(list.prefix(capacity))
+    }
+
+    static func load(_ defaults: UserDefaults = .standard) -> [Entry] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+    }
+
+    static func entry(for url: URL, _ defaults: UserDefaults = .standard) -> Entry? {
+        guard let page = pageKey(url) else { return nil }
+        return load(defaults).first { $0.page == page }
+    }
+
+    static func save(_ url: URL, offset: Double, contentHeight: Double, _ defaults: UserDefaults = .standard) {
+        guard let page = pageKey(url) else { return }
+        let next = updated(load(defaults), page: page, offset: offset, contentHeight: contentHeight)
+        defaults.set(try? JSONEncoder().encode(next), forKey: key)
+    }
+
+    static func clearAll(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: key) }
 }
 
 /// Full address: see, copy, edit and go.
@@ -2002,16 +2242,8 @@ private struct ModulaBrowserAddressSheet: View {
                                 onGo(entry.url)
                                 dismiss()
                             } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(entry.title?.isEmpty == false ? entry.title! : (entry.url.host ?? entry.url.absoluteString)).lineLimit(1)
-                                        Text(entry.url.absoluteString).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
+                                ModulaLinkRow(title: entry.displayTitle, subtitle: entry.url.absoluteString, symbol: "clock")
+                                    .padding(.vertical, 8)
                             }
                             .buttonStyle(.plain)
                         }

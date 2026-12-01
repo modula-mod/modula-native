@@ -253,6 +253,7 @@ struct PostHeader: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
                             }
                         } else {
                             ModulaWordmark(height: 15)
@@ -346,6 +347,18 @@ struct PostBody: View {
 
 
     var body: some View {
+        if post.poll != nil || post.quoted != nil {
+            // Round 11: poll results / voting and the quoted post sit under the text.
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                textBody
+                PostExtras(post: post)
+            }
+        } else {
+            textBody
+        }
+    }
+
+    @ViewBuilder private var textBody: some View {
         if let text = post.text, !text.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 // Rich markup (<mark>, **bold**, links…) like comments, never raw tags.
@@ -356,6 +369,8 @@ struct PostBody: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel(ModulaRichText.plainText(text))
+                    // Round 16: the collapsed tail fades out (Show more brings it back).
+                    .postCollapsedFade(allowsCollapse && !expanded && text.count > collapseThreshold)
                     .tint(.primary)
                     .environment(\.openURL, OpenURLAction { url in
                         if let route = PostTextLinks.route(for: url) {
@@ -370,14 +385,24 @@ struct PostBody: View {
                         .environment(\.openURL, OpenURLAction { ModulaLinkRouter.handle($0, source: linkSource) })
                 }
                 if allowsCollapse && text.count > collapseThreshold {
-                    Button(expanded ? "Show less" : "Show more") {
-                        withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                            expanded.toggle()
+                    HStack(spacing: ModulaSpacing.xs) {
+                        Button(expanded ? "Show less" : "Show more") {
+                            withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
+                                expanded.toggle()
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .accessibilityLabel(expanded ? "Show less" : "Show more")
+                        // Round 13: how long the whole post takes to read, while it's collapsed.
+                        if !expanded, let reading = PostReadingTime.label(for: text) {
+                            Text(reading)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize()
+                                .accessibilityIdentifier("post.readingTime")
                         }
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .accessibilityLabel(expanded ? "Show less" : "Show more")
                 }
                 PostTranslationControl(text: text)
             }
@@ -516,7 +541,10 @@ struct PostActions: View {
     var onShare: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsReactionPicker = false
+    /// Round 33: bumps when the post turns liked, firing the heart burst.
+    @State private var likeBurst = 0
 
     var body: some View {
         HStack(spacing: 4) {
@@ -544,6 +572,8 @@ struct PostActions: View {
                 Image(systemName: post.saved ? "bookmark.fill" : "bookmark")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(post.saved ? app.appearance.liveAccent : .secondary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: reduceMotion ? false : post.saved)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -591,6 +621,17 @@ struct PostActions: View {
             filled: post.liked || post.viewerReaction != nil,
             action: onLike
         )
+        // Round 33: hearts burst out of the button when the post turns liked.
+        .overlay(alignment: .leading) {
+            if !reduceMotion {
+                PostLikeBurst(trigger: likeBurst, tint: app.appearance.liveAccent)
+                    .frame(width: 44, height: 44)
+                    .padding(.leading, 4)
+            }
+        }
+        .onChange(of: post.liked || post.viewerReaction != nil) { was, isOn in
+            if isOn && !was { likeBurst += 1 }
+        }
         .exclusiveReactionLongPress {
             HapticEngine.shared.play(.contextOpen)
             if let onReactLongPress {
@@ -627,10 +668,14 @@ struct PostActions: View {
                 Image(systemName: symbol)
                     .font(.system(size: 18, weight: .medium))
                     .symbolVariant(filled ? .fill : .none)
+                    // Round 33: one bounce when it turns on.
+                    .symbolEffect(.bounce, value: reduceMotion ? false : active)
                 if count > 0 {
                     Text(Self.formatCount(count))
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(count)))
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
                 }
             }
             .foregroundStyle(active ? app.appearance.liveAccent : .secondary)
@@ -651,16 +696,7 @@ struct PostActions: View {
         .accessibilityLabel("\(title)\(count > 0 ? ", \(count)" : "")\(active ? ", selected" : "")")
     }
 
-    static func formatCount(_ value: Int) -> String {
-        let posix = Locale(identifier: "en_US_POSIX")
-        if value >= 10_000 {
-            return String(format: "%.1fK", locale: posix, Double(value) / 1_000).replacingOccurrences(of: ".0K", with: "K")
-        }
-        if value >= 1_000 {
-            return String(format: "%.1fK", locale: posix, Double(value) / 1_000)
-        }
-        return "\(value)"
-    }
+    static func formatCount(_ value: Int) -> String { PostCountFormat.string(value) }
 }
 
 struct PostMetadata: View {
@@ -768,7 +804,7 @@ struct DoubleTapHeartBurst: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(calm ? 400 : 780))
                 if let idx = hearts.firstIndex(where: { $0.id == heart.id }) {
-                    withAnimation(.easeOut(duration: 0.28)) { hearts[idx].alive = false }
+                    withAnimation(calm ? nil : .easeOut(duration: 0.28)) { hearts[idx].alive = false }
                 }
                 try? await Task.sleep(for: .milliseconds(320))
                 hearts.removeAll { $0.id == heart.id }
@@ -901,10 +937,18 @@ struct SharedFeedPostCard: View {
         case "hide":
             app.postActions.hideLocally(post)
             app.home.syncVisibleEngagement()
+            // Round 58: hiding was silent with no way back; now a toast with Undo.
+            app.navigation.flash("Post hidden", symbol: "eye.slash", actionTitle: "Undo") {
+                app.postActions.unhideLocally(post)
+                app.home.syncVisibleEngagement()
+            }
         case "not-interested":
             app.postActions.hideLocally(post)
             app.home.syncVisibleEngagement()
-            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash")
+            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash", actionTitle: "Undo") {
+                app.postActions.unhideLocally(post)
+                app.home.syncVisibleEngagement()
+            }
         case "mute-author":
             guard let author = post.author else { return }
             Task {

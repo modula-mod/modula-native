@@ -7,8 +7,12 @@ import UIKit
 struct HelpStatusView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model = ServiceStatusModel()
     @State private var network = DeviceNetworkMonitor()
+    /// Live foreground flag for the polling task below: an `@Environment`
+    /// value captured by `.task` would go stale, so scene changes land here.
+    @State private var isForeground = true
 
     var body: some View {
         SettingsScrollCanvas {
@@ -21,11 +25,14 @@ struct HelpStatusView: View {
         .task {
             network.start()
             // Live while visible: refresh every 30 s, cancelled when the page goes away.
+            // Skipped while backgrounded — the old loop kept polling /v1/status
+            // every 30 s even with the app in the background.
             while !Task.isCancelled {
-                await model.refresh(client: app.client)
+                if isForeground { await model.refresh(client: app.client) }
                 try? await Task.sleep(for: .seconds(30))
             }
         }
+        .onChange(of: scenePhase) { _, phase in isForeground = phase == .active }
         .onDisappear { network.stop() }
         .navigationTitle("Status")
         .navigationBarTitleDisplayMode(.inline)
@@ -377,7 +384,7 @@ struct HelpContactView: View {
                             Image(systemName: SupportCategory(rawValue: item.category)?.symbol ?? "bubble.left")
                                 .frame(width: 28).foregroundStyle(.tint)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.subject).font(.body.weight(.medium)).lineLimit(1)
+                                Text(item.subject).font(.body.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
                                 Text([item.reference, item.createdDate?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }

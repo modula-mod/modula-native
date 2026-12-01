@@ -14,13 +14,24 @@ protocol HomeRepository: Sendable {
 
 actor GreenfieldHomeRepository: HomeRepository {
     private let client: GreenfieldClient
-    private var cache: [HomeMode: HomePage] = [:]
+    /// In-memory first pages, keyed by account + mode. Keyed by mode only, the feed
+    /// could paint instantly with the previous account's posts after a switch
+    /// (speed-audit §0.2 masking bug); the disk warm cache was already per-account.
+    private struct CacheKey: Hashable {
+        let accountID: String?
+        let mode: HomeMode
+    }
+    private var cache: [CacheKey: HomePage] = [:]
 
     init(client: GreenfieldClient) {
         self.client = client
     }
 
-    func cachedPage(mode: HomeMode) -> HomePage? { cache[mode] }
+    private func key(for mode: HomeMode) async -> CacheKey {
+        CacheKey(accountID: await client.currentAccountID(), mode: mode)
+    }
+
+    func cachedPage(mode: HomeMode) async -> HomePage? { cache[await key(for: mode)] }
 
     func page(mode: HomeMode, cursor: String?) async throws -> HomePage {
         var path = "/v1/feed/home?mode=\(mode.apiQueryValue)&limit=30"
@@ -35,7 +46,7 @@ actor GreenfieldHomeRepository: HomeRepository {
         }
         let page = SocialPayloadDecoder.homePage(from: value)
         if cursor == nil {
-            cache[mode] = page
+            cache[await key(for: mode)] = page
             ModulaWarmCache.store(value, name: "home-\(mode.apiQueryValue)", account: await client.currentAccountID())
         }
         return page
@@ -43,7 +54,7 @@ actor GreenfieldHomeRepository: HomeRepository {
 
     /// First page saved by the previous launch (this account only).
     func warmPage(mode: HomeMode) async -> HomePage? {
-        if let cached = cache[mode] { return cached }
+        if let cached = cache[await key(for: mode)] { return cached }
         guard let value = await ModulaWarmCache.load(name: "home-\(mode.apiQueryValue)", account: await client.currentAccountID()) else { return nil }
         let page = SocialPayloadDecoder.homePage(from: value)
         return page.items.isEmpty ? nil : page

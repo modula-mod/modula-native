@@ -154,7 +154,9 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
         isRecording = true
         recordedSeconds = 0
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            // The owner is gone (sheet/row dismissed mid-recording or playback): stop the run-loop timer too.
+            guard self != nil else { timer.invalidate(); return }
             DispatchQueue.main.async { self?.recordedSeconds += 0.1 }
         }
     }
@@ -491,10 +493,9 @@ struct StoryCaptureStage: View {
             guard let item = items.first else { return }
             backdropItems = []
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
-                    let ratio = min(1, 1920 / max(image.size.width, image.size.height))
-                    let up = await image.byPreparingThumbnail(ofSize: CGSize(width: image.size.width * ratio, height: image.size.height * ratio)) ?? image
-                    engine.set(backdrop: up)
+                if let data = try? await item.loadTransferable(type: Data.self),
+                   let image = await StoryPhotoDecoder.decode(data, maxPixel: 1920) {
+                    engine.set(backdrop: image)
                 }
             }
         }

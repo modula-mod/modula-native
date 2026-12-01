@@ -163,7 +163,7 @@ struct MediaDownloadsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .quickLookPreview($preview)
         .task { await reload() }
-        .refreshable { await reload() }
+        .modulaRefreshable { await reload() }
         .confirmationDialog("Delete all downloads?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Delete \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))", role: .destructive) { Task { await clear() } }
         } message: {
@@ -172,13 +172,13 @@ struct MediaDownloadsView: View {
     }
 
     private func row(_ item: DownloadedMedia) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: item.symbol)
                 .font(.title3)
                 .foregroundStyle(.primary)
                 .frame(width: 36, height: 36)
                 .background(app.appearance.liveAccent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
                 Text("\(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)) · \(item.savedAt.formatted(.relative(presentation: .named)))")
                     .font(.caption).foregroundStyle(.secondary)

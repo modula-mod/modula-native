@@ -46,7 +46,9 @@ final class ModulaVoiceRecorder: ObservableObject {
             startedAt = Date()
             elapsed = 0
             isRecording = true
-            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+                // The owner is gone (sheet/row dismissed mid-recording or playback): stop the run-loop timer too.
+                guard self != nil else { timer.invalidate(); return }
                 Task { @MainActor in self?.tick() }
             }
             return true
@@ -143,20 +145,42 @@ struct ModulaWaveformView: View {
     var tint: Color = .accentColor
     var progress: CGFloat? = nil
 
+    /// Round 17 speed: one Canvas draw pass instead of a GeometryReader + HStack of 32–64 Capsule views.
+    /// Voice notes republish `progress` 20×/s while playing, so every tick used to diff and lay out every bar.
     var body: some View {
-        GeometryReader { proxy in
-            let count = max(levels.count, 1)
-            let barWidth = max(2, proxy.size.width / CGFloat(count) - 2)
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
-                    Capsule()
-                        .fill(tint.opacity(progress.map { CGFloat(index) / CGFloat(count) <= $0 ? 1 : 0.35 } ?? 0.9))
-                        .frame(width: barWidth, height: max(3, proxy.size.height * level))
-                }
+        Canvas { context, size in
+            for bar in ModulaWaveformLayout.bars(levels: levels, progress: progress, size: size) {
+                context.fill(Path(roundedRect: bar.rect, cornerRadius: bar.rect.width / 2),
+                             with: .color(tint.opacity(bar.opacity)))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// Pure bar geometry for `ModulaWaveformView` (testable; same spacing and sizing as the old HStack).
+enum ModulaWaveformLayout {
+    struct Bar: Equatable { var rect: CGRect; var opacity: Double }
+
+    static func bars(levels: [CGFloat], progress: CGFloat?, size: CGSize, spacing: CGFloat = ModulaSpacing.hairline) -> [Bar] {
+        guard !levels.isEmpty, size.width > 0, size.height > 0 else { return [] }
+        let count = levels.count
+        let barWidth = max(2, size.width / CGFloat(count) - 2)
+        var result: [Bar] = []
+        result.reserveCapacity(count)
+        for (index, level) in levels.enumerated() {
+            let x = CGFloat(index) * (barWidth + spacing)
+            if x >= size.width { break }
+            let height = min(size.height, max(3, size.height * max(0, level)))
+            let opacity: Double
+            if let progress {
+                opacity = CGFloat(index) / CGFloat(count) <= progress ? 1 : 0.35
+            } else {
+                opacity = 0.9
+            }
+            result.append(Bar(rect: CGRect(x: x, y: (size.height - height) / 2, width: barWidth, height: height), opacity: opacity))
+        }
+        return result
     }
 }
 
@@ -201,7 +225,7 @@ struct ModulaFormattingBar: View {
     var onTranslate: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: ModulaSpacing.xxs) {
             ForEach(ModulaTextFormat.allCases) { format in
                 Button { onFormat(format); HapticEngine.shared.play(.selection) } label: {
                     Image(systemName: format.systemImage).font(.subheadline.weight(.semibold)).frame(width: 40, height: 34)

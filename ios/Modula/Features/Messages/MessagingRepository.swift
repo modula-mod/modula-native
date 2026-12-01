@@ -508,7 +508,7 @@ actor GreenfieldMessagingRepository: MessagingRepository {
     }
 
     private static func iso(_ date: Date) -> String {
-        ISO8601DateFormatter().string(from: date)
+        ModulaISODate.string(date)
     }
 
     func setChatPinned(conversation: ConversationID, pinned: Bool) async throws -> Bool {

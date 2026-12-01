@@ -829,21 +829,37 @@ final class CommunityStore {
         }
     }
 
+    /// A `refreshSelected` page fetch in flight. The detail screen has no guard
+    /// today, so a double pull-to-refresh doubled the whole six-request chain.
+    private var refreshingSelected = false
+
     func refreshSelected(signedIn: Bool) async {
         guard liveAPIEnabled else { return }
         guard let id = selectedID ?? selectedCommunity?.id else { contentState = .empty; return }
+        guard !refreshingSelected else { return }
+        refreshingSelected = true
+        defer { refreshingSelected = false }
         contentState = .loading
         actionError = nil
         do {
             selectedCommunity = try await repository.community(id)
-            let memberPage = try await repository.members(id, cursor: nil)
-            members = memberPage.items; membersNextCursor = memberPage.nextCursor
-            let postPage = try await repository.posts(id, cursor: nil)
-            posts = postPage.items; postsNextCursor = postPage.nextCursor
-            let pollPage = try await repository.polls(id, cursor: nil)
-            polls = pollPage.items; pollsNextCursor = pollPage.nextCursor
-            let eventPage = try await repository.events(id, cursor: nil)
-            events = eventPage.items; eventsNextCursor = eventPage.nextCursor
+            // Speed: the five pages are independent (settings only needs the
+            // membership from the community fetch above), so they go out
+            // together instead of six sequential round trips. Each page is
+            // assigned as it lands, so a later failure keeps the earlier
+            // pages — as the sequential version did.
+            async let memberPage = repository.members(id, cursor: nil)
+            async let postPage = repository.posts(id, cursor: nil)
+            async let pollPage = repository.polls(id, cursor: nil)
+            async let eventPage = repository.events(id, cursor: nil)
+            let members = try await memberPage
+            self.members = members.items; membersNextCursor = members.nextCursor
+            let posts = try await postPage
+            self.posts = posts.items; postsNextCursor = posts.nextCursor
+            let polls = try await pollPage
+            self.polls = polls.items; pollsNextCursor = polls.nextCursor
+            let events = try await eventPage
+            self.events = events.items; eventsNextCursor = events.nextCursor
             if signedIn, selectedCommunity?.summary.membership == .active {
                 settings = try await repository.settings(id)
             } else {

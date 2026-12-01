@@ -48,6 +48,10 @@
 	<string>Modula uses the camera for video calls you start or answer, and when you take a profile photo, a cover photo, or a picture to attach in Nodus. Photos stay on this device until you choose to upload a profile image.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Modula uses your location only when you choose to share it in a comment or message.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Modula shows your next calendar event in the Next Event widget on your Board when you add it and tap Allow. Your calendar stays on this iPhone.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Modula shows what's playing in Apple Music and lets you play, pause and skip from the Now Playing widget on your Board when you add it and tap Allow.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Modula checks your contacts on this iPhone to show friends who are already here. Nothing is uploaded.</string>
 	<key>NSMicrophoneUsageDescription</key>

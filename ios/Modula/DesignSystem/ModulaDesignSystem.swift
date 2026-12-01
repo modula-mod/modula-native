@@ -506,6 +506,7 @@ struct ModulaAvatar: View {
     var name: String? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaSuppressOwnFrame) private var suppressOwnFrame
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The signed-in user's own photo carries their "open to" arc frame everywhere.
     /// Reads only the small overlay store (not ProfileStore sessions), so avatars don't
@@ -565,10 +566,20 @@ struct ModulaAvatar: View {
             )
     }
 
+    /// "Ada Lovelace" -> "AL", "pip" -> "P". One initials rule for every avatar built from a name.
+    static func initials(from name: String) -> String {
+        let words = name.split(whereSeparator: { $0 == " " || $0 == "@" || $0 == "." }).prefix(2)
+        let letters = words.compactMap(\.first).map { String($0).uppercased() }.joined()
+        return letters.isEmpty ? "?" : letters
+    }
+
+    /// Round 22 polish: while the photo loads the monogram breathes softly instead of a spinner
+    /// (a spinner in a 22pt avatar read as an error). Still under Reduce Motion.
     private var loadingView: some View {
-        Circle()
-            .fill(Color.secondary.opacity(0.12))
-            .overlay(ProgressView().controlSize(.small))
+        initialsView
+            .phaseAnimator(ModulaEffectGate.reduceMotion(reduceMotion) ? [1.0] : [1.0, 0.55]) { view, value in
+                view.opacity(value)
+            } animation: { _ in .easeInOut(duration: 0.9) }
             .accessibilityLabel("Loading profile avatar")
     }
 
@@ -908,9 +919,35 @@ enum ProfileTabAvatarRenderer {
         image(photo: nil, initials: initials, accent: accent, pointSize: pointSize)
     }
 
+    /// Speed audit #11: the tab avatar fallback was re-drawn with Core Graphics
+    /// on every RootView body pass. Cache it by (initials, accent, pointSize,
+    /// symbol) — the inputs that fully determine the drawn image.
+    private static let fallbackCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 32
+        return cache
+    }()
+
+    private static func fallbackCacheKey(initials: String, accent: UIColor, pointSize: CGFloat, symbol: String?) -> NSString {
+        let components = (accent.cgColor.components ?? []).map { String(format: "%.3f", $0) }.joined(separator: ",")
+        let space = accent.cgColor.colorSpace.map { String(describing: $0.name) } ?? ""
+        return "\(initials)|\(space)|\(components)|\(pointSize)|\(symbol ?? "")" as NSString
+    }
+
     static func fallback(profile: ModulaProfile?, account: GreenfieldAccount?, accent: UIColor, pointSize: CGFloat = 26) -> UIImage {
-        guard profile?.avatarURL == nil else { return status(symbol: "person.crop.circle", accent: accent, pointSize: pointSize) }
-        return placeholder(initials: initials(profile: profile, account: account), accent: accent, pointSize: pointSize)
+        if profile?.avatarURL != nil {
+            let key = fallbackCacheKey(initials: "", accent: accent, pointSize: pointSize, symbol: "person.crop.circle")
+            if let cached = fallbackCache.object(forKey: key) { return cached }
+            let image = status(symbol: "person.crop.circle", accent: accent, pointSize: pointSize)
+            fallbackCache.setObject(image, forKey: key)
+            return image
+        }
+        let initialsValue = initials(profile: profile, account: account)
+        let key = fallbackCacheKey(initials: initialsValue, accent: accent, pointSize: pointSize, symbol: nil)
+        if let cached = fallbackCache.object(forKey: key) { return cached }
+        let image = placeholder(initials: initialsValue, accent: accent, pointSize: pointSize)
+        fallbackCache.setObject(image, forKey: key)
+        return image
     }
 
     static func status(symbol: String, accent: UIColor, pointSize: CGFloat = 26) -> UIImage {
@@ -1053,92 +1090,399 @@ extension View {
             .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
-struct ModulaListRow: View { var title: String; var subtitle: String?; var symbol: String; var action: (() -> Void)?; @State private var taps = 0; @Environment(\.accessibilityReduceMotion) private var reduceMotion; var body: some View { Button { taps += 1; action?() } label: { HStack(spacing: ModulaLayout.listRowSpacing) { Image(systemName: symbol).frame(width: ModulaLayout.listRowIconWidth).foregroundStyle(.tint).symbolEffect(.bounce, value: reduceMotion ? 0 : taps); VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { Text(title).font(.body.weight(.medium)); if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) } }; Spacer(); if action != nil { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) } }.frame(minHeight: ModulaLayout.listRowMinHeight).contentShape(Rectangle()) }.buttonStyle(ModulaPressStyle(scale: 0.985, haptic: nil)).disabled(action == nil).accessibilityLabel(title).accessibilityValue(subtitle ?? "") } }
+/// THE tappable list row: glass icon disc, wrapping title / subtitle, chevron (Round 23 folded
+/// ModulaGlassActionRow into it). `insets` adds the 16/12 padding used inside glass sheet sections.
+/// Press: soft row highlight (shared `ModulaRowPressStyle`) and the chevron nudges right.
+struct ModulaListRow: View {
+    var title: String
+    var subtitle: String?
+    var symbol: String
+    var insets = false
+    var action: (() -> Void)?
+    @State private var taps = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            taps += 1
+            action?()
+        } label: {
+            HStack(spacing: ModulaLayout.listRowSpacing) {
+                ModulaGlassSheetIcon(symbol: symbol)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : taps)
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let subtitle {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if action != nil {
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, insets ? 16 : 0)
+            .padding(.vertical, insets ? 12 : 0)
+            .frame(minHeight: ModulaLayout.listRowMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaRowPressStyle(nudgesChevron: action != nil))
+        .disabled(action == nil)
+        .accessibilityLabel(title)
+        .accessibilityValue(subtitle ?? "")
+    }
+}
 struct ModulaSection<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.sm) { ModulaText(text: title, role: .headline).accessibilityAddTraits(.isHeader); content }.frame(maxWidth: .infinity, alignment: .leading) } }
 struct ModulaSearchField: View { @Binding var text: String; var prompt = "Search"; var body: some View { TextField(prompt, text: $text).textFieldStyle(.plain).padding(.horizontal, ModulaLayout.fieldHorizontalPadding).frame(minHeight: ModulaLayout.minimumTouch).modulaGlass(in: Capsule(), interactive: true).accessibilityLabel(prompt) } }
 struct ModulaMetric: View { var value: String; var label: String; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { ModulaText(text: value, role: .metric); ModulaText(text: label, role: .caption, color: .secondary) }.accessibilityElement(children: .combine) } }
+/// THE chip (Round 23 folded ModulaAccentChip, OnboardingChip and ActivityPillButton into it).
+/// - Selected / prominent: the black/white primary fill. Unselected: Liquid Glass (solid under
+///   Reduce Transparency, handled by `modulaGlass`).
+/// - `symbol` leads the title; a selection chip without a symbol grows a checkmark when selected.
+/// - `.small` (30 pt, in-row actions), `.regular` (Dynamic-Type 36 pt, 44 pt touch), `.large` (48 pt, onboarding).
+/// - `action == nil` renders a static info pill.
 struct ModulaChip: View {
-    var title: String; var selected = false; var action: () -> Void
-    @Environment(AppEnvironment.self) private var app
+    enum Size: Sendable { case small, regular, large }
+
+    var title: String
+    var selected = false
+    var symbol: String? = nil
+    var size: Size = .regular
+    /// Round 45: a small colour dot before the title (e.g. Moliboo family chips). Ignored when `symbol` is set.
+    var dot: Color? = nil
+    var action: (() -> Void)? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var regularHeight: CGFloat = 36
+
     var body: some View {
-        // Glass chip; selected = black/white fill (never accent).
-        Group {
-            if selected {
-                Button(title, action: action).buttonStyle(.modulaPrimary)
-            } else {
-                Button(title, action: action).buttonStyle(.modulaSecondary)
-            }
+        if let action {
+            Button {
+                HapticEngine.shared.play(.selection)
+                withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(duration: 0.3, bounce: 0.35)) { action() }
+            } label: { chip }
+            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+            .padding(.vertical, size == .regular ? max(0, (ModulaLayout.minimumTouch - regularHeight) / 2) : 0)
+            .contentShape(Capsule())
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        } else {
+            chip.accessibilityElement(children: .combine)
         }
-        .font(.subheadline.weight(.semibold))
-        .frame(minHeight: ModulaLayout.minimumTouch)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var height: CGFloat {
+        switch size {
+        case .small: 30
+        case .regular: regularHeight
+        case .large: 48
+        }
+    }
+
+    private var font: Font {
+        switch size {
+        case .small: .footnote.weight(.semibold)
+        case .regular: .subheadline.weight(selected ? .semibold : .medium)
+        case .large: .body.weight(.semibold)
+        }
+    }
+
+    private var chip: some View {
+        let still = ModulaEffectGate.reduceMotion(reduceMotion)
+        return HStack(spacing: size == .small ? 5 : ModulaSpacing.xs) {
+            if let symbol {
+                Image(systemName: symbol)
+            } else if let dot {
+                Circle().fill(dot).frame(width: 10, height: 10)
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(selected ? 0 : 0.12), lineWidth: 0.5))
+                    .accessibilityHidden(true)
+            } else if selected && size != .small {
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.bold))
+                    .transition(still ? AnyTransition.opacity : AnyTransition.scale(scale: 0.3).combined(with: .opacity))
+            }
+            Text(title)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(font)
+        .padding(.horizontal, size == .small ? 12 : ModulaSpacing.md)
+        .frame(minHeight: height)
+        .modifier(ModulaChipFill(selected: selected, interactive: action != nil))
+        .animation(still ? nil : .spring(duration: 0.3, bounce: 0.35), value: selected)
+    }
+}
+
+/// Fill shared by every chip: black/white CTA when selected, glass otherwise.
+struct ModulaChipFill: ViewModifier {
+    var selected: Bool
+    var interactive = true
+    func body(content: Content) -> some View {
+        if selected {
+            content.modulaPrimaryCTA()
+        } else {
+            content.foregroundStyle(.primary).modulaGlass(in: Capsule(), interactive: interactive)
+        }
     }
 }
 struct ModulaToolbar<Content: View>: View { @ViewBuilder var content: Content; var body: some View { ModulaGlassGroup(spacing: 8) { HStack(spacing: 8) { content }.padding(6).modulaGlass(in: Capsule(), interactive: false) } } }
-struct ModulaTopBar: View { var title: String; var trailingLabel: String = "Settings"; var trailingSymbol: String = "gearshape"; var trailing: (() -> Void)?; var body: some View { HStack { Text(title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader); Spacer(); if let trailing { ModulaIconButton(title: trailingLabel, symbol: trailingSymbol, action: trailing) } }.padding(.horizontal, ModulaLayout.contentInset) } }
+/// THE static info row: tinted icon tile, wrapping title and subtitle (Round 23 merged the identical
+/// CommunityInfoRow and CommunityLocalInfoRow into it). The glyph gives one small bounce when it appears.
+struct ModulaInfoRow: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let subtitle: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(tint)
+                .symbolEffect(.bounce, options: .nonRepeating, value: shown)
+                .frame(width: 40, height: 40)
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.vertical, 6)
+        .frame(minHeight: 64)
+        .accessibilityElement(children: .combine)
+        .onAppear { if !ModulaEffectGate.reduceMotion(reduceMotion) { shown = true } }
+    }
+}
+
+/// THE page title row (Round 23 replaced the unused ModulaTopBar and the hand-built large-title
+/// headers of Community, Modules dock, Storage, Storage & Files, Manage subscription and Premium settings).
+/// Optional wordmark above, eyebrow, wrapping large title, subtitle, an accent note, and a trailing slot
+/// (art, a close button). The title settles in once (blur to sharp); still under Reduce Motion.
+struct ModulaPageTitle<Trailing: View>: View {
+    var title: String
+    var subtitle: String? = nil
+    var eyebrow: String? = nil
+    var note: String? = nil
+    var showsWordmark = false
+    var spacing: CGFloat = ModulaSpacing.xs
+    @ViewBuilder var trailing: () -> Trailing
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = false
+
+    var body: some View {
+        let still = ModulaEffectGate.reduceMotion(reduceMotion)
+        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
+            VStack(alignment: .leading, spacing: spacing) {
+                if showsWordmark { ModulaWordmark(height: 22) }
+                if let eyebrow {
+                    Text(eyebrow)
+                        .font(.caption.weight(.bold))
+                        .tracking(1.1)
+                        .foregroundStyle(.secondary)
+                }
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .blur(radius: settled || still ? 0 : 6)
+                    .opacity(settled || still ? 1 : 0.4)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let note {
+                    Text(note)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .modulaGlass(in: Capsule(), interactive: false)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            trailing()
+        }
+        .onAppear {
+            guard !settled else { return }
+            withAnimation(still ? nil : .easeOut(duration: 0.45)) { settled = true }
+        }
+    }
+}
+
+extension ModulaPageTitle where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil, eyebrow: String? = nil, note: String? = nil,
+         showsWordmark: Bool = false, spacing: CGFloat = ModulaSpacing.xs) {
+        self.init(title: title, subtitle: subtitle, eyebrow: eyebrow, note: note,
+                  showsWordmark: showsWordmark, spacing: spacing) { EmptyView() }
+    }
+}
 struct ModulaMenu<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { Menu(title, content: { content }) } }
+/// The one empty state for the whole app (Round 21 folded ModulaEmptyScene, ActivityLivelyEmptyState,
+/// Lab30MascotEmptyState and the bespoke Messages empty layout into it).
+/// Your Moliboo acts out the context symbol (or a Sprout illustration is shown), with a title, message,
+/// optional footnote pill and up to two actions (primary is the black/white CTA, secondary is plain).
 struct ModulaEmptyState: View {
     var title: String
     var message: String
     var symbol: String
     /// One character, in place of the symbol. Call sites that omit it keep the symbol.
     var illustration: SproutIllustration? = nil
+    /// Small pill under the message (e.g. "Coming soon").
+    var footnote: String? = nil
+    var primaryTitle: String? = nil
+    var primarySymbol: String? = nil
+    var primaryAction: (() -> Void)? = nil
+    var secondaryTitle: String? = nil
+    var secondaryAction: (() -> Void)? = nil
+    /// Overrides the Moliboo's mood (defaults to one that suits `symbol`).
+    var mood: MascotMood? = nil
+    /// True: centres in all the space it's given (full screens). False: hugs its content (list rows, sections).
+    var fillsHeight = true
+    /// Accessibility identifier for the primary button (UI tests).
+    var primaryIdentifier: String? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pokes = 0
     @State private var hops = 0
+    @State private var appeared = false
+    /// Round 25: stroking the Moliboo floats hearts.
+    @State private var pets = 0
+
     var body: some View {
-        ContentUnavailableView {
-            VStack(spacing: 10) {
-                if let illustration {
-                    SproutIllustrationView(illustration: illustration, height: 168)
-                } else {
-                    // App-wide Moliboo empty state: the user's companion acts out the empty state,
-                    // with the context symbol as a small accent badge (keeps the meaning legible).
-                    MolibooEmptyArt(mood: MolibooEmptyMood.mood(for: symbol), size: 50)
-                        .overlay(alignment: .bottomTrailing) {
-                            Image(systemName: symbol)
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 30, height: 30)
-                                .modulaGlass(in: Circle(), interactive: false)
-                                .offset(x: -6, y: -4)
-                                .symbolEffect(.bounce, value: pokes)
-                        }
-                        // Delight: poke the Moliboo and it hops (flat 2D squash-and-stretch).
-                        .keyframeAnimator(initialValue: 0.0, trigger: hops) { content, stretch in
-                            content.scaleEffect(x: 1 - 0.08 * stretch, y: 1 + 0.1 * stretch, anchor: .bottom)
-                        } keyframes: { _ in
-                            SpringKeyframe(-1.0, duration: 0.1)
-                            SpringKeyframe(1.0, duration: 0.16)
-                            SpringKeyframe(0.0, duration: 0.3, spring: .bouncy)
-                        }
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            pokes += 1
-                            if !reduceMotion { hops += 1 }
-                            HapticEngine.shared.play(.lightImpact)
-                        }
-                        .accessibilityHidden(true)
+        let still = ModulaEffectGate.reduceMotion(reduceMotion)
+        VStack(spacing: ModulaSpacing.sm) {
+            art
+                .scaleEffect(appeared || still ? 1 : 0.82)
+                .opacity(appeared || still ? 1 : 0)
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let footnote {
+                    Text(footnote)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .modulaGlass(in: Capsule(), interactive: false)
+                        .padding(.top, 2)
                 }
-                Text(title).font(.title3.weight(.semibold))
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(title)
-        } description: {
-            Text(message)
+            if (primaryTitle != nil && primaryAction != nil) || (secondaryTitle != nil && secondaryAction != nil) {
+                VStack(spacing: ModulaSpacing.xs) {
+                    if let primaryTitle, let primaryAction {
+                        Button {
+                            HapticEngine.shared.play(.lightImpact)
+                            primaryAction()
+                        } label: {
+                            Group {
+                                if let primarySymbol { Label(primaryTitle, systemImage: primarySymbol) } else { Text(primaryTitle) }
+                            }
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 22)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+                        .modulaPrimaryCTA()
+                        .accessibilityIdentifier(primaryIdentifier ?? "empty.primary")
+                    }
+                    if let secondaryTitle, let secondaryAction {
+                        Button(secondaryTitle) {
+                            HapticEngine.shared.play(.selection)
+                            secondaryAction()
+                        }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, ModulaSpacing.xxs)
+            }
         }
+        .padding(.vertical, ModulaSpacing.lg)
+        .padding(.horizontal, ModulaSpacing.lg)
         // Liquid Glass card that hugs the content, centred in whatever space the caller gives.
-        .padding(.vertical, 4)
+        .frame(maxWidth: 440)
         .background {
             let card = RoundedRectangle(cornerRadius: 30, style: .continuous)
             Color.clear.modulaGlass(in: card, interactive: false, specular: true)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 440)
         .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil)
+        .accessibilityElement(children: .contain)
         .modulaPageEntrance()
+        .onAppear {
+            guard !appeared else { return }
+            withAnimation(still ? nil : .spring(response: 0.55, dampingFraction: 0.72)) { appeared = true }
+        }
+    }
+
+    @ViewBuilder
+    private var art: some View {
+        if let illustration {
+            SproutIllustrationView(illustration: illustration, height: 168)
+                .accessibilityHidden(true)
+        } else {
+            // App-wide Moliboo empty state: the user's companion acts out the empty state,
+            // with the context symbol as a small accent badge (keeps the meaning legible).
+            MolibooEmptyArt(mood: mood ?? MolibooEmptyMood.mood(for: symbol), size: 50)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: symbol)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 30, height: 30)
+                        .modulaGlass(in: Circle(), interactive: false)
+                        .offset(x: -6, y: -4)
+                        .symbolEffect(.bounce, value: pokes)
+                }
+                // Delight: poke the Moliboo and it hops (flat 2D squash-and-stretch).
+                .keyframeAnimator(initialValue: 0.0, trigger: hops) { content, stretch in
+                    content.scaleEffect(x: 1 - 0.08 * stretch, y: 1 + 0.1 * stretch, anchor: .bottom)
+                } keyframes: { _ in
+                    SpringKeyframe(-1.0, duration: 0.1)
+                    SpringKeyframe(1.0, duration: 0.16)
+                    SpringKeyframe(0.0, duration: 0.3, spring: .bouncy)
+                }
+                .overlay { MolibooPetHearts(trigger: pets) }
+                // Round 25: after a few pokes the Moliboo answers in a speech bubble.
+                .overlay(alignment: .top) {
+                    if let line = MolibooQuips.line(forPoke: pokes) {
+                        MolibooSpeechBubble(text: line)
+                            .id(pokes)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .alignmentGuide(.top) { $0[.bottom] + 10 }
+                            .transition(ModulaEffectGate.reduceMotion(reduceMotion) ? AnyTransition.opacity : AnyTransition.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(duration: 0.3, bounce: 0.35), value: pokes)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    pokes += 1
+                    if !reduceMotion { hops += 1 }
+                    HapticEngine.shared.play(.lightImpact)
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { _ in
+                    pets += 1
+                    HapticEngine.shared.play(.selection)
+                })
+                .accessibilityHidden(true)
+        }
     }
 }
 /// Enhancements-50: skeleton rows instead of a bare spinner (see ModulaPolishKit).
@@ -1148,24 +1492,135 @@ struct ModulaErrorState: View { var message: String; var retry: (() -> Void)?; v
 struct ModulaHero<Content: View>: View { var title: String; var subtitle: String; @ViewBuilder var artwork: Content; var body: some View { ZStack(alignment: .bottomLeading) { artwork.frame(maxWidth: .infinity).frame(height: ModulaLayout.heroHeight).clipped(); LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom); VStack(alignment: .leading) { Text(title).font(.largeTitle.bold()); Text(subtitle) }.foregroundStyle(.white).padding(ModulaLayout.heroPadding) }.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)) } }
 struct ModulaMetadataRail: View { var values: [(String, String)]; var body: some View { HStack { ForEach(Array(values.enumerated()), id: \.offset) { _, value in ModulaMetric(value: value.0, label: value.1); Spacer() } }.padding(.vertical, 8) } }
 
-/// Shared section header: one title weight and one subtitle style across Home, Product Hub,
-/// Discover and Activity so sections stop drifting between .title2 / .title3 / .headline.
+/// The one section header for the whole app (Round 21 merged DiscoverRailHeader, ActivitySectionHeader,
+/// InboxSectionHeader's chip, ModulaNumberSectionHeader and the per-screen `sectionHeader` / `sectionTitle`
+/// helpers into it). Four looks, one component:
+/// - `.title`: page sections (title3 bold, optional symbol, subtitle, trailing note, "See all →").
+/// - `.compact`: smaller in-page groups (headline).
+/// - `.capsule`: a glass chip with symbol and count, for timeline / inbox groups.
+/// - `.caption`: grouped-list headers (footnote, secondary), like Settings.
 struct ModulaSectionHeader: View {
+    enum Style: Sendable { case title, compact, capsule, caption }
+
     var title: String
     var subtitle: String? = nil
+    var symbol: String? = nil
+    var count: Int? = nil
+    /// Quiet text on the trailing edge (e.g. "#001–#050").
+    var trailing: String? = nil
+    /// Trailing action ("See all" by default when only `action` is given).
+    var actionTitle: String? = nil
+    var action: (() -> Void)? = nil
+    var style: Style = .title
+    var actionIdentifier: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.title3.bold())
-                .accessibilityAddTraits(.isHeader)
-            if let subtitle {
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.primary.opacity(0.68))
+        switch style {
+        case .capsule: capsule
+        case .caption: caption
+        case .title, .compact: titled
+        }
+    }
+
+    private var titled: some View {
+        HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(style == .title ? .headline : .subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(style == .title ? .title3.bold() : .headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.primary.opacity(0.68))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: ModulaSpacing.xs)
+            if let count {
+                Text(count.formatted())
+                    .font(.caption.weight(.bold)).monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: Double(count)))
+            }
+            if let trailing {
+                Text(trailing).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            if let action {
+                ModulaSectionHeaderAction(title: actionTitle ?? "See all", action: action)
+                    .accessibilityIdentifier(actionIdentifier ?? "section.action")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var capsule: some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol).font(.caption2.weight(.bold)) }
+            Text(title).font(.caption.weight(.semibold))
+            if let count {
+                Text(count.formatted())
+                    .font(.caption2.weight(.bold)).monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: Double(count)))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .modulaGlass(in: Capsule(), interactive: false)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var caption: some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol).font(.caption.weight(.semibold)) }
+            Text(title).font(.footnote.weight(.semibold))
+            Spacer(minLength: 0)
+            if let action {
+                ModulaSectionHeaderAction(title: actionTitle ?? "See all", action: action, compact: true)
+                    .accessibilityIdentifier(actionIdentifier ?? "section.action")
+            }
+        }
+        .foregroundStyle(.secondary)
+        .textCase(nil)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// "See all →" with a little arrow nudge on press; one look everywhere.
+struct ModulaSectionHeaderAction: View {
+    var title: String
+    var action: () -> Void
+    var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var nudge = 0
+
+    var body: some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            if !reduceMotion { nudge += 1 }
+            action()
+        } label: {
+            HStack(spacing: ModulaSpacing.xxs) {
+                Text(title)
+                Image(systemName: "arrow.right")
+                    .symbolEffect(.wiggle.forward, value: nudge)
+            }
+            .font(compact ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

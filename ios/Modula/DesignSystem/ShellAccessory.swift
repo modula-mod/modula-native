@@ -199,12 +199,14 @@ private struct ShellIntelligenceShimmer: ViewModifier {
     var isActive: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
+    /// Round 22 speed: the shimmer stops ticking while the app is in the background / app switcher.
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         if !isActive || reduceMotion {
             content
         } else {
-            TimelineView(.animation(minimumInterval: 1 / 24)) { timeline in
+            TimelineView(.animation(minimumInterval: 1 / 24, paused: scenePhase != .active)) { timeline in
                 let period = app.appearance.motion == .calm ? 5.2 : 3.8
                 let phase = timeline.date.timeIntervalSinceReferenceDate
                     .truncatingRemainder(dividingBy: period) / period
@@ -294,7 +296,7 @@ struct ShellAccessorySystemSlot: View {
                 .foregroundStyle(.secondary)
         }
         .font(.subheadline.weight(.semibold))
-        .padding(.leading, 4)
+        .padding(.leading, ModulaSpacing.xxs)
         .padding(.trailing, 10)
         .frame(maxWidth: .infinity)
         .transition(.blurReplace.combined(with: .scale(0.86)))
@@ -368,6 +370,8 @@ enum ShellChromeFreeze {
     /// True while the card is being dragged AND for the whole release / settle animation that
     /// follows. A fast flick ends the drag almost immediately, but the spring then moves the card
     /// for ~0.6s; geometry writers must stay frozen for all of it or they feed back into layout.
+    /// Speed audit #18: the freeze was held 0.75 s (padded past the spring), so the feed
+    /// stayed visibly stale for ¾ s after closing the sidebar. Now 0.35 s.
     static var isSidebarDragging: Bool {
         get { liveDrag || CACurrentMediaTime() < settleUntil }
         set {
@@ -376,8 +380,8 @@ enum ShellChromeFreeze {
         }
     }
 
-    /// Keeps the freeze for the settle animation (spring settles in ~0.6s; padded).
-    static func holdForSettle(_ duration: CFTimeInterval = 0.75) {
+    /// Keeps the freeze for the settle animation (was 0.75 s; speed audit #18).
+    static func holdForSettle(_ duration: CFTimeInterval = 0.35) {
         settleUntil = max(settleUntil, CACurrentMediaTime() + duration)
         scheduleThaw()
     }
@@ -601,7 +605,7 @@ struct ShellAccessoryHost: View {
             activity: app.activity,
             signedIn: app.auth.isSignedIn
         )
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             switch page {
             case 0: quickTabsRow
             case 1: toolsRow(config)
@@ -664,14 +668,14 @@ struct ShellAccessoryHost: View {
     }
 
     private var pageDots: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: ModulaSpacing.xxs) {
             ForEach(0..<Self.pageTitles.count, id: \.self) { i in
                 Capsule()
                     .fill(i == page ? Color.primary : Color.secondary.opacity(0.35))
                     .frame(width: i == page ? 12 : 5, height: 5)
             }
         }
-        .padding(.trailing, 4)
+        .padding(.trailing, ModulaSpacing.xxs)
         .fixedSize()
         .layoutPriority(1)
         .accessibilityHidden(true)
@@ -920,24 +924,24 @@ struct ModulaBottomChrome: View {
         VStack(spacing: 0) {
             if showsAccessory {
                 ShellAccessoryDock(route: route)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
-                    .padding(.bottom, 2)
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    .padding(.top, ModulaSpacing.xxs)
+                    .padding(.bottom, ModulaSpacing.hairline)
             }
             ModulaTabBar(embedded: true)
                 .modifier(AccessoryModulesLift())
         }
-        .padding(.horizontal, 8)
-        .padding(.bottom, 4)
-        .padding(.top, 2)
+        .padding(.horizontal, ModulaSpacing.xs)
+        .padding(.bottom, ModulaSpacing.xxs)
+        .padding(.top, ModulaSpacing.hairline)
         .modulaMaterial(
             .control,
             in: RoundedRectangle(cornerRadius: app.appearance.interfaceShape.radius(for: .control) + 10, style: .continuous),
             depth: .floating
         )
-        .padding(.horizontal, 8)
-        .padding(.top, 4)
-        .padding(.bottom, 4)
+        .padding(.horizontal, ModulaSpacing.xs)
+        .padding(.top, ModulaSpacing.xxs)
+        .padding(.bottom, ModulaSpacing.xxs)
     }
 }
 
@@ -946,6 +950,9 @@ struct ModulaTabBar: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(ModulaPreferences.Key.focusFilterActive) private var focusFilterActive = false
+    @AppStorage(ModulaPreferences.Key.focusHideBadges) private var focusHideBadges = false
+    @AppStorage(ModulaPreferences.Key.focusAllowMentions) private var focusAllowMentions = true
     /// Blob edges in tab units. The leading edge of travel moves first and the
     /// trailing edge follows, so the glass stretches across and settles (liquid morph).
     @State private var blobLead: CGFloat = -1
@@ -953,29 +960,40 @@ struct ModulaTabBar: View {
 
     var body: some View {
         @Bindable var navigation = app.navigation
-        HStack(spacing: 2) {
+        // Observe Focus keys so badge counts refresh when Quiet Hours / Focus change.
+        let _ = (focusFilterActive, focusHideBadges, focusAllowMentions)
+        let custom = TabBarCustomization.shared
+        let compact = custom.size == .compact
+        let badgeStyle = custom.badgeStyle
+        let badgeCounts = ModulaTabBarCounts.snapshot(app: app)
+        HStack(spacing: ModulaSpacing.hairline) {
             ForEach(navigation.visibleTabs) { tab in
                 let selected = navigation.selectedTab == tab
-                let custom = TabBarCustomization.shared
                 let tint = custom.tint(for: tab).color
-                let compact = custom.size == .compact
                 Button {
                     navigation.select(tab)
                     if custom.haptics { HapticEngine.shared.play(.navigation) }
                 } label: {
-                    VStack(spacing: 2) {
-                        if tab == .profile {
-                            ProfileTabIcon(selected: selected, size: 26)
-                                .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
-                                .animation(.spring(duration: 0.34, bounce: 0.28), value: selected)
-                        } else {
-                            Image(systemName: custom.symbol(for: tab, selected: selected))
-                                .font(.system(size: custom.showLabels ? 16 : 19, weight: selected ? .semibold : .medium))
-                                .symbolEffect(.bounce, value: selected)
-                                .contentTransition(.symbolEffect(.replace))
-                                .foregroundStyle(tint ?? (selected ? app.appearance.liveAccent : .secondary))
-                                .opacity(tint != nil && !selected ? 0.75 : 1)
+                    VStack(spacing: ModulaSpacing.hairline) {
+                        ZStack(alignment: .topTrailing) {
+                            if tab == .profile {
+                                ProfileTabIcon(selected: selected, size: 26)
+                            } else {
+                                Image(systemName: custom.symbol(for: tab, selected: selected))
+                                    .font(.system(size: custom.showLabels ? 16 : 19, weight: selected ? .semibold : .medium))
+                                    .symbolEffect(.bounce, value: reduceMotion ? false : selected)
+                                    .contentTransition(reduceMotion ? ContentTransition.opacity : ContentTransition.symbolEffect(.replace))
+                                    .foregroundStyle(tint ?? (selected ? app.appearance.liveAccent : .secondary))
+                                    .opacity(tint != nil && !selected ? 0.75 : 1)
+                            }
+                            ModulaTabBarBadge(
+                                kind: ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: badgeStyle),
+                                selected: selected
+                            )
+                            .offset(x: 10, y: -8)
                         }
+                        .scaleEffect(selected && !reduceMotion ? 1.06 : 1)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.28), value: selected)
                         if custom.showLabels && !compact {
                             Text(tab.title)
                                 .font(.caption2.weight(selected ? .semibold : .medium))
@@ -1234,12 +1252,16 @@ struct InstalledModulesPanel: View {
 
     private var shown: [CatalogueProduct] {
         var list = installed
+        // Speed audit #18: recents were re-read from UserDefaults three times
+        // per pass (filter, sort, half-dock) — load once here.
+        let recentsOrder = ProductHubRecents.load()
         switch filter {
         case .all:
             break
         case .recent:
-            let order = ProductHubRecents.load()
-            list = order.compactMap { id in list.first { $0.moduleId == id } }
+            // Speed audit #18: was order × list.first — an O(n·m) scan per open.
+            let byID = Dictionary(list.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+            list = recentsOrder.compactMap { byID[$0] }
         case .updates:
             list = list.filter { app.catalogue.installations[$0.moduleId]?.status == "updateAvailable" }
         case .kind(let kind):
@@ -1255,8 +1277,10 @@ struct InstalledModulesPanel: View {
                 if !order.isEmpty { list = ModulesDockPrefs.pinnedFirst(list, pins: order, id: \.moduleId) }
             case .name: list.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             case .recent:
-                let order = ProductHubRecents.load()
-                list.sort { (order.firstIndex(of: $0.moduleId) ?? .max) < (order.firstIndex(of: $1.moduleId) ?? .max) }
+                // Speed audit #18: was firstIndex(of:) inside the comparator —
+                // O(n²) on large installed sets. Precompute the rank map once.
+                let rank = Dictionary(recentsOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+                list.sort { (rank[$0.moduleId] ?? .max) < (rank[$1.moduleId] ?? .max) }
             }
         }
         // Pinned first, in the order they were pinned (Move earlier/later rearranges).
@@ -1267,7 +1291,7 @@ struct InstalledModulesPanel: View {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if isHalfDock {
             // Half detent: favourites (pinned) + recently used only; drag up for everything.
-            let recents = Set(ProductHubRecents.load())
+            let recents = Set(recentsOrder)
             let quick = list.filter { pins.contains($0.moduleId) || recents.contains($0.moduleId) }
             return Array((quick.isEmpty ? list : quick).prefix(8))
         }
@@ -1338,7 +1362,7 @@ struct InstalledModulesPanel: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                     header
                     if !isHalfDock {
                         searchField
@@ -1354,14 +1378,13 @@ struct InstalledModulesPanel: View {
                     if !isHalfDock { exploreBanner }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.top, 4)
-                .padding(.bottom, 24)
+                .padding(.top, ModulaSpacing.xxs)
+                .padding(.bottom, ModulaSpacing.lg)
             }
             .scrollDismissesKeyboard(.immediately)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { closePanel() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("Close")
+                    ModulaCloseButton(style: .toolbar) { closePanel() }
                 }
                 if !isHalfDock {
                     ToolbarItem(placement: .primaryAction) {
@@ -1379,7 +1402,9 @@ struct InstalledModulesPanel: View {
             }
             .toolbar(dockState == nil ? .visible : .hidden, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
-            .task { await app.catalogue.load() }
+            // Speed audit #18: was an unconditional full catalogue load on
+            // every dock open — only load when nothing is loaded or loading.
+            .task { if !app.catalogue.loaded && !app.catalogue.loading { await app.catalogue.load() } }
             .onChange(of: filters) { _, chips in
                 if !chips.contains(filter) { filter = .all }
             }
@@ -1395,38 +1420,23 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.panel")
     }
 
+    /// Round 23: the shared `ModulaPageTitle`, shared close button, and a black/white "+" (was coral).
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Modules")
-                    .font(.largeTitle.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+        ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
             if dockState != nil {
-                Button { closePanel() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close Modules Dock")
-                .accessibilityIdentifier("spatial.dock.close")
+                ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
+                                  identifier: "spatial.dock.close") { closePanel() }
             }
             Button {
                 openHub()
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.modulaOnPrimary)
                     .frame(width: 44, height: 44)
-                    .modulaGlass(in: Circle(), interactive: true, tint: Color(red: 0.93, green: 0.30, blue: 0.34), prominent: true)
+                    .background(Circle().fill(Color.modulaPrimaryFill))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .selection))
             .accessibilityLabel("Get more modules")
             .accessibilityIdentifier("accessory.modules.hub")
         }
@@ -1442,20 +1452,14 @@ struct InstalledModulesPanel: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search your modules", text: $query)
                 .focused($searchFocused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
+            ModulaClearFieldButton(isVisible: !query.isEmpty) { query = "" }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
@@ -1497,14 +1501,14 @@ struct InstalledModulesPanel: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 18) {
                 ForEach(0..<8, id: \.self) { _ in
                     VStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                             .fill(Color.primary.opacity(0.07))
                             .aspectRatio(1, contentMode: .fit)
                         Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 8)
                     }
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             .modulaShimmer()
             .frame(maxWidth: .infinity, minHeight: 160)
             .accessibilityElement(children: .ignore)
@@ -1571,19 +1575,21 @@ struct InstalledModulesPanel: View {
                             app.navigation.open(.module(product.moduleId, localPath: nil))
                         }
                     } preview: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: ModulaSpacing.sm) {
                             ProductArtwork(product: product, size: 58)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(product.name).font(.headline)
                                 Text(product.publisherName).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
-                        .padding(16)
+                        .padding(ModulaSpacing.md)
                         .frame(width: 280, alignment: .leading)
+                        .environment(app)   // preview host has no app environment (ProductArtwork reads it)
                     }
                     // Expanded launcher: drag a module onto another to arrange (persisted order).
                     .draggable(product.moduleId) {
                         ProductArtwork(product: product, size: 58)
+                            .environment(app)
                     }
                     .dropDestination(for: String.self) { items, _ in
                         guard canArrange, let dragged = items.first else { return false }
@@ -1592,7 +1598,7 @@ struct InstalledModulesPanel: View {
                     }
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, ModulaSpacing.xxs)
         }
     }
 
@@ -1600,7 +1606,7 @@ struct InstalledModulesPanel: View {
         let accent = app.appearance.liveAccent
         return Button(action: openHub) {
             HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text("Explore Modules")
                         .font(.headline)
                     Text("Find new modules and games in Product Hub.")
@@ -1613,15 +1619,15 @@ struct InstalledModulesPanel: View {
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 52, height: 52)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 LinearGradient(colors: [accent.opacity(0.16), accent.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: RoundedRectangle(cornerRadius: 24, style: .continuous)
+                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
             )
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: true)
         }
         .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
         .accessibilityIdentifier("accessory.modules.explore")

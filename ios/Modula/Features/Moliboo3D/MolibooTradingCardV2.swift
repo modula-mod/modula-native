@@ -16,7 +16,7 @@ struct MolibooTradingCardV2: View {
     @Environment(\.colorScheme) private var scheme
 
     static let base = CGSize(width: 260, height: 384)
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous) }
     private var scale: CGFloat { width / Self.base.width }
 
     var body: some View {
@@ -74,7 +74,7 @@ struct MolibooTradingCardV2: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
             Text("#\(card.catalogueNumber)")
                 .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundStyle(card.theme.ink)
@@ -93,8 +93,8 @@ struct MolibooTradingCardV2: View {
             rarityBadge
         }
         .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.top, ModulaSpacing.sm)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private var rarityBadge: some View {
@@ -102,12 +102,12 @@ struct MolibooTradingCardV2: View {
             .font(.system(size: 9, weight: .bold, design: .rounded))
             .foregroundStyle(card.rarity >= .legendary ? Color(red: 0.28, green: 0.16, blue: 0.04) : card.theme.ink)
             .padding(.horizontal, 7)
-            .padding(.vertical, 4)
+            .padding(.vertical, ModulaSpacing.xxs)
             .background(card.rarity.color.opacity(0.92), in: Capsule())
     }
 
     private var artWindow: some View {
-        let artShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let artShape = RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
         return ZStack {
             LinearGradient(
                 colors: [card.theme.accent.opacity(0.35), card.theme.secondary.opacity(0.18), card.theme.paper],
@@ -117,10 +117,10 @@ struct MolibooTradingCardV2: View {
             MolibooCardArtWindow(card: card, outfit: card.isLegend ? .empty : outfit, tilt: reduceMotion ? .zero : tilt)
         }
         .frame(height: 210)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .clipShape(artShape)
         .overlay(artShape.strokeBorder(Color.white.opacity(0.55), lineWidth: 1))
-        .padding(.horizontal, 2)
+        .padding(.horizontal, ModulaSpacing.hairline)
     }
 
     private var footer: some View {
@@ -169,7 +169,7 @@ struct MolibooTradingCardV2: View {
                     endPoint: .bottomTrailing
                 )
             )
-            VStack(spacing: 16) {
+            VStack(spacing: ModulaSpacing.md) {
                 ZStack {
                     Circle()
                         .strokeBorder(card.theme.secondary.opacity(0.55), lineWidth: 2)
@@ -203,7 +203,7 @@ struct MolibooCardBackGlyph: View {
             Capsule()
                 .fill(color)
                 .frame(width: 44, height: 38)
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Circle().fill(Color.white).frame(width: 8, height: 8)
                     .overlay(Circle().fill(Color.black).frame(width: 4, height: 4).offset(x: 0.5, y: 0.5))
                 Circle().fill(Color.white).frame(width: 8, height: 8)
@@ -243,7 +243,7 @@ struct MolibooCardArtWindow: View {
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
                 if !card.isLegend, !outfit.isEmpty {
                     portraitOverlay
                 }
@@ -274,7 +274,7 @@ struct MolibooCardArtWindow: View {
     }
 
     private func silhouette(label: String) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             ZStack {
                 Capsule()
                     .fill(card.theme.accent.opacity(0.28))
@@ -321,7 +321,7 @@ struct MolibooGalleryInspectView: View {
                 .accessibilityHint("Flips the card")
                 .accessibilityIdentifier("cards.v2.inspect.\(card.catalogueNumber)")
 
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     Button(faceDown ? "Show front" : "Show back") { flip() }
                         .buttonStyle(.modulaSecondary)
                     if let exportImage {

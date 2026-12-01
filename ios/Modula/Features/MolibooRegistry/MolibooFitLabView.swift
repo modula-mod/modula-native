@@ -37,7 +37,7 @@ struct MolibooFitLabView: View {
                 }
             }
             Section {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     if let cap {
                         ModulaMascotFigure(kind: kind, pose: .still(), size: 56, outfit: .solo(cap)).frame(width: 112, height: 108)
                         ForEach([0.7, 1.9], id: \.self) { t in

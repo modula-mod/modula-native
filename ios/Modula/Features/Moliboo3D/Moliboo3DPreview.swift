@@ -91,7 +91,7 @@ struct Moliboo3DPreview: View {
         #if DEBUG
         .overlay(alignment: .bottomLeading) { if let controller { MOL01StateProbe(controller: controller, wardrobeIDs: wardrobe.outfit.equippedIDs) } }
         #endif
-        .padding(16)
+        .padding(ModulaSpacing.md)
         .navigationTitle("\(displayName) 3D")
         .navigationBarTitleDisplayMode(.inline)
         .task { await setUp() }

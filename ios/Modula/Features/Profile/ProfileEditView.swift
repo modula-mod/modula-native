@@ -16,6 +16,7 @@ struct ProfileEditView: View {
 
     private enum Field: Hashable { case name, headline, bio }
     private static let bioLimit = 160
+    private static let headlineLimit = 80
 
     private var editing: ProfileEditingState { app.profile.editing }
     private var draft: ProfileEditDraft? { editing.draft }
@@ -34,10 +35,15 @@ struct ProfileEditView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                previewHeader
+                if liveProfile == nil {
+                    ModulaSkeletonProfileHeader()
+                } else {
+                    previewHeader
+                }
 
                 VStack(alignment: .leading, spacing: 18) {
                     statusBanner
+                    changesCard
                     card("Profile") { identityRows }
                     card("About") { aboutRows }
                     card("Look") { lookRows }
@@ -59,8 +65,8 @@ struct ProfileEditView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
-                    .padding(.top, 8)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: true)
+                    .padding(.top, ModulaSpacing.xs)
                     .confirmationDialog("Log out of Modula?", isPresented: $confirmsLogOut, titleVisibility: .visible) {
                         Button("Log Out", role: .destructive) {
                             Task {
@@ -72,7 +78,7 @@ struct ProfileEditView: View {
                     }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.top, 18)
+                .padding(.top, ModulaLayout.contentInset)
                 .padding(.bottom, 40)
             }
         }
@@ -149,8 +155,7 @@ struct ProfileEditView: View {
         }
         .sheet(isPresented: $showsAvatarOverlays) {
             ProfileAvatarOverlayEditor()
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+                .modulaSheetPreset(.full)
         }
         .confirmationDialog("Unsaved changes", isPresented: $confirmsDiscard, titleVisibility: .visible) {
             Button("Save Changes") { save() }
@@ -195,26 +200,24 @@ struct ProfileEditView: View {
                         .offset(x: ModulaLayout.contentInset + avatarSize - 30, y: -4)
                 }
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(previewName)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(draft?.displayName.isEmpty == false ? Color.primary : Color.secondary)
+                    .modulaType(.title, color: draft?.displayName.isEmpty == false ? Color.primary : Color.secondary, shrinks: true)
                     .contentTransition(.opacity)
                 if let handle = liveProfile?.handle {
                     Text("@\(handle)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .modulaType(.callout, color: .secondary, shrinks: true)
                 }
                 if let headline = draft?.headline, !headline.isEmpty, customization.headlineWritable {
                     Text(headline)
-                        .font(.subheadline.weight(.medium))
+                        .modulaType(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let bio = draft?.bio, !bio.isEmpty {
                     Text(bio)
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .padding(.top, 2)
+                        .modulaType(.body, color: .secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, ModulaSpacing.hairline)
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
@@ -248,23 +251,23 @@ struct ProfileEditView: View {
     // MARK: Sections
 
     private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text(title.uppercased())
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.leading, 16)
+                .padding(.leading, ModulaSpacing.md)
             VStack(alignment: .leading, spacing: 0) {
                 content()
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
         }
     }
 
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.sm) {
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -288,7 +291,7 @@ struct ProfileEditView: View {
         }
         if let handle = liveProfile?.handle {
             Divider()
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 row("Username") {
                     HStack(spacing: 6) {
                         Text("@\(handle)")
@@ -303,7 +306,7 @@ struct ProfileEditView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 104)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, ModulaSpacing.xs)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Username @\(handle), read only. Change it in Account settings.")
@@ -311,33 +314,34 @@ struct ProfileEditView: View {
         if customization.headlineWritable {
             Divider()
             row("Headline") {
-                TextField("What you do", text: headlineBinding)
-                    .submitLabel(.next)
-                    .focused($focus, equals: .headline)
-                    .onSubmit { advanceFocus() }
-                    .accessibilityIdentifier("profile.edit.headline")
+                HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
+                    TextField("What you do", text: headlineBinding)
+                        .submitLabel(.next)
+                        .focused($focus, equals: .headline)
+                        .onSubmit { advanceFocus() }
+                        .accessibilityIdentifier("profile.edit.headline")
+                    let count = draft?.headline.count ?? 0
+                    if count >= Self.headlineLimit - 20 {
+                        ProfileFieldCounter(count: count, limit: Self.headlineLimit)
+                    }
+                }
             }
         }
     }
 
     @ViewBuilder
     private var aboutRows: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .trailing, spacing: ModulaSpacing.xxs) {
             TextField("Write a short bio", text: bioBinding, axis: .vertical)
                 .lineLimit(3...8)
                 .focused($focus, equals: .bio)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("profile.edit.bio")
-            let count = draft?.bio.count ?? 0
-            Text("\(count)/\(Self.bioLimit)")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(count >= Self.bioLimit ? Color.orange : Color.secondary)
-                .contentTransition(.numericText())
-                .accessibilityLabel("\(Self.bioLimit - count) characters left")
+            ProfileFieldCounter(count: draft?.bio.count ?? 0, limit: Self.bioLimit)
         }
         .padding(.vertical, 10)
         Divider()
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text("Who can see your profile")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -353,16 +357,16 @@ struct ProfileEditView: View {
             showsAvatarOverlays = true
             HapticEngine.shared.play(.selection)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 framePreview
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("Avatar frames & badges")
                         .font(.body)
                         .foregroundStyle(.primary)
                     Text(frameSummary)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(Color.primary.opacity(0.7))
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -376,7 +380,7 @@ struct ProfileEditView: View {
         .accessibilityIdentifier("profile.edit.avatarOverlays")
         if customization.accentWritable || draft?.accent != nil {
             Divider()
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Accent")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -428,14 +432,48 @@ struct ProfileEditView: View {
     @ViewBuilder
     private var statusBanner: some View {
         if editing.status == .failed {
-            Label(editing.error ?? "Couldn’t save your profile. Try again.", systemImage: "exclamationmark.triangle.fill")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.red)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .transition(.opacity.combined(with: .move(edge: .top)))
+            ModulaNotice(
+                tone: .error,
+                message: editing.error ?? "Couldn’t save your profile. Try again.",
+                actionTitle: "Try Again",
+                action: { save() }
+            )
+            .accessibilityIdentifier("profile.edit.error")
         }
+    }
+
+    /// Round 54: what you've changed, as chips; tapping one puts just that field back.
+    @ViewBuilder
+    private var changesCard: some View {
+        if editing.isDirty, let draft, let liveProfile {
+            let original = ProfileEditDraft.from(liveProfile)
+            let fields = draft.changedFields(from: original)
+            if !fields.isEmpty {
+                card("Unsaved changes") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: ModulaSpacing.xs) {
+                            ForEach(fields) { field in
+                                ModulaChip(title: field.title, selected: false, symbol: "arrow.uturn.backward", size: .small) {
+                                    revert(field, to: original)
+                                }
+                                .accessibilityHint("Puts your \(field.title.lowercased()) back")
+                            }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .accessibilityIdentifier("profile.edit.changes")
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private func revert(_ field: ProfileEditField, to original: ProfileEditDraft) {
+        HapticEngine.shared.play(.selection)
+        withAnimation(spring) {
+            app.profile.updateEditingDraft { $0.revert(field, from: original) }
+        }
+        app.navigation.flash("\(field.title) put back", symbol: "arrow.uturn.backward")
     }
 
     // MARK: Bindings
@@ -467,7 +505,10 @@ struct ProfileEditView: View {
     private var headlineBinding: Binding<String> {
         Binding(
             get: { draft?.headline ?? "" },
-            set: { value in app.profile.updateEditingDraft { $0.headline = value } }
+            set: { value in
+                let clamped = String(value.prefix(Self.headlineLimit))
+                app.profile.updateEditingDraft { $0.headline = clamped }
+            }
         )
     }
 

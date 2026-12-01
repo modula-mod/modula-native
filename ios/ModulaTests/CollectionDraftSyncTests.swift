@@ -38,8 +38,12 @@ final class CollectionDraftSyncTests: XCTestCase {
     @MainActor
     func testCollectionStoreDoesNotEnqueueSyncWhenFlagOff() {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // The struct now defaults serverCollections to true (production gates it on the dev flag),
+        // so "flag off" has to be spelled out.
+        var flagOff = CollectionBackendCapabilities()
+        flagOff.serverCollections = false
         let store = CollectionStore(
-            capabilities: CollectionBackendCapabilities(),
+            capabilities: flagOff,
             fileStore: PrivateFileStore(domain: .collections, rootURL: root)
         )
         store.setAccountID("account-1")

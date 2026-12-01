@@ -41,6 +41,9 @@ struct ReelFeedView: View {
     /// Bottom edge of the top bar in screen space, so page controls
     /// (full-screen button) are laid out below it instead of under it.
     @State private var topBarBottom: CGFloat = 0
+    /// Width of the top bar, measured live: phones narrower than 388pt get the
+    /// compact switcher + tighter margins (see the narrow note below).
+    @State private var topBarWidth: CGFloat = .infinity
     @State private var feedTab: ReelFeedTab = .forYou
     @State private var showsLive = false
 
@@ -88,7 +91,7 @@ struct ReelFeedView: View {
                 ProgressView()
                     .tint(.white)
                     .controlSize(.small)
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
                     .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.3))
                     .padding(.top, topBarBottom + 6)
                     .ignoresSafeArea()
@@ -96,43 +99,63 @@ struct ReelFeedView: View {
                     .accessibilityLabel("Refreshing")
             }
         }
-        .animation(.easeOut(duration: 0.2), value: app.reels.loadState == .refreshing)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.reels.loadState == .refreshing)
         .safeAreaInset(edge: .top) {
             // Floating glass chrome over a soft scrim instead of a solid band.
-            HStack(spacing: 12) {
-                ModulaGlassIconButton(title: "Back", systemImage: "chevron.left", foreground: .white) {
-                    app.navigation.close()
-                }
-                .accessibilityIdentifier("reels.back")
-                ReelFeedTabs(tab: $feedTab)
-                Spacer()
-                Menu {
-                    Button("Post a reel", systemImage: "video.badge.plus") {
-                        HapticEngine.shared.play(.navigation)
-                        app.navigation.composeOrigin = .reels
-                        app.navigation.open(.compose(.video))
-                    }
-                    if LiveFeatureFlags.isEnabled {
-                        Button("Go Live (dev preview)", systemImage: "dot.radiowaves.left.and.right") {
-                            HapticEngine.shared.play(.navigation)
-                            showsLive = true
+            // Narrow phones (<388pt: measured — full-size tabs ~186pt + Create
+            // ~106pt leave the "For You" glyphs ~6pt behind Create) use the
+            // compact switcher + 4pt margins: the glyphs then clear Create
+            // by ~8.6pt. A few points of empty pill edge may still tuck
+            // behind Create's glass — cosmetic only, never the label — and
+            // no offset is used here: shifting the tabs with .offset broke
+            // the Create menu's tap on narrow phones (verified 2026-12-01).
+            // Wider phones keep the full-size Drafts match (review, 2026-12-01).
+            let narrow = topBarWidth < 388
+            ZStack(alignment: .center) {
+                // Truly centred: the switcher sits behind the Back/Create row,
+                // so Create width cannot push it off-centre (review, 2026-12-01).
+                // The row stays on top, so Back and Create keep their taps.
+                ReelFeedTabs(tab: $feedTab, compact: narrow)
+                HStack(spacing: ModulaSpacing.sm) {
+                    // Back only when Reels was pushed (Home / Discover / Composer): on the
+                    // Reels tab root there is nowhere to go back to, so the button is dead
+                    // chrome there (Andrei, 2026-11-30).
+                    if app.navigation.selectedStackHasPushedViews {
+                        ModulaGlassIconButton(title: "Back", systemImage: "chevron.left", foreground: .white) {
+                            app.navigation.close()
                         }
+                        .accessibilityIdentifier("reels.back")
                     }
-                } label: {
-                    Label("Create", systemImage: "video.badge.plus")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        .contentShape(Capsule())
+                    Spacer()
+                    Menu {
+                        Button("Post a reel", systemImage: "video.badge.plus") {
+                            HapticEngine.shared.play(.navigation)
+                            app.navigation.composeOrigin = .reels
+                            app.navigation.open(.compose(.video))
+                        }
+                        if LiveFeatureFlags.isEnabled {
+                            Button("Go Live (dev preview)", systemImage: "dot.radiowaves.left.and.right") {
+                                HapticEngine.shared.play(.navigation)
+                                showsLive = true
+                            }
+                        }
+                    } label: {
+                        Label("Create", systemImage: "video.badge.plus")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(height: 44)
+                            .contentShape(Capsule())
+                    }
+                    .modulaGlass(in: Capsule(), tint: nil, specular: true)
+                    .accessibilityLabel("Create")
+                    .accessibilityIdentifier("reels.create")
                 }
-                .modulaGlass(in: Capsule(), tint: nil, specular: true)
-                .accessibilityLabel("Create")
-                .accessibilityIdentifier("reels.create")
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, narrow ? 4 : ModulaSpacing.sm)
             .padding(.top, 6)
             .padding(.bottom, 6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { topBarWidth = $0 }
             .background {
                 LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0.12), .clear], startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea(edges: .top)
@@ -142,7 +165,8 @@ struct ReelFeedView: View {
         }
         // The navigation bar is hidden, which also removes the system
         // swipe-back. Restore it with a leading-edge drag (VoiceOver users
-        // keep the Back button and the escape gesture).
+        // keep the escape gesture; the visible Back button only appears
+        // when Reels was pushed, i.e. when there is somewhere to go back to).
         .overlay(alignment: .leading) {
             Color.clear
                 .frame(width: 22)
@@ -224,7 +248,7 @@ struct ReelFeedView: View {
                         },
                         onExpand: { expandedVideo = reel.attachment },
                         onFinished: {
-                            withAnimation(.easeOut(duration: 0.25)) { move(1) }
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { move(1) }
                         }
                     )
                     .containerRelativeFrame(.vertical)
@@ -261,17 +285,17 @@ struct ReelFeedView: View {
             ModulaImagePrefetcher.prefetch(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 160, client: app.client)
         }
         guard ModulaPreferences.prefetchesVideo() else { return }
-        let manager = app.attachmentDownloads
-        for offset in [1, -1, 2] {
+        // Speed (#3): pre-roll a streaming item instead of downloading the whole
+        // neighbour video. `ModulaPlayerPool.prepare` loads only the asset keys and
+        // the player buffers ~2.5 s ahead, the pool caps prepared items at 3, and
+        // there is no detached download task left to cancel — swiping on just
+        // drops the pre-rolled item. ±1 neighbours only (was +1/-1/+2 whole files,
+        // uncancellable, even on cellular).
+        for offset in [1, -1] {
             let i = index + offset
-            guard app.reels.items.indices.contains(i), let attachment = app.reels.items[i].attachment else { continue }
-            if let local = attachment.localFileURL { ModulaPlayerPool.shared.prepare(local) }
-            Task.detached(priority: .utility) {
-                // Downloaded neighbours are pre-rolled so the swipe lands on a ready item.
-                if let url = try? await manager.download(attachment) {
-                    await MainActor.run { ModulaPlayerPool.shared.prepare(url) }
-                }
-            }
+            guard app.reels.items.indices.contains(i),
+                  let url = app.reels.items[i].attachment?.playableURL else { continue }
+            ModulaPlayerPool.shared.prepare(url)
         }
     }
 
@@ -309,6 +333,10 @@ struct ReelPageView: View {
     @State private var holdTask: Task<Void, Never>?
     @State private var holdPaused = false
     @State private var playback = ModulaVideoPlaybackController()
+    /// Round 24: edge double-tap seek.
+    @State private var videoWidth: CGFloat = 0
+    @State private var seekSide: ReelSeekSide = .forward
+    @State private var seekTick = 0
 
     var body: some View {
         ZStack {
@@ -328,6 +356,7 @@ struct ReelPageView: View {
                 }
             }
             .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { videoWidth = $0 }
             .gesture(videoTapGesture)
             .onLongPressGesture(minimumDuration: 0.45, perform: {
                 HapticEngine.shared.play(.contextOpen)
@@ -336,6 +365,8 @@ struct ReelPageView: View {
             if !clearDisplay, !holdPaused {
                 // Legibility scrims: top (tabs/Create), right edge (rail) and bottom (caption),
                 // so overlays stay readable over busy video such as screen recordings.
+                // Round 24 speed: the three scrims are flattened into one layer (one blend over the video).
+                ZStack {
                 LinearGradient(colors: [.black.opacity(0.32), .black.opacity(0.1), .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: controlsTopInset + 40)
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -355,16 +386,21 @@ struct ReelPageView: View {
                     startPoint: .top, endPoint: .bottom
                 )
                 .allowsHitTesting(false)
+                }
+                .compositingGroup()
+                .allowsHitTesting(false)
             }
             DoubleTapHeartBurst(trigger: heartBurst, point: heartPoint)
                 .allowsHitTesting(false)
+            ReelSeekRipple(side: seekSide, trigger: seekTick)
+            ReelScrubTimeBubble(controller: playback)
             playbackStatus
             if let anchor = reactionAnchor {
                 reactionLayer(anchor: anchor)
             }
             if !clearDisplay, !holdPaused {
                 HStack(alignment: .bottom, spacing: 0) {
-                    ReelCaptionBlock(reel: reel, showsCaption: captionsOn)
+                    ReelCaptionBlock(reel: reel, showsCaption: captionsOn, isPlaying: playback.state == .playing && isActive)
                         .padding(.leading, 14)
                         .padding(.bottom, 56)
                     Spacer(minLength: 8)
@@ -421,7 +457,7 @@ struct ReelPageView: View {
                         .monospacedDigit()
                         .foregroundStyle(.white)
                         .frame(minWidth: 36, minHeight: 36)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, ModulaSpacing.xxs)
                         .modulaGlass(in: Capsule(), tint: .black.opacity(0.25))
                 }
                 .buttonStyle(.plain)
@@ -434,7 +470,7 @@ struct ReelPageView: View {
                 Text("2×")
                     .font(.title2.weight(.bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .padding(.horizontal, 14).padding(.vertical, ModulaSpacing.xs)
                     .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.35))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, controlsTopInset + 12)
@@ -454,7 +490,9 @@ struct ReelPageView: View {
                     },
                     onNotInterested: {
                         app.postActions.hideLocally(resolved)
-                        app.navigation.flash("We'll show fewer like this", symbol: "eye.slash")
+                        app.navigation.flash("We'll show fewer like this", symbol: "eye.slash", actionTitle: "Undo") {
+                            app.postActions.unhideLocally(resolved)
+                        }
                     },
                     onSave: { Task { await app.postActions.toggleSave(resolved) } },
                     onToggleCaptions: { captionsOn.toggle() },
@@ -503,7 +541,7 @@ struct ReelPageView: View {
                 .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: holdPaused)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: holdPaused)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.82), value: showsQuickMenu)
         .onReceive(NotificationCenter.default.publisher(for: .modulaReelSleep)) { _ in
             guard isActive else { return }
@@ -581,6 +619,14 @@ struct ReelPageView: View {
     /// Double tap = like with a heart at the finger; single tap = pause/resume. Video layer only.
     private var videoTapGesture: some Gesture {
         SpatialTapGesture(count: 2).onEnded { event in
+            // Round 24: the outer edges seek ±5 s; the middle keeps double-tap to like.
+            if reel.attachment != nil, let side = ReelSeekZone.side(for: event.location.x, width: videoWidth) {
+                playback.skip(by: side.seconds)
+                seekSide = side
+                seekTick += 1
+                HapticEngine.shared.play(.selection)
+                return
+            }
             guard ModulaPreferences.doubleTapToLike else { return }
             heartPoint = event.location
             let post = resolved
@@ -631,7 +677,7 @@ struct ReelPageView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { closeReactions() }
                     .accessibilityHidden(true)
-                ModulaEmojiReactionStrip(
+                ModulaReactionPicker(
                     options: PostEmojiReaction.quick.map { ModulaEmojiReactionOption(id: $0.emoji, emoji: $0.emoji, title: $0.title) },
                     selectedID: resolved.liked ? (PostEmojiReactionStore.shared.emoji(for: resolved.id) ?? PostEmojiReaction.heart.emoji) : nil,
                     onPick: { option in react(option.emoji) },
@@ -648,7 +694,7 @@ struct ReelPageView: View {
     }
 
     private func closeReactions() {
-        withAnimation(.easeOut(duration: 0.16)) { reactionAnchor = nil }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { reactionAnchor = nil }
     }
 
     private func react(_ emoji: String) {
@@ -689,7 +735,7 @@ struct ReelPageView: View {
             }
             .foregroundStyle(.white)
             .padding(20)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, tint: .black.opacity(0.35))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, tint: .black.opacity(0.35))
         } else if isActive, playback.state == .playing, playback.duration == 0 {
             ProgressView()
                 .tint(.white)
@@ -740,7 +786,7 @@ struct ReelOverlay: View {
                 }
                 commentPill
             }
-            .padding(.leading, 16)
+            .padding(.leading, ModulaSpacing.md)
             .padding(.bottom, 28)
             Spacer(minLength: 8)
             PostActionRail(
@@ -767,7 +813,7 @@ struct ReelOverlay: View {
         } label: {
             HStack(spacing: 10) {
                 ModulaAvatar(initials: reel.author?.initials ?? "?", url: reel.author?.avatarURL, size: 38)
-                    .padding(2)
+                    .padding(ModulaSpacing.hairline)
                     .background(
                         Circle().stroke(
                             AngularGradient(colors: [app.appearance.liveAccent, .white.opacity(0.9), app.appearance.liveAccent], center: .center),
@@ -775,7 +821,7 @@ struct ReelOverlay: View {
                         )
                     )
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: ModulaSpacing.xxs) {
                         Text(reel.author?.displayName ?? "Creator")
                             .font(.headline)
                             .lineLimit(1)
@@ -796,8 +842,8 @@ struct ReelOverlay: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
             }
-            .padding(.trailing, 12)
-            .padding(4)
+            .padding(.trailing, ModulaSpacing.sm)
+            .padding(ModulaSpacing.xxs)
             .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.18))
         }
         .buttonStyle(.modulaPress)
@@ -809,7 +855,7 @@ struct ReelOverlay: View {
                 captionExpanded.toggle()
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(ModulaRichText.attributed(caption, revealSpoilers: false))
                     .font(.subheadline)
                     .foregroundStyle(.white)
@@ -834,7 +880,7 @@ struct ReelOverlay: View {
     /// Slim "Add a comment…" strip, matching media post cards.
     private var commentPill: some View {
         Button(action: onComment) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: "bubble.left")
                     .font(.system(size: 12, weight: .semibold))
                 Text(reel.replyCount > 0 ? "View \(ModulaCountFormat.compact(reel.replyCount) ?? "\(reel.replyCount)") comments" : "Add a comment…")
@@ -842,7 +888,7 @@ struct ReelOverlay: View {
                     .lineLimit(1)
             }
             .foregroundStyle(.white.opacity(0.88))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, ModulaSpacing.sm)
             .frame(height: 32)
             .background(.white.opacity(0.12), in: Capsule())
         }
@@ -874,11 +920,11 @@ struct DiscoverReelsShelf: View {
     @Environment(\.modulaHeroScope) private var heroScope
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Reels")
                 .font(.headline)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: ModulaSpacing.sm) {
                     ForEach(reels) { reel in
                         Button {
                             ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "reel", key: reel.id), for: .reels(.reel(reel.id)))
@@ -887,7 +933,7 @@ struct DiscoverReelsShelf: View {
                             ZStack(alignment: .bottomLeading) {
                                 ModulaMediaPlaceholder(hex: reel.posterColor)
                                     .frame(width: 132, height: 196)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                                 if let url = reel.media?.posterURL {
                                     ModulaRemoteImage(url: url, cacheKey: "reel-poster:\(reel.id)", maximumPixelSize: 480) { phase in
                                         if case .success(let image) = phase {
@@ -898,12 +944,12 @@ struct DiscoverReelsShelf: View {
                                 }
                                 LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom)
                                     .frame(width: 132, height: 196)
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                     Image(systemName: "play.fill")
                                         .font(.title3)
                                         .frame(width: 38, height: 38)
                                         .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.15))
-                                        .padding(.bottom, 8)
+                                        .padding(.bottom, ModulaSpacing.xs)
                                     Text(reel.creator.displayName)
                                         .font(.caption.weight(.semibold))
                                     if let caption = reel.caption {
@@ -913,9 +959,9 @@ struct DiscoverReelsShelf: View {
                                 .foregroundStyle(.white)
                                 .padding(10)
                             }
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                     .stroke(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
                             )
                             .modulaHeroSource("reel", key: reel.id)
@@ -994,7 +1040,7 @@ struct ReelsInstallModuleCard: View {
         .padding(28)
         .frame(maxWidth: 360)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), interactive: false)
-        .padding(24)
+        .padding(ModulaSpacing.lg)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("reels.install-module")
@@ -1036,7 +1082,9 @@ struct ReelProgressBar: View {
                         .font(.caption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(.black.opacity(0.55), in: Capsule())
+                        // Round 42: Liquid Glass time bubble (was a flat black capsule), kept dark over video.
+                        .modulaGlass(in: Capsule(), interactive: false)
+                        .environment(\.colorScheme, .dark)
                         .fixedSize()
                         .offset(x: min(max(width * scrubbing - 46, 0), max(width - 92, 0)), y: -30)
                         .transition(.opacity)
@@ -1049,6 +1097,7 @@ struct ReelProgressBar: View {
                     .onChanged { value in
                         let fraction = min(max(value.location.x / max(width, 1), 0), 1)
                         scrubbing = fraction
+                        playback.scrub(to: fraction)
                         // Light tick every 10%.
                         let tick = Int(fraction * 10)
                         if tick != lastTick { lastTick = tick; HapticEngine.shared.play(.selection) }

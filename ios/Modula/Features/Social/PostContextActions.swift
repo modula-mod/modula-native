@@ -474,7 +474,7 @@ private struct PostMenuOverlay: View {
             quickTiles
                 .padding(.horizontal, 10)
                 .padding(.top, 10)
-                .padding(.bottom, 2)
+                .padding(.bottom, ModulaSpacing.hairline)
                 .zIndex(1)
             // Soft top fade under the tile row (X progressive-blur feel).
             ZStack(alignment: .top) {
@@ -538,12 +538,12 @@ private struct PostMenuOverlay: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back to post actions")
-            Divider().overlay(.white.opacity(0.14)).padding(.horizontal, 18)
+            Divider().overlay(.white.opacity(0.14)).padding(.horizontal, ModulaLayout.contentInset)
             row("follow-author", "Follow", "person.badge.plus", panel: "user")
             if caps.muteAuthor { row("mute-author", "Mute", "speaker.slash", panel: "user") }
             row("block-author", "Block", "nosign", destructive: true, panel: "user")
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Actions for @\(handle ?? "author")")
     }
@@ -556,7 +556,7 @@ private struct PostMenuOverlay: View {
             }
             row("cancel", "Cancel", nil, emphasized: true)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private var blockConfirm: some View {
@@ -565,7 +565,7 @@ private struct PostMenuOverlay: View {
             row("block-confirmed", "Block", "nosign", destructive: true)
             row("cancel", "Cancel", nil, emphasized: true)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private var deleteConfirm: some View {
@@ -574,7 +574,7 @@ private struct PostMenuOverlay: View {
             row("delete-confirmed", "Delete", "trash", destructive: true)
             row("cancel", "Cancel", nil, emphasized: true)
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private func confirmHeader(symbol: String, title: String, message: String) -> some View {
@@ -587,8 +587,8 @@ private struct PostMenuOverlay: View {
             Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 8)
+        .padding(.top, ModulaLayout.contentInset)
+        .padding(.bottom, ModulaSpacing.xs)
         .accessibilityElement(children: .combine)
     }
 
@@ -628,9 +628,9 @@ private struct PostMenuOverlay: View {
             .contentShape(Rectangle())
             .background {
                 if lit {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                         .fill(.white.opacity(0.14))
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, ModulaSpacing.xs)
                         .matchedGeometryEffect(id: "highlight", in: highlightSpace)
                 }
             }
@@ -659,15 +659,15 @@ private struct PostMenuOverlay: View {
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, minHeight: 58)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .fill(.white.opacity(lit ? 0.22 : 0.10))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                             .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
                     )
             )
             .scaleEffect(lit && !calm ? 1.06 : 1)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         }
         .buttonStyle(PostMenuRowStyle())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { center.itemFrames[key] = $0 }
@@ -817,9 +817,9 @@ private struct PostMenuRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, ModulaSpacing.xs)
             )
     }
 }
@@ -895,10 +895,10 @@ enum PostMenuExecutor {
             app.navigation.flash("Lists are coming soon", symbol: "list.bullet.rectangle")
         case "not-interested":
             hide(post, app: app)
-            app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash")
+            flashUndo("You’ll see fewer posts like this", post: post, app: app)
         case "hide":
             hide(post, app: app)
-            app.navigation.flash("Post hidden", symbol: "eye.slash")
+            flashUndo("Post hidden", post: post, app: app)
         case "report":
             report(post, category: "other", details: "Post \(post.id)", app: app, done: "Thanks, report sent")
         case "spam":
@@ -958,6 +958,14 @@ enum PostMenuExecutor {
         app.home.syncVisibleEngagement()
     }
 
+    /// Round 58: Hide / Not Interested toasts offer Undo.
+    private static func flashUndo(_ message: String, post: SocialPost, app: AppEnvironment) {
+        app.navigation.flash(message, symbol: "eye.slash", actionTitle: "Undo") {
+            app.postActions.unhideLocally(post)
+            app.home.syncVisibleEngagement()
+        }
+    }
+
     /// Post reports ride the existing profile-report endpoint with the post id in details.
     private static func report(_ post: SocialPost, category: String, details: String, app: AppEnvironment, done: String) {
         guard let author = post.author else { return }
@@ -1006,8 +1014,13 @@ struct PostMenuButton<Label: View>: View {
 /// that control owns long-press for the emoji picker via `exclusiveReactionLongPress`.
 struct PostMenuLongPress: ViewModifier {
     var enabled: Bool = true
+    /// Round 62: which feed card the preview renders (the same component the feed shows).
+    var previewStyle: PostCardStyle = .standard
     var makeRequest: (CGRect) -> PostMenuRequest
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    /// Width of the card chrome, read when the menu opens (a box: no re-render on scroll).
+    @State private var widthBox = ModulaFrameBox()
 
     func body(content: Content) -> some View {
         let sample = makeRequest(.zero)
@@ -1035,8 +1048,18 @@ struct PostMenuLongPress: ViewModifier {
                     onSelect: run
                 )
             } preview: {
-                PostLivePreview(post: app.posts.resolved(sample.post), accent: app.appearance.liveAccent)
+                // Round 62: the SAME post card the feed renders (title, media, header, footer, "…"),
+                // non-interactive, on the feed's own background. Reuses the cached resolved post.
+                PostMenuPreviewCard(
+                    post: app.posts.resolved(sample.post),
+                    isOwn: sample.isOwn,
+                    style: previewStyle,
+                    width: widthBox.frame.width > 0 ? widthBox.frame.width : PostMenuPreviewCard.fallbackWidth,
+                    background: ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
+                )
+                .environment(app)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widthBox.frame.size.width = $0 }
         } else {
             content
         }
@@ -1067,95 +1090,38 @@ struct PostReactionPalette: View {
     }
 }
 
-/// Context-menu preview: a compact glass card of the post (author, text, first image,
-/// engagement). Self-contained — no app environment needed in the preview host.
-struct PostLivePreview: View {
+/// Round 62: the long-press preview IS the feed card: `PostCard` in its feed style with no-op
+/// actions and hit-testing off (the old `PostLivePreview` copy dropped the title, media and
+/// footer and sat on a tinted slab). No video coordinator, so videos show their poster frame.
+struct PostMenuPreviewCard: View {
     let post: SocialPost
-    var accent: Color
+    var isOwn: Bool
+    var style: PostCardStyle
+    var width: CGFloat
+    var background: Color
+
+    @MainActor static var fallbackWidth: CGFloat { UIScreen.main.bounds.width - 2 * ModulaLayout.contentInset }
 
     var body: some View {
-        let media = post.media.first
-        let imageURL = media.flatMap { $0.thumbnailURL ?? $0.previewURL ?? ($0.isVideo ? nil : $0.url) }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(accent.gradient)
-                    .frame(width: 34, height: 34)
-                    .overlay {
-                        Text(String((post.author?.displayName ?? "?").prefix(1)).uppercased())
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                    }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(post.author?.displayName ?? "Post")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if let handle = post.author?.handle {
-                        Text("@\(handle) · \(post.createdAt.formatted(.relative(presentation: .named)))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            if let text = post.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                Text(text)
-                    .font(.callout)
-                    .lineLimit(imageURL == nil ? 8 : 3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let imageURL {
-                AsyncImage(url: imageURL) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        Rectangle().fill(accent.opacity(0.18))
-                    }
-                }
-                .frame(height: 210)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(alignment: .topTrailing) {
-                    if media?.isVideo == true {
-                        Image(systemName: "play.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(7)
-                            .background(.ultraThinMaterial, in: Circle())
-                            .padding(8)
-                    }
-                }
-            }
-            HStack(spacing: 14) {
-                Label("\(max(post.likeCount, post.engagement.reactionCount))", systemImage: post.viewerReaction?.systemImage ?? (post.liked ? "heart.fill" : "heart"))
-                    .foregroundStyle(post.liked || post.viewerReaction != nil ? accent : .secondary)
-                Label("\(post.replyCount)", systemImage: "bubble.right")
-                if post.saved { Label("Saved", systemImage: "bookmark.fill") }
-                Spacer(minLength: 0)
-            }
-            .font(.caption.weight(.semibold).monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-        .padding(16)
-        .frame(width: 330)
-        .background {
-            ZStack {
-                Rectangle().fill(.regularMaterial)
-                LinearGradient(colors: [accent.opacity(0.16), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.06)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        // AnyView: keeps the preview host's root type shallow (same stack-depth guard as Profile).
+        AnyView(PostCard(
+            post: post,
+            isOwnPost: isOwn,
+            onOpenPost: {}, onOpenAuthor: {}, onLike: {}, onComment: {}, onRepost: {}, onSave: {},
+            style: style
+        ))
+        .padding(.horizontal, style == .standard ? ModulaSpacing.sm : 0)
+        .frame(width: width)
+        .background(background)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
     }
 }
 
 extension View {
-    func postMenuLongPress(enabled: Bool = true, makeRequest: @escaping (CGRect) -> PostMenuRequest) -> some View {
-        modifier(PostMenuLongPress(enabled: enabled, makeRequest: makeRequest))
+    func postMenuLongPress(enabled: Bool = true, previewStyle: PostCardStyle = .standard,
+                           makeRequest: @escaping (CGRect) -> PostMenuRequest) -> some View {
+        modifier(PostMenuLongPress(enabled: enabled, previewStyle: previewStyle, makeRequest: makeRequest))
     }
 
     /// Press-and-hold on the like control: opens the reaction picker and never the post preview.

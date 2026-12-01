@@ -28,22 +28,20 @@ enum AttachmentViewerRoute: Equatable, Sendable {
 struct AttachmentViewerRouter: View {
     let attachment: ModulaAttachment
     var imageGallery: [ModulaAttachment] = []
+    /// Round 11: shown under each photo in the viewer (usually the post's text). A photo's own
+    /// alt text wins when it has one.
+    var caption: String? = nil
     var onDismiss: () -> Void
 
     var body: some View {
         switch AttachmentViewerRoute.resolve(attachment) {
         case .image:
-            let images = imageGallery.filter { $0.kind == .image && $0.isAvailable }
-            let gallery = images.contains(where: { $0.id == attachment.id }) ? images : [attachment]
+            // Round 11: videos in a post gallery are pages too (they play in place), so swiping
+            // through a mixed carousel no longer skips them.
+            let pages = imageGallery.filter { ($0.kind == .image || $0.kind == .video) && $0.isAvailable }
+            let gallery = pages.contains(where: { $0.id == attachment.id }) ? pages : [attachment]
             ModulaMediaViewer(
-                items: gallery.map {
-                    ModulaMediaViewerItem(
-                        id: $0.id,
-                        title: $0.displayName,
-                        source: ($0.playableURL ?? $0.bestPreviewURL).map(ModulaMediaViewerSource.remote),
-                        accessibilityDescription: $0.accessibilityLabel
-                    )
-                },
+                items: gallery.map { Self.viewerItem($0, caption: caption) },
                 initialID: attachment.id,
                 onDismiss: onDismiss
             )
@@ -71,7 +69,28 @@ struct AttachmentViewerRouter: View {
     }
 }
 
+extension AttachmentViewerRouter {
+    static func viewerItem(_ attachment: ModulaAttachment, caption: String?) -> ModulaMediaViewerItem {
+        let alt = attachment.accessibilityDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (alt?.isEmpty == false) ? alt : caption
+        let source: ModulaMediaViewerSource?
+        if attachment.kind == .video, let url = attachment.playableURL {
+            source = .video(url, poster: attachment.bestPreviewURL)
+        } else {
+            source = (attachment.playableURL ?? attachment.bestPreviewURL).map(ModulaMediaViewerSource.remote)
+        }
+        return ModulaMediaViewerItem(
+            id: attachment.id,
+            title: attachment.displayName,
+            source: source,
+            accessibilityDescription: attachment.accessibilityLabel,
+            caption: text
+        )
+    }
+}
+
 struct ModulaVideoViewer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: ModulaAttachment
     var onDismiss: () -> Void
     @State private var controller = ModulaVideoPlaybackController()
@@ -82,17 +101,52 @@ struct ModulaVideoViewer: View {
     @AppStorage("video.viewer.rate") private var savedRate = 1.0
     @Environment(AppEnvironment.self) private var app
 
+    /// Speed (#3): stream the remote URL directly — the viewer used to wait for
+    /// the whole file to download before the first frame. A cached file still
+    /// wins when present, so offline playback is unchanged.
+    private var playableURL: URL? {
+        if case .downloaded(let url) = download.state { return url }
+        return attachment.playableURL
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 Color.black.ignoresSafeArea()
-                if case .downloaded(let url) = download.state {
+                if let url = playableURL {
                     // Pooled AVPlayerLayer (not AVKit's VideoPlayer) so ModulaPiP owns PiP: closing the
                     // viewer while in PiP keeps the video playing until PiP ends.
                     ZStack {
+                        // While the stream buffers, show the poster instead of black
+                        // (it used to cover the download wait).
+                        if let poster = attachment.bestPreviewURL {
+                            ModulaRemoteImage(url: poster, cacheKey: "message-inline:\(poster.absoluteString)", maximumPixelSize: 600) { phase in
+                                if case .success(let image) = phase {
+                                    Image(uiImage: image).resizable().scaledToFit().opacity(0.55)
+                                } else {
+                                    Color.clear
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .ignoresSafeArea()
+                            .accessibilityHidden(true)
+                        }
                         if let player = controller.player {
                             ModulaPlayerLayerView(player: player, autoPiP: !controller.isMuted && controller.state == .playing)
                                 .ignoresSafeArea()
+                        }
+                        // A failed stream used to be a black screen with no feedback;
+                        // the download gate was the only error path. Retry re-attaches.
+                        if controller.state == .failed {
+                            VStack(spacing: 8) {
+                                Label("Video couldn’t play", systemImage: "video.badge.exclamationmark")
+                                Button("Retry", systemImage: "arrow.clockwise") { controller.retry() }
+                                    .buttonStyle(.modulaSecondary)
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(12)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.small))
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -108,7 +162,7 @@ struct ModulaVideoViewer: View {
                         HapticEngine.shared.play(.selection)
                     }
                     .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.18)) { chromeHidden.toggle() }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { chromeHidden.toggle() }
                     }
                     .overlay(alignment: .bottom) {
                         if !chromeHidden { ModulaFullscreenVideoControls(controller: controller, title: attachment.displayName, onDocked: onDismiss) }
@@ -119,6 +173,11 @@ struct ModulaVideoViewer: View {
                         controller.attach(url: url)
                         // The viewer remembers the last speed you picked.
                         if savedRate != 1 { controller.setRate(Float(savedRate)) }
+                        controller.play()
+                    }
+                    .onChange(of: url) { _, newURL in
+                        // A cached file turned up after the stream started: prefer it.
+                        controller.attach(url: newURL)
                         controller.play()
                     }
                     .onChange(of: controller.rate) { _, rate in savedRate = Double(rate) }
@@ -147,17 +206,11 @@ struct ModulaVideoViewer: View {
                     .accessibilityAction(named: controller.state == .playing ? "Pause" : "Play") {
                         controller.toggle()
                     }
-                } else if case .failed(let message) = download.state {
-                    ContentUnavailableView("Video unavailable", systemImage: "video.badge.exclamationmark", description: Text(message))
-                        .foregroundStyle(.white)
-                        .overlay(alignment: .bottom) {
-                            Button("Retry", systemImage: "arrow.clockwise") {
-                                download.retry(attachment, manager: app.attachmentDownloads)
-                            }
-                            .buttonStyle(.modulaPrimary).padding(.bottom, 32)
-                        }
                 } else {
-                    ProgressView("Preparing video…").tint(.white).foregroundStyle(.white)
+                    // No local file and no remote URL: nothing to play. (A failed
+                    // stream is handled inside the player branch above, with Retry.)
+                    ContentUnavailableView("Video unavailable", systemImage: "video.badge.exclamationmark", description: Text("This video has no playable file."))
+                        .foregroundStyle(.white)
                 }
             }
             .navigationTitle(attachment.displayName)
@@ -169,7 +222,11 @@ struct ModulaVideoViewer: View {
             }
         }
         .modulaPullDownToDismiss(onDismiss)
-        .task(id: attachment.id) { download.prepare(attachment, downloadsRemote: true, manager: app.attachmentDownloads) }
+        .task(id: attachment.id) {
+            // Speed (#3): playback streams, so never start a full download here —
+            // only pick up a file that is already on disk.
+            download.prepare(attachment, downloadsRemote: false, manager: app.attachmentDownloads)
+        }
         .onDisappear { download.cancel(attachment.id) }
     }
 }
@@ -390,6 +447,7 @@ final class ModulaAudioPlayerState {
 }
 
 struct ModulaAudioViewer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: ModulaAttachment
     var onDismiss: () -> Void
     @State private var audio = ModulaAudioPlayerState()
@@ -405,7 +463,7 @@ struct ModulaAudioViewer: View {
                 Text(attachment.metadata.title ?? attachment.displayName).font(.title2.bold())
                 if let creator = attachment.metadata.creator { Text(creator).foregroundStyle(.secondary) }
                 ProgressView(value: audio.progress).tint(.primary)
-                    .animation(.linear(duration: 0.25), value: audio.progress)
+                    .animation(reduceMotion ? nil : .linear(duration: 0.25), value: audio.progress)
                 if case .failed(let message) = download.state {
                     ContentUnavailableView("Audio unavailable", systemImage: "waveform.badge.exclamationmark", description: Text(message))
                     Button("Retry", systemImage: "arrow.clockwise") { download.retry(attachment, manager: app.attachmentDownloads) }
@@ -491,13 +549,13 @@ struct ModulaFullscreenVideoControls: View {
     @AppStorage("video.viewer.loop") private var loops = false
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             HStack(spacing: 10) {
                 Text(clock((scrubbing ?? controller.progress) * controller.duration))
                     .font(.caption.monospacedDigit().weight(.semibold))
                 Slider(value: Binding(
                     get: { scrubbing ?? controller.progress },
-                    set: { scrubbing = $0 }
+                    set: { scrubbing = $0; controller.scrub(to: $0) }
                 ), in: 0...1) { editing in
                     if !editing, let value = scrubbing { controller.seek(to: value); scrubbing = nil }
                 }
@@ -554,9 +612,9 @@ struct ModulaFullscreenVideoControls: View {
             .buttonStyle(.plain)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, tint: .black.opacity(0.3))
-        .padding(.horizontal, 12).padding(.bottom, 12)
+        .padding(.horizontal, ModulaSpacing.md).padding(.vertical, 10)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, tint: .black.opacity(0.3))
+        .padding(.horizontal, ModulaSpacing.sm).padding(.bottom, ModulaSpacing.sm)
         .transition(.opacity)
     }
 

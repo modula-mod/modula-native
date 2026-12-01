@@ -136,7 +136,7 @@ struct PhotoFilterDial: View {
             selection = original
             HapticEngine.shared.play(.selection)
         } label: {
-            VStack(spacing: 2) {
+            VStack(spacing: ModulaSpacing.hairline) {
                 Image(systemName: "circle")
                     .font(.system(size: 16, weight: .semibold))
                 Text("Original")
@@ -160,7 +160,7 @@ struct PhotoFilterDial: View {
             selection = look.storyFilter
             HapticEngine.shared.play(.selection)
         } label: {
-            VStack(spacing: 2) {
+            VStack(spacing: ModulaSpacing.hairline) {
                 Image(systemName: look.systemImage)
                     .font(.system(size: 13, weight: .semibold))
                 Text(look.title)

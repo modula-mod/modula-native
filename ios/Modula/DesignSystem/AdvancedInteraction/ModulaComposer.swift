@@ -675,8 +675,10 @@ struct ModulaComposer: View {
                 .buttonStyle(ModulaPressScaleStyle())
                 .accessibilityLabel("Send voice note")
                 .accessibilityIdentifier("composer.voice.send")
+                .transition(swapTransition)
             } else if (showsMic || recorder.isRecording), onVoiceNote != nil {
                 voiceMicButton
+                    .transition(swapTransition)
             } else if showsMic {
                 Button {
                     if let onDictate { onDictate() } else {
@@ -694,6 +696,7 @@ struct ModulaComposer: View {
                 .disabled(!enabled)
                 .accessibilityLabel(dictation.isListening ? "Stop dictation" : "Dictate")
                 .accessibilityIdentifier("composer.mic")
+                .transition(swapTransition)
             } else {
                 Button(action: send) {
                     ZStack {
@@ -716,9 +719,17 @@ struct ModulaComposer: View {
                 .modifier(ComposerScheduleMenu(onSchedule: state.canSend && !sending ? onSchedule : nil))
                 .accessibilityLabel(sending ? "Sending" : "Send")
                 .accessibilityIdentifier("composer.send")
+                // Delight: on send the arrow lifts off upward as the mic comes back.
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .scale(scale: 0.7).combined(with: .opacity),
+                    removal: .offset(y: -22).combined(with: .scale(scale: 0.8)).combined(with: .opacity)
+                ))
             }
         }
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
+    }
+
+    private var swapTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.7).combined(with: .opacity)
     }
 
     /// Tap = dictation, hold = voice note (slide left to cancel).
@@ -858,6 +869,7 @@ struct ModulaComposer: View {
 
     /// Options the composer handles itself (no host round-trip).
     private func handleOption(_ option: ModulaComposerAttachmentOption) {
+        ComposerAttachUsage.shared.record(option.id)
         attachMenuOpen = false
         HapticEngine.shared.play(.selection)
         switch option.id {
@@ -880,15 +892,19 @@ struct ModulaComposer: View {
         }
     }
 
+    /// Round 26: pinned and most-used options first (see `ComposerAttachUsage`).
     private var attachPages: [[ModulaComposerAttachmentOption]] {
-        stride(from: 0, to: attachmentOptions.count, by: 8).map { Array(attachmentOptions[$0..<min($0 + 8, attachmentOptions.count)]) }
+        let options = ComposerAttachUsage.shared.ordered(attachmentOptions)
+        return stride(from: 0, to: options.count, by: 8).map { Array(options[$0..<min($0 + 8, options.count)]) }
     }
 
     private var attachMenu: some View {
-        VStack(spacing: 8) {
+        // Round 26 speed: the pages are built once per render (they were rebuilt 3 times).
+        let pages = attachPages
+        return VStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 0) {
-                    ForEach(Array(attachPages.enumerated()), id: \.offset) { pageIndex, page in
+                    ForEach(Array(pages.enumerated()), id: \.offset) { pageIndex, page in
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 14) {
                             ForEach(Array(page.enumerated()), id: \.element.id) { index, option in
                                 attachTile(option, order: pageIndex * 8 + index)
@@ -910,10 +926,10 @@ struct ModulaComposer: View {
             // Parents' vertical content margins (sheet / chat bottom margins) must not shift the
             // grid inside the tray — that pushed the top row into the tray's clipped edge.
             .contentMargins(.vertical, 0, for: .scrollContent)
-            .frame(height: attachPages.count > 1 || attachmentOptions.count > 4 ? 214 : 114)
-            if attachPages.count > 1 {
+            .frame(height: pages.count > 1 || attachmentOptions.count > 4 ? 214 : 114)
+            if pages.count > 1 {
                 HStack(spacing: 6) {
-                    ForEach(0..<attachPages.count, id: \.self) { index in
+                    ForEach(0..<pages.count, id: \.self) { index in
                         Capsule()
                             .fill(Color.primary.opacity((attachPage ?? 0) == index ? 0.7 : 0.2))
                             .frame(width: (attachPage ?? 0) == index ? 16 : 6, height: 6)
@@ -968,16 +984,30 @@ struct ModulaComposer: View {
                         Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
                     }
                     .shadow(color: option.tint.opacity(0.35), radius: 8, y: 4)
+                    .overlay(alignment: .topTrailing) {
+                        if let badge = ComposerAttachUsage.shared.badge(for: option.id, among: attachmentOptions) {
+                            ComposerAttachBadge(badge: badge).offset(x: 4, y: -4)
+                        }
+                    }
                 Text(option.title)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressScaleStyle())
+        // Round 26: long-press a tile to pin it to the front of the tray.
+        .contextMenu {
+            let pinned = ComposerAttachUsage.shared.isPinned(option.id)
+            Button(pinned ? "Unpin" : "Pin to front", systemImage: pinned ? "pin.slash" : "pin") {
+                withAnimation(reduceMotion ? nil : .snappy) { ComposerAttachUsage.shared.togglePin(option.id) }
+                HapticEngine.shared.play(.selection)
+            }
+        }
         // Crisp, short stagger (no bouncy overshoot that pushed the top row out of the tray).
         .scaleEffect(attachAppeared || reduceMotion ? 1 : 0.85)
         .opacity(attachAppeared || reduceMotion ? 1 : 0)

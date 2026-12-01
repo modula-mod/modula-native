@@ -185,16 +185,39 @@ struct MolibooCharacterRegistry: Codable, Equatable, Sendable {
     var families: [MolibooRegistryFamily]
     var characters: [MolibooRegistryCharacter]
 
-    func character(id: String) -> MolibooRegistryCharacter? { characters.first { $0.id == id } }
-    func character(key: String) -> MolibooRegistryCharacter? { characters.first { $0.key == key } }
-    func character(number: Int) -> MolibooRegistryCharacter? { characters.first { $0.number == number } }
-    func family(id: String) -> MolibooRegistryFamily? { families.first { $0.id == id } }
+    func character(id: String) -> MolibooRegistryCharacter? { indexByID[id] ?? characters.first { $0.id == id } }
+    func character(key: String) -> MolibooRegistryCharacter? { indexByKey[key] ?? characters.first { $0.key == key } }
+    func character(number: Int) -> MolibooRegistryCharacter? { indexByNumber[number] ?? characters.first { $0.number == number } }
+    func family(id: String) -> MolibooRegistryFamily? { indexByFamilyID[id] ?? families.first { $0.id == id } }
     func characters(in familyId: String) -> [MolibooRegistryCharacter] {
         characters.filter { $0.familyId == familyId }.sorted { $0.number < $1.number }
     }
 
+    /// Speed: lookups used to be linear scans, called per figure render, per
+    /// collection row and per Studio open. Indexes are built once after decode;
+    /// the linear scan stays as a fallback for registries built without decode().
+    private(set) var indexByID: [String: MolibooRegistryCharacter] = [:]
+    private(set) var indexByKey: [String: MolibooRegistryCharacter] = [:]
+    private(set) var indexByNumber: [Int: MolibooRegistryCharacter] = [:]
+    private(set) var indexByFamilyID: [String: MolibooRegistryFamily] = [:]
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, registryVersion, generator, coordinateConvention,
+             expressionContract, animationPrimitives, motionProfiles, families, characters
+    }
+
+    mutating func buildIndexes() {
+        // First wins on duplicates, matching the old `.first` behaviour.
+        indexByID = Dictionary(characters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        indexByKey = Dictionary(characters.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        indexByNumber = Dictionary(characters.map { ($0.number, $0) }, uniquingKeysWith: { first, _ in first })
+        indexByFamilyID = Dictionary(families.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     static func decode(_ data: Data) throws -> MolibooCharacterRegistry {
-        try JSONDecoder().decode(MolibooCharacterRegistry.self, from: data)
+        var registry = try JSONDecoder().decode(MolibooCharacterRegistry.self, from: data)
+        registry.buildIndexes()
+        return registry
     }
 }
 

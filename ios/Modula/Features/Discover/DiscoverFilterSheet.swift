@@ -28,7 +28,7 @@ struct DiscoverFilterSheet: View {
             case .topics, .trending:
                 // Not reachable from the UI any more (Customise is hidden); kept as a graceful fallback.
                 ModulaGlassSheetSection {
-                    ModulaGlassActionRow(title: "Browse people", detail: "People have filters", symbol: "person.2") {
+                    ModulaListRow(title: "Browse people", subtitle: "People have filters", symbol: "person.2", insets: true) {
                         dismiss()
                         app.navigation.open(.discover(.people))
                     }
@@ -77,13 +77,13 @@ struct DiscoverFilterSheet: View {
                     HapticEngine.shared.play(.selection)
                     dismiss()
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         ModulaGlassSheetIcon(symbol: "line.3.horizontal.decrease")
                         Text(kind.title).font(.body.weight(.medium)).foregroundStyle(.primary)
                         Spacer()
                         if current.kind == kind { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.primary) }
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .padding(.horizontal, ModulaSpacing.md).padding(.vertical, ModulaSpacing.sm)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -26,6 +26,12 @@ struct PostBackendCapabilities: Sendable, Equatable {
     var muteAuthor = true
     var notInterested = false
     var hideLocally = true
+    /// Round 11: PUT /v1/posts/:id/poll/vote. Off until Greenfield ships it — polls show results
+    /// read-only meanwhile (docs/server-needs/round-11.md).
+    var pollVote = false
+    /// Round 11: creating quote posts (`quotedPostId` on POST /v1/posts). Quotes the API sends
+    /// always render; only the composer entry point waits on this.
+    var quotePostCreate = false
 
     /// Production defaults from repository contracts (N3C/N4A docs). Live VPS re-audit may widen.
     static let production = PostBackendCapabilities()

@@ -76,7 +76,7 @@ struct CommunityDetailRedesignView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 if app.communities.contentState.isLoading && community == nil {
                     ProgressView("Loading community…")
                         .frame(maxWidth: .infinity)
@@ -175,9 +175,9 @@ struct CommunityDetailRedesignView: View {
     }
 
     private func identityRow(_ community: CommunityDetails) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             CommunityMark()
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(community.summary.name)
                     .font(.title3.bold())
                     .lineLimit(1)
@@ -225,7 +225,7 @@ struct CommunityDetailRedesignView: View {
                     Text("Joined").font(.subheadline.weight(.semibold))
                     Image(systemName: "chevron.down").font(.caption.weight(.semibold))
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
@@ -237,14 +237,14 @@ struct CommunityDetailRedesignView: View {
             Text("Request pending")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .frame(minHeight: 44)
                 .modulaGlass(in: Capsule(), interactive: false, specular: true)
         case .banned:
             Text("Unavailable")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .frame(minHeight: 44)
                 .modulaGlass(in: Capsule(), interactive: false, specular: true)
         case .none:
@@ -320,32 +320,16 @@ struct CommunityDetailRedesignView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Resources")
                     .font(.title3.bold())
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, ModulaSpacing.hairline)
                 resourcesPanel
             }
         }
     }
 
     private func sectionHeader(title: String, seeAll: @escaping () -> Void) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.title3.bold())
-            Spacer(minLength: 8)
-            Button {
-                seeAll()
-                HapticEngine.shared.play(.selection)
-            } label: {
-                HStack(spacing: 4) {
-                    Text("See all")
-                    Image(systemName: "arrow.right")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(accent)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("community.detail.see-all.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        }
-        .padding(.horizontal, 2)
+        ModulaSectionHeader(title: title, action: seeAll,
+                            actionIdentifier: "community.detail.see-all.\(title.lowercased().replacingOccurrences(of: " ", with: "-"))")
+            .padding(.horizontal, ModulaSpacing.hairline)
     }
 
     /// The server-featured post, if the server featured one. When nothing is
@@ -389,7 +373,7 @@ struct CommunityDetailRedesignView: View {
                     .accessibilityIdentifier("community.detail.member.\(member.actorID)")
                 }
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, ModulaSpacing.hairline)
         }
     }
 
@@ -403,17 +387,17 @@ struct CommunityDetailRedesignView: View {
 
     private func upcomingEventCard(_ event: CommunityEvent) -> some View {
         CommunityPanel {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                    VStack(spacing: ModulaSpacing.hairline) {
                         Text(event.startsAt.formatted(.dateTime.day()))
                             .font(.title2.bold())
                         Text(event.startsAt.formatted(.dateTime.month(.abbreviated)).uppercased())
                             .font(.caption2.weight(.semibold))
                     }
                     .frame(width: 64, height: 64)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, specular: true)
-                    VStack(alignment: .leading, spacing: 4) {
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(event.title).font(.title3.bold())
                         Text(event.startsAt.formatted(date: .abbreviated, time: .shortened))
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -476,7 +460,7 @@ struct CommunityDetailRedesignView: View {
                 tab = .about
                 HapticEngine.shared.play(.selection)
             } label: {
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "doc.text",
                     tint: accent,
                     title: "Getting started",
@@ -490,7 +474,7 @@ struct CommunityDetailRedesignView: View {
                 app.navigation.push(.community(.settings))
                 HapticEngine.shared.play(.navigation)
             } label: {
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "gearshape",
                     tint: accent,
                     title: "Community settings",
@@ -500,13 +484,13 @@ struct CommunityDetailRedesignView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("community.detail.resource.settings")
         }
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
     }
 
     // MARK: - Feed (mockup 5)
 
     private var feedBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             createPostButton
             if app.communities.posts.isEmpty {
                 CommunityPanel { Text(CommunityCopy.postsEmpty).font(.subheadline).foregroundStyle(.secondary) }
@@ -563,7 +547,7 @@ struct CommunityDetailRedesignView: View {
     // MARK: - Events / Members / About
 
     private var eventsBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             if app.communities.events.isEmpty {
                 CommunityPanel { Text(CommunityCopy.eventsEmpty).font(.subheadline).foregroundStyle(.secondary) }
             } else {
@@ -581,7 +565,7 @@ struct CommunityDetailRedesignView: View {
     }
 
     private var membersBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             if app.communities.members.isEmpty {
                 CommunityPanel { Text(CommunityCopy.membersEmpty).font(.subheadline).foregroundStyle(.secondary) }
             } else {
@@ -591,7 +575,7 @@ struct CommunityDetailRedesignView: View {
                         HapticEngine.shared.play(.navigation)
                     } label: {
                         CommunityPanel {
-                            HStack(spacing: 12) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 ModulaAvatar(initials: member.profile.initials, url: member.profile.avatarURL, size: 44, name: member.profile.displayName)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(member.profile.displayName).font(.headline)
@@ -614,9 +598,9 @@ struct CommunityDetailRedesignView: View {
     }
 
     private func aboutBody(_ community: CommunityDetails) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             CommunityPanel {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text(community.summary.name).font(.headline)
                     Text(community.summary.description.isEmpty ? "No description has been added." : community.summary.description)
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -625,21 +609,21 @@ struct CommunityDetailRedesignView: View {
                 }
             }
             VStack(spacing: 0) {
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: community.summary.visibility == .private ? "lock.fill" : "globe",
                     tint: accent,
                     title: visibilityLabel(community.summary.visibility),
                     subtitle: community.membershipPolicy == .approval ? "Membership requires approval" : "Open membership"
                 )
                 Divider().padding(.leading, 64)
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "person.3",
                     tint: accent,
                     title: "\(community.summary.memberCount) members",
                     subtitle: memberSubtitle(community.summary.membership)
                 )
                 Divider().padding(.leading, 64)
-                CommunityInfoRow(
+                ModulaInfoRow(
                     symbol: "calendar",
                     tint: accent,
                     title: "\(app.communities.events.count) events",
@@ -647,7 +631,7 @@ struct CommunityDetailRedesignView: View {
                 )
                 if let role = community.summary.viewerRole {
                     Divider().padding(.leading, 64)
-                    CommunityInfoRow(
+                    ModulaInfoRow(
                         symbol: "person.crop.circle",
                         tint: accent,
                         title: "Your role: \(role.rawValue.capitalized)",
@@ -656,7 +640,7 @@ struct CommunityDetailRedesignView: View {
                 }
                 if let createdAt = community.createdAt {
                     Divider().padding(.leading, 64)
-                    CommunityInfoRow(
+                    ModulaInfoRow(
                         symbol: "clock",
                         tint: accent,
                         title: "Created \(createdAt.formatted(date: .abbreviated, time: .omitted))",
@@ -664,7 +648,7 @@ struct CommunityDetailRedesignView: View {
                     )
                 }
             }
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
         }
     }
 
@@ -682,7 +666,7 @@ struct CommunityDetailRedesignView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Button { app.navigation.push(.community(.poll)) } label: { Image(systemName: "chart.bar") }
                     .accessibilityLabel("Community polls")
                 if app.auth.isSignedIn {

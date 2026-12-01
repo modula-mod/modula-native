@@ -38,7 +38,7 @@ struct CreationComposerRail<VideoPicker: View>: View {
 
     var body: some View {
         ModulaGlassGroup(spacing: 10) {
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: ModulaSpacing.xs) {
                 ComposeMediaAttachEntry(
                     stage: $mediaStage,
                     accent: accent,
@@ -130,7 +130,7 @@ struct CreationToolDock<PhotoPicker: View, VideoPicker: View>: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .padding(.vertical, 10)
         .background {
             Rectangle()
@@ -273,9 +273,9 @@ struct CreationMoreOptionsSheet: View {
                         tile(.hashtags, enabled: true) { onHashtagsTip() }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, 6)
-                .padding(.bottom, 24)
+                .padding(.bottom, ModulaSpacing.lg)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -294,15 +294,15 @@ struct CreationMoreOptionsSheet: View {
             Button("Done") { dismiss() }
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Color.primary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.vertical, ModulaSpacing.xs)
                 .modulaGlass(in: Capsule(), interactive: true, specular: true)
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("compose.more.done")
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.top, 22)
-        .padding(.bottom, 12)
+        .padding(.bottom, ModulaSpacing.sm)
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -312,7 +312,7 @@ struct CreationMoreOptionsSheet: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, ModulaSpacing.xxs)
             ModulaGlassGroup(spacing: 12) {
                 LazyVGrid(columns: columns, spacing: 12) { tiles }
             }
@@ -325,7 +325,7 @@ struct CreationMoreOptionsSheet: View {
             dismiss()
             action()
         } label: {
-            VStack(spacing: 8) {
+            VStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: option.symbol)
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(soon ? Color.secondary : accent)
@@ -341,14 +341,14 @@ struct CreationMoreOptionsSheet: View {
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, ModulaSpacing.hairline)
                         .background(.secondary.opacity(0.14), in: Capsule())
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 96)
             .padding(.vertical, 6)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: enabled, tint: soon ? nil : accent.opacity(0.12), specular: !soon)
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: enabled, tint: soon ? nil : accent.opacity(0.12), specular: !soon)
             .opacity(soon ? 0.55 : (enabled ? 1 : 0.7))
         }
         .buttonStyle(.plain)
@@ -378,7 +378,7 @@ struct CreationSuggestionRail: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ForEach(mentions) { mention in
                     Button {
                         onMention(mention)
@@ -392,8 +392,8 @@ struct CreationSuggestionRail: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, ModulaSpacing.sm)
+                        .padding(.vertical, ModulaSpacing.xs)
                         .modulaGlass(in: Capsule(), interactive: true, tint: accent.opacity(0.22), specular: true)
                     }
                     .buttonStyle(.plain)
@@ -405,15 +405,15 @@ struct CreationSuggestionRail: View {
                     } label: {
                         Text("#\(tag)")
                             .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, ModulaSpacing.sm)
+                            .padding(.vertical, ModulaSpacing.xs)
                             .modulaGlass(in: Capsule(), interactive: true, tint: accent.opacity(0.22), specular: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("compose.hashtag.\(tag)")
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, ModulaSpacing.xxs)
         }
         .modulaHorizontalRail()
         .accessibilityIdentifier("compose.suggestions")
@@ -443,7 +443,7 @@ struct MediaAttachmentGrid: View {
                     .foregroundStyle(.tertiary)
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     ForEach(Array(media.enumerated()), id: \.element.id) { index, item in
                         mediaCard(item, index: index, count: media.count)
                             .transition(reduceMotion ? .opacity : .scale.combined(with: .opacity))
@@ -452,9 +452,9 @@ struct MediaAttachmentGrid: View {
             }
             .modulaHorizontalRail()
         }
-        .padding(12)
+        .padding(ModulaSpacing.sm)
         .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                 .fill(.secondary.opacity(0.06))
         }
         .accessibilityElement(children: .contain)
@@ -470,11 +470,11 @@ struct MediaAttachmentGrid: View {
                 LocalMediaThumbnail(url: url, pointSize: 168)
                     .frame(width: 168, height: 168).clipped()
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: ModulaSpacing.xs) {
                     Image(systemName: symbol(item.kind)).font(.title)
                     Text(item.originalFilename ?? "Attachment").font(.caption).lineLimit(2).multilineTextAlignment(.center)
                     if let progress = item.uploadProgress, item.uploadState == .uploading {
-                        ProgressView(value: progress).padding(.horizontal, 12)
+                        ProgressView(value: progress).padding(.horizontal, ModulaSpacing.sm)
                     }
                 }
                 .frame(width: 168, height: 168)
@@ -483,8 +483,8 @@ struct MediaAttachmentGrid: View {
             HStack {
                 Text("\(index + 1)")
                     .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    .padding(.vertical, ModulaSpacing.xxs)
                     .modulaGlass(in: Capsule(), interactive: false)
                 Spacer()
                 Button {
@@ -498,11 +498,11 @@ struct MediaAttachmentGrid: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove attachment \(index + 1)")
             }
-            .padding(8)
+            .padding(ModulaSpacing.xs)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
         }
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: index)
@@ -586,7 +586,7 @@ struct LinkPreviewEditor: View {
     @State private var field: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             TextField("https://", text: $field)
                 .textInputAutocapitalization(.never)
                 .keyboardType(.URL)
@@ -595,7 +595,7 @@ struct LinkPreviewEditor: View {
                 .onAppear { field = urlString }
                 .accessibilityIdentifier("compose.link.url")
             if let preview, preview.previewFromServer {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(preview.title ?? preview.domain ?? "Link")
                         .font(.headline)
                     if let description = preview.description {
@@ -617,8 +617,8 @@ struct LinkPreviewEditor: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(ModulaSpacing.sm)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
     }
 }
 
@@ -689,7 +689,7 @@ struct CreationTextPollEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Label("Local poll draft", systemImage: "chart.bar.fill")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(accent)
@@ -710,7 +710,7 @@ struct CreationTextPollEditor: View {
             .fontDesign(.default)
         }
         .padding(14)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         .accessibilityIdentifier("compose.poll.local")
     }
 
