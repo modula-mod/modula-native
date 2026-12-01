@@ -510,6 +510,7 @@ struct ChatsSettingsHost: View {
     @AppStorage("settings.links.openInApp") private var openLinksInApp = true
     @AppStorage("settings.links.blockTrackers") private var blockTrackers = true
     @AppStorage("settings.links.inspectChatLinks") private var inspectChatLinks = false
+    @AppStorage("settings.links.keepBrowsingData") private var keepBrowsingData = false
     @AppStorage("settings.chats.spellCheck") private var spellCheck = true
     @AppStorage("settings.chats.readReceiptsDisplay") private var readReceiptsDisplay = true
     @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
@@ -590,6 +591,8 @@ struct ChatsSettingsHost: View {
                             .accessibilityIdentifier("settings.links.blockTrackers")
                         Toggle("Check chat links first", isOn: $inspectChatLinks)
                             .accessibilityIdentifier("settings.links.inspectChatLinks")
+                        Toggle("Keep browsing data", isOn: $keepBrowsingData)
+                            .accessibilityIdentifier("settings.links.keepBrowsingData")
                         if browserExtensions.enabled {
                             Button("Browser extensions") { showsBrowserExtensions = true }
                                 .accessibilityIdentifier("settings.links.extensions")
@@ -619,7 +622,7 @@ struct ChatsSettingsHost: View {
                 } header: {
                     Text("Links")
                 } footer: {
-                    Text("Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari.")
+                    Text("Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari. Keep browsing data saves cookies and cached pages on this iPhone, so sites you visit again load faster; it takes effect the next time you open the browser. With it off, nothing is saved to disk. Clear browsing data erases everything saved, in either mode.")
                 }
             }
             .modulaSoftScrollEdge()
