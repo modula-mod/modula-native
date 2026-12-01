@@ -534,6 +534,7 @@ struct PresentationView: View {
         case .installedModules: InstalledModulesPanel()
         case .commandCenter: CommandCenterView(context: commandContext)
         case .intelligenceChat: IntelligenceChatView()
+        case .intelligenceMissions: IntelligenceMissionsView()
         case .createPicker: CreateActionPicker()
         case .universalShare(let payload): ModulaShareSheet(payload: payload)
         case .collectionPicker(let postID): CollectionPicker(postID: postID)

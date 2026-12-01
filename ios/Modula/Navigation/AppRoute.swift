@@ -191,7 +191,7 @@ enum DeveloperSettingsRoute: String, CaseIterable, Codable, Hashable {
     case nodusModel = "nodus-model", nodusSearch = "nodus-search"
 }
 enum AboutSettingsRoute: String, CaseIterable, Codable, Hashable { case root, version, licenses, privacy, terms }
-enum IntelligenceSettingsRoute: String, CaseIterable, Codable, Hashable { case root, models, knowledge, privacy, tools }
+enum IntelligenceSettingsRoute: String, CaseIterable, Codable, Hashable { case root, models, knowledge, privacy, tools, missions }
 enum PersonalisationSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, recommendations, stories, captions
 }

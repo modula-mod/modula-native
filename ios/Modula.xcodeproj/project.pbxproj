@@ -239,6 +239,7 @@
 		3AD8D6231F5274974F54F780 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BECD2968D22B6943830857 /* SignInView.swift */; };
 		3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */; };
 		40C4F5F54E3A9902F8396AC2 /* GreenfieldClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */; };
+		F40D43B205FB87D7994CC055 /* GreenfieldClient+Intelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */; };
 		4154C7AA00AF7AB56F7031B3 /* ActivityRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3DC1AD1EDCCBBF93362A45C /* ActivityRepository.swift */; };
 		CF9BFEC94DC75EE1B254EF61 /* ActivityRowExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = A605BB99CF9BFEC94DC75EE1 /* ActivityRowExtras.swift */; };
 		42449AAE9F9A80D339844630 /* NodusWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4D8BFFECC9B4F51FB6DADE9 /* NodusWorkspaceView.swift */; };
@@ -427,6 +428,10 @@
 		D5010000000000000000001B /* ModulaPullActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001B /* ModulaPullActions.swift */; };
 		D5010000000000000000001C /* ModulaPullEffects.metal in Sources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001C /* ModulaPullEffects.metal */; };
 		D5010000000000000000001D /* IntelligenceChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001D /* IntelligenceChatView.swift */; };
+		9E418E2EBC356D3D3156C70F /* IntelligenceMissionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA8EC4936B6CC51C50BAD143 /* IntelligenceMissionDetailView.swift */; };
+		FB7A7C8AF39F210AE714D70E /* IntelligenceMissionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B5883C93424F3B072EDD235 /* IntelligenceMissionsView.swift */; };
+		E63C0FE2C2A80D0A66A81F0D /* IntelligenceMissionsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65CEC85CC1FF5740EFF80607 /* IntelligenceMissionsStore.swift */; };
+		630E9BD923D9AF58EE94783C /* IntelligenceModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CB04DA93B683A92B6D781F9 /* IntelligenceModels.swift */; };
 		D71D627F67F64626C02E85DD /* NodusMemoryRetriever.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B6C2CAB33A1886BA14C4E7 /* NodusMemoryRetriever.swift */; };
 		D90195AB663F1D6B78E7D368 /* NodusConversationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EA749138365B53444A18694 /* NodusConversationModels.swift */; };
 		DB3BEA70380AF2D78B2306D5 /* ModulaIntelligenceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F97B62939727826A0A7B6B6A /* ModulaIntelligenceService.swift */; };
@@ -963,6 +968,7 @@
 		9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeLaunchTests.swift; sourceTree = "<group>"; };
 		9BDB10B4EB59E29CECC0719A /* manifests.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = manifests.json; path = ../runtime/src/registry/manifests.json; sourceTree = "<group>"; };
 		9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GreenfieldClient.swift; path = Core/Networking/GreenfieldClient.swift; sourceTree = "<group>"; };
+		BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Intelligence.swift"; path = "Core/Networking/GreenfieldClient+Intelligence.swift"; sourceTree = "<group>"; };
 		9F1039644652AD5B7287B4F0 /* BraveDeveloperSearchProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BraveDeveloperSearchProvider.swift; path = Core/Intelligence/Nodus/Search/BraveDeveloperSearchProvider.swift; sourceTree = "<group>"; };
 		A40100000000000000000001 /* AppLaunchState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppLaunchState.swift; path = Core/AppGate/AppLaunchState.swift; sourceTree = "<group>"; };
 		A40100000000000000000002 /* AppGate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppGate.swift; path = Core/AppGate/AppGate.swift; sourceTree = "<group>"; };
@@ -1115,6 +1121,10 @@
 		D4010000000000000000001B /* ModulaPullActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPullActions.swift; path = DesignSystem/ModulaPullActions.swift; sourceTree = "<group>"; };
 		D4010000000000000000001C /* ModulaPullEffects.metal */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.metal; name = ModulaPullEffects.metal; path = DesignSystem/ModulaPullEffects.metal; sourceTree = "<group>"; };
 		D4010000000000000000001D /* IntelligenceChatView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceChatView.swift; path = Features/Intelligence/IntelligenceChatView.swift; sourceTree = "<group>"; };
+		BA8EC4936B6CC51C50BAD143 /* IntelligenceMissionDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceMissionDetailView.swift; path = Features/Intelligence/IntelligenceMissionDetailView.swift; sourceTree = "<group>"; };
+		2B5883C93424F3B072EDD235 /* IntelligenceMissionsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceMissionsView.swift; path = Features/Intelligence/IntelligenceMissionsView.swift; sourceTree = "<group>"; };
+		65CEC85CC1FF5740EFF80607 /* IntelligenceMissionsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceMissionsStore.swift; path = Features/Intelligence/IntelligenceMissionsStore.swift; sourceTree = "<group>"; };
+		7CB04DA93B683A92B6D781F9 /* IntelligenceModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceModels.swift; path = Features/Intelligence/IntelligenceModels.swift; sourceTree = "<group>"; };
 		D6F76DC91BAB0A497E6B24E0 /* NodusConversationStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusConversationStore.swift; path = Core/Intelligence/Nodus/Conversation/NodusConversationStore.swift; sourceTree = "<group>"; };
 		D902DDFA87CA1FD5224F1994 /* libPods-Modula.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Modula.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		DAE09CBC367DDAC2E39D358A /* ProductHubView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductHubView.swift; path = Features/ProductHub/ProductHubView.swift; sourceTree = "<group>"; };
@@ -1759,6 +1769,10 @@
 				D40100000000000000000008 /* ShareModels.swift */,
 				D40100000000000000000009 /* CommandCenterView.swift */,
 				D4010000000000000000001D /* IntelligenceChatView.swift */,
+				BA8EC4936B6CC51C50BAD143 /* IntelligenceMissionDetailView.swift */,
+				2B5883C93424F3B072EDD235 /* IntelligenceMissionsView.swift */,
+				65CEC85CC1FF5740EFF80607 /* IntelligenceMissionsStore.swift */,
+				7CB04DA93B683A92B6D781F9 /* IntelligenceModels.swift */,
 				D4010000000000000000000A /* SavedModels.swift */,
 				D4010000000000000000000B /* SavedStore.swift */,
 				D4010000000000000000000C /* SavedView.swift */,
@@ -2039,6 +2053,7 @@
 				37BECD2968D22B6943830857 /* SignInView.swift */,
 				C086A4FED95A41F19B257A39 /* N1FixtureCredentials.swift */,
 				9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */,
+				BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */,
 				093D191569CDD66161FC3552 /* JSONValue.swift */,
 				65C4B3534ABCFCD2C0AE4AB5 /* KeychainStore.swift */,
 				97029B142178008022F2424B /* ModuleBackendRequest.swift */,
@@ -2980,6 +2995,7 @@
 				3AD8D6231F5274974F54F780 /* SignInView.swift in Sources */,
 				F43AEB1A67070000A929D731 /* N1FixtureCredentials.swift in Sources */,
 				40C4F5F54E3A9902F8396AC2 /* GreenfieldClient.swift in Sources */,
+				F40D43B205FB87D7994CC055 /* GreenfieldClient+Intelligence.swift in Sources */,
 				EC29FF07954140DE802361CB /* JSONValue.swift in Sources */,
 				E706DA503AC96378DE9BE822 /* KeychainStore.swift in Sources */,
 				48EF6D3FADBF1FED0E9DC0F6 /* ModuleBackendRequest.swift in Sources */,
@@ -3027,6 +3043,10 @@
 				D50100000000000000000008 /* ShareModels.swift in Sources */,
 				D50100000000000000000009 /* CommandCenterView.swift in Sources */,
 				D5010000000000000000001D /* IntelligenceChatView.swift in Sources */,
+				9E418E2EBC356D3D3156C70F /* IntelligenceMissionDetailView.swift in Sources */,
+				FB7A7C8AF39F210AE714D70E /* IntelligenceMissionsView.swift in Sources */,
+				E63C0FE2C2A80D0A66A81F0D /* IntelligenceMissionsStore.swift in Sources */,
+				630E9BD923D9AF58EE94783C /* IntelligenceModels.swift in Sources */,
 				D5010000000000000000000A /* SavedModels.swift in Sources */,
 				D5010000000000000000000B /* SavedStore.swift in Sources */,
 				D5010000000000000000000C /* SavedView.swift in Sources */,
