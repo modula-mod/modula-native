@@ -3,11 +3,16 @@ import Observation
 
 @MainActor @Observable
 final class InMailStore {
-    private let repository: GreenfieldInMailRepository
+    private let repository: any InMailRepository
     let capabilities: InMailBackendCapabilities
 
     private(set) var threads: [InMailThread] = []
     private(set) var loadState: MessagingLoadState = .idle
+    /// Cursor for the next inbox page, and whether the server has more threads.
+    /// The inbox used to be capped at the first 30 threads with no way to page.
+    private(set) var nextCursor: String?
+    private(set) var hasMore = false
+    private(set) var loadingMore = false
     var query = ""
     var draft = InMailDraft()
     private(set) var sendState: MessageDeliveryState = .sent
@@ -17,34 +22,89 @@ final class InMailStore {
     var replyDrafts: [InMailThreadID: String] = [:]
     private(set) var actionError: String?
 
+    // MARK: - Folders (server migration 106)
+
+    /// The list request the inbox is showing. Default: inbox, Primary tab.
+    /// When the folders flag is off (`foldersDisabled`), requests are sent
+    /// without folder params and the list is filtered locally instead.
+    private(set) var filter = InMailListFilter()
+    private(set) var folders: [InMailFolder] = []
+    private(set) var systemCounts: [InMailSystemFolder: InMailFolderCounts] = [:]
+    private(set) var foldersState: MessagingLoadState = .idle
+    /// True once the server has answered 403 CAPABILITY_DISABLED to a folder
+    /// route: the folders flag is off in production. Folder UI degrades to a
+    /// notice + the unfiltered inbox; nothing here flips the flag (server
+    /// team follow-up, needs Andrei's go).
+    private(set) var foldersDisabled = false
+    private(set) var foldersError: String?
+    private(set) var folderActionError: String?
+
     init(client: GreenfieldClient, capabilities: InMailBackendCapabilities = .production) {
         self.repository = GreenfieldInMailRepository(client: client, capabilities: capabilities)
         self.capabilities = capabilities
     }
 
+    init(repository: any InMailRepository, capabilities: InMailBackendCapabilities = .production) {
+        self.repository = repository
+        self.capabilities = capabilities
+    }
+
+    /// Threads for the inbox list: server-filtered normally; when the folders
+    /// flag is off the server list is unfiltered, so the current filter is
+    /// applied locally from the folder state each thread carries.
     var visibleThreads: [InMailThread] {
-        let ordered = threads.sorted { $0.updatedAt > $1.updatedAt }
+        let base = foldersDisabled ? localThreads(matching: filter) : threads.sorted { $0.updatedAt > $1.updatedAt }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return ordered }
-        return ordered.filter {
+        guard !q.isEmpty else { return base }
+        return base.filter {
             $0.subject.lowercased().contains(q)
             || $0.participants.contains { $0.displayName.lowercased().contains(q) }
             || $0.preview.lowercased().contains(q)
         }
     }
 
+    /// Threads in `threads` that match `filter`, for the folders-off fallback:
+    /// the server list is unfiltered, so the view filters locally by the
+    /// folder/category/important/unread the thread DTO carries.
+    func localThreads(matching filter: InMailListFilter) -> [InMailThread] {
+        threads.filter { thread in
+            switch filter.folder {
+            case .all:
+                thread.folder != "spam" && thread.folder != "trash"
+            case .system(let system):
+                thread.folder == system.rawValue
+            case .custom(let id):
+                thread.folder == id
+            }
+        }.filter { thread in
+            guard filter.folder.isInbox, let category = filter.category else { return true }
+            return thread.category == category || thread.category == nil && category == .primary
+        }.filter { thread in
+            !filter.importantOnly || thread.important
+        }.filter { thread in
+            !filter.unreadOnly || thread.unread
+        }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
     func loadIfNeeded() async {
         guard loadState == .idle || threads.isEmpty else { return }
+        await loadFoldersIfNeeded()
         await refresh()
     }
+
+    /// Folder params for a list request: nil while the flag is off, so the
+    /// request stays the plain unfiltered list (which the server serves).
+    private var requestFilter: InMailListFilter? { foldersDisabled ? nil : filter }
 
     func refresh() async {
         guard capabilities.list else { loadState = .loaded; return }
         let hasContent = !threads.isEmpty
         loadState = hasContent ? .refreshing : .loading
         do {
-            let page = try await repository.threads(cursor: nil)
+            let page = try await repository.threads(cursor: nil, filter: requestFilter)
             threads = page.items
+            nextCursor = page.nextCursor
+            hasMore = page.hasMore
             loadState = .loaded
         } catch let api as APIError {
             if hasContent {
@@ -52,12 +112,215 @@ final class InMailStore {
                 actionError = "Couldn't load messages."
             } else if let cached = await repository.cached(), !cached.items.isEmpty {
                 threads = cached.items
+                nextCursor = cached.nextCursor
+                hasMore = cached.hasMore
                 loadState = .loaded
             } else {
                 loadState = .failed(api == .unauthenticated ? api.userFacingMessage : "Couldn't load messages.")
             }
         } catch {
             loadState = hasContent ? .loaded : .failed("Couldn't load messages.")
+        }
+    }
+
+    /// Loads the next page of inbox threads, mirroring `SavedStore.loadMore()`.
+    /// The inbox previously stopped at the first 30 threads (`limit=30`) with no
+    /// paging at all, so older threads were silently unreachable.
+    func loadMore() async {
+        guard capabilities.list, hasMore, let cursor = nextCursor, !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
+        do {
+            let page = try await repository.threads(cursor: cursor, filter: requestFilter)
+            let seen = Set(threads.map(\.id))
+            threads.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+            nextCursor = page.nextCursor
+            hasMore = page.hasMore
+        } catch {
+            actionError = "Couldn't load more messages."
+        }
+    }
+
+    // MARK: Folders
+
+    func loadFoldersIfNeeded() async {
+        guard foldersState == .idle, !foldersDisabled else { return }
+        await loadFolders()
+    }
+
+    func loadFolders() async {
+        guard !foldersDisabled else { return }
+        foldersState = .loading
+        foldersError = nil
+        do {
+            let list = try await repository.folders()
+            folders = list.folders
+            systemCounts = list.system
+            foldersState = .loaded
+        } catch let api as APIError where api.isFoldersDisabled {
+            foldersDisabled = true
+            foldersState = .loaded
+        } catch {
+            foldersState = .failed("Couldn't load folders.")
+            foldersError = "Couldn't load folders."
+        }
+    }
+
+    /// Shows `filter` in the inbox. Reloads when the filter changed; when the
+    /// folders flag is off the same list is re-filtered locally instead.
+    func applyFilter(_ filter: InMailListFilter) async {
+        let changed = filter != self.filter
+        self.filter = filter
+        if changed || threads.isEmpty {
+            await refresh()
+        }
+    }
+
+    func selectCategory(_ category: InMailCategory) async {
+        guard filter.folder.isInbox else { return }
+        await applyFilter(InMailListFilter(folder: filter.folder, category: category, importantOnly: filter.importantOnly, unreadOnly: filter.unreadOnly))
+    }
+
+    func toggleImportantOnly() async {
+        await applyFilter(InMailListFilter(folder: filter.folder, category: filter.category, importantOnly: !filter.importantOnly, unreadOnly: filter.unreadOnly))
+    }
+
+    func toggleUnreadOnly() async {
+        await applyFilter(InMailListFilter(folder: filter.folder, category: filter.category, importantOnly: filter.importantOnly, unreadOnly: !filter.unreadOnly))
+    }
+
+    func count(for system: InMailSystemFolder) -> InMailFolderCounts {
+        systemCounts[system] ?? InMailFolderCounts()
+    }
+
+    func folder(id: InMailFolderID) -> InMailFolder? {
+        folders.first { $0.id == id }
+    }
+
+    func moveThread(_ id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory? = nil) async {
+        folderActionError = nil
+        do {
+            let state = try await repository.move(thread: id, to: folder, category: category)
+            applyFolderState(state)
+            HapticEngine.shared.play(.confirmation)
+        } catch let api as APIError where api.isFoldersDisabled {
+            foldersDisabled = true
+            folderActionError = "Folders aren't turned on yet."
+        } catch {
+            folderActionError = "Couldn't move the thread."
+            HapticEngine.shared.play(.failure)
+        }
+    }
+
+    func setImportant(_ id: InMailThreadID, important: Bool) async {
+        folderActionError = nil
+        guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        let previous = threads[index].important
+        threads[index].important = important
+        do {
+            let confirmed = try await repository.setImportant(thread: id, important: important)
+            threads[index].important = confirmed
+            if filter.importantOnly, !confirmed {
+                threads.remove(at: index)
+            }
+            HapticEngine.shared.play(.lightImpact)
+        } catch let api as APIError where api.isFoldersDisabled {
+            foldersDisabled = true
+            threads[index].important = previous
+            folderActionError = "Folders aren't turned on yet."
+        } catch {
+            threads[index].important = previous
+            folderActionError = "Couldn't update Important."
+            HapticEngine.shared.play(.failure)
+        }
+    }
+
+    func createFolder(name: String, parentId: InMailFolderID?, colour: String?) async -> InMailFolder? {
+        folderActionError = nil
+        do {
+            let created = try await repository.createFolder(name: name, parentId: parentId, colour: colour)
+            await loadFolders()
+            HapticEngine.shared.play(.confirmation)
+            return created
+        } catch let api as APIError where api.isFoldersDisabled {
+            foldersDisabled = true
+            folderActionError = "Folders aren't turned on yet."
+            return nil
+        } catch let api as APIError {
+            folderActionError = api.userFacingMessage
+            HapticEngine.shared.play(.failure)
+            return nil
+        } catch {
+            folderActionError = "Couldn't create the folder."
+            HapticEngine.shared.play(.failure)
+            return nil
+        }
+    }
+
+    func updateFolder(_ id: InMailFolderID, name: String?, parentId: InMailFolderParentChange, colour: String?) async -> Bool {
+        folderActionError = nil
+        do {
+            _ = try await repository.updateFolder(id, name: name, parentId: parentId, colour: colour)
+            await loadFolders()
+            HapticEngine.shared.play(.confirmation)
+            return true
+        } catch let api as APIError where api.isFoldersDisabled {
+            foldersDisabled = true
+            folderActionError = "Folders aren't turned on yet."
+            return false
+        } catch let api as APIError {
+            folderActionError = api.userFacingMessage
+            HapticEngine.shared.play(.failure)
+            return false
+        } catch {
+            folderActionError = "Couldn't update the folder."
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    func deleteFolder(_ id: InMailFolderID) async -> Bool {
+        folderActionError = nil
+        do {
+            _ = try await repository.deleteFolder(id)
+            if case .custom(let selected) = filter.folder, selected == id {
+                filter = InMailListFilter()
+            }
+            await loadFolders()
+            if !threads.isEmpty { await refresh() }
+            HapticEngine.shared.play(.confirmation)
+            return true
+        } catch let api as APIError where api.isFoldersDisabled {
+            foldersDisabled = true
+            folderActionError = "Folders aren't turned on yet."
+            return false
+        } catch {
+            folderActionError = "Couldn't delete the folder."
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    /// Applies a move result to the local thread: updates its folder state,
+    /// and drops it from the current list when it no longer belongs there
+    /// (e.g. moved out of the folder being viewed).
+    private func applyFolderState(_ state: InMailThreadFolderState) {
+        guard let index = threads.firstIndex(where: { $0.id == state.id }) else { return }
+        threads[index].folder = state.folder
+        threads[index].category = state.category
+        threads[index].important = state.important
+        threads[index].trashedAt = state.trashedAt
+        let stillMatches: Bool = {
+            switch filter.folder {
+            case .all: return state.folder != "spam" && state.folder != "trash"
+            case .system(let system): return state.folder == system.rawValue
+            case .custom(let id): return state.folder == id
+            }
+        }()
+        let categoryMatches = !filter.folder.isInbox || filter.category == nil || state.category == filter.category
+        let importantMatches = !filter.importantOnly || state.important
+        if !stillMatches || !categoryMatches || !importantMatches {
+            threads.remove(at: index)
         }
     }
 
@@ -75,7 +338,11 @@ final class InMailStore {
     }
 
     func sendDraft() async -> InMailThread? {
-        if let error = InMailValidation.recipient(draft.toHandle) {
+        if draft.isExternal {
+            if let error = InMailValidation.externalRecipients(draft) {
+                sendError = error; sendState = .failed; return nil
+            }
+        } else if let error = InMailValidation.recipient(draft.toHandle) {
             sendError = error; sendState = .failed; return nil
         }
         if let error = InMailValidation.subject(draft.subject) {
@@ -99,6 +366,11 @@ final class InMailStore {
             sendState = .sent
             HapticEngine.shared.play(.success)
             return thread
+        } catch let api as APIError where api.isMailboxCredentialUnavailable {
+            sendState = .failed
+            sendError = "Your mailbox isn't connected yet — try again shortly."
+            HapticEngine.shared.play(.failure)
+            return nil
         } catch {
             sendState = .failed
             sendError = "Couldn't send message."
@@ -141,6 +413,16 @@ final class InMailStore {
     func installDebugMessages(_ id: InMailThreadID, items: [InMailMessage]) {
         messages[id] = items
         threadState[id] = .loaded
+    }
+
+    func installDebugFolders(_ list: InMailFolderList) {
+        folders = list.folders
+        systemCounts = list.system
+        foldersState = .loaded
+    }
+
+    func markFoldersDisabledForTesting() {
+        foldersDisabled = true
     }
     #endif
 

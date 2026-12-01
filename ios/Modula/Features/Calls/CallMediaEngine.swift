@@ -7,6 +7,33 @@ enum CallMediaConnection: Sendable, Equatable {
     case new, checking, connected, disconnected, failed, closed
 }
 
+/// Live link quality from WebRTC stats (round-trip time on the active candidate pair and audio packet loss).
+enum CallLinkQuality: Int, Sendable, Equatable, Comparable {
+    case poor = 1, fair, good
+
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+    var label: String {
+        switch self {
+        case .good: "Good connection"
+        case .fair: "Fair connection"
+        case .poor: "Weak connection"
+        }
+    }
+
+    /// 0…1 fill for the `cellularbars` symbol.
+    var bars: Double { Double(rawValue) / 3 }
+
+    /// RTT under 250 ms with <3 % loss is good, under 500 ms / <8 % fair, otherwise poor. nil = no data yet.
+    static func from(rttMs: Double?, lossFraction: Double?) -> CallLinkQuality? {
+        guard rttMs != nil || lossFraction != nil else { return nil }
+        let rtt = rttMs ?? 0, loss = lossFraction ?? 0
+        if rtt < 250 && loss < 0.03 { return .good }
+        if rtt < 500 && loss < 0.08 { return .fair }
+        return .poor
+    }
+}
+
 /// WebRTC peer connection for one 1:1 call: Opus audio, optional camera video, trickle ICE,
 /// ICE restart for network changes. Media is DTLS-SRTP between the two phones (or via TURN,
 /// which relays encrypted packets it cannot read). This is transport encryption, not a
@@ -23,6 +50,11 @@ final class CallMediaEngine {
     /// Voice-only mode for a video call: camera off and the next renegotiation
     /// offers no video, so the far end stops sending video too.
     private(set) var isVoiceOnly = false
+    /// Sampled every 3 s while connected; nil before the first sample or when stats aren't available.
+    private(set) var linkQuality: CallLinkQuality?
+    @ObservationIgnored private var qualityTask: Task<Void, Never>?
+    /// Cumulative audio counters from the previous sample, so loss is measured per interval.
+    @ObservationIgnored private var lastAudioCounters: (lost: Double, received: Double)?
     /// Whether the far end can hear DTMF tones right now (audio sender up and negotiated).
     var canSendDTMF: Bool { audioSender?.dtmfSender?.canInsertDtmf ?? false }
 
@@ -122,6 +154,10 @@ final class CallMediaEngine {
     }
 
     func close() {
+        qualityTask?.cancel()
+        qualityTask = nil
+        linkQuality = nil
+        lastAudioCounters = nil
         capturer?.stopCapture()
         capturer = nil
         localVideoTrack = nil
@@ -304,8 +340,49 @@ final class CallMediaEngine {
             guard state != connection else { return }
             connection = state
             onConnectionChange?(state)
+            if state == .connected { startQualitySampling() }
         case .tracksChanged:
             refreshRemoteVideo()
+        }
+    }
+
+    // MARK: Link quality
+
+    private func startQualitySampling() {
+        guard qualityTask == nil else { return }
+        qualityTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled, let self else { return }
+                self.sampleQuality()
+            }
+        }
+    }
+
+    private func sampleQuality() {
+        guard let peer, connection == .connected else { return }
+        Self.requestStats(peer) { [weak self] sample in
+            Task { @MainActor in self?.apply(sample) }
+        }
+    }
+
+    private func apply(_ sample: CallStatsSample) {
+        var loss: Double?
+        if let lost = sample.audioLost, let received = sample.audioReceived {
+            if let last = lastAudioCounters {
+                let dLost = max(0, lost - last.lost), dReceived = max(0, received - last.received)
+                if dLost + dReceived > 0 { loss = dLost / (dLost + dReceived) }
+            }
+            lastAudioCounters = (lost, received)
+        }
+        let next = CallLinkQuality.from(rttMs: sample.rttMs, lossFraction: loss)
+        if let next, next != linkQuality { linkQuality = next }
+    }
+
+    /// Built outside the main actor on purpose: WebRTC calls the handler on its own thread.
+    nonisolated private static func requestStats(_ peer: RTCPeerConnection, completion: @escaping @Sendable (CallStatsSample) -> Void) {
+        peer.statistics { report in
+            completion(CallStatsSample(report.statistics.values.map { (type: $0.type, values: $0.values) }))
         }
     }
 
@@ -315,6 +392,40 @@ final class CallMediaEngine {
             .first { $0.mediaType == .video }
             .flatMap { $0.receiver.track as? RTCVideoTrack }
         if track !== remoteVideoTrack { remoteVideoTrack = track }
+    }
+}
+
+/// Sendable numbers pulled out of an RTCStatisticsReport on WebRTC's thread.
+struct CallStatsSample: Sendable, Equatable {
+    var rttMs: Double?
+    var audioLost: Double?
+    var audioReceived: Double?
+
+    init(rttMs: Double? = nil, audioLost: Double? = nil, audioReceived: Double? = nil) {
+        self.rttMs = rttMs
+        self.audioLost = audioLost
+        self.audioReceived = audioReceived
+    }
+
+    /// `entries` are (stat type, values). Uses the nominated, succeeded candidate pair's current RTT and the
+    /// audio inbound-rtp packet counters.
+    init(_ entries: [(type: String, values: [String: NSObject])]) {
+        for entry in entries {
+            switch entry.type {
+            case "candidate-pair":
+                let v = entry.values
+                guard (v["state"] as? String) == "succeeded", (v["nominated"] as? NSNumber)?.boolValue ?? true,
+                      let rtt = v["currentRoundTripTime"] as? NSNumber else { continue }
+                rttMs = rtt.doubleValue * 1000
+            case "inbound-rtp":
+                let v = entry.values
+                guard ((v["kind"] ?? v["mediaType"]) as? String) == "audio" else { continue }
+                audioLost = (v["packetsLost"] as? NSNumber)?.doubleValue
+                audioReceived = (v["packetsReceived"] as? NSNumber)?.doubleValue
+            default:
+                continue
+            }
+        }
     }
 }
 

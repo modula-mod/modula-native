@@ -347,9 +347,17 @@ final class CallManager {
 
     /// Swipe-to-delete in Recents: hides the row on this device (no server delete endpoint).
     func hideRecent(_ id: CallID) {
-        hiddenRecents.insert(id)
+        hideRecents([id])
+    }
+
+    /// Speed: hides many recents with one defaults write and one observable mutation (Clear All and
+    /// grouped rows used to write UserDefaults and re-filter the list once per call).
+    func hideRecents<S: Sequence>(_ ids: S) where S.Element == CallID {
+        let set = Set(ids)
+        guard !set.isEmpty else { return }
+        hiddenRecents.formUnion(set)
         defaults.set(Array(hiddenRecents), forKey: "calls.recents.hidden.v1")
-        recents.removeAll { $0.id == id }
+        recents.removeAll { set.contains($0.id) }
     }
 
     func isFavourite(_ conversationID: String) -> Bool { favourites.contains(conversationID) }
@@ -607,7 +615,7 @@ final class CallManager {
                 Task { await reconcile(callID: callID) }
             }
         case .closed(let code):
-            signalling = nil
+            signalling?.close(); signalling = nil
             if code == 4403 { Task { await reconcile(callID: callID) } }
             else { scheduleSignallingRetry(callID) }
         }
@@ -845,6 +853,11 @@ final class CallManager {
         session = current
         if final.revision > 0 { remember(final) }
         HapticEngine.shared.play(final.state == .failed ? .failure : .confirmation)
+        // Delight: a personal best with this person gets a little trophy toast.
+        let talkedMs = final.durationMs ?? 0
+        if final.state == .ended, CallCopy.isLongestCall(durationMs: talkedMs, with: final.other.id, excluding: final.id, in: recents) {
+            ModulaToastCenter.shared.show("Your longest call with \(final.other.name) yet · \(CallCopy.duration(ms: talkedMs))", symbol: "trophy.fill")
+        }
         let id = final.id
         Task {
             try? await Task.sleep(for: .milliseconds(1200))

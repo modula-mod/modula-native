@@ -1,0 +1,142 @@
+import UIKit
+import XCTest
+@testable import Modula
+
+/// Round 4: feed / stories / profile / Discover / Community / Search.
+final class Round4SocialTests: XCTestCase {
+    // MARK: Story viewer prefetch
+
+    private func story(_ id: String, kind: StoryKind = .image, withMedia: Bool = true) -> StoryItem {
+        let media = withMedia ? MediaResource(id: "m-\(id)", kind: kind == .video ? .video : .image, url: URL(string: "https://example.invalid/\(id).jpg")) : nil
+        return StoryItem(id: id, author: MessagingFixtures.me, createdAt: Date(), expiresAt: nil, kind: kind, media: media,
+                         text: nil, background: nil, seen: false, isOwn: false, viewerCount: nil)
+    }
+
+    func testStoryPrefetchTakesTheNextTwoPhotosOnly() {
+        let items = [story("a"), story("b"), story("t", kind: .text, withMedia: false), story("v", kind: .video), story("c"), story("d")]
+        XCTAssertEqual(StoryPrefetchPlan.upcomingImages(in: items, after: 0).map(\.id), ["b", "c"])
+        XCTAssertEqual(StoryPrefetchPlan.upcomingImages(in: items, after: 4).map(\.id), ["d"])
+        XCTAssertTrue(StoryPrefetchPlan.upcomingImages(in: items, after: 5).isEmpty, "last item: nothing ahead")
+        XCTAssertTrue(StoryPrefetchPlan.upcomingImages(in: items, after: 99).isEmpty, "out of range never traps")
+    }
+
+    // MARK: Search: recently viewed people
+
+    private func person(_ id: String) -> SearchRecentPerson {
+        SearchRecentPerson(id: id, routeID: "h\(id)", displayName: "Person \(id)", handle: "h\(id)", avatarURL: nil)
+    }
+
+    func testRecentPeopleAreNewestFirstDedupedAndCapped() {
+        var list: [SearchRecentPerson] = []
+        for i in 0..<14 { list = SearchRecentPeople.merged(list, adding: person("\(i)")) }
+        XCTAssertEqual(list.count, SearchRecentPeople.limit)
+        XCTAssertEqual(list.first?.id, "13")
+        list = SearchRecentPeople.merged(list, adding: person("10"))
+        XCTAssertEqual(list.first?.id, "10", "re-opening someone moves them to the front")
+        XCTAssertEqual(list.filter { $0.id == "10" }.count, 1, "never listed twice")
+    }
+
+    func testRecentPeoplePersistRemoveAndClear() throws {
+        let suite = "round4.recentPeople.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SearchRecentPeople.record(person("a"), defaults: defaults)
+        SearchRecentPeople.record(person("b"), defaults: defaults)
+        XCTAssertEqual(SearchRecentPeople.load(defaults: defaults).map(\.id), ["b", "a"])
+        XCTAssertEqual(SearchRecentPeople.remove(id: "b", defaults: defaults).map(\.id), ["a"])
+        SearchRecentPeople.clear(defaults: defaults)
+        XCTAssertTrue(SearchRecentPeople.load(defaults: defaults).isEmpty)
+        XCTAssertEqual(person("x").initials, "PX")
+        XCTAssertEqual(person("x").firstName, "Person")
+    }
+
+    // MARK: Home "New posts" pill
+
+    private func post(_ id: String, author: String) -> SocialPost {
+        SocialPost(
+            id: id, author: SocialAuthor(id: author, handle: author, displayName: author.uppercased(), avatarURL: nil),
+            createdAt: Date(), editedAt: nil, feed: "forYou", text: "Hi", kind: .text,
+            visibility: .public, audience: nil, media: [], link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0
+            )
+        )
+    }
+
+    func testNewerSummaryCountsPostsAboveTheOldTopAndDedupesAuthors() {
+        let fresh = [post("n1", author: "a"), post("n2", author: "b"), post("n3", author: "a"), post("old", author: "c"), post("o2", author: "d")]
+        let summary = HomeNewerSummary.make(previousFirstID: "old", fresh: fresh)
+        XCTAssertEqual(summary.count, 3)
+        XCTAssertEqual(summary.authors.map(\.id), ["a", "b"], "authors of new posts only, once each")
+        XCTAssertEqual(summary.title, "3 new posts")
+    }
+
+    func testNewerSummaryWithoutTheOldTopHasNoCount() {
+        let fresh = [post("n1", author: "a"), post("n2", author: "b"), post("n3", author: "c"), post("n4", author: "d")]
+        let summary = HomeNewerSummary.make(previousFirstID: "gone", fresh: fresh)
+        XCTAssertNil(summary.count)
+        XCTAssertEqual(summary.authors.count, 3, "capped at three faces")
+        XCTAssertEqual(summary.title, "New posts")
+        XCTAssertEqual(HomeNewerSummary(count: 1, authors: []).title, "1 new post")
+    }
+
+    // MARK: Story editor photo decode
+
+    func testStoryPhotoDecoderDecodesStraightToTheWorkingSize() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let big = UIGraphicsImageRenderer(size: CGSize(width: 3000, height: 1500), format: format).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 3000, height: 1500))
+        }
+        let data = try XCTUnwrap(big.jpegData(compressionQuality: 0.8))
+        let decoded = await StoryPhotoDecoder.decode(data, maxPixel: 1440)
+        let image = try XCTUnwrap(decoded)
+        let longest = max(image.size.width, image.size.height) * image.scale
+        XCTAssertEqual(longest, 1440, accuracy: 1)
+        let decodedSmall = await StoryPhotoDecoder.decode(data, maxPixel: 4000)
+        let small = try XCTUnwrap(decodedSmall)
+        XCTAssertEqual(max(small.size.width, small.size.height) * small.scale, 3000, accuracy: 1, "never upscales")
+        let junk = await StoryPhotoDecoder.decode(Data([0, 1, 2, 3]), maxPixel: 1440)
+        XCTAssertNil(junk)
+    }
+
+    // MARK: Discover / Search infinite scroll
+
+    func testAutoPagingFiresOnlyNearTheEndAndWhenMoreExists() {
+        let ids = (0..<10).map { "p\($0)" }
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "p0", in: ids, hasMore: true))
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "p6", in: ids, hasMore: true))
+        XCTAssertTrue(DiscoverAutoPaging.shouldLoadMore(at: "p7", in: ids, hasMore: true))
+        XCTAssertTrue(DiscoverAutoPaging.shouldLoadMore(at: "p9", in: ids, hasMore: true))
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "p9", in: ids, hasMore: false), "no cursor, no request")
+        XCTAssertFalse(DiscoverAutoPaging.shouldLoadMore(at: "missing", in: ids, hasMore: true))
+        XCTAssertTrue(DiscoverAutoPaging.shouldLoadMore(at: "p0", in: ["p0"], hasMore: true), "a one-row page still pages")
+    }
+
+    // MARK: Profile shelves
+
+    func testProfileShelvesHidePlaceholderTabsUntilTheAPISupportsThem() {
+        XCTAssertEqual(ProfileShelfTab.visible(isOwnProfile: false), [.posts, .media, .reels, .modules])
+        XCTAssertEqual(ProfileShelfTab.visible(isOwnProfile: true), [.posts, .media, .reels, .modules, .saved])
+        XCTAssertEqual(
+            ProfileShelfTab.visible(isOwnProfile: true, repliesAvailable: true, publicLikesAvailable: true),
+            [.posts, .replies, .media, .reels, .modules, .liked, .saved]
+        )
+    }
+
+    // MARK: Search highlight
+
+    func testSearchHighlightFindsEveryCaseInsensitiveMatch() {
+        let text = "Design for designers"
+        let ranges = SearchHighlight.ranges(of: "DESIGN", in: text)
+        XCTAssertEqual(ranges.map { String(text[$0]) }, ["Design", "design"])
+        XCTAssertEqual(SearchHighlight.ranges(of: "cafe", in: "Café club").count, 1, "diacritics ignored")
+        XCTAssertTrue(SearchHighlight.ranges(of: "  ", in: text).isEmpty)
+        let attributed = SearchHighlight.attributed(text, query: "design")
+        let bold = attributed.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.count
+        XCTAssertEqual(bold, 2)
+        XCTAssertEqual(String(attributed.characters), text, "text is never changed or cut")
+    }
+}

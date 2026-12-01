@@ -41,9 +41,9 @@ struct PasskeysSettingsView: View {
                         Text("No passkeys on this account.").foregroundStyle(.secondary)
                     }
                     ForEach(active) { passkey in
-                        HStack(spacing: 12) {
+                        HStack(spacing: ModulaSpacing.sm) {
                             Image(systemName: "person.badge.key.fill").foregroundStyle(app.appearance.liveAccent).frame(width: 28)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(passkey.label ?? "Passkey").font(.body.weight(.medium))
                                 Text(Self.detail(passkey)).font(.caption).foregroundStyle(.secondary)
                             }
@@ -135,7 +135,7 @@ struct ConnectorsSettingsView: View {
             Section {
                 if let providers {
                     ForEach(providers) { provider in
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                             HStack {
                                 Text(provider.displayName).font(.body.weight(.medium))
                                 Spacer()
@@ -147,7 +147,7 @@ struct ConnectorsSettingsView: View {
                                 Text(privacy).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, ModulaSpacing.hairline)
                         .accessibilityElement(children: .combine)
                     }
                 } else if let error {

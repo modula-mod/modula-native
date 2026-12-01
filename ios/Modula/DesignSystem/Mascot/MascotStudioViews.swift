@@ -140,13 +140,13 @@ struct MascotStudioView: View {
                 // Full-bleed scene: edge to edge and up under the status bar / nav bar (the system
                 // back button, title and coin chip float over it in glass). Not full screen.
                 sceneHero
-                VStack(spacing: 16) {
+                VStack(spacing: ModulaSpacing.md) {
                     heroControls
                     actionBar
                     MolibooCollectionEntry()
                     MolibooMarketplaceEntry()
                     ModulaSegmentedControl("Studio", selection: $tab, options: StudioTab.allCases) { $0.title }
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, ModulaSpacing.hairline)
 
                     switch tab {
                     case .wardrobe: wardrobePanel
@@ -155,8 +155,8 @@ struct MascotStudioView: View {
                     case .assistant: MascotAssistantSettingsSection()
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 16)
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.bottom, ModulaSpacing.md)
                 // Emote row rides up onto the scene's faded bottom edge.
                 .padding(.top, -Self.heroControlsOverlap)
             }
@@ -179,11 +179,8 @@ struct MascotStudioView: View {
         }
         .overlay(alignment: .top) {
             if let toast {
-                Text(toast)
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.top, 8)
+                ModulaInlineToast(text: toast)
+                    .padding(.top, ModulaSpacing.xs)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -259,7 +256,7 @@ struct MascotStudioView: View {
     // MARK: Preview
 
     private var coinPill: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: ModulaSpacing.xxs) {
             Image(systemName: "circle.hexagongrid.fill").foregroundStyle(.yellow)
             Text("\(progress.coins)").font(.subheadline.weight(.bold)).monospacedDigit()
                 .contentTransition(.numericText())
@@ -402,9 +399,9 @@ struct MascotStudioView: View {
 
     /// Emotes + name under the scene (the parts of the old card that weren't the picture).
     private var heroControls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             ModulaGlassGroup(spacing: 8) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(Emote.primary) { e in
                         Button {
                             play(e)
@@ -499,7 +496,7 @@ struct MascotStudioView: View {
     }
 
     private var actionBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             // Legends wear their own look: no shuffle, save, clear or undo of worn items while one is selected.
             let wears = selection.supportsWardrobe
             actionButton("Undo", "arrow.uturn.backward", disabled: !wears || !wardrobe.canUndo) { wardrobe.undo(); brain.react(.pleased) }
@@ -525,7 +522,7 @@ struct MascotStudioView: View {
             .frame(maxWidth: .infinity, minHeight: 46)
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous), interactive: true)
         .opacity(disabled ? 0.4 : 1)
         .disabled(disabled)
     }
@@ -560,9 +557,9 @@ struct MascotStudioView: View {
     }
 
     private var wearableWardrobePanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             slotChips
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 filterChip("Fits \(selection.displayName)", on: $fitsOnly, symbol: "checkmark.seal")
                 filterChip("Owned", on: $ownedOnly, symbol: "bag")
                 Spacer()
@@ -573,7 +570,7 @@ struct MascotStudioView: View {
             if !wardrobe.presets.isEmpty { presetsRow }
 
             let items = filteredItems
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                 noneTile
                 ForEach(items) { item in
                     MascotItemTile(item: item, selection: selection, rig: rig, outfit: wardrobe.outfit, owned: wardrobe.owns(item)) {
@@ -586,7 +583,7 @@ struct MascotStudioView: View {
             }
             if items.isEmpty {
                 Text(fitsOnly ? "Nothing in \(slot.title.lowercased()) fits \(selection.displayName) with these filters." : "Nothing here yet.")
-                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 12)
+                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, ModulaSpacing.sm)
             }
             Text("\(MascotWardrobeCatalog.all.count) items · \(MascotWardrobeCatalog.freeCount) free · \(MascotWardrobeCatalog.earnableCount) earnable · \(MascotWardrobeCatalog.premiumCount) Premium. Hold an item for details and colours.")
                 .font(.caption2).foregroundStyle(.secondary)
@@ -601,14 +598,14 @@ struct MascotStudioView: View {
 
     private var slotChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ForEach(MascotWardrobeSlot.allCases) { s in
                     let on = slot == s
                     Button {
                         withAnimation(.snappy) { slot = s }
                         HapticEngine.shared.play(.selection)
                     } label: {
-                        VStack(spacing: 4) {
+                        VStack(spacing: ModulaSpacing.xxs) {
                             Label(s.title, systemImage: s.symbol)
                                 .font(.caption.weight(.semibold))
                             ProgressView(value: progress.collectionFraction(s))
@@ -617,7 +614,7 @@ struct MascotStudioView: View {
                                 .frame(width: 54)
                                 .scaleEffect(y: 0.6)
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 7)
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: Capsule(), interactive: true)
@@ -626,7 +623,7 @@ struct MascotStudioView: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, ModulaSpacing.hairline)
         }
     }
 
@@ -655,7 +652,7 @@ struct MascotStudioView: View {
                             wardrobe.applyPreset(preset)
                             celebrateEquip()
                         } label: {
-                            VStack(spacing: 4) {
+                            VStack(spacing: ModulaSpacing.xxs) {
                                 ZStack {
                                     if let bg = preset.outfit.background {
                                         MascotSceneView(item: bg, dye: preset.outfit.color(for: .background))
@@ -663,11 +660,11 @@ struct MascotStudioView: View {
                                     MascotDressedFigure(selection: selection, size: 30, outfit: preset.outfit)
                                 }
                                 .frame(width: 70, height: 62)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                                 Text(preset.name).font(.caption2.weight(.semibold)).lineLimit(1).frame(width: 70)
                             }
                             .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(preset.outfit == wardrobe.outfit ? 0.1 : 0.04)))
+                            .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(Color.primary.opacity(preset.outfit == wardrobe.outfit ? 0.1 : 0.04)))
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
@@ -693,10 +690,10 @@ struct MascotStudioView: View {
                 Text("None").font(.caption.weight(.semibold))
                 Text(" ").font(.caption2)
             }
-            .padding(8)
+            .padding(ModulaSpacing.xs)
             .frame(maxWidth: .infinity, minHeight: 118)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(empty ? 0.08 : 0.03)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(empty ? Color.primary : .clear, lineWidth: 2))
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(empty ? 0.08 : 0.03)))
+            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).strokeBorder(empty ? Color.primary : .clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("No \(slot.title.lowercased())")
@@ -731,12 +728,12 @@ struct MascotStudioView: View {
     private var rewardsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
             chestCard
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Achievements").font(.headline)
                 ForEach(MascotAchievement.all) { a in
                     let p = progress.progress(for: a)
                     let done = progress.isUnlocked(a)
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Image(systemName: a.symbol)
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(done ? .white : .secondary)
@@ -759,10 +756,10 @@ struct MascotStudioView: View {
                         }
                     }
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.04)))
+                    .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(Color.primary.opacity(0.04)))
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Collection").font(.headline)
                 ForEach(MascotWardrobeSlot.allCases) { s in
                     HStack {
@@ -773,8 +770,8 @@ struct MascotStudioView: View {
                     }
                 }
             }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.03)))
+            .padding(ModulaSpacing.sm)
+            .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.03)))
             shopSection
         }
     }
@@ -808,8 +805,8 @@ struct MascotStudioView: View {
         }
         .padding(14)
         // Solid-enough card so the copy reads over any stage background.
-        .background(Color(uiColor: .secondarySystemBackground).opacity(0.85), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .background(Color(uiColor: .secondarySystemBackground).opacity(0.85), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
     }
 
     private func rewardText(_ r: MascotChestReward) -> String {
@@ -819,7 +816,7 @@ struct MascotStudioView: View {
 
     private var shopSection: some View {
         let forSale = MascotWardrobeCatalog.all.filter { $0.coinPrice != nil && !wardrobe.owns($0) }
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             HStack {
                 Text("Coin shop").font(.headline)
                 Spacer()
@@ -828,7 +825,7 @@ struct MascotStudioView: View {
             if forSale.isEmpty {
                 Text("You own everything in the shop.").font(.footnote).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                 ForEach(forSale) { item in
                     MascotItemTile(item: item, selection: selection, rig: rig, outfit: wardrobe.outfit, owned: false) {
                         detailItem = item
@@ -851,15 +848,15 @@ struct MascotStudioView: View {
     // MARK: Custom panel
 
     private var customPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Create up to \(CustomMascotStore.maxCount) custom Moliboos. They stay on this device and wear the same wardrobe.")
                 .font(.caption).foregroundStyle(.secondary)
 
             ForEach(customs.items) { custom in
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     CustomMascotFigure(mascot: custom, pose: .still(.happy), size: 34, outfit: kindRaw == custom.id ? wardrobe.outfit : .empty)
                         .frame(width: 64, height: 60)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(custom.name).font(.subheadline.weight(.semibold))
                         Text(custom.personality).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
@@ -869,7 +866,7 @@ struct MascotStudioView: View {
                     }
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(kindRaw == custom.id ? 0.08 : 0.03)))
+                .background(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).fill(Color.primary.opacity(kindRaw == custom.id ? 0.08 : 0.03)))
                 .contentShape(Rectangle())
                 .contextMenu {
                     Button("Use", systemImage: "checkmark") { kindRaw = custom.id; brain.react(.happy) }
@@ -909,13 +906,13 @@ struct MascotItemTile: View {
         let fit = item.fit(on: rig)
         let equipped = outfit.contains(item)
         let inSeason = item.isAvailable()
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
         let dye = equipped ? outfit.dye(for: item.slot) : 0
-        VStack(spacing: 4) {
+        VStack(spacing: ModulaSpacing.xxs) {
             ZStack {
                 if item.slot == .background {
                     MascotSceneView(item: item, dye: item.dye(dye))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                 }
                 MascotDressedFigure(selection: selection, size: 32, outfit: .solo(item, dye: dye))
                     .frame(width: 80, height: 62)
@@ -926,7 +923,7 @@ struct MascotItemTile: View {
             Text(item.name).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
             statusLine(fit: fit, inSeason: inSeason)
         }
-        .padding(8)
+        .padding(ModulaSpacing.xs)
         .frame(maxWidth: .infinity, minHeight: 118)
         .background(shape.fill(LinearGradient(colors: [item.rarity.color.opacity(equipped ? 0.24 : 0.12), Color.primary.opacity(0.03)], startPoint: .top, endPoint: .bottom)))
         .overlay(shape.strokeBorder(equipped ? Color.primary : item.rarity.color.opacity(0.75), lineWidth: equipped ? 2.5 : (item.rarity.glows ? 1.6 : 1)))
@@ -1028,7 +1025,7 @@ struct MascotItemDetailSheet: View {
         }()
         ScrollView {
             VStack(spacing: 14) {
-                Capsule().fill(Color.secondary.opacity(0.35)).frame(width: 36, height: 5).padding(.top, 8)
+                ModulaSheetHandle(bottomPadding: 0)
                 ZStack {
                     if let bg = preview.background {
                         MascotSceneView(item: bg, dye: preview.color(for: .background), animated: true)
@@ -1038,8 +1035,8 @@ struct MascotItemDetailSheet: View {
                     MascotDressedLive(selection: selection, size: 76, brain: brain, outfit: preview)
                 }
                 .frame(height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(item.rarity.color.opacity(0.8), lineWidth: 1.5))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous).strokeBorder(item.rarity.color.opacity(0.8), lineWidth: 1.5))
                 .shadow(color: item.rarity.glows ? item.rarity.color.opacity(0.4) : .clear, radius: 10)
 
                 VStack(spacing: 6) {
@@ -1100,7 +1097,7 @@ struct MascotItemDetailSheet: View {
 
     private func chip(_ text: String, _ color: Color) -> some View {
         Text(text).font(.caption2.weight(.bold))
-            .padding(.horizontal, 8).padding(.vertical, 3)
+            .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, 3)
             .background(Capsule().fill(color.opacity(0.16)))
             .foregroundStyle(color)
     }
@@ -1231,7 +1228,7 @@ struct MascotShareCard: View {
             .frame(width: 320, height: 300)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(selection.displayName).font(.title2.weight(.heavy))
                     Text(itemsLine).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -1240,7 +1237,7 @@ struct MascotShareCard: View {
             }
             .padding(.horizontal, 6)
         }
-        .padding(16)
+        .padding(ModulaSpacing.md)
         .frame(width: 352)
         .background(RoundedRectangle(cornerRadius: 34, style: .continuous).fill(Color.white))
         .environment(\.colorScheme, .light)
@@ -1307,17 +1304,17 @@ struct CustomMascotEditor: View {
                     Text("Eyes").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     ModulaSegmentedControl("Eyes", selection: $mascot.eyeStyle, segments: [("round", "Round"), ("happy", "Happy"), ("sleepy", "Sleepy")], compact: true)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, ModulaSpacing.hairline)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Mouth").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     ModulaSegmentedControl("Mouth", selection: $mascot.mouthStyle, segments: [("smile", "Smile"), ("open", "Open"), ("cat", "Cat"), ("none", "None")], compact: true)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, ModulaSpacing.hairline)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Ears").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     ModulaSegmentedControl("Ears", selection: $mascot.ears, segments: [("none", "None"), ("round", "Round"), ("pointy", "Pointy"), ("floppy", "Floppy")], compact: true)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, ModulaSpacing.hairline)
                 Picker("Extras", selection: $mascot.extras) {
                     Text("None").tag("none"); Text("Gills").tag("gills"); Text("Tail").tag("tail"); Text("Antenna").tag("antenna"); Text("Horns").tag("horns")
                 }
@@ -1377,7 +1374,7 @@ struct MascotAssistantSettingsSection: View {
 
                 assistantMascotPicker
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text("Keywords").font(.subheadline.weight(.semibold))
                     ForEach(store.rules) { rule in
                         HStack {
@@ -1392,7 +1389,7 @@ struct MascotAssistantSettingsSection: View {
                             .accessibilityLabel("Delete rule")
                         }
                         .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+                        .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(0.04)))
                     }
                     HStack {
                         TextField("Add keyword", text: $newKeyword)
@@ -1403,7 +1400,7 @@ struct MascotAssistantSettingsSection: View {
                 }
 
                 Toggle(isOn: Binding(get: { store.autoSend }, set: { store.autoSend = $0 })) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text("Auto-send drafts")
                         Text("Off by default. When on, matching replies post without asking — use carefully.")
                             .font(.caption2).foregroundStyle(.secondary)
@@ -1414,8 +1411,8 @@ struct MascotAssistantSettingsSection: View {
                 userContextForm
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.03)))
+        .padding(ModulaSpacing.sm)
+        .background(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous).fill(Color.primary.opacity(0.03)))
         .onAppear {
             if let b = store.context.birthday,
                let month = b.month, let day = b.day {
@@ -1430,21 +1427,21 @@ struct MascotAssistantSettingsSection: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text("Assistant Moliboo").font(.subheadline.weight(.semibold))
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(ModulaMascotKind.roster) { kind in
                         let on = store.kindRaw == kind.rawValue
                         Button {
                             guard MascotEntitlements.canUse(kind) else { return }
                             store.kindRaw = kind.rawValue
                         } label: {
-                            VStack(spacing: 2) {
+                            VStack(spacing: ModulaSpacing.hairline) {
                                 ModulaMascotFigure(kind: kind, pose: .still(on ? .happy : .idle), size: 26, outfit: on ? outfit : .empty)
                                     .frame(width: 52, height: 46)
                                 Text(kind.name).font(.caption2)
                             }
                             .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
-                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
+                            .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
+                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.control).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
                         }
                         .buttonStyle(.plain)
                         .opacity(MascotEntitlements.canUse(kind) ? 1 : 0.4)
@@ -1452,14 +1449,14 @@ struct MascotAssistantSettingsSection: View {
                     ForEach(CustomMascotStore.shared.items) { custom in
                         let on = store.kindRaw == custom.id
                         Button { store.kindRaw = custom.id } label: {
-                            VStack(spacing: 2) {
+                            VStack(spacing: ModulaSpacing.hairline) {
                                 CustomMascotFigure(mascot: custom, pose: .still(on ? .happy : .idle), size: 26, outfit: on ? outfit : .empty)
                                     .frame(width: 52, height: 46)
                                 Text(custom.name).font(.caption2).lineLimit(1)
                             }
                             .padding(6)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
-                            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
+                            .background(RoundedRectangle(cornerRadius: ModulaRadius.control).fill(Color.primary.opacity(on ? 0.08 : 0.02)))
+                            .overlay(RoundedRectangle(cornerRadius: ModulaRadius.control).strokeBorder(on ? Color.primary : .clear, lineWidth: 1.5))
                         }
                         .buttonStyle(.plain)
                     }
@@ -1469,7 +1466,7 @@ struct MascotAssistantSettingsSection: View {
     }
 
     private var userContextForm: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Label("About you (on this device only)", systemImage: "lock.fill")
                 .font(.subheadline.weight(.semibold))
             Text("Used only for drafting replies. Never uploaded.")
@@ -1500,7 +1497,7 @@ struct MascotAssistantSettingsSection: View {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: ModulaRadius.tile).fill(Color.primary.opacity(0.04)))
     }
 
     private func addKeyword() {

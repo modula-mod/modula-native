@@ -32,11 +32,8 @@ struct GubicPlayerView: View {
                 .accessibilityIdentifier("gubic.player.surface")
             topBar
             if let toast {
-                Label(toast, systemImage: "trophy.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, ModulaSpacing.lg).frame(height: 44)
-                    .modulaGlass(in: Capsule(), interactive: false, tint: accent.opacity(0.35))
+                ModulaInlineToast(text: toast, symbol: "trophy.fill", font: .subheadline.weight(.semibold),
+                                  tint: accent.opacity(0.35), foreground: .white, minHeight: 44)
                     .padding(.top, 72)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .accessibilityIdentifier("gubic.player.toast")
@@ -54,9 +51,7 @@ struct GubicPlayerView: View {
 
     private var topBar: some View {
         HStack(spacing: ModulaSpacing.sm) {
-            Button { close() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                .accessibilityLabel("Exit game").accessibilityIdentifier("gubic.player.exit")
-                .modulaGlass(in: Circle(), interactive: true, tint: accent.opacity(0.3))
+            ModulaCloseButton(title: "Exit game", tint: accent.opacity(0.3), identifier: "gubic.player.exit") { close() }
             VStack(alignment: .leading, spacing: 0) {
                 Text(source.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text(sessionNote ?? "Score \(score)").font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1)

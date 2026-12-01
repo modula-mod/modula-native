@@ -179,7 +179,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
         Capsule()
             .fill(Color.primary.opacity(0.18))
             .frame(width: 4, height: 44)
-            .padding(.leading, 4)
+            .padding(.leading, ModulaSpacing.xxs)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

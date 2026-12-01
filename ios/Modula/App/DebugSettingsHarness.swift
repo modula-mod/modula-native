@@ -134,7 +134,7 @@ struct MolibooPickerHarnessView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Comments").font(.title2.weight(.bold)).foregroundStyle(MolibooAmbience.resolved().isDark ? .white : .primary)
                 Spacer()
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     TextField("Add a comment…", text: $text)
                         .textFieldStyle(.plain).padding(.horizontal, 14).frame(height: 44)
                         .modulaGlass(in: Capsule(), interactive: false, specular: true)
@@ -151,7 +151,7 @@ struct MolibooPickerHarnessView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
         }
         .environment(\.colorScheme, MolibooAmbience.resolved().isDark ? .dark : .light)
         .accessibilityIdentifier("moliboo.picker.harness")

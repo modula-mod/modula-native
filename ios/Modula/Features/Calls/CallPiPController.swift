@@ -149,6 +149,8 @@ final class CallPiPController: NSObject {
         // Only auto-start when a video call is actually live; the `canStart`
         // gate also requires remote video, so an audio call never pops a window.
         guard canStartSystemPiP else { return }
+        // Round 12: Settings › Calls › "Picture in Picture when you leave Modula" (default on).
+        guard CallPictureInPicturePreference.isEnabled else { return }
         startSystemPiP()
     }
 

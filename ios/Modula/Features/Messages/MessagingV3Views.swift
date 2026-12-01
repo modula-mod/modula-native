@@ -17,9 +17,9 @@ struct MessageReactorsSheet: View {
                     ForEach(rows) { row in
                         Section {
                             ForEach(row.actors) { person in
-                                HStack(spacing: 12) {
+                                HStack(spacing: ModulaSpacing.sm) {
                                     ModulaAvatar(initials: person.initials, url: person.avatarURL, size: 36)
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                         Text(person.displayName).font(.body.weight(.medium))
                                         if !person.handle.isEmpty { Text("@\(person.handle)").font(.caption).foregroundStyle(.secondary) }
                                     }
@@ -174,7 +174,9 @@ private final class MessageAudioPlayer: NSObject, ObservableObject, AVAudioPlaye
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+            // The owner is gone (sheet/row dismissed mid-recording or playback): stop the run-loop timer too.
+            guard self != nil else { timer.invalidate(); return }
             Task { @MainActor in
                 guard let self, let player = self.player, player.duration > 0 else { return }
                 self.progress = CGFloat(player.currentTime / player.duration)
@@ -311,10 +313,13 @@ final class MessageVoiceTranscripts {
 /// Compact voice bubble: play · scrubbable neutral waveform · time · speed, with a small
 /// "Transcript" control that expands the on-device transcript underneath.
 struct MessageVoicePlayer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let attachment: MessageAttachment
     var accent: Color
     /// Glyph on the play circle (the inverse of `accent`).
     var glyph: Color = .modulaOnPrimary
+    /// Someone else's note: shows the unplayed dot until you play it (Round 17).
+    var incoming: Bool = false
     @StateObject private var player = MessageAudioPlayer()
     @Environment(AppEnvironment.self) private var app
     private var transcripts: MessageVoiceTranscripts { .shared }
@@ -322,9 +327,12 @@ struct MessageVoicePlayer: View {
     var body: some View {
         let duration = attachment.durationMs ?? 0
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Button {
                     guard let url = attachment.url else { return }
+                    if incoming {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { MessageVoicePlayedStore.shared.markPlayed(attachment.id) }
+                    }
                     Task { await player.toggle(url: url, client: app.client) }
                 } label: {
                     Group {
@@ -368,10 +376,15 @@ struct MessageVoicePlayer: View {
                     let step: CGFloat = direction == .increment ? 0.1 : -0.1
                     Task { await player.seek(to: player.progress + step, url: url, client: app.client) }
                 }
-                Text(String(format: "%d:%02d", duration / 60_000, (duration / 1000) % 60))
+                // Counts up while playing (or paused part-way), shows the full length otherwise.
+                Text(verbatim: MessageVoiceClock.label(durationMs: duration, progress: player.progress, active: player.isPlaying || player.progress > 0))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(accent.opacity(0.7))
+                    .contentTransition(.numericText())
                     .fixedSize()
+                if incoming && !MessageVoicePlayedStore.shared.isPlayed(attachment.id) {
+                    MessageVoiceUnplayedDot(tint: accent)
+                }
                 Button { player.cycleRate() } label: {
                     Text(player.rate == 1 ? "1×" : (player.rate == 1.5 ? "1.5×" : "2×"))
                         .font(.caption2.weight(.bold).monospacedDigit())
@@ -388,7 +401,7 @@ struct MessageVoicePlayer: View {
             transcriptArea
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .padding(.vertical, ModulaSpacing.xxs)
         .accessibilityIdentifier("messages.voice")
     }
 
@@ -396,7 +409,7 @@ struct MessageVoicePlayer: View {
     private var transcriptArea: some View {
         let open = transcripts.expanded.contains(attachment.id)
         Button {
-            withAnimation(.snappy(duration: 0.22)) { transcripts.toggle(attachment, client: app.client) }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { transcripts.toggle(attachment, client: app.client) }
         } label: {
             Label(open ? "Hide transcript" : "View transcript", systemImage: "text.quote")
                 .font(.caption2.weight(.semibold))
@@ -424,7 +437,7 @@ struct MessageVoicePlayer: View {
             .foregroundStyle(accent.opacity(0.9))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 240, alignment: .leading)
-            .padding(.bottom, 4)
+            .padding(.bottom, ModulaSpacing.xxs)
             .transition(.opacity)
         }
     }
@@ -603,9 +616,9 @@ struct GroupInfoView: View {
                 }
                 Section("Members · \(group.members.filter { $0.state == "active" }.count)") {
                     ForEach(group.members.filter { $0.state == "active" }) { member in
-                        HStack(alignment: .center, spacing: 12) {
+                        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
                             ModulaAvatar(initials: member.participant.initials, url: member.participant.avatarURL, size: 36)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(member.isMe ? "You" : member.participant.displayName)
                                 Text(member.role.title).font(.caption).foregroundStyle(.secondary)
                             }
@@ -695,7 +708,7 @@ struct MessageReadAvatarStack: View {
                             Text("+\(readers.count - 3)")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .padding(.leading, 8)
+                                .padding(.leading, ModulaSpacing.xs)
                                 .fixedSize()
                         }
                     }

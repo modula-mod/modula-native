@@ -237,11 +237,14 @@ enum StoryTextAnimation: String, CaseIterable, Sendable {
 struct StoryTextAnimationModifier: ViewModifier {
     var animation: StoryTextAnimation
     var enabled: Bool
+    /// Round 23 speed: the editor's looping text animation stops while the app is not active.
+    @Environment(\.scenePhase) private var scenePhase
     func body(content: Content) -> some View {
         if animation == .none || !enabled {
             content
         } else {
-            TimelineView(.animation) { context in
+            // Speed: capped at 60 fps (each tick re-renders the text layer; 120 Hz doubled the cost in the editor).
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: scenePhase != .active)) { context in
                 let s = animation.state(at: context.date.timeIntervalSinceReferenceDate)
                 content
                     .opacity(s.alpha)

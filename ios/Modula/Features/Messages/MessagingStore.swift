@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor @Observable
 final class MessagingStore {
@@ -499,21 +500,24 @@ final class MessagingStore {
         }
         let allowed = Set(pool.map(\.id))
         let newest = pool.count == conversations.count ? sortedAll : sortedAll.filter { allowed.contains($0.id) }
-        let pinned = pinnedIDs.compactMap { id in newest.first { $0.id == id } }
-        let ordered = pinned + newest.filter { !pinnedIDs.contains($0.id) }
-        let query = conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Speed: one pass with a lookup table instead of a linear search per pin (O(n·p) → O(n)).
+        let ordered = MessagingOrdering.pinnedFirst(newest, pinnedIDs: pinnedIDs)
+        let query = conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return ordered }
         return ordered.filter { matchesInboxQuery($0, query: query) }
     }
 
+    /// Case- and accent-insensitive ("jose" finds "José"). Speed: `range(of:options:)` compares in place;
+    /// the old version lower-cased a copy of every title and every loaded message on each keystroke.
     func matchesInboxQuery(_ conversation: Conversation, query: String) -> Bool {
-        conversation.title.lowercased().contains(query)
-            || ((nicknames[conversation.id] ?? "").lowercased().contains(query))
-            || (conversation.handleLabel?.lowercased().contains(query) ?? false)
-            || (conversation.lastMessage?.body.lowercased().contains(query) ?? false)
+        func has(_ text: String?) -> Bool { MessagingOrdering.contains(text, query) }
+        return has(conversation.title)
+            || has(nicknames[conversation.id])
+            || has(conversation.handleLabel)
+            || has(conversation.lastMessage?.body)
             // Content search, not just the last message: any message already loaded
             // for this conversation counts. (Full history goes through searchHistory.)
-            || (threads[conversation.id] ?? []).contains { $0.body.text.lowercased().contains(query) }
+            || (threads[conversation.id] ?? []).contains { has($0.body.text) }
     }
 
     var searchIsLocalOnly: Bool { true }
@@ -611,8 +615,10 @@ final class MessagingStore {
         }
     }
 
-    /// Quiet near-real-time refresh while a chat is open. Greenfield has no websocket/SSE route for
-    /// messages, so this re-reads the newest page. Returns how many new incoming messages arrived.
+    /// Quiet near-real-time refresh while a chat is open. While the messaging socket is
+    /// live, `handleRealtime` calls this on message/typing/read events; the 4 s `pollLoop`
+    /// is only the no-socket fallback (30 s safety net while connected). Returns how many
+    /// new incoming messages arrived.
     func pollThread(_ id: ConversationID) async -> Int {
         guard capabilities.listMessages, threadState[id] == .loaded, !id.hasPrefix("pending-direct:"),
               sendingIDs.isEmpty else { return 0 }
@@ -840,6 +846,38 @@ final class MessagingStore {
         MessagingLocalStore.save(nicknames, "messages.nicknames.v1")
     }
 
+    // MARK: Per-chat bubble colour and quick reactions (device-only; no server contract)
+
+    private(set) var outgoingColorRaw: [ConversationID: String] = MessagingLocalStore.dictionary("messages.outgoingColor.v1")
+    private(set) var quickReactionRaw: [ConversationID: String] = MessagingLocalStore.dictionary("messages.quickReactions.perChat.v1")
+
+    func outgoingColor(for id: ConversationID) -> ChatOutgoingColor {
+        ChatOutgoingColor(stored: outgoingColorRaw[id])
+    }
+
+    func setOutgoingColor(_ color: ChatOutgoingColor, for id: ConversationID) {
+        outgoingColorRaw[id] = color == .default ? nil : color.storage
+        MessagingLocalStore.save(outgoingColorRaw, "messages.outgoingColor.v1")
+        wallpaperRevision += 1
+    }
+
+    /// Colour for sent bubbles: the per-chat customisation, else a shared server theme accent, else default black/white.
+    func bubbleAccent(for id: ConversationID) -> Color? {
+        if let custom = outgoingColor(for: id).fill { return custom }
+        return ChatThemePalette.accent(theme(for: id))
+    }
+
+    func quickReactions(for id: ConversationID) -> [String] {
+        let raw = (quickReactionRaw[id] ?? "").split(separator: ",").map(String.init)
+        return raw.count == 6 ? raw : QuickReactionPrefs.current
+    }
+
+    func setQuickReactions(_ emoji: [String], for id: ConversationID) {
+        let clean = Array(emoji.prefix(6))
+        quickReactionRaw[id] = clean.count == 6 ? clean.joined(separator: ",") : nil
+        MessagingLocalStore.save(quickReactionRaw, "messages.quickReactions.perChat.v1")
+    }
+
     // MARK: Wallpapers (device-only: no server wallpaper capability exists, so nothing syncs)
 
     /// Global default (Settings › Appearance › Chat wallpaper). Neutral (none) unless chosen.
@@ -905,14 +943,37 @@ final class MessagingStore {
         await refreshThread(id)
     }
 
+    /// Fetches the latest page without marking the chat read. Used by the inbox long-press
+    /// preview and by a quiet prefetch of visible rows, so a long-press can show recent
+    /// messages even if the chat has not been opened this session.
+    func loadThreadPreservingReadState(_ id: ConversationID) async {
+        await refreshThread(id, markRead: false)
+    }
+
+    /// Warm the first visible inbox threads so a long-press preview is not stuck with the
+    /// last-message snippet. Never marks chats read.
+    func prefetchInboxThreads(_ ids: [ConversationID], limit: Int = 12) async {
+        guard capabilities.listMessages else { return }
+        var queued = 0
+        for id in ids where queued < limit {
+            if (threads[id] ?? []).count >= 2 { continue }
+            queued += 1
+            await loadThreadPreservingReadState(id)
+        }
+    }
+
     func refreshThread(_ id: ConversationID) async {
+        await refreshThread(id, markRead: true)
+    }
+
+    private func refreshThread(_ id: ConversationID, markRead: Bool) async {
         let hasContent = !(threads[id] ?? []).isEmpty
         threadState[id] = hasContent ? .refreshing : .loading
         do {
             let page = try await repository.conversation(id, cursor: nil)
             mergeLatest(page, into: id)
             threadState[id] = .loaded
-            if capabilities.markRead {
+            if markRead, capabilities.markRead {
                 if (try? await repository.markRead(conversation: id)) != nil { clearUnreadLocally(id) }
             }
         } catch let api as APIError {
@@ -1289,9 +1350,16 @@ final class MessagingStore {
         if let cached = chronologicalCache[id] { sorted = cached }
         else { sorted = MessagingOrdering.messagesChronological(raw); chronologicalCache[id] = sorted }
         // Disappearing messages: hide anything past `expiresAt` even before `message.expired` lands.
-        guard capabilities.features4.disappearing, sorted.contains(where: { $0.expiresAt != nil }) else { return sorted }
-        let now = Date()
-        return sorted.filter { ($0.expiresAt ?? .distantFuture) > now }
+        let visible: [Message]
+        if capabilities.features4.disappearing, sorted.contains(where: { $0.expiresAt != nil }) {
+            let now = Date()
+            visible = sorted.filter { ($0.expiresAt ?? .distantFuture) > now }
+        } else {
+            visible = sorted
+        }
+        // Keep the long-press preview snapshot current whenever a thread is in memory.
+        if !visible.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: visible) }
+        return visible
     }
 
     /// Sign-out / account switch: drop the previous account's in-memory data so the next
@@ -1321,6 +1389,7 @@ final class MessagingStore {
         threadCursors = [:]
         threadHasMore = [:]
         threadState = [:]
+        InboxChatPreviewCache.clear()
         typingPeople = [:]
         requests = []
         requestState = .idle
@@ -1763,23 +1832,29 @@ enum MessageThreadSearchScope: String, CaseIterable, Identifiable, Sendable {
     }
 
     func matches(_ message: Message, query: String, starredIDs: Set<MessageID>, senderNeedle: String?) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let text = message.body.text.lowercased()
-        // Sticker tokens read as "{{sticker:mascot:pip}}"; match their human labels too ("Pip").
-        let stickerHit = !q.isEmpty && ModulaLocalSticker.extract(message.body.text).stickers.contains { $0.label.lowercased().contains(q) }
-        let hasText = q.isEmpty || text.contains(q) || stickerHit || message.sender.displayName.lowercased().contains(q) || message.sender.handle.lowercased().contains(q)
+        // Speed: compare in place (no lower-cased copies of every body and name per keystroke).
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stickerHit = !q.isEmpty && ModulaLocalSticker.extract(message.body.text).stickers.contains {
+            MessagingOrdering.contains($0.label, q)
+        }
+        let hasText = q.isEmpty
+            || MessagingOrdering.contains(message.body.text, q)
+            || stickerHit
+            || MessagingOrdering.contains(message.sender.displayName, q)
+            || MessagingOrdering.contains(message.sender.handle, q)
         let url = MessageInlineContent.firstURL(in: message.body.text)
         switch self {
         case .all: return hasText
         case .from:
-            let needle = (senderNeedle ?? query).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let needle = (senderNeedle ?? query).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !needle.isEmpty else { return false }
-            return message.sender.displayName.lowercased().contains(needle) || message.sender.handle.lowercased().contains(needle)
+            return MessagingOrdering.contains(message.sender.displayName, needle)
+                || MessagingOrdering.contains(message.sender.handle, needle)
         case .links:
-            return url != nil && (q.isEmpty || text.contains(q) || (url?.absoluteString.lowercased().contains(q) ?? false))
+            return url != nil && (q.isEmpty || hasText || MessagingOrdering.contains(url?.absoluteString, q))
         case .images:
             guard let url, case .image = MessageInlineContent.classify(url) else { return false }
-            return q.isEmpty || text.contains(q)
+            return q.isEmpty || hasText
         case .voice:
             return message.kind == .voice && !message.isDeleted && (q.isEmpty || hasText)
         case .starred:

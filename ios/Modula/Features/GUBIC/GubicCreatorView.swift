@@ -77,12 +77,12 @@ struct GubicCreatorView: View {
                            emptyMessage: "Submissions you send for review show up here with their status.", symbol: "tray")
         } else {
             ForEach(submissions) { item in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     HStack {
                         Text(item.title).font(.headline)
                         Spacer()
                         Text(item.status.capitalized).font(.caption.weight(.semibold))
-                            .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 4)
+                            .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xxs)
                             .modulaGlass(in: Capsule(), interactive: false, tint: app.appearance.liveAccent.opacity(0.2))
                     }
                     Text("\(item.version) · \(item.monetisation)").font(.subheadline).foregroundStyle(.secondary)

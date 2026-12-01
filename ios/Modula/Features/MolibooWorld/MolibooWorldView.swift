@@ -133,17 +133,17 @@ struct MolibooWorldView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             ScrollView {
-                VStack(spacing: 32) {
+                VStack(spacing: ModulaSpacing.xl) {
                     if shows("stage") {
                         navBar.padding(.top, 6)
-                        stageArea.padding(.top, 12)
+                        stageArea.padding(.top, ModulaSpacing.sm)
                     }
                     if shows("identity") || shows("stage") { heroDashboardCard }
                     if shows("activities") { careSections }
-                    if shows("collection") { collection.padding(.top, 12).padding(.horizontal, -24) }
+                    if shows("collection") { collection.padding(.top, ModulaSpacing.sm).padding(.horizontal, -24) }
                 }
                 // Extra bottom room so the last cards settle fully above the floating chat field.
-                .padding(.horizontal, 24).padding(.bottom, 72)
+                .padding(.horizontal, ModulaSpacing.lg).padding(.bottom, 72)
             }
             .scrollIndicators(.hidden)
             .scrollPosition($scrollPosition)
@@ -158,7 +158,7 @@ struct MolibooWorldView: View {
                 if shows("composer") {
                     // Floating field and buttons only: no bar or blur strip behind them.
                     composer
-                        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+                        .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
                 }
             }
             // Header (back · moliboos title · sparkle · more) is pinned below the safe area (never under
@@ -167,10 +167,12 @@ struct MolibooWorldView: View {
                 if shows("header") {
                     header
                         .padding(.horizontal, 20)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, ModulaSpacing.xs)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerBottom = $0.maxY; headerHeight = $0.height }
                         .background(alignment: .top) {
-                            MolibooProgressiveHeaderBlur()
+                            // Round 20: the shared edge blur (behind the header, ramping out below it).
+                            ModulaEdgeBlur(edge: .top, solid: 0.55)
+                                .padding(.bottom, -36)
                                 .opacity(min(1, max(0, (scrollY - 8) / 28)))
                         }
                         .overlay(alignment: .top) {
@@ -284,7 +286,7 @@ struct MolibooWorldView: View {
             }
         }
         .foregroundStyle(.primary)
-        .padding(.top, 4)
+        .padding(.top, ModulaSpacing.xxs)
     }
 
     private func surprise() {
@@ -347,9 +349,15 @@ struct MolibooWorldView: View {
                             .allowsHitTesting(false)
                             .accessibilityIdentifier("world.speech")
                     }
+                    // Round 30: the most pressing need floats by its head; tap for Care.
+                    if speech == nil, !showWelcome, let need = MolibooNeed.top(careState) {
+                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollY < 90) { showCareSheet = true }
+                            .offset(x: 92, y: -118)
+                            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
+                    }
                 }
             }
-            .padding(.vertical, 16)
+            .padding(.vertical, ModulaSpacing.md)
     }
 
     private var stageAccent: Color { kind?.palette.accent ?? teal }
@@ -412,7 +420,7 @@ struct MolibooWorldView: View {
             ?? MolibooRegistry.descriptor(for: characterID)?.canonicalNumber
             ?? MolibooCosmetics.originals.firstIndex(of: characterID).map { $0 + 1 }
         let familyName = (kind?.family.displayTitle ?? "The Originals").uppercased()
-        return VStack(alignment: .center, spacing: 16) {
+        return VStack(alignment: .center, spacing: ModulaSpacing.md) {
             if shows("identity") {
                 VStack(alignment: .center, spacing: 10) {
                     Text(canonNum.map { String(format: "#%03d  ·  %@", $0, familyName) } ?? familyName)
@@ -420,7 +428,7 @@ struct MolibooWorldView: View {
                         .tracking(0.8)
                         .foregroundStyle(stageAccent)
                         .textCase(.uppercase)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .padding(.horizontal, 10).padding(.vertical, ModulaSpacing.xxs)
                         .background(stageAccent.opacity(0.14), in: Capsule())
                         .accessibilityIdentifier("world.identity.caption")
                     Text(displayName)
@@ -432,8 +440,8 @@ struct MolibooWorldView: View {
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 12)
-                    HStack(spacing: 8) {
+                        .padding(.horizontal, ModulaSpacing.sm)
+                    HStack(spacing: ModulaSpacing.xs) {
                         ForEach(traits, id: \.1) { t in
                             HStack(spacing: 5) {
                                 Image(systemName: t.0)
@@ -449,14 +457,14 @@ struct MolibooWorldView: View {
                             .overlay(Capsule().strokeBorder(t.2.opacity(0.22), lineWidth: 0.6))
                         }
                     }
-                    .padding(.top, 4)
+                    .padding(.top, ModulaSpacing.xxs)
                     .accessibilityIdentifier("world.identity.traits")
                 }
             }
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, ModulaSpacing.xs)
     }
 
     private var compactHeader: some View {
@@ -474,7 +482,7 @@ struct MolibooWorldView: View {
         .modulaGlass(in: Capsule(), interactive: false)
         .contentTransition(.numericText())
         .animation(.snappy, value: careState.mood)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .frame(maxWidth: .infinity, alignment: .top)
         .accessibilityIdentifier("world.compactHeader")
     }
@@ -490,7 +498,7 @@ struct MolibooWorldView: View {
 
     @ViewBuilder private var composer: some View {
         if let chat {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 if chat.phase != .composing { chatStatus(chat) }
                 ModulaGlassGroup(spacing: 8) {
                     HStack(spacing: 10) {
@@ -527,7 +535,7 @@ struct MolibooWorldView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("world.composer.attach").accessibilityLabel("Add \(displayName)'s mood emoji")
                         }
-                        .padding(.leading, 16).padding(.trailing, 6)
+                        .padding(.leading, ModulaSpacing.md).padding(.trailing, 6)
                         .frame(minHeight: 46)
                         .modulaGlass(in: Capsule(), interactive: false, specular: true)
                         ModulaGlassSendButton(
@@ -557,9 +565,9 @@ struct MolibooWorldView: View {
             }
         }
         .font(.footnote)
-        .padding(.horizontal, 12).padding(.vertical, chat.phase == .composing ? 0 : 8)
+        .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, chat.phase == .composing ? 0 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 16), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium), interactive: false)
         .opacity(chat.phase == .composing ? 0 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("world.chat.status")
@@ -574,7 +582,7 @@ struct MolibooWorldView: View {
 
     private var careSections: some View {
         let life = care.life(for: characterID)
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             HStack {
                 Text("How \(displayName) is doing").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -586,13 +594,13 @@ struct MolibooWorldView: View {
             }
             MolibooStatusPanel(state: careState, life: life) { checkIn() }
             MolibooGoalsCard(life: life)
-            Text("Activities").font(.headline).padding(.top, 8).accessibilityAddTraits(.isHeader)
+            Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
-            Text("Mini-games").font(.headline).padding(.top, 8).accessibilityAddTraits(.isHeader)
+            Text("Mini-games").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooGamesRow { game = $0 }
-            Text("How are you feeling?").font(.headline).padding(.top, 8).accessibilityAddTraits(.isHeader)
+            Text("How are you feeling?").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooFeelingRow { shareFeeling($0) }
-            Text("Recent moments").font(.headline).padding(.top, 8).accessibilityAddTraits(.isHeader)
+            Text("Recent moments").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooMomentsList(moments: life.moments)
         }
         .sheet(item: $game) { g in
@@ -683,7 +691,7 @@ struct MolibooWorldView: View {
             Text("Choose your Moliboo").font(.headline)
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, ModulaSpacing.lg)
             familyTabs
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { inlineTabsTop = $0 }
                 .opacity(tabsPinned ? 0 : 1)
@@ -697,7 +705,7 @@ struct MolibooWorldView: View {
     private var familyTabs: some View {
         ModulaSegmentedControl("Families", selection: Binding(get: { currentPickerFamily }, set: { f in withAnimation(navAnimation) { pickerFamily = f } }),
                                options: pickerFamilies, identifier: { "world.family.tab.\($0.rawValue)" }) { $0.displayTitle }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, ModulaSpacing.lg)
     }
 
     /// One page per family, paged horizontally. Height follows the visible page so short families leave no gap.
@@ -706,7 +714,7 @@ struct MolibooWorldView: View {
             LazyHStack(alignment: .top, spacing: 0) {
                 ForEach(pickerFamilies) { f in
                     familyPage(f)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, ModulaSpacing.lg)
                         .containerRelativeFrame(.horizontal)
                         .id(f)
                 }
@@ -723,8 +731,8 @@ struct MolibooWorldView: View {
     }
 
     private func familyPage(_ f: MolibooFamily) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 MolibooFamilyTitle(text: f.displayTitle)
                 // Region under the title; skip it when it just repeats the title (The Underground).
                 let numbers = String(format: "#%03d–%03d", f.range.lowerBound, f.range.upperBound)
@@ -750,7 +758,7 @@ struct MolibooWorldView: View {
         let num = kind?.number ?? MolibooRegistry.descriptor(for: id)?.canonicalNumber ?? 0
         let premium = kind?.isPremium == true
         return Button { kindRaw = id } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: ModulaSpacing.xxs) {
                 ZStack(alignment: .topTrailing) {
                     Group {
                         if let img = MolibooPortrait.thumb(for: id, dressed: id == characterID) ?? MolibooPortrait.image(for: id) {
@@ -764,7 +772,7 @@ struct MolibooWorldView: View {
                         Image(systemName: "crown.fill")
                             .font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.secondary)
-                            .padding(4)
+                            .padding(ModulaSpacing.xxs)
                     }
                 }
                 Text(String(format: "#%03d", num))
@@ -776,16 +784,16 @@ struct MolibooWorldView: View {
             .frame(maxWidth: .infinity).frame(height: Self.pickerTileHeight)
             .foregroundStyle(.primary)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .fill(Color(uiColor: .secondarySystemGroupedBackground))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                     .strokeBorder(selected ? teal.opacity(0.9) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5)
             )
             .overlay(alignment: .topTrailing) {
                 if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.body).foregroundStyle(.white, teal).padding(4)
+                    Image(systemName: "checkmark.circle.fill").font(.body).foregroundStyle(.white, teal).padding(ModulaSpacing.xxs)
                 }
             }
         }
@@ -795,15 +803,10 @@ struct MolibooWorldView: View {
     }
 
     private func sectionTitle(_ t: String, seeAll: @escaping () -> Void) -> some View {
-        HStack {
-            Text(t).font(.headline)
-            Spacer()
-            Button("See all", action: seeAll).font(.footnote.weight(.semibold))
-                .accessibilityIdentifier("world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        }
-        .foregroundStyle(.primary)
+        ModulaSectionHeader(title: t, action: seeAll, style: .compact,
+                            actionIdentifier: "world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
         // Sections bleed edge to edge (padding -24), so the title restores the page margin.
-        .padding(.horizontal, 24)
+        .padding(.horizontal, ModulaSpacing.lg)
     }
 
     // MARK: Navigation
@@ -853,7 +856,7 @@ struct MolibooWorldView: View {
                     HapticEngine.shared.play(.selection)
                     kindRaw = id; showSwitcher = false
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         // Speed: the small cached thumb (64 pt) instead of rendering a 180 pt portrait per row.
                         if let img = MolibooPortrait.thumb(for: id) { Image(uiImage: img).resizable().scaledToFit().frame(width: 40, height: 40) }
                         Text(MolibooRegistry.descriptor(for: id)?.displayName ?? id).foregroundStyle(.primary)
@@ -881,11 +884,9 @@ struct MolibooWorldView: View {
     }
 
     private func toastView(_ s: String) -> some View {
-        Text(s).font(.footnote.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 10)
-            .modulaGlass(in: Capsule(), interactive: false)
+        ModulaInlineToast(text: s)
             .frame(maxWidth: .infinity).padding(.top, 54)
             .accessibilityIdentifier("world.toast")
-            .allowsHitTesting(false)
     }
 
     #if DEBUG

@@ -77,14 +77,14 @@ struct CollectionsView: View {
         }
         .sheet(isPresented: $showCreate) {
             NavigationStack {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                     if let error = app.collections.error {
                         Text(error).foregroundStyle(.red)
                     }
                     TextField("Collection name", text: $newName)
                         .textFieldStyle(.plain)
                         .padding(14)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                     Label(app.collections.capabilities.serverCollections
                           ? "Saved locally, synced to your account"
                           : "Stored on this iPhone",
@@ -349,13 +349,13 @@ struct CollectionCard: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: collection.isDefault ? "bookmark.fill" : "rectangle.stack")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(Color(hex: "#D66056"))
                 .frame(width: 36, height: 36)
                 .background(Color(hex: "#D66056").opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(collection.name)
                     .font(.body.weight(.semibold))
                 Text("\(itemCount) \(itemCount == 1 ? "item" : "items") · \(status)")
@@ -364,7 +364,7 @@ struct CollectionCard: View {
                 Text(collection.isDefault ? "Smart Collection" : "My Collection")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color(hex: "#D66056"))
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, ModulaSpacing.xs)
                     .padding(.vertical, 3)
                     .background(Color(hex: "#D66056").opacity(0.12), in: Capsule())
             }

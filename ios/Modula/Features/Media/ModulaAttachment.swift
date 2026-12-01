@@ -210,6 +210,11 @@ enum ModulaRemoteImagePhase {
 }
 
 enum ModulaRemoteImageDecoder {
+    /// Decodes frame 0 only, so animated GIFs render as a still image on this path.
+    /// That is the current behaviour for chat GIFs (see MessageInlineContent): the
+    /// animated rendering lives in `ModulaAnimatedRemoteImage` (ComposerServices).
+    /// Deliberately not changed here — swapping chat GIFs to the animated view is
+    /// a behaviour change for the chat surface, not a perf fix.
     nonisolated static func downsample(data: Data, maximumPixelSize: CGFloat) -> UIImage? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
@@ -300,14 +305,37 @@ struct ModulaRemoteImage<Content: View>: View {
 /// Warms the shared image cache for content that is about to scroll on screen.
 enum ModulaImagePrefetcher {
     @MainActor private static var requested = Set<String>()
+    @MainActor private static var inFlight = 0
+
+    /// Round 11 speed: how many prefetches may run at once. Fast scrolls used to queue dozens,
+    /// all competing with the images actually on screen; metered links / Low Power get fewer and
+    /// Data Saver on a metered link gets none (on-screen images still load).
+    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool) -> Int {
+        if dataSaver && expensive { return 0 }
+        if expensive || lowPower { return 2 }
+        return 6
+    }
+
+    @MainActor static func forgetRequested() { requested.removeAll(keepingCapacity: false) }
 
     @MainActor static func prefetch(url: URL?, cacheKey: String, maximumPixelSize: CGFloat, client: GreenfieldClient) {
         guard let url, !requested.contains(cacheKey),
               ModulaRemoteImageCache.shared.image(for: cacheKey, atLeast: maximumPixelSize) == nil else { return }
+        let limit = budget(dataSaver: ModulaPreferences.dataSaver,
+                           expensive: NetworkConditions.shared.isExpensive,
+                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        // Over budget: skip without marking it requested, so a later pass can still fetch it.
+        guard inFlight < limit else { return }
         requested.insert(cacheKey)
         if requested.count > 600 { requested.removeAll(keepingCapacity: true) }
+        inFlight += 1
         Task(priority: .utility) { @MainActor in
-            guard let data = try? await ModulaRemoteImagePipeline.shared.data(for: cacheKey, fetch: { try await client.mediaData(from: url) }) else { return }
+            defer { inFlight -= 1 }
+            guard let data = try? await ModulaRemoteImagePipeline.shared.data(for: cacheKey, fetch: { try await client.mediaData(from: url) }) else {
+                // A failed prefetch (offline, timeout) may be retried next time it comes up.
+                requested.remove(cacheKey)
+                return
+            }
             guard let image = await ModulaImageDecodeGate.shared.decode(key: cacheKey, data: data, maximumPixelSize: maximumPixelSize, priority: .utility) else { return }
             ModulaRemoteImageCache.shared.insert(image, for: cacheKey, requestedPixelSize: maximumPixelSize)
         }
@@ -364,13 +392,51 @@ private actor ModulaRemoteImagePipeline {
 }
 
 @MainActor
-private final class ModulaRemoteImageCache {
+final class ModulaRemoteImageCache {
     static let shared = ModulaRemoteImageCache()
     private let storage = NSCache<NSString, UIImage>()
 
+    private var observers: [NSObjectProtocol] = []
+
     private init() {
+        // Round 12 memory: limits scale with the device instead of a flat 160 + 40 MB, which was
+        // over a fifth of what a 3 GB phone gives a foreground app before jetsam.
+        let limits = Self.limits(physicalMemory: ProcessInfo.processInfo.physicalMemory)
         storage.countLimit = 260
-        storage.totalCostLimit = 160 * 1_024 * 1_024
+        storage.totalCostLimit = limits.large
+        small.totalCostLimit = limits.small
+        let center = NotificationCenter.default
+        // Memory warning: drop the large tier (feed photos re-decode from the disk cache, no network)
+        // and keep the small one (avatars), which is cheap and on nearly every screen.
+        observers.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ModulaRemoteImageCache.shared.purge(keepSmall: true) }
+        })
+        // Background: release the large tier so a suspended Modula is a smaller jetsam target and
+        // is still there when you come back. Avatars stay so the first frame back isn't blank.
+        observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { ModulaRemoteImageCache.shared.purge(keepSmall: true) }
+        })
+    }
+
+    /// Decoded-image budgets (bytes) for the large and small tiers, from physical memory.
+    /// ≤2 GB: 48 + 16 MB, ≤4 GB: 96 + 32 MB, ≤6 GB: 140 + 40 MB, above: 180 + 48 MB.
+    nonisolated static func limits(physicalMemory: UInt64) -> (large: Int, small: Int) {
+        let gb: UInt64 = 1_024 * 1_024 * 1_024
+        let mb = 1_024 * 1_024
+        switch physicalMemory {
+        case ..<(2 * gb + gb / 2): return (48 * mb, 16 * mb)
+        case ..<(4 * gb + gb / 2): return (96 * mb, 32 * mb)
+        case ..<(6 * gb + gb / 2): return (140 * mb, 40 * mb)
+        default: return (180 * mb, 48 * mb)
+        }
+    }
+
+    func purge(keepSmall: Bool) {
+        storage.removeAllObjects()
+        if !keepSmall { small.removeAllObjects() }
+        complete.removeAll(keepingCapacity: false)
+        // Purged keys must be prefetchable again, or they'd only load once they're on screen.
+        ModulaImagePrefetcher.forgetRequested()
     }
 
     /// Avatars / story-tray rings / icons: tiny, reused everywhere, and previously
@@ -382,6 +448,16 @@ private final class ModulaRemoteImageCache {
         return cache
     }()
 
+    /// Full-screen viewer decodes (`viewer:` keys): previously a single 4096 px
+    /// photo (~67 MB) sat in the shared tier and evicted the whole feed cache.
+    /// The viewer gets its own small tier so it can only evict itself.
+    private let viewer: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 12
+        cache.totalCostLimit = 48 * 1_024 * 1_024
+        return cache
+    }()
+
     /// Keys whose cached decode is the full original (the source was smaller than the request).
     private var complete = Set<String>()
 
@@ -390,7 +466,7 @@ private final class ModulaRemoteImageCache {
     /// image only satisfies requests it can render sharply; otherwise the caller re-decodes from the
     /// disk cache (no network) and replaces the entry.
     func image(for key: String, atLeast pixelSize: CGFloat = 0) -> UIImage? {
-        guard let image = small.object(forKey: key as NSString) ?? storage.object(forKey: key as NSString) else { return nil }
+        guard let image = viewer.object(forKey: key as NSString) ?? small.object(forKey: key as NSString) ?? storage.object(forKey: key as NSString) else { return nil }
         guard pixelSize > 0, !complete.contains(key) else { return image }
         let longest = max(image.size.width, image.size.height) * image.scale
         return longest >= pixelSize * 0.85 ? image : nil
@@ -402,10 +478,16 @@ private final class ModulaRemoteImageCache {
         if complete.count > 4_000 { complete.removeAll(keepingCapacity: true) }
         let cost = min(Int(width * height) * 4, Int.max)
         // One entry per key: a sharper re-decode must not be shadowed by the old one in the other tier.
-        if max(width, height) <= 480 {
+        if key.hasPrefix("viewer:") {
+            small.removeObject(forKey: key as NSString)
+            storage.removeObject(forKey: key as NSString)
+            viewer.setObject(image, forKey: key as NSString, cost: cost)
+        } else if max(width, height) <= 480 {
+            viewer.removeObject(forKey: key as NSString)
             storage.removeObject(forKey: key as NSString)
             small.setObject(image, forKey: key as NSString, cost: cost)
         } else {
+            viewer.removeObject(forKey: key as NSString)
             small.removeObject(forKey: key as NSString)
             storage.setObject(image, forKey: key as NSString, cost: cost)
         }

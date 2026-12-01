@@ -82,13 +82,25 @@ struct ActivityCluster: Identifiable, Hashable {
         case 0: return String(localized: "Someone")
         case 1: return n[0]
         case 2: return "\(n[0]) and \(n[1])"
-        default: return "\(n[0]) and \(n.count - 1) others"
+        default: return "\(n[0]) and \(Self.others(n.count - 1))"
         }
     }
     var isStack: Bool { events.count > 1 }
+    /// Round 11: what the group did. Several people commenting reads "commented on your post"
+    /// (quoting one person's comment under everyone's names would misattribute it).
+    var descriptionText: String {
+        if isStack, lead.kind == .comment, actors.count > 1 {
+            return String(localized: "commented on your post")
+        }
+        return lead.descriptionText
+    }
     var voiceOver: String {
         let extra = actors.count <= 1 && events.count > 1 ? ", \(events.count) updates" : ""
-        return "\(who) \(lead.descriptionText)\(extra). \(ActivityRelativeTime.string(from: lead.createdAt)). \(isRead ? "Read" : "Unread")."
+        return "\(who) \(descriptionText)\(extra). \(ActivityRelativeTime.string(from: lead.createdAt)). \(isRead ? "Read" : "Unread")."
+    }
+    /// "and 1 other" / "and 4 others".
+    static func others(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 other") : String(localized: "\(count) others")
     }
     /// A grouped follow cluster opens inline into the individual followers.
     var expandsInline: Bool { isStack && [.follow, .followAccepted].contains(lead.kind) }
@@ -99,6 +111,8 @@ struct ActivityCluster: Identifiable, Hashable {
         case .like, .reaction: return "like|\(s)"
         case .repost: return "repost|\(s)"
         case .share: return "share|\(s)"
+        // Round 11: "Alex and 3 others commented on your post".
+        case .comment: return "comment|\(s)"
         case .follow, .followAccepted: return "follow"
         default: return nil
         }
@@ -267,36 +281,10 @@ struct ActivityInlineReply: View {
     }
 }
 
-/// Small glass capsule used for in-row actions (Reply, View post).
-struct ActivityPillButton: View {
-    let title: String; let symbol: String
-    var prominent = false
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(prominent ? Color.modulaOnPrimary : Color.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .modifier(ActivityPillChrome(prominent: prominent))
-        }
-        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: .selection))
-    }
-}
-
 struct ActivityTypeGroup: Identifiable {
     let chip: ActivityChip
     let clusters: [ActivityCluster]
     var id: ActivityChip { chip }
-}
-
-/// Prominent pills use the one accent CTA; quiet pills are accent-labelled glass.
-private struct ActivityPillChrome: ViewModifier {
-    let prominent: Bool
-    func body(content: Content) -> some View {
-        if prominent { content.modulaPrimaryCTA() } else { content.modulaGlass(in: Capsule(), interactive: true) }
-    }
 }
 
 /// "Like back": likes the actor's most recent post through real routes
@@ -361,6 +349,7 @@ struct ActivityClusterCard: View {
     var onViewPost: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @AppStorage(ModulaPreferences.Key.focusFilterActive) private var focusFilterActive = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var replying = false
     private var lead: ActivityEvent { cluster.lead }
     private var dimmed: Bool {
@@ -381,13 +370,8 @@ struct ActivityClusterCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let t = lead.preview?.text, !t.isEmpty {
                         if isConversation {
-                            Text(t)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.primary.opacity(0.88))
-                                .lineLimit(3)
-                                .padding(.horizontal, 12).padding(.vertical, 9)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
+                            // Round 34: long previews expand in place instead of cutting off.
+                            ActivityPreviewText(text: t)
                         } else if cluster.thumbnails.isEmpty {
                             Text(t).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         }
@@ -396,10 +380,10 @@ struct ActivityClusterCard: View {
                         ActivityRequestActions(busy: busy, onAccept: onAccept, onDecline: onDecline).padding(.top, 2)
                     } else if isConversation, let postID = replyPostID, !replying {
                         HStack(spacing: 8) {
-                            ActivityPillButton(title: "Reply", symbol: "arrowshape.turn.up.left.fill", prominent: true) {
-                                withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { replying = true }
+                            ModulaChip(title: "Reply", selected: true, symbol: "arrowshape.turn.up.left.fill", size: .small) {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.82)) { replying = true }
                             }
-                            ActivityPillButton(title: "View post", symbol: "arrow.up.right") {
+                            ModulaChip(title: "View post", symbol: "arrow.up.right", size: .small) {
                                 if let onViewPost { onViewPost() } else { app.navigation.push(.post(postID, .root)) }
                             }
                         }
@@ -412,13 +396,19 @@ struct ActivityClusterCard: View {
             if replying, let postID = replyPostID {
                 ActivityInlineReply(postID: postID, parentCommentID: lead.subject?.kind == .comment ? lead.subject?.id : nil,
                                     replyingTo: cluster.actors.first?.displayName ?? "them",
-                                    onDone: { withAnimation(.snappy) { replying = false } })
+                                    onDone: { withAnimation(reduceMotion ? nil : .snappy) { replying = false } })
                     .padding(.leading, 58)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Round 34: soft wash behind unread rows.
+        .background {
+            if !cluster.isRead {
+                ActivityUnreadWash().transition(.opacity)
+            }
+        }
         .overlay(alignment: .topLeading) {
             if !cluster.isRead {
                 ActivityUnreadIndicator().offset(x: -12, y: 29)
@@ -426,7 +416,7 @@ struct ActivityClusterCard: View {
                     .transition(.scale(scale: 0.2).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: cluster.isRead)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.7), value: cluster.isRead)
         .contentShape(Rectangle())
         .opacity(dimmed ? 0.5 : 1)
         .accessibilityElement(children: .contain)
@@ -437,7 +427,7 @@ struct ActivityClusterCard: View {
     private var headline: Text {
         let time = Text(" · \(ActivityRelativeTime.string(from: lead.createdAt))").foregroundStyle(.tertiary)
         let names = cluster.actors
-        let desc = Text(lead.descriptionText).foregroundStyle(Color.primary.opacity(0.85))
+        let desc = Text(cluster.descriptionText).foregroundStyle(Color.primary.opacity(0.85))
         let bold = { (s: String) in Text(s).fontWeight(.semibold) }
         switch names.count {
         case 0:
@@ -448,7 +438,7 @@ struct ActivityClusterCard: View {
         case 2:
             return Text("\(bold(names[0].displayName)) and \(bold(names[1].displayName)) \(desc)\(time)")
         default:
-            return Text("\(bold(names[0].displayName)), \(bold(names[1].displayName)) and \(bold("\(names.count - 2) others")) \(desc)\(time)")
+            return Text("\(bold(names[0].displayName)), \(bold(names[1].displayName)) and \(bold(ActivityCluster.others(names.count - 2))) \(desc)\(time)")
         }
     }
 
@@ -538,7 +528,7 @@ struct ActivitySwipeRow<Content: View>: View {
                 .modulaGlass(in: Circle(), interactive: false, tint: tint.opacity(0.5))
                 .scaleEffect(armed ? 1.1 : 0.6 + 0.4 * p)
             Text(title).font(.caption2.weight(.semibold)).foregroundStyle(tint)
-        }.opacity(Double(p)).animation(.spring(response: 0.3, dampingFraction: 0.6), value: armed)
+        }.opacity(Double(p)).animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .spring(response: 0.3, dampingFraction: 0.6), value: armed)
     }
     private func changed(_ dx: CGFloat) {
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.35) : dx
@@ -603,55 +593,6 @@ struct ActivityRequestsEntry: View {
 
 // MARK: - Empty / loading
 
-struct ActivityLivelyEmptyState: View {
-    let title: String; let message: String; let symbol: String
-    var footnote: String? = nil
-    var actionTitle: String? = nil; var action: (() -> Void)? = nil
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
-    var body: some View {
-        let accent = app.appearance.liveAccent
-        let still = ModulaEffectGate.reduceMotion(reduceMotion)
-        VStack(spacing: 16) {
-            TimelineView(.animation(minimumInterval: 1/30, paused: still)) { ctx in
-                let t = still ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                ZStack {
-                    Circle().fill(RadialGradient(colors: [accent.opacity(0.28), .clear], center: .center, startRadius: 4, endRadius: 80))
-                        .frame(width: 160, height: 160).scaleEffect(1 + 0.05 * sin(t * 1.6))
-                    Image(systemName: symbol).font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(LinearGradient(colors: [accent, accent.opacity(0.65)], startPoint: .top, endPoint: .bottom))
-                        .rotationEffect(.degrees(still ? 0 : 6 * sin(t * 2.4) * max(0, sin(t * 0.8))), anchor: .top)
-                        .frame(width: 76, height: 76)
-                        .modulaGlass(in: Circle(), interactive: false, tint: nil, specular: true)
-                }
-            }
-            .frame(height: 140).scaleEffect(appeared ? 1 : 0.8).opacity(appeared ? 1 : 0)
-            VStack(spacing: 6) {
-                Text(title).font(.title3.weight(.semibold))
-                Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                if let footnote {
-                    Text(footnote).font(.caption.weight(.semibold)).foregroundStyle(accent)
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Capsule().fill(accent.opacity(0.12)))
-                        .padding(.top, 4)
-                }
-            }
-            if let actionTitle, let action {
-                Button(action: action) {
-                    Text(actionTitle).font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, GeneratedDesignContract.Spacing.lg)
-                        .frame(minHeight: GeneratedDesignContract.Layout.minimumTouchTarget)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(ModulaPressStyle(scale: 0.94))
-                .modulaPrimaryCTA()
-            }
-        }
-        .frame(maxWidth: .infinity).padding(.horizontal, 24).padding(.vertical, 12)
-        .onAppear { withAnimation(still ? .none : .spring(response: 0.6, dampingFraction: 0.75)) { appeared = true } }
-    }
-}
 
 struct ActivityCardSkeleton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -701,12 +642,24 @@ struct ActivityClusterFeed: View {
     @State private var foldedSections: Set<ActivityTimelineSection> = []
     /// Timeline (default) or grouped by notification type. Persisted; purely a client-side view of the same feed.
     @AppStorage("activity.groupByType") private var groupByType = false
+    /// Round 49: "Unread" chip: only what you haven't seen. Rows that were new when the feed
+    /// loaded stay until the next refresh, so reading one doesn't yank it from under your finger.
+    @AppStorage("activity.unreadOnly") private var unreadOnly = false
     private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+
+    private var feedEvents: [ActivityEvent] {
+        unreadOnly ? events.filter { !$0.isRead || newIDs.contains($0.id) } : events
+    }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             groupingToggle
-            if groupByType {
+            if unreadOnly && feedEvents.isEmpty {
+                ModulaEmptyState(title: "You're all caught up", message: "Nothing unread. Turn off Unread to see everything.", symbol: "checkmark.circle",
+                                 primaryTitle: "Show All", primaryAction: { unreadOnly = false }, fillsHeight: false)
+                    .padding(.top, 24)
+                    .accessibilityIdentifier("activity.unread.empty")
+            } else if groupByType {
                 typeGroupedRows
             } else {
                 timelineRows
@@ -714,32 +667,38 @@ struct ActivityClusterFeed: View {
             loadMoreRow
         }
         .modulaSurfaceAnimation(value: groupByType)
+        .modulaSurfaceAnimation(value: unreadOnly)
     }
 
     /// Chunking (Miller): one header per type turns a long mixed feed into a few scannable groups.
     private var groupingToggle: some View {
-        HStack {
+        HStack(spacing: 8) {
             Spacer(minLength: 0)
-            Button {
+            ModulaChip(title: "Unread", selected: unreadOnly, symbol: unreadOnly ? "circle.inset.filled" : "circle", size: .small) {
+                unreadOnly.toggle()
                 HapticEngine.shared.play(.selection)
-                groupByType.toggle()
-            } label: {
-                Label(groupByType ? "Grouped by type" : "Group by type",
-                      systemImage: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(groupByType ? Color.white : app.appearance.liveAccent)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .modifier(ActivityPillChrome(prominent: groupByType))
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-            .accessibilityAddTraits(groupByType ? .isSelected : [])
+            .accessibilityHint("Shows only notifications you haven't read")
+            .accessibilityIdentifier("activity.unread-only")
+            // Round 23: the shared ModulaChip (was a hand-built pill with an accent label).
+            ModulaChip(title: groupByType ? "Grouped by type" : "Group by type",
+                       selected: groupByType,
+                       symbol: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up",
+                       size: .small) {
+                groupByType.toggle()
+            }
             .accessibilityIdentifier("activity.group-by-type")
         }
         .padding(.top, 4)
     }
 
+    /// Round 49 speed: memoised like the timeline sections (expanding a row or a busy spinner no
+    /// longer re-buckets and re-clusters the whole feed in grouped mode).
     private var typeGroups: [ActivityTypeGroup] {
+        ActivityTypeGroupsCache.groups(events: feedEvents) { buildTypeGroups(feedEvents) }
+    }
+
+    private func buildTypeGroups(_ events: [ActivityEvent]) -> [ActivityTypeGroup] {
         let chips = ActivityChip.allCases.filter { $0 != .all }
         var buckets: [ActivityChip: [ActivityEvent]] = [:]
         var other: [ActivityEvent] = []
@@ -754,8 +713,12 @@ struct ActivityClusterFeed: View {
         return out
     }
 
+    /// Round 18 speed: the groups are built once per pass. Each header used to call `typeGroups` again
+    /// (to check whether it was first), re-bucketing and re-clustering the whole feed once per group.
     @ViewBuilder private var typeGroupedRows: some View {
-        ForEach(typeGroups) { group in
+        let groups = typeGroups
+        let firstChip = groups.first?.chip
+        ForEach(groups) { group in
             HStack(spacing: 8) {
                 Image(systemName: group.chip == .all ? "ellipsis.circle.fill" : group.chip.symbol)
                     .font(.subheadline.weight(.semibold))
@@ -765,7 +728,7 @@ struct ActivityClusterFeed: View {
                     .font(.caption.weight(.bold)).monospacedDigit().foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
-            .padding(.top, group.chip == typeGroups.first?.chip ? 6 : 22)
+            .padding(.top, group.chip == firstChip ? 6 : 22)
             .padding(.bottom, 4)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -782,6 +745,7 @@ struct ActivityClusterFeed: View {
             let all = sections
             let firstSection = all.first?.section
             ActivityDaySummary(events: events)
+            ActivityWeekSparkline(events: events)
             ForEach(all, id: \.section) { group in
                 sectionHeader(group.section, clusters: group.clusters, isFirst: group.section == firstSection)
                 if !foldedSections.contains(group.section) {
@@ -810,11 +774,11 @@ struct ActivityClusterFeed: View {
     }
 
     private func sectionHeader(_ section: ActivityTimelineSection, clusters: [ActivityCluster], isFirst: Bool) -> some View {
-        let unread = clusters.reduce(0) { $0 + $1.events.filter { !$0.isRead }.count }
+        let unread = clusters.reduce(0) { total, cluster in cluster.events.reduce(total) { $0 + ($1.isRead ? 0 : 1) } }
         return HStack(alignment: .center, spacing: 8) {
             let folded = foldedSections.contains(section)
             Button {
-                withAnimation(.snappy(duration: 0.28)) {
+                withAnimation(calm ? nil : .snappy(duration: 0.28)) {
                     if folded { foldedSections.remove(section) } else { foldedSections.insert(section) }
                 }
                 HapticEngine.shared.play(.selection)
@@ -847,10 +811,10 @@ struct ActivityClusterFeed: View {
                     }
                 }
                 Button("Fold All Sections", systemImage: "rectangle.compress.vertical") {
-                    withAnimation(.snappy(duration: 0.3)) { foldedSections = Set(sections.map(\.section)) }
+                    withAnimation(calm ? nil : .snappy(duration: 0.3)) { foldedSections = Set(sections.map(\.section)) }
                 }
                 Button("Unfold All Sections", systemImage: "rectangle.expand.vertical") {
-                    withAnimation(.snappy(duration: 0.3)) { foldedSections = [] }
+                    withAnimation(calm ? nil : .snappy(duration: 0.3)) { foldedSections = [] }
                 }
             }
             .accessibilityLabel(folded ? "\(section.title), folded. Show" : "\(section.title). Fold")
@@ -905,6 +869,7 @@ struct ActivityClusterFeed: View {
                     onAccept: { onAccept(lead) }, onDecline: { onDecline(lead) },
                     onViewPost: { open(lead, cluster: cluster) }
                 )
+                .equatable()
                 .modulaHeroSource("activity", key: lead.id)
             }
             .buttonStyle(ModulaPressStyle(scale: 0.985, haptic: nil))
@@ -916,6 +881,13 @@ struct ActivityClusterFeed: View {
 
     @ViewBuilder private func contextMenu(_ cluster: ActivityCluster) -> some View {
         if !cluster.isRead { Button("Mark as Read", systemImage: "checkmark.circle") { onMarkRead(cluster.events) } }
+        // Round 34: copy a mention / comment preview.
+        if let text = cluster.lead.preview?.text, !text.isEmpty {
+            Button("Copy Text", systemImage: "doc.on.doc") {
+                UIPasteboard.general.string = text
+                HapticEngine.shared.play(.confirmation)
+            }
+        }
         if let a = cluster.actors.first {
             Button("View \(a.displayName)", systemImage: "person.crop.circle") { app.navigation.push(.profile(a.id, .overview)) }
             Button("Mute \(a.displayName)", systemImage: "speaker.slash") { onMute(cluster) }
@@ -968,7 +940,13 @@ struct ActivityClusterFeed: View {
         .padding(.bottom, 6)
     }
 
+    /// Round 34 speed: memoised (see ActivitySectionsCache).
     private var sections: [(section: ActivityTimelineSection, clusters: [ActivityCluster])] {
+        let source = feedEvents
+        return ActivitySectionsCache.sections(events: source, newIDs: newIDs) { buildSections(source) }
+    }
+
+    private func buildSections(_ events: [ActivityEvent]) -> [(section: ActivityTimelineSection, clusters: [ActivityCluster])] {
         var buckets: [ActivityTimelineSection: [ActivityEvent]] = [:]
         for e in events {
             let sec: ActivityTimelineSection
@@ -1001,7 +979,7 @@ struct ActivitySuggestedPeople: View {
                 Text("Suggested for you").font(.headline).padding(.top, 18).padding(.bottom, 4)
                 ForEach(people.prefix(6)) { person in
                     HStack(spacing: 12) {
-                        Button { app.navigation.push(.profile(person.id, .overview)) } label: {
+                        Button { app.navigation.push(.profile(person.routeID, .overview)) } label: {
                             HStack(spacing: 12) {
                                 ModulaAvatar(initials: String(person.displayName.prefix(2)).uppercased(), url: person.avatarURL, size: 44, name: person.displayName)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -1147,5 +1125,14 @@ struct ActivityDaySummary: View {
             .accessibilityLabel("Last 24 hours")
             .accessibilityIdentifier("activity.daySummary")
         }
+    }
+}
+
+// Round 11 speed: Activity rows skip re-rendering unless their own data changes. Callbacks are
+// excluded on purpose — they only capture the row's lead event, which `cluster` already covers.
+extension ActivityClusterCard: Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.cluster == rhs.cluster && lhs.showRequestActions == rhs.showRequestActions
+            && lhs.busy == rhs.busy && lhs.expanded == rhs.expanded
     }
 }

@@ -12,10 +12,20 @@ private enum DraftLibraryFilter: String, CaseIterable, Identifiable {
         case .reels: "Reels"
         }
     }
+    var symbol: String {
+        switch self {
+        case .all: "square.stack"
+        case .posts: "square.and.pencil"
+        case .stories: "circle.dashed"
+        case .inMail: "envelope"
+        case .reels: "film"
+        }
+    }
 }
 
 struct DraftsView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingDiscard: (DraftKind, String)?
     @State private var filter: DraftLibraryFilter = .all
 
@@ -58,21 +68,6 @@ struct DraftsView: View {
                     Button("Retry Sync") { Task { await app.drafts.refresh() } }
                 }
             }
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        // Enhancements-50: accent chips with Dynamic Type height + press spring.
-                        ForEach(DraftLibraryFilter.allCases) { option in
-                            ModulaAccentChip(title: option.title, selected: filter == option) {
-                                filter = option
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .modulaHorizontalRail()
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-            }
             if filter == .reels {
                 Section {
                     Text("Reel drafts aren’t stored on this device.")
@@ -80,12 +75,22 @@ struct DraftsView: View {
                 }
             } else if items.isEmpty {
                 Section {
-                    ContentUnavailableView("No drafts", systemImage: "doc.text", description: Text("Unfinished posts, stories and letters appear here."))
+                    ModulaEmptyState(
+                        title: "No drafts",
+                        message: "Unfinished posts, stories and letters appear here.",
+                        symbol: "doc.text",
+                        primaryTitle: "Start a post",
+                        primaryAction: { app.navigation.presented = .composer(.post) },
+                        fillsHeight: false
+                    )
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 }
             } else {
                 Section {
                     ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             DraftRow(item: item) {
                                 continueDraft(kind: item.kind, id: item.id)
                             } onDelete: {
@@ -127,6 +132,8 @@ struct DraftsView: View {
         .navigationTitle("Drafts")
         // Inline like the rest of the app: an inherited large title stuck over the first row.
         .navigationBarTitleDisplayMode(.inline)
+        .modulaPinnedTopBar { draftsFilterBar }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: filter)
         .accessibilityIdentifier("drafts.root")
         .confirmationDialog(
             "Discard draft?",
@@ -169,6 +176,49 @@ struct DraftsView: View {
             }
         }
     }
+
+
+    /// Same shared segmented control as Activity: icon + label, counts as badges, edge-faded when it scrolls.
+    private var draftsFilterBar: some View {
+        let items = app.drafts.libraryItems
+        let counts: [DraftLibraryFilter: Int] = [
+            .all: items.count,
+            .posts: items.filter { $0.kind == .post }.count,
+            .stories: items.filter { $0.kind == .story }.count,
+            .inMail: items.filter { $0.kind == .inMail }.count,
+            .reels: 0
+        ]
+        return ModulaSegmentedControl(
+            segments: DraftLibraryFilter.allCases.map { option in
+                let count = counts[option] ?? 0
+                return .init(id: option, title: option.title, systemImage: option.symbol,
+                             badgeCount: option == .all ? nil : (count > 0 ? count : nil))
+            },
+            selection: $filter,
+            accessibilityLabel: "Drafts filter",
+            identifier: { "drafts.filter.\($0.rawValue)" }
+        )
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("drafts.filters")
+    }
+}
+
+private extension View {
+    /// Pins the shared segmented control under the navigation bar, matching Activity.
+    @ViewBuilder
+    func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            let content = bar()
+            self.safeAreaBar(edge: .top, spacing: 0) { content }
+        } else {
+            let content = bar()
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+            }
+        }
+    }
 }
 
 struct DraftRow: View {
@@ -179,13 +229,13 @@ struct DraftRow: View {
 
     var body: some View {
         Button(action: onContinue) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
                 Image(systemName: icon)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color(hex: "#D66056"))
                     .frame(width: 36, height: 36)
                     .background(Color(hex: "#D66056").opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(title)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -197,7 +247,7 @@ struct DraftRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if item.mediaCount > 0 || item.audienceTitle != nil {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             if item.mediaCount > 0 {
                                 Label("\(item.mediaCount) \(item.mediaCount == 1 ? "media item" : "media items")", systemImage: "photo")
                             }
@@ -216,7 +266,7 @@ struct DraftRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, ModulaSpacing.xxs)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -282,7 +332,7 @@ struct DraftRestorePrompt: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             Text("Continue your draft?")
                 .font(.title3.weight(.semibold))
             Text("You have an unfinished post. Continue editing or start a new one.")
@@ -316,7 +366,7 @@ private extension View {
     @ViewBuilder
     func refreshableIf(_ enabled: Bool, action: @escaping @Sendable () async -> Void) -> some View {
         if enabled {
-            self.refreshable(action: action)
+            self.modulaRefreshable(action)
         } else {
             self
         }

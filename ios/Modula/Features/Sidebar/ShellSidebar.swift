@@ -242,7 +242,7 @@ struct ShellSidebarContainer<Content: View>: View {
                                 Capsule()
                                     .fill(Color.primary.opacity(0.18))
                                     .frame(width: 4, height: 44)
-                                    .padding(.trailing, 4)
+                                    .padding(.trailing, ModulaSpacing.xxs)
                                     .allowsHitTesting(false)
                                     .accessibilityHidden(true)
                             }
@@ -509,7 +509,7 @@ struct ShellSidebarView: View {
                     }
                 }
                 .frame(maxWidth: width - 120, alignment: .leading)
-                .padding(.vertical, 4)
+                .padding(.vertical, ModulaSpacing.xxs)
                 .accessibilityAddTraits(.isHeader)
                 if let mascot, app.auth.isSignedIn {
                     Text("\(greeting) from \(mascot.name)")
@@ -556,14 +556,7 @@ struct ShellSidebarView: View {
                     if let first = filteredItems.first { onSelect(first.route, first.requiresSignIn) }
                 }
                 .accessibilityIdentifier("shell.sidebar.search.field")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
-                        .frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
+            ModulaClearFieldButton(isVisible: !query.isEmpty) { query = "" }
         }
         .padding(.horizontal, ModulaSpacing.sm)
         .frame(minHeight: 40)
@@ -1014,7 +1007,7 @@ struct ShellSidebarView: View {
                         }
                     }
                 }
-                .padding(.leading, 4).padding(.trailing, ModulaSpacing.sm)
+                .padding(.leading, ModulaSpacing.xxs).padding(.trailing, ModulaSpacing.sm)
                 .frame(minHeight: 44)
                 .modulaGlass(in: Capsule(), interactive: true, specular: true)
                 .contentShape(Capsule())

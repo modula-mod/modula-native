@@ -127,7 +127,7 @@ struct PostActionRail: View {
                         .contentTransition(.numericText())
                 }
             }
-            .animation(.snappy, value: count)
+            .animation(reduceMotion ? nil : .snappy, value: count)
             .frame(width: PostGestureThresholds.minimumHitTarget, height: PostGestureThresholds.minimumHitTarget)
             .contentShape(Rectangle())
         }

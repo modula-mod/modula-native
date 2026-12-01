@@ -62,12 +62,12 @@ struct CommunityStoriesFeedView: View {
                     ModulaEmptyState(title: "Reels aren't here yet",
                                      message: "Short video reels are coming to Community.",
                                      symbol: "play.square")
-                        .padding(.top, 24)
+                        .padding(.top, ModulaSpacing.lg)
                 case .live:
                     ModulaEmptyState(title: "Live isn't here yet",
                                      message: "Live stories are coming to Community.",
                                      symbol: "dot.radiowaves.left.and.right")
-                        .padding(.top, 24)
+                        .padding(.top, ModulaSpacing.lg)
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
@@ -96,7 +96,7 @@ struct CommunityStoriesFeedView: View {
                 Label("Create story", systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, ModulaLayout.contentInset)
                     .frame(minHeight: 44)
             }
             .buttonStyle(.modulaPress)
@@ -112,7 +112,7 @@ struct CommunityStoriesFeedView: View {
             if !unseen.isEmpty {
                 section("New for you", count: unseen.count) {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: ModulaSpacing.sm) {
                             ForEach(unseen) { group in
                                 StoryCoverCard(group: group, accent: accent, width: 132) { open(group) }
                             }
@@ -125,7 +125,7 @@ struct CommunityStoriesFeedView: View {
             }
             if !others.isEmpty {
                 section("Following", count: others.count) {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                         ForEach(others) { group in
                             StoryCoverCard(group: group, accent: accent, width: nil) { open(group) }
                         }
@@ -137,7 +137,7 @@ struct CommunityStoriesFeedView: View {
     }
 
     private var createOptions: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Create story").font(.headline)
             HStack(spacing: 10) {
                 createTile("Camera", symbol: "camera.fill", tint: accent)
@@ -151,7 +151,7 @@ struct CommunityStoriesFeedView: View {
 
     private func createTile(_ title: String, symbol: String, tint: Color) -> some View {
         Button(action: create) {
-            VStack(spacing: 8) {
+            VStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: symbol)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
@@ -160,7 +160,7 @@ struct CommunityStoriesFeedView: View {
                 Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity, minHeight: 88)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         }
         .buttonStyle(.modulaPress)
         .accessibilityLabel("Create \(title.lowercased()) story")
@@ -168,7 +168,7 @@ struct CommunityStoriesFeedView: View {
     }
 
     private func section<Content: View>(_ title: String, count: Int? = nil, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title).font(.headline)
                 if let count {
@@ -219,7 +219,7 @@ struct CommunityCreateStoryEntry: View {
                     Text("Stories disappear after 24 hours.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     Text("Start with").font(.headline)
                     HStack(spacing: 10) {
                         entryTile("Camera", symbol: "camera.fill", tint: accent)
@@ -228,7 +228,7 @@ struct CommunityCreateStoryEntry: View {
                     }
                 }
                 CommunityPanel {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                         Label("What happens next", systemImage: "info.circle")
                             .font(.subheadline.weight(.semibold))
                         Text("The story composer opens with the camera. Switch to the library for a photo or video, or pick Text to write one. Effects, stickers and layout live inside the composer.")
@@ -240,7 +240,7 @@ struct CommunityCreateStoryEntry: View {
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaCanvas()
         .modulaSoftScrollEdge()
@@ -251,7 +251,7 @@ struct CommunityCreateStoryEntry: View {
 
     private func entryTile(_ title: String, symbol: String, tint: Color) -> some View {
         Button(action: create) {
-            VStack(spacing: 8) {
+            VStack(spacing: ModulaSpacing.xs) {
                 Image(systemName: symbol)
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.white)
@@ -260,7 +260,7 @@ struct CommunityCreateStoryEntry: View {
                 Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
             }
             .frame(maxWidth: .infinity, minHeight: 88)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         }
         .buttonStyle(.modulaPress)
         .disabled(!app.stories.capabilities.create)
@@ -291,7 +291,7 @@ struct CommunityPostDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 if let name = communityName {
                     Button {
                         app.navigation.push(.community(.modulaBuilders))
@@ -328,7 +328,7 @@ struct CommunityPostDetailView: View {
                 .accessibilityIdentifier("community.post.comments")
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaCanvas()
         .modulaSoftScrollEdge()
@@ -356,11 +356,11 @@ struct CommunityCreatePostSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                     if let name = communityName {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             CommunityMark()
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(name).font(.headline)
                                 Text("Public").font(.caption).foregroundStyle(.secondary)
                             }
@@ -400,7 +400,7 @@ struct CommunityCreatePostSheet: View {
                     }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.vertical, 12)
+                .padding(.vertical, ModulaSpacing.sm)
             }
             .modulaCanvas()
             .navigationTitle("Create post")
@@ -419,15 +419,15 @@ struct CommunityCreatePostSheet: View {
     }
 
     private func soonRow(_ title: String, symbol: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Image(systemName: symbol).font(.subheadline).foregroundStyle(.secondary).frame(width: 24)
             Text(title).font(.subheadline)
             Spacer()
             Text("Soon").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 8).padding(.vertical, 3)
+                .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, 3)
                 .background(Color.primary.opacity(0.08), in: Capsule())
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, ModulaSpacing.xxs)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), coming soon")
     }
@@ -473,7 +473,7 @@ struct CommunityEventDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 hero
                 if let message = app.communities.actionError {
                     CommunityStateBanner(message: message, symbol: "exclamationmark.triangle")
@@ -484,7 +484,7 @@ struct CommunityEventDetailView: View {
                 about
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, ModulaSpacing.sm)
         }
         .modulaCanvas()
         .modulaSoftScrollEdge()
@@ -536,16 +536,16 @@ struct CommunityEventDetailView: View {
     }
 
     private var dateAndTitle: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(spacing: 2) {
+        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+            VStack(spacing: ModulaSpacing.hairline) {
                 Text(event.startsAt.formatted(.dateTime.day()))
                     .font(.title2.bold())
                 Text(event.startsAt.formatted(.dateTime.month(.abbreviated)).uppercased())
                     .font(.caption2.weight(.semibold))
             }
             .frame(width: 64, height: 64)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, specular: true)
-            VStack(alignment: .leading, spacing: 4) {
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false, specular: true)
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text(event.title).font(.title3.bold())
                 Text(event.startsAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -580,7 +580,7 @@ struct CommunityEventDetailView: View {
         } label: {
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12).frame(minHeight: 44)
+                .padding(.horizontal, ModulaSpacing.sm).frame(minHeight: 44)
         }
         .buttonStyle(.plain)
         .foregroundStyle(selected ? Color.white : Color.primary)
@@ -595,15 +595,15 @@ struct CommunityEventDetailView: View {
     private var infoCard: some View {
         CommunityPanel {
             VStack(alignment: .leading, spacing: 10) {
-                CommunityInfoRow(symbol: "clock", tint: accent,
+                ModulaInfoRow(symbol: "clock", tint: accent,
                                  title: timeRange,
                                  subtitle: event.timezone.isEmpty ? "Event time" : event.timezone)
                 Divider()
-                CommunityInfoRow(symbol: event.location.type == "online" ? "video" : "mappin.and.ellipse", tint: accent,
+                ModulaInfoRow(symbol: event.location.type == "online" ? "video" : "mappin.and.ellipse", tint: accent,
                                  title: event.location.name ?? locationLabel(event.location.type),
                                  subtitle: event.location.type == "online" ? "Live on Modula" : "Event location")
                 Divider()
-                CommunityInfoRow(symbol: "person.2", tint: accent,
+                ModulaInfoRow(symbol: "person.2", tint: accent,
                                  title: "\(event.goingCount) going · \(event.interestedCount) interested",
                                  subtitle: communityName.map { "Hosted by \($0)" } ?? "Hosted by this community")
             }
@@ -612,7 +612,7 @@ struct CommunityEventDetailView: View {
 
     private var about: some View {
         CommunityPanel {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("About this event").font(.headline)
                 Text(event.description.isEmpty ? "No description has been added." : event.description)
                     .font(.subheadline).foregroundStyle(.secondary)

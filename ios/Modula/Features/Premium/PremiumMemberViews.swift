@@ -18,7 +18,7 @@ struct PremiumDashboardView: View {
                 } else {
                     ModulaUnitMark(style: .glass()).frame(width: 72, height: 72)
                 }
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     Text(store.isPreviewing ? "Preview" : "Your plan")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(app.appearance.liveAccent)
@@ -32,14 +32,14 @@ struct PremiumDashboardView: View {
             }
             Text(statusLine).font(.subheadline).foregroundStyle(.secondary)
 
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 dashboardCard("Visitor insights", "Coming soon", "chart.bar") { open(.visitors) }
                 dashboardCard("Storage", "\(store.plan.storageGB) GB in the catalogue", "internaldrive") { open(.storage) }
                 dashboardCard("Premium badge", store.plan.shortTitle, "seal") { open(.badge) }
                 dashboardCard("In-Mail", "Coming soon", "envelope") { open(.creator) }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("\(store.plan.shortTitle) includes").font(.headline)
                 TelegramSettingsCard {
                     let included = PremiumFeature.allCases.filter { store.plan.includes($0.minimumPlan) }
@@ -47,19 +47,19 @@ struct PremiumDashboardView: View {
                         Text("Core already includes today’s Modula. Premium only adds.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .padding(16)
+                            .padding(ModulaSpacing.md)
                     } else {
                         ForEach(Array(included.enumerated()), id: \.element.id) { index, feature in
-                            HStack(spacing: 12) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(.primary)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(feature.title).font(.subheadline.weight(.semibold))
                                     Text(catalogueLine(feature)).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, ModulaSpacing.md)
                             .padding(.vertical, 10)
                             if index < included.count - 1 { TelegramDivider() }
                         }
@@ -111,7 +111,7 @@ struct PremiumDashboardView: View {
 
     private func dashboardCard(_ title: String, _ detail: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Image(systemName: symbol).foregroundStyle(.primary)
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
@@ -119,7 +119,7 @@ struct PremiumDashboardView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -168,10 +168,10 @@ struct PremiumFeaturesView: View {
             TelegramSettingsCard {
                 ForEach(Array(PremiumFeature.allCases.enumerated()), id: \.element.id) { index, feature in
                     let included = store.selectedPlan.includes(feature.minimumPlan)
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Image(systemName: included ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(included ? app.appearance.liveAccent : Color.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(feature.title).font(.subheadline.weight(.semibold))
                             Text(included ? "Included" : "From \(feature.minimumPlan.shortTitle)")
                                 .font(.caption)
@@ -179,7 +179,7 @@ struct PremiumFeaturesView: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ModulaSpacing.md)
                     .padding(.vertical, 10)
                     .accessibilityElement(children: .combine)
                     if index < PremiumFeature.allCases.count - 1 { TelegramDivider() }
@@ -207,7 +207,7 @@ struct PremiumManageView: View {
     var body: some View {
         SettingsScrollCanvas {
             PremiumSceneHeader(scene: .sunrise)
-            Text("Manage subscription").font(.largeTitle.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading)
+            ModulaPageTitle(title: "Manage subscription")
             VStack(alignment: .leading, spacing: 6) {
                 Text("Your plan").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 Text(store.plan.title).font(.title3.weight(.semibold))
@@ -218,9 +218,9 @@ struct PremiumManageView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(app.appearance.liveAccent)
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
 
             TelegramSettingsCard {
                 manageRow("Next billing date", "Coming soon", "calendar") {}
@@ -261,24 +261,24 @@ struct PremiumManageView: View {
                 Button {
                     confirming = true
                 } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text("Cancel subscription").font(.body.weight(.semibold))
                         Text("Nothing you own is deleted.").font(.caption)
                     }
                     .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                    .padding(ModulaSpacing.md)
                 }
                 .buttonStyle(.plain)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true, tint: Color.red.opacity(0.2))
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true, tint: Color.red.opacity(0.2))
                 .accessibilityIdentifier("premium.manage.cancel")
             }
 
             if confirming {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text("If you moved to Core").font(.headline)
                     ForEach(PremiumDowngrade.outcomes(from: store.plan, to: .core, usage: PremiumUsage())) { outcome in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(outcome.title).font(.subheadline.weight(.semibold))
                             Text(outcome.detail).font(.caption).foregroundStyle(.secondary)
                         }
@@ -305,16 +305,16 @@ struct PremiumManageView: View {
 
     private func manageRow(_ title: String, _ subtitle: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Image(systemName: symbol).frame(width: 24).foregroundStyle(.primary)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     Text(subtitle).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
@@ -370,13 +370,13 @@ struct PremiumStudioView: View {
             TelegramSettingsCard {
                 ForEach(Array(Self.rows.enumerated()), id: \.offset) { index, row in
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(row).font(.subheadline.weight(.semibold))
                             Text("Coming soon").font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ModulaSpacing.md)
                     .padding(.vertical, 10)
                     if index < Self.rows.count - 1 { TelegramDivider() }
                 }
@@ -424,12 +424,7 @@ struct PremiumStorageView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Storage & Files").font(.largeTitle.weight(.bold)).accessibilityAddTraits(.isHeader)
-                    Text("More room for what matters.").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
+            ModulaPageTitle(title: "Storage & Files", subtitle: "More room for what matters.", spacing: ModulaSpacing.xxs) {
                 Image("SceneStorageCloud").resizable().scaledToFit().frame(width: 120, height: 96).accessibilityHidden(true)
             }
 
@@ -444,7 +439,7 @@ struct PremiumStorageView: View {
                 }
                 .frame(width: 120, height: 120)
                 .accessibilityElement(children: .combine)
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text("Included with \(store.plan.shortTitle)").font(.headline)
                     Text("Cloud usage isn’t reported yet, so the ring shows your allowance, not a guess.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -454,30 +449,30 @@ struct PremiumStorageView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, specular: true)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false, specular: true)
             .accessibilityIdentifier("premium.storage.allowance")
 
             Text("Need more space?").font(.title3.bold())
             Text("Higher storage limits come with Horizon and Studio.").font(.subheadline).foregroundStyle(.secondary)
-            VStack(spacing: 8) {
+            VStack(spacing: ModulaSpacing.xs) {
                 ForEach(Self.rows, id: \.0) { row in
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Image(systemName: row.2)
                             .font(.body.weight(.semibold)).foregroundStyle(.white)
                             .frame(width: 40, height: 40)
-                            .background(row.3.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
+                            .background(row.3.gradient, in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(row.0).font(.subheadline.weight(.semibold))
                             Text(row.1).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text("Coming soon").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     }
-                    .padding(12)
+                    .padding(ModulaSpacing.sm)
                     .frame(minHeight: 64)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -510,8 +505,8 @@ struct PremiumVisitorsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            Text("Visitor insights").font(.largeTitle.weight(.bold)).frame(maxWidth: .infinity, alignment: .leading)
-            Text("Who views your profile.").font(.subheadline).foregroundStyle(.secondary)
+            Text("Visitor insights").modulaType(.hero, shrinks: true).frame(maxWidth: .infinity, alignment: .leading)
+            Text("Who views your profile.").modulaType(.callout, color: .secondary)
             VStack(alignment: .leading, spacing: 6) {
                 Text("Profile visitors").font(.headline)
                 Text("Coming soon").font(.title2.weight(.semibold))
@@ -519,14 +514,14 @@ struct PremiumVisitorsView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             .accessibilityIdentifier("premium.visitors.soon")
 
             if let insights {
                 Text("Activity that is counted").font(.headline)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     SettingsStatChip(label: "Followers", value: insights.totals.followers.formatted(), symbol: "person.2")
                     SettingsStatChip(label: "New followers", value: insights.totals.newFollowers.formatted(), symbol: "person.badge.plus")
                     SettingsStatChip(label: "Likes & reactions", value: (insights.totals.likes + insights.totals.reactions).formatted(), symbol: "heart")
@@ -534,15 +529,27 @@ struct PremiumVisitorsView: View {
                 }
                 SettingsAPIFootnote(text: "From your posts and profile, excluding your own. Not tracked: \(CreatorInsightsView.untrackedLabel(insights.notTracked)).")
             } else if let error {
-                Text(error).font(.footnote).foregroundStyle(.secondary)
+                ModulaNotice(
+                    tone: .error,
+                    message: error,
+                    actionTitle: "Try Again",
+                    action: { Task { await load() } }
+                )
             } else if app.auth.isSignedIn {
-                ProgressView()
+                ModulaSkeletonCards(cards: 2)
             } else {
-                Text("Sign in to load counted activity.").font(.footnote).foregroundStyle(.secondary)
+                ModulaEmptyState(
+                    title: "Sign in for insights",
+                    message: "Sign in to load counted activity.",
+                    symbol: "person.crop.circle",
+                    primaryTitle: "Sign In",
+                    primaryAction: { app.navigation.open(.auth(.login)) },
+                    fillsHeight: false
+                )
             }
             Button("Open insights") { app.navigation.open(.settings(.creator(.insights))) }
-                .font(.body.weight(.semibold))
-                .frame(minHeight: 44)
+                .buttonStyle(.modulaPrimary)
+                .frame(maxWidth: 280)
         }
         .navigationTitle("Visitor insights")
         .navigationBarTitleDisplayMode(.inline)
@@ -604,7 +611,7 @@ struct PremiumCreatorView: View {
             if let route { app.navigation.open(route) }
         } label: {
             HStack {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     Text(soon ? "Coming soon" : "Opens the live screen")
                         .font(.caption)
@@ -615,7 +622,7 @@ struct PremiumCreatorView: View {
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, ModulaSpacing.md)
             .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
@@ -644,7 +651,7 @@ struct PremiumPossibilitiesView: View {
                 possibility(.horizon)
             }
             Text("What you get").font(.headline)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 SettingsFeatureTile(title: "More storage", detail: "Up to \(PremiumPlan.horizon.storageGB) GB in the Horizon catalogue.", symbol: "internaldrive", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Premium tools", detail: "Modules, In-Mail and a membership mark.", symbol: "sparkles", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Deeper insights", detail: "Counted activity is live. Profile visitors are coming soon.", symbol: "chart.bar", tint: app.appearance.liveAccent)
@@ -654,7 +661,7 @@ struct PremiumPossibilitiesView: View {
                 store.selectedPlan = .horizon
                 app.navigation.open(.settings(.premium(.purchase)))
             } label: {
-                VStack(spacing: 2) {
+                VStack(spacing: ModulaSpacing.hairline) {
                     Text("Get Modula Horizon")
                     Text("\(PremiumPricing.priceLine(.horizon, billing: .monthly)) · Sandbox, nothing is charged")
                         .font(.caption)
@@ -693,10 +700,10 @@ struct PremiumPossibilitiesView: View {
             .font(.caption.weight(.semibold))
             .disabled(current && plan == .core)
         }
-        .padding(12)
+        .padding(ModulaSpacing.sm)
         .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
         .modulaGlass(
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous),
+            in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous),
             interactive: false,
             tint: plan == .recommended ? app.appearance.liveAccent.opacity(0.35) : nil,
             specular: plan == .recommended

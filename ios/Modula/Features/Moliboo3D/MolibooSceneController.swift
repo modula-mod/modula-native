@@ -35,6 +35,12 @@ final class MolibooSceneController {
     @ObservationIgnored private(set) var isStopped = false
     @ObservationIgnored private var animationTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var playbacks: [AnimationPlaybackController] = []
+    /// Cached `AnimationResource`s, keyed by "<clipName>#loop" / "<clipName>#once" (audit #10).
+    /// `AnimationResource.generate` used to run on every tap / blink / idle beat; the baked clip
+    /// (source definition + trim from the descriptor) is fixed per controller, so one resource
+    /// per key is enough. The looping wrapper (`.repeat()`) is built fresh at each play from
+    /// the cached base. Cleared in `stop()` with the rest of the animation state.
+    @ObservationIgnored private var animationResources: [String: AnimationResource] = [:]
 
     /// Queued animation work is tracked so `stop()` can cancel it; every body re-checks `isStopped` after sleeping.
     private func spawn(_ body: @escaping @MainActor (MolibooSceneController) async -> Void) {
@@ -84,8 +90,10 @@ final class MolibooSceneController {
             e.scale = [s, s, s]
             e.position = [-bounds.center.x * s, -bounds.min.y * s - 0.05, -bounds.center.z * s]
             Self.attachContactShadow(under: e, on: root)
-            e.generateCollisionShapes(recursive: true)
-            e.components.set(InputTargetComponent())
+            // No generateCollisionShapes / InputTargetComponent (audit #10): taps are whole-stage
+            // SwiftUI gestures (Moliboo3DPreview / LivingStudioView) and nothing in the Moliboo
+            // surfaces hit-tests entities, so per-open shape generation over the whole tree was
+            // pure main-thread cost before the first frame.
             startIdle()
         } catch {
             loadFailed = true
@@ -197,7 +205,17 @@ final class MolibooSceneController {
         guard !isStopped, let c = character, let clip = descriptor.clips[name], let source = c.availableAnimations.first else { return false }
         let fps = Double(descriptor.fps)
         let view = AnimationView(source: source.definition, trimStart: Double(clip.start - 1) / fps, trimEnd: Double(clip.end - 1) / fps)
-        guard let resource = try? AnimationResource.generate(with: view) else { return false }
+        // Reuse the generated resource per (clip, loop): generating on every tap / blink /
+        // idle beat was a repeated main-thread hitch for identical work.
+        let key = loop ? name + "#loop" : name + "#once"
+        let resource: AnimationResource
+        if let cached = animationResources[key] {
+            resource = cached
+        } else {
+            guard let fresh = try? AnimationResource.generate(with: view) else { return false }
+            animationResources[key] = fresh
+            resource = fresh
+        }
         track(c.playAnimation(loop ? resource.repeat() : resource, transitionDuration: 0.12))
         clipsPlayed += 1; if name != "blink" { lastAction = "clip:" + name }   // idle auto-blink must not mask user actions
         return true
@@ -265,6 +283,7 @@ final class MolibooSceneController {
         idleTask?.cancel(); idleTask = nil
         animationTasks.forEach { $0.cancel() }; animationTasks.removeAll()
         playbacks.forEach { $0.stop() }; playbacks.removeAll()
+        animationResources.removeAll()
         equipped.values.forEach { $0.stopAllAnimations(recursive: true) }
         character?.stopAllAnimations(recursive: true)
         root.stopAllAnimations(recursive: true)

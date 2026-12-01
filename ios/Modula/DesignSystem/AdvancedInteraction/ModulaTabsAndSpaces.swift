@@ -137,7 +137,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     private var scrollingRow: some View {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
-                        row(scrolling: true).padding(.horizontal, 2)
+                        row(scrolling: true).padding(.horizontal, ModulaSpacing.hairline)
                     }
                     .contentMargins(.leading, scrollContentInset + bleed.leading, for: .scrollContent)
                     .contentMargins(.trailing, scrollContentInset + bleed.trailing, for: .scrollContent)
@@ -178,7 +178,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     private func row(scrolling: Bool) -> some View {
         ModulaSegmentGlassContainer {
-            HStack(spacing: 2) {
+            HStack(spacing: ModulaSpacing.hairline) {
                 ForEach(segments) { segment in
                     button(segment, scrolling: scrolling)
                         .frame(maxWidth: scrolling ? nil : .infinity)

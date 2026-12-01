@@ -8,6 +8,7 @@ struct PostDetailView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var post: SocialPost?
     @State private var loadError: String?
     @State private var isLoading = true
@@ -54,7 +55,7 @@ struct PostDetailView: View {
             .modulaSheetStyle()
         }
         .fullScreenCover(item: $attachmentViewerItem) { item in
-            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery) { attachmentViewerItem = nil }
+            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText)) { attachmentViewerItem = nil }
         }
         .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Post", role: .destructive) {
@@ -74,7 +75,7 @@ struct PostDetailView: View {
         guard let post else { return [] }
         return post.media
             .map(ModulaPostMapper.attachment)
-            .filter { $0.kind == .image }
+            .filter { $0.kind == .image || $0.kind == .video }
     }
 
     @ViewBuilder
@@ -102,7 +103,7 @@ struct PostDetailView: View {
                 }
         }
         // Skeleton → post crossfades instead of snapping.
-        .animation(.smooth(duration: 0.3), value: post == nil)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: post == nil)
         .modulaSoftScrollEdge()
         .navigationTitle(navigationTitle)
         .toolbar { toolbarContent }
@@ -204,7 +205,7 @@ struct PostDetailView: View {
                 app.navigation.open(.post(postID, reactions > 0 ? .likes : .shares))
                 HapticEngine.shared.play(.navigation)
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: ModulaSpacing.xxs) {
                     Text(reactions > 0 ? "See who liked this" : "See who reposted this")
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold))
                 }
@@ -213,7 +214,7 @@ struct PostDetailView: View {
                 .frame(minHeight: 32)
             }
             .buttonStyle(.plain)
-            .padding(.top, 2)
+            .padding(.top, ModulaSpacing.hairline)
             .accessibilityLabel(post.voiceOverSummary)
         }
     }
@@ -231,7 +232,7 @@ struct PostDetailView: View {
     }
 
     private var skeleton: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack(spacing: 10) {
                 Circle().fill(Color.primary.opacity(0.08)).frame(width: 36, height: 36)
                 VStack(alignment: .leading, spacing: 6) {
@@ -248,7 +249,7 @@ struct PostDetailView: View {
             }
         }
         .redacted(reason: .placeholder)
-        .padding(.top, 12)
+        .padding(.top, ModulaSpacing.sm)
         .accessibilityIdentifier("post.skeleton")
     }
 
@@ -363,7 +364,7 @@ struct PostShareSheet: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     if let author = post.author {
                         Text(author.displayName)
                             .font(.headline.weight(.semibold))
@@ -390,7 +391,7 @@ struct PostShareSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: 48)
                         .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 }
                 .buttonStyle(.plain)
 
@@ -399,7 +400,7 @@ struct PostShareSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(minHeight: 48)
                         .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 }
                 .simultaneousGesture(TapGesture().onEnded {
                     Task { await app.postActions.recordShare(post) }

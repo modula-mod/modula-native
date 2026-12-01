@@ -52,7 +52,7 @@ struct ModulaInlineCamera: View {
                     .accessibilityLabel("Capturing in \(countdown)")
             }
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     control("xmark", label: "Close camera", id: "\(idPrefix).close", action: onClose)
                     Spacer()
                     if camera.isRecording {
@@ -91,7 +91,7 @@ struct ModulaInlineCamera: View {
                                            identifier: { "inline.camera.mode.\($0.rawValue)" })
                         .environment(\.colorScheme, .dark)
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, ModulaSpacing.xs)
                 }
                 HStack {
                     if modes.count == 2 {
@@ -109,13 +109,13 @@ struct ModulaInlineCamera: View {
                     Spacer()
                     Color.clear.frame(width: 120, height: 1)
                 }
-                .padding(.bottom, 4)
+                .padding(.bottom, ModulaSpacing.xxs)
             }
             .padding(10)
         }
         .frame(height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.8) }
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.8) }
         .animation(.snappy, value: camera.isRecording)
         .accessibilityIdentifier(idPrefix)
         .onAppear {
@@ -220,7 +220,7 @@ struct ModulaInlineCamera: View {
     }
 
     private func notice(_ title: String, symbol: String, settings: Bool) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             Image(systemName: symbol).font(.title2)
             Text(title).font(.footnote).multilineTextAlignment(.center)
             if settings {
@@ -330,7 +330,9 @@ private final class ModulaInlineCameraSession: NSObject, ObservableObject, AVCap
         isRecording = true
         recordedSeconds = 0
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            // The owner is gone (sheet/row dismissed mid-recording or playback): stop the run-loop timer too.
+            guard self != nil else { timer.invalidate(); return }
             DispatchQueue.main.async { self?.recordedSeconds += 0.1 }
         }
     }

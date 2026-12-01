@@ -64,6 +64,8 @@ struct ProfileCover: View {
                             Image(uiImage: image)
                                 .resizable()
                                 .scaledToFill()
+                                // Round 8: the cover drifts a few points as you tilt (Full effects only).
+                                .modulaMotionTilt(parallax: 8)
                                 .frame(width: width, height: coverHeight + stretch)
                                 .clipped()
                             // Banner softens as the page scrolls (and a touch while stretching).
@@ -542,6 +544,8 @@ struct ProfileIdentityBlock: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bioExpanded = false
     @State private var premiumStore = PremiumEntitlementStore.shared
+    /// Round 31: tap the handle to copy; it reads "Copied" for a moment.
+    @State private var handleCopied = false
 
     private var bioIsLong: Bool { profile.bio.count > 160 || profile.bio.contains("\n") }
     private var accent: Color { profileAccent ?? app.appearance.liveAccent }
@@ -587,11 +591,21 @@ struct ProfileIdentityBlock: View {
 
             // Handle + pronouns on their own line: nothing overlays it any more.
             HStack(spacing: 6) {
-                Text("@\(profile.handle)")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                Group {
+                    if handleCopied {
+                        Label("Copied", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(accent)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    } else {
+                        Text(ProfileHandleCopy.text(handle: profile.handle))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .transition(.opacity)
+                    }
+                }
+                .font(.subheadline.weight(.medium))
+                .onTapGesture { copyHandle() }
                 if let pronouns = profile.pronouns, !pronouns.isEmpty {
                     Text("·").foregroundStyle(.tertiary)
                     Text(pronouns)
@@ -614,6 +628,7 @@ struct ProfileIdentityBlock: View {
                     ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
                 }
             }
+            .accessibilityAction(named: "Copy handle") { copyHandle() }
             .accessibilityIdentifier("profile.handle")
             }
 
@@ -628,7 +643,7 @@ struct ProfileIdentityBlock: View {
 
             if part != .name, !profile.bio.isEmpty {
                 // Links, #hashtags and @mentions in the bio are live.
-                Text(PostTextLinks.attributed(profile.bio))
+                Text(ProfileBioCache.attributed(profile.bio))
                     .font(.body)
                     .foregroundStyle(.primary)
                     .tint(accent)
@@ -671,6 +686,16 @@ struct ProfileIdentityBlock: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.identity")
     }
+
+    private func copyHandle() {
+        UIPasteboard.general.string = ProfileHandleCopy.text(handle: profile.handle)
+        HapticEngine.shared.play(.confirmation)
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { handleCopied = true }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(ProfileHandleCopy.confirmSeconds))
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { handleCopied = false }
+        }
+    }
 }
 
 // MARK: - Actions / counts
@@ -699,7 +724,7 @@ struct ProfileActionsRow: View {
     }
 
     private var metricRow: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 2 : (showsModules ? 4 : 3)), spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ModulaSpacing.xs), count: dynamicTypeSize.isAccessibilitySize ? 2 : (showsModules ? 4 : 3)), spacing: ModulaSpacing.xs) {
             metric(
                 value: profile.postCount,
                 label: "Posts",
@@ -775,6 +800,15 @@ struct ProfileActionsRow: View {
             }
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+        // Round 31: hold a count for the exact number (compact counts round, e.g. 12.4K).
+        .contextMenu {
+            let exact = ProfileCountExact.text(value, label: label)
+            Button(exact, systemImage: "number") {
+                UIPasteboard.general.string = "\(value)"
+                HapticEngine.shared.play(.confirmation)
+            }
+            Button("Open \(label)", systemImage: "arrow.up.right") { action() }
+        }
         .accessibilityLabel(ProfileCountFormatter.accessibility(value, noun: accessibilityNoun))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -887,12 +921,12 @@ struct ProfileAboutGrid: View {
         if dynamicTypeSize.isAccessibilitySize {
             return [GridItem(.flexible())]
         }
-        return [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return ModulaGrid.columns(2, spacing: ModulaSpacing.gutter)
     }
 
     var body: some View {
         if !rows.isEmpty {
-            LazyVGrid(columns: columns, spacing: 14) {
+            LazyVGrid(columns: columns, spacing: ModulaSpacing.gutter) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     VStack(alignment: .leading, spacing: 3) {
                         Text(row.0)
@@ -1258,6 +1292,7 @@ struct ProfileHighlightsRow: View {
     var reorderable = false
     var orderKey = ""
     @AppStorage("profile.highlightOrder.v1") private var orderRaw = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var savedOrder: [String] {
         guard !orderKey.isEmpty,
@@ -1269,7 +1304,8 @@ struct ProfileHighlightsRow: View {
     private var ordered: [ProfileHighlightItem] {
         let order = savedOrder
         guard reorderable, !order.isEmpty else { return items }
-        let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        // Saved orders can hold a repeated id (e.g. a highlight returned twice); keep the first.
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         // "+ New" stays first; known highlights follow your order; new ones go after.
         return items.enumerated().sorted { a, b in
             let ra = a.element.id == "new" ? -1 : (rank[a.element.id] ?? order.count + a.offset)
@@ -1288,20 +1324,37 @@ struct ProfileHighlightsRow: View {
         var map = (orderRaw.data(using: .utf8)).flatMap { try? JSONDecoder().decode([String: [String]].self, from: $0) } ?? [:]
         map[orderKey] = ids
         if let data = try? JSONEncoder().encode(map), let text = String(data: data, encoding: .utf8) {
-            withAnimation(.snappy) { orderRaw = text }
+            withAnimation(reduceMotion ? nil : .snappy) { orderRaw = text }
         }
         HapticEngine.shared.play(.selection)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Highlights")
-                .font(.headline)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Highlights")
+                    .font(.headline)
+                // Round 27: unopened story highlights.
+                let fresh = ProfileHighlightSeen.shared.newCount(items)
+                if fresh > 0 {
+                    Text(verbatim: "\(fresh) new")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .modulaGlass(in: Capsule())
+                        .transition(.opacity)
+                        .accessibilityIdentifier("profile.highlights.new")
+                }
+            }
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(ordered) { item in
                         Button {
                             HapticEngine.shared.play(.selection)
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                                ProfileHighlightSeen.shared.markSeen(item.id)
+                            }
                             item.action()
                         } label: {
                             VStack(spacing: 6) {
@@ -1309,7 +1362,9 @@ struct ProfileHighlightsRow: View {
                                 Text(item.title)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                                     .frame(width: 72)
                             }
                         }
@@ -1319,9 +1374,20 @@ struct ProfileHighlightsRow: View {
                                 Button("Move to Front", systemImage: "arrow.left.to.line") { move(item.id, by: .min) }
                                 Button("Move Left", systemImage: "arrow.left") { move(item.id, by: -1) }
                                 Button("Move Right", systemImage: "arrow.right") { move(item.id, by: 1) }
+                                Button("Move to End", systemImage: "arrow.right.to.line") { move(item.id, by: items.count) }
                             }
                         }
+                        // Round 11: drag a highlight onto another to drop it there (own profile).
+                        .modifier(ProfileHighlightDragReorder(enabled: reorderable && item.id != "new" && items.count > 2, id: item.id) { dragged in
+                            place(dragged, at: item.id)
+                        })
                         .accessibilityLabel(item.title)
+                        .accessibilityActions {
+                            if reorderable, item.id != "new", items.count > 2 {
+                                Button("Move left") { move(item.id, by: -1) }
+                                Button("Move right") { move(item.id, by: 1) }
+                            }
+                        }
                         .accessibilityIdentifier("profile.highlight.\(item.id)")
                     }
                 }
@@ -1335,9 +1401,17 @@ struct ProfileHighlightsRow: View {
         .accessibilityIdentifier("profile.highlights")
     }
 
+    /// Round 11: drop `id` where `targetID` sits (before it when moving left, after when right).
+    private func place(_ id: String, at targetID: String) {
+        let ids = ordered.map(\.id).filter { $0 != "new" }
+        guard id != targetID, let from = ids.firstIndex(of: id), let to = ids.firstIndex(of: targetID) else { return }
+        move(id, by: to - from)
+    }
+
     @ViewBuilder
     private func bubble(_ item: ProfileHighlightItem) -> some View {
         let live = item.imageURL != nil
+        let unseen = live && !ProfileHighlightSeen.shared.isSeen(item.id)
         Group {
             if let url = item.imageURL {
                 ModulaAvatar(initials: item.initials, url: url, size: 58)
@@ -1356,10 +1430,35 @@ struct ProfileHighlightsRow: View {
         .padding(4)
         .overlay(
             Circle().strokeBorder(
-                tint.opacity(live ? 0.95 : 0.4),
-                style: StrokeStyle(lineWidth: live ? 2.5 : 1.5, dash: live ? [] : [4, 3])
+                // Round 27: opened highlights settle to a quiet grey ring.
+                live && !unseen ? Color.secondary.opacity(0.45) : tint.opacity(live ? 0.95 : 0.4),
+                style: StrokeStyle(lineWidth: unseen ? 2.5 : 1.5, dash: live ? [] : [4, 3])
             )
         )
+    }
+}
+
+/// Round 11: drag-and-drop reordering for highlights. Off (no drag source) unless enabled, so
+/// other people's profiles and the "+ New" bubble behave exactly as before.
+private struct ProfileHighlightDragReorder: ViewModifier {
+    let enabled: Bool
+    let id: String
+    let onDrop: (String) -> Void
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .draggable(id)
+                .dropDestination(for: String.self) { ids, _ in
+                    guard let dragged = ids.first, dragged != id else { return false }
+                    onDrop(dragged)
+                    return true
+                } isTargeted: { targeted = $0 }
+                .scaleEffect(targeted ? 1.08 : 1)
+        } else {
+            content
+        }
     }
 }
 
@@ -2744,10 +2843,7 @@ struct ProfileAvatarOverlayEditor: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(alignment: .top) {
-            Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
-                .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
-        }
+        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.4).padding(.top, -16) }
         .accessibilityIdentifier("profile.frames.apply")
     }
 
@@ -2791,15 +2887,7 @@ struct ProfileAvatarOverlayEditor: View {
                     .onChange(of: building) { _, value in
                         if value.count > 60 { building = String(value.prefix(60)) }
                     }
-                if !building.isEmpty {
-                    Button {
-                        building = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear status")
-                }
+                ModulaClearFieldButton(isVisible: !building.isEmpty, title: "Clear status") { building = "" }
             }
             .padding(.horizontal, 16)
             .frame(height: 46)

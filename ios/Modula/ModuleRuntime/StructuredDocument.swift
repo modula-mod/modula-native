@@ -444,9 +444,9 @@ struct StructuredDocumentEditor: View {
                 let stack = document.blocks.count > 40
                 Group {
                     if stack {
-                        LazyVStack(alignment: .leading, spacing: 8) { blockList(document) }
+                        LazyVStack(alignment: .leading, spacing: ModulaSpacing.xs) { blockList(document) }
                     } else {
-                        VStack(alignment: .leading, spacing: 8) { blockList(document) }
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xs) { blockList(document) }
                     }
                 }
             }
@@ -477,7 +477,7 @@ struct StructuredDocumentEditor: View {
 
     private var commandBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ForEach(["bold", "italic", "heading", "list", "quote"], id: \.self) { command in
                     Button(command.capitalized) { apply(command == "list" ? "bulletList" : command) }
                         .buttonStyle(.modulaSecondary)
@@ -499,7 +499,7 @@ struct StructuredDocumentEditor: View {
         let id = document.blockID(block)
         let type = document.blockType(block)
         if document.canEdit(block) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 if !focusedPresentation || type != "paragraph" {
                     Text(type.replacingOccurrences(of: "-", with: " ").capitalized)
                         .font(.caption2.weight(.semibold))
@@ -534,7 +534,7 @@ struct StructuredDocumentEditor: View {
                     .frame(minHeight: 44)
                     if focusedPresentation && type == "paragraph" && document.visibleText(block).isEmpty {
                         Text(placeholder).foregroundStyle(.tertiary)
-                            .padding(.leading, 5).padding(.top, 8)
+                            .padding(.leading, 5).padding(.top, ModulaSpacing.xs)
                             .allowsHitTesting(false)
                     }
                 }
@@ -546,7 +546,7 @@ struct StructuredDocumentEditor: View {
                 }
             }
         } else {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Label("Unsupported \(type) preserved", systemImage: "square.dashed")
                     .font(.subheadline.weight(.semibold))
                 Text(document.visibleText(block).isEmpty ? "This block is preserved and was not converted." : document.visibleText(block))
@@ -652,17 +652,17 @@ struct StructuredDocumentReader: View {
         case "heading":
             content.font((block["level"]?.int ?? 2) <= 2 ? .title2.weight(.semibold) : .headline)
         case "quote":
-            content.font(.body).italic().padding(.leading, 12)
+            content.font(.body).italic().padding(.leading, ModulaSpacing.sm)
                 .overlay(alignment: .leading) { Rectangle().fill(.tint).frame(width: 2) }
         case "code":
-            content.font(.system(.body, design: .monospaced)).padding(12)
+            content.font(.system(.body, design: .monospaced)).padding(ModulaSpacing.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
         case "bullet-list", "numbered-list", "checklist":
             if let items = block["items"]?.array, items.allSatisfy({ $0.string != nil }) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
                             Text(type == "numbered-list" ? "\(index + 1)." : type == "checklist" ? ((block["checked"]?.array?.indices.contains(index) == true && block["checked"]?.array?[index].bool == true) ? "☑" : "□") : "•")
                                 .foregroundStyle(.secondary)
                             Text(item.string ?? "").font(.body)

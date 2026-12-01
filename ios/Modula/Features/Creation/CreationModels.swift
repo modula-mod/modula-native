@@ -387,7 +387,7 @@ enum CreationEntityParser {
     }
 
     static func firstURL(in text: String) -> URL? {
-        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        let detector = ModulaLinkDetector.shared
         let range = NSRange(text.startIndex..., in: text)
         guard let match = detector?.firstMatch(in: text, options: [], range: range), let url = match.url else {
             return nil

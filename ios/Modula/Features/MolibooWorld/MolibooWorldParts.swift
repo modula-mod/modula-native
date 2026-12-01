@@ -233,14 +233,14 @@ struct MolibooStatusPanel: View {
         let now = Date()
         let streak = life.currentStreak(at: now)
         let done = life.checkedIn(on: now)
-        VStack(spacing: 16) {
-            HStack(spacing: 4) {
+        VStack(spacing: ModulaSpacing.md) {
+            HStack(spacing: ModulaSpacing.xxs) {
                 MolibooNeedRing(label: "Mood", value: state.mood, symbol: "heart.fill", tint: .pink)
                 MolibooNeedRing(label: "Energy", value: state.energy, symbol: "bolt.fill", tint: Color(red: 0.95, green: 0.70, blue: 0.10))
                 MolibooNeedRing(label: "Clean", value: state.cleanliness, symbol: "drop.fill", tint: Color(red: 0.24, green: 0.62, blue: 0.90))
                 MolibooNeedRing(label: "Full", value: 100 - state.hunger, symbol: "fork.knife", tint: Color(red: 0.95, green: 0.55, blue: 0.30))
             }
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 Text("Lv \(state.bondLevel)")
                     .font(.caption.weight(.bold)).monospacedDigit()
                     .foregroundStyle(.white)
@@ -278,8 +278,8 @@ struct MolibooStatusPanel: View {
                 .accessibilityHint(done ? "Already checked in today" : "Daily check-in, adds bond")
             }
         }
-        .padding(16)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .padding(ModulaSpacing.md)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
         .accessibilityIdentifier("care.status")
     }
 }
@@ -326,8 +326,8 @@ struct MolibooActionTile: View {
                 .lineLimit(1).frame(height: 14)
             }
             .frame(maxWidth: .infinity).frame(height: 116)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -361,22 +361,22 @@ struct MolibooMomentsList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if moments.isEmpty {
-                Text("Your moments together will show up here.").font(.footnote).foregroundStyle(.secondary).padding(16)
+                Text("Your moments together will show up here.").font(.footnote).foregroundStyle(.secondary).padding(ModulaSpacing.md)
             }
             ForEach(Array(moments.prefix(limit).enumerated()), id: \.element.id) { i, m in
                 if i > 0 { Divider().padding(.leading, 52) }
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     Image(systemName: m.symbol).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                         .frame(width: 28, height: 28).background(Circle().fill(Color.primary.opacity(0.06)))
                     Text(m.text).font(.subheadline).foregroundStyle(.primary).lineLimit(1)
                     Spacer(minLength: 8)
                     Text(m.date, style: .relative).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
+                .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 10)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("care.moments")
     }
 }
@@ -399,7 +399,7 @@ struct MolibooCareSheet: View {
                         if let img = MolibooPortrait.image(for: characterID) {
                             Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 72, height: 72)
                         }
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                             Text(name).font(.title2.weight(.bold))
                             Label(s.emotion.label, systemImage: s.emotion.symbol)
                                 .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
@@ -431,11 +431,11 @@ struct MolibooStickerSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     if let kind {
                         Text("\(MolibooStickerExpression.all.count) stickers · tap to copy, then paste in any chat.")
                             .font(.subheadline).foregroundStyle(.secondary)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 10)], spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                             ForEach(MolibooStickerExpression.all) { e in
                                 Button {
                                     let ok = MolibooStickerExpression.copy(kind: kind, e)
@@ -443,8 +443,8 @@ struct MolibooStickerSheet: View {
                                     notify(ok ? "\(e.label) sticker copied" : "Couldn't make that sticker")
                                 } label: {
                                     MolibooStickerArt(kind: kind, expression: e, size: 100)
-                                        .padding(4)
-                                        .background(kind.palette.mid.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                        .padding(ModulaSpacing.xxs)
+                                        .background(kind.palette.mid.opacity(0.12), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                                 }
                                 .buttonStyle(MolibooSpringPressStyle())
                                 .accessibilityLabel("\(name) \(e.label) sticker")
@@ -452,7 +452,7 @@ struct MolibooStickerSheet: View {
                             }
                         }
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                             ForEach(moods, id: \.self) { m in
                                 Button { copy(m) } label: { sticker(m).frame(width: 96, height: 96) }
                                     .buttonStyle(MolibooSpringPressStyle())
@@ -556,39 +556,7 @@ struct MolibooFamilyTitle: View {
     }
 }
 
-/// Progressive top blur for the pinned Moliboo header: a real material blur whose strength fades out below the
-/// header (masked gradient), plus a light background wash so text under the wordmark never reads through.
-/// Extends into the status bar and a little below the header so content fades rather than cutting off.
-/// Reduce Transparency: an opaque background fade instead of blur.
-struct MolibooProgressiveHeaderBlur: View {
-    /// `.top` for the pinned header, `.bottom` for the sticky composer (gradients flip).
-    var edge: VerticalEdge = .top
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    var body: some View {
-        ZStack {
-            if reduceTransparency {
-                Rectangle().fill(Color(uiColor: .systemBackground))
-                    .mask(fade([(0, 1), (0.7, 1), (1, 0)]))
-            } else {
-                Rectangle().fill(.regularMaterial)
-                    .mask(fade([(0, 1), (0.55, 1), (0.8, 0.55), (1, 0)]))
-                Rectangle().fill(.ultraThinMaterial)
-                    .mask(fade([(0, 1), (0.75, 1), (1, 0)]))
-                Rectangle().fill(Color(uiColor: .systemBackground).opacity(scheme == .dark ? 0.72 : 0.66))
-                    .mask(fade([(0, 1), (0.5, 0.9), (0.85, 0.25), (1, 0)]))
-            }
-        }
-        .padding(edge == .top ? .bottom : .top, -36)
-        .ignoresSafeArea(edges: edge == .top ? .top : .bottom)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-    private func fade(_ stops: [(CGFloat, Double)]) -> LinearGradient {
-        LinearGradient(stops: stops.map { .init(color: .black.opacity($0.1), location: $0.0) },
-                       startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top)
-    }
-}
+// Round 20: MolibooProgressiveHeaderBlur was replaced by the shared `ModulaEdgeBlur`.
 
 // MARK: - Daily goals + week strip
 
@@ -619,7 +587,7 @@ struct MolibooGoalsCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ForEach(goals) { g in
                     Label(g.action.title, systemImage: g.done ? "checkmark.circle.fill" : g.action.symbol)
                         .font(.caption.weight(.semibold))
@@ -632,7 +600,7 @@ struct MolibooGoalsCard: View {
             }
             HStack(spacing: 0) {
                 ForEach(week) { d in
-                    VStack(spacing: 4) {
+                    VStack(spacing: ModulaSpacing.xxs) {
                         Text(d.date.formatted(.dateTime.weekday(.narrow))).font(.caption2).foregroundStyle(.secondary)
                         Image(systemName: d.checked ? "flame.fill" : "circle")
                             .font(.system(size: d.checked ? 15 : 9, weight: .semibold))
@@ -645,8 +613,8 @@ struct MolibooGoalsCard: View {
                 }
             }
         }
-        .padding(16)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .padding(ModulaSpacing.md)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
         .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.75), value: done)
         .accessibilityIdentifier("care.goals")
     }
@@ -686,26 +654,26 @@ struct MolibooFeelingRow: View {
                     .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))): \(f?.label ?? "no entry")")
                 }
             }
-            .padding(.vertical, 8)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false)
+            .padding(.vertical, ModulaSpacing.xs)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
             .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.7), value: feelingsRaw)
             .accessibilityIdentifier("care.feelings.week")
         }
     }
 
     private var row: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             ForEach(MolibooFeeling.allCases) { f in
                 Button {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.55)) { picked = f }
                     select(f)
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: ModulaSpacing.xxs) {
                         Text(f.emoji).font(.system(size: 28)).scaleEffect(picked == f ? 1.18 : 1)
                         Text(f.label).font(.caption2.weight(.semibold)).foregroundStyle(picked == f ? .primary : .secondary)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("I feel \(f.label.lowercased())")
@@ -731,20 +699,20 @@ enum MolibooMiniGame: String, Identifiable, CaseIterable {
 struct MolibooGamesRow: View {
     let open: (MolibooMiniGame) -> Void
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             ForEach(MolibooMiniGame.allCases) { g in
                 Button { open(g) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: g.symbol).font(.headline).foregroundStyle(.white)
                             .frame(width: 38, height: 38).background(Circle().fill(g.tint.gradient))
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(g.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             Text(g.subtitle).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(12).frame(maxWidth: .infinity, minHeight: 72)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+                    .padding(ModulaSpacing.sm).frame(maxWidth: .infinity, minHeight: 72)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.96))
                 .accessibilityIdentifier("care.game.\(g.rawValue)")
@@ -773,11 +741,11 @@ private struct MolibooGameChrome<Content: View>: View {
             ZStack {
                 content.opacity(finished ? 0.25 : 1).allowsHitTesting(!finished)
                 if finished {
-                    VStack(spacing: 12) {
+                    VStack(spacing: ModulaSpacing.sm) {
                         Text(resultLine).font(.headline).multilineTextAlignment(.center)
                         HStack(spacing: 10) {
                             Button("Play again", action: restart)
-                                .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(height: 44)
+                                .font(.subheadline.weight(.semibold)).padding(.horizontal, ModulaLayout.contentInset).frame(height: 44)
                                 .modulaGlass(in: Capsule(), interactive: true)
                             Button { finish(); dismiss() } label: {
                                 Text("Done").font(.subheadline.weight(.semibold)).foregroundStyle(Color(uiColor: .systemBackground))
@@ -787,7 +755,7 @@ private struct MolibooGameChrome<Content: View>: View {
                         .buttonStyle(.plain)
                     }
                     .padding(20)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
                 }
             }
@@ -804,6 +772,9 @@ private struct FallingTreat: Identifiable {
     let born: Date
     let duration: Double
     let symbol: String
+    /// About one in ten treats is a golden star worth 3 (falls a little faster).
+    var golden = false
+    var points: Int { golden ? 3 : 1 }
 }
 
 /// Tap falling treats for 20 seconds. Under Reduce Motion treats pop in place and fade instead of falling.
@@ -816,12 +787,14 @@ struct MolibooTreatCatchGame: View {
     @State private var started = Date()
     @State private var running = true
     @State private var round = 0
+    /// Set when the round beats the stored best (a tie with the old best is not "New best!").
+    @State private var newBest = false
     private static let length: Double = 20
     private static let symbols = ["carrot.fill", "birthday.cake.fill", "leaf.fill", "star.fill", "heart.fill"]
 
     var body: some View {
         MolibooGameChrome(game: .treats, status: "\(score) caught", finished: !running,
-                          resultLine: score > 0 && score >= best ? "New best! \(score) treats" : "\(score) treats · best \(best)",
+                          resultLine: newBest ? "New best! \(score) treats" : "\(score) treats · best \(best)",
                           finish: { finish(score) }, restart: restart) {
             GeometryReader { g in
                 TimelineView(.animation(paused: !running)) { ctx in
@@ -835,14 +808,15 @@ struct MolibooTreatCatchGame: View {
                             let p: Double = min(1, ctx.date.timeIntervalSince(t.born) / t.duration)
                             let y: CGFloat = reduceMotion ? restingY(t, height: g.size.height) : 30 + CGFloat(p) * (g.size.height - 30)
                             Button { catchTreat(t) } label: {
-                                Image(systemName: t.symbol).font(.system(size: 30, weight: .semibold))
-                                    .foregroundStyle(Color(red: 0.96, green: 0.58, blue: 0.42).gradient)
+                                Image(systemName: t.symbol).font(.system(size: t.golden ? 34 : 30, weight: .semibold))
+                                    .foregroundStyle(t.golden ? Color(red: 1.0, green: 0.78, blue: 0.22).gradient : Color(red: 0.96, green: 0.58, blue: 0.42).gradient)
+                                    .shadow(color: t.golden ? Color(red: 1.0, green: 0.78, blue: 0.22).opacity(0.7) : .clear, radius: t.golden ? 8 : 0)
                                     .frame(width: 56, height: 56).contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                             .opacity(reduceMotion ? 1 - p : 1)
                             .position(x: t.x * (g.size.width - 56) + 28, y: y)
-                            .accessibilityLabel("Treat")
+                            .accessibilityLabel(t.golden ? "Golden treat, 3 points" : "Treat")
                         }
                     }
                 }
@@ -862,7 +836,8 @@ struct MolibooTreatCatchGame: View {
     private func catchTreat(_ t: FallingTreat) {
         guard running, let i = treats.firstIndex(where: { $0.id == t.id }) else { return }
         treats.remove(at: i)
-        withAnimation(.snappy) { score += 1 }
+        if t.golden { HapticEngine.shared.play(.success) }
+        withAnimation(reduceMotion ? nil : .snappy) { score += t.points }
     }
 
     private func spawnLoop() async {
@@ -870,20 +845,23 @@ struct MolibooTreatCatchGame: View {
             let elapsed = Date().timeIntervalSince(started)
             if elapsed >= Self.length {
                 running = false; treats.removeAll()
-                if score > best { best = score }
+                newBest = score > best
+                if newBest { best = score }
                 return
             }
             let now = Date()
             treats.removeAll { now.timeIntervalSince($0.born) > $0.duration }
             // Gets a little faster as the round goes on.
             let duration = max(1.4, 2.8 - elapsed * 0.06) * (reduceMotion ? 0.8 : 1)
-            treats.append(FallingTreat(x: .random(in: 0...1), born: now, duration: duration, symbol: Self.symbols.randomElement() ?? "star.fill"))
+            let golden = Int.random(in: 0..<10) == 0
+            treats.append(FallingTreat(x: .random(in: 0...1), born: now, duration: golden ? duration * 0.8 : duration,
+                                       symbol: golden ? "star.circle.fill" : (Self.symbols.randomElement() ?? "star.fill"), golden: golden))
             try? await Task.sleep(for: .milliseconds(Int(max(380, 700 - elapsed * 15))))
         }
     }
 
     private func restart() {
-        treats = []; score = 0; started = Date(); running = true; round += 1
+        treats = []; score = 0; started = Date(); running = true; newBest = false; round += 1
     }
 }
 
@@ -897,6 +875,9 @@ struct MolibooMemoryGame: View {
     @State private var matched: Set<Int> = []
     @State private var moves = 0
     @State private var busy = false
+    @State private var newBest = false
+    /// Bumped on restart so a pending flip-back from the previous deal can't touch the new one.
+    @State private var dealID = 0
     private static let symbols = ["carrot.fill", "heart.fill", "star.fill", "moon.fill", "leaf.fill", "music.note"]
     private static func deal() -> [String] { (symbols + symbols).shuffled() }
     private var done: Bool { matched.count == cards.count }
@@ -905,14 +886,14 @@ struct MolibooMemoryGame: View {
 
     var body: some View {
         MolibooGameChrome(game: .match, status: "\(moves) moves", finished: done,
-                          resultLine: bestMoves == moves ? "New best! \(moves) moves" : "\(moves) moves · best \(bestMoves)",
+                          resultLine: newBest ? "New best! \(moves) moves" : "\(moves) moves · best \(bestMoves)",
                           finish: { finish(score) }, restart: restart) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+            LazyVGrid(columns: ModulaGrid.columns(3, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 ForEach(cards.indices, id: \.self) { i in
                     let up = faceUp.contains(i) || matched.contains(i)
                     Button { flip(i) } label: {
                         ZStack {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                 .fill(up ? AnyShapeStyle(Color.primary.opacity(0.06)) : AnyShapeStyle(Color(red: 0.45, green: 0.45, blue: 0.85).gradient))
                             Image(systemName: up ? cards[i] : "questionmark")
                                 .font(.system(size: 26, weight: .semibold))
@@ -941,17 +922,19 @@ struct MolibooMemoryGame: View {
         let pair = Array(faceUp)
         if cards[pair[0]] == cards[pair[1]] {
             matched.formUnion(pair); faceUp.removeAll()
-            if done, bestMoves == 0 || moves < bestMoves { bestMoves = moves }
+            if done, bestMoves == 0 || moves < bestMoves { newBest = true; bestMoves = moves }
         } else {
             busy = true
+            let current = dealID
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(750))
+                guard current == dealID else { return }
                 faceUp.removeAll(); busy = false
             }
         }
     }
 
     private func restart() {
-        cards = Self.deal(); faceUp = []; matched = []; moves = 0; busy = false
+        cards = Self.deal(); faceUp = []; matched = []; moves = 0; busy = false; newBest = false; dealID += 1
     }
 }

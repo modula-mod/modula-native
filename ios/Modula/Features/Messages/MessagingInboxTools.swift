@@ -41,7 +41,7 @@ enum MessageDeliveryTicks {
         if delivery == .failed {
             EmptyView()
         } else if delivery == .sending {
-            HStack(spacing: 4) {
+            HStack(spacing: ModulaSpacing.xxs) {
                 ProgressView().controlSize(.mini)
                 Text("Sending…").font(.caption2).foregroundStyle(.secondary)
             }
@@ -52,6 +52,8 @@ enum MessageDeliveryTicks {
                     Text(label).font(.caption2).foregroundStyle(delivery == .read && showRead ? accent : Color.secondary)
                 }
             }
+            // Round 28: a single pop when the message is read.
+            .modifier(MessageReadPop(isRead: delivery == .read && showRead))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("messages.bubble.status")
         }
@@ -305,42 +307,71 @@ struct ConversationSearchBar: View {
     var onPrevious: () -> Void
     var onNext: () -> Void
     var onClose: () -> Void
+    /// Compact one-line status for server history (never a large empty card).
+    var historyCaption: String? = nil
+    var historyLoading = false
     @FocusState private var focused: Bool
-    @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                MessagesGlassSearchField(text: $query, prompt: "Search this chat")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: ModulaSpacing.xxs) {
+                MessagesGlassSearchField(text: $query, prompt: "Search this chat", showsClear: false)
                     .focused($focused)
                 if total > 0 {
                     Text("\(index + 1)/\(total)")
-                        .font(.caption.monospacedDigit())
+                        .font(.caption.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 40)
-                    Button(action: onPrevious) { Image(systemName: "chevron.up") }
-                        .frame(width: 36, height: 36)
-                        .accessibilityLabel("Previous match")
-                    Button(action: onNext) { Image(systemName: "chevron.down") }
-                        .frame(width: 36, height: 36)
-                        .accessibilityLabel("Next match")
+                        .fixedSize()
+                        .accessibilityLabel("Match \(index + 1) of \(total)")
                 }
-                Button(action: onClose) { Image(systemName: "xmark") }
-                    .frame(width: 36, height: 36)
-                    .accessibilityLabel("Close search")
+                Button(action: onPrevious) { Image(systemName: "chevron.up") }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .disabled(total == 0)
+                    .accessibilityLabel("Previous match")
+                Button(action: onNext) { Image(systemName: "chevron.down") }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .disabled(total == 0)
+                    .accessibilityLabel("Next match")
+                Menu {
+                    ForEach(MessageThreadSearchScope.allCases) { item in
+                        Button {
+                            scope = item
+                        } label: {
+                            if scope == item {
+                                Label(item.title, systemImage: "checkmark")
+                            } else {
+                                Text(item.title)
+                            }
+                        }
+                        .accessibilityIdentifier("messages.thread-search.scope.\(item.title)")
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Search filters, \(scope.title)")
+                .accessibilityIdentifier("messages.thread-search.filters")
+                Button("Cancel", action: onClose)
+                    .font(.body.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("Cancel search")
             }
-            ModulaSegmentedControl(segments: MessageThreadSearchScope.allCases.map { .init(id: $0, title: $0.title) },
-                                   selection: $scope, compact: true, accessibilityLabel: "Search in",
-                                   identifier: { "messages.thread-search.scope.\($0.title)" })
-            Text(app.messaging.capabilities.historySearch
-                 ? "Also searching your full history on the server."
-                 : "Search covers the messages loaded on this device.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let historyCaption, !historyCaption.isEmpty {
+                HStack(spacing: 8) {
+                    if historyLoading { ProgressView().controlSize(.small) }
+                    Text(historyCaption)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("messages.thread.search.historyCaption")
+            }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.vertical, 8)
+        .padding(.vertical, ModulaSpacing.xs)
         .onAppear { focused = true }
         .accessibilityIdentifier("messages.thread.search")
     }
@@ -355,7 +386,7 @@ struct MessageRecentTokensRow: View {
     var body: some View {
         if !tokens.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(tokens, id: \.self) { token in
                         Button {
                             onPick(token)
@@ -373,7 +404,7 @@ struct MessageRecentTokensRow: View {
                 .padding(.horizontal, ModulaLayout.contentInset)
             }
             .modulaHorizontalRail()
-            .padding(.bottom, 4)
+            .padding(.bottom, ModulaSpacing.xxs)
             .accessibilityIdentifier("messages.recentTokens")
         }
     }
@@ -416,7 +447,7 @@ struct MessageReactionPickerSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     TextField("Type or paste an emoji", text: $typed)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -425,7 +456,7 @@ struct MessageReactionPickerSheet: View {
                     Button("Add", action: submitTyped)
                         .disabled(extractedEmoji == nil)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 .padding(.vertical, 10)
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
@@ -443,7 +474,7 @@ struct MessageReactionPickerSheet: View {
                             .accessibilityLabel(item.1.split(separator: " ").first.map(String.init) ?? item.0)
                         }
                     }
-                    .padding(16)
+                    .padding(ModulaSpacing.md)
                 }
             }
             .navigationTitle("Reactions")
@@ -487,7 +518,7 @@ struct MessageReplyStack: View {
             Text(count == 1 ? "1 reply" : "\(count) replies")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .frame(minHeight: 28)
+                .frame(minHeight: 44)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Shows the replies loaded in this chat")
@@ -517,23 +548,52 @@ struct MessageSelectionBar: View {
     let count: Int
     var onCopy: () -> Void
     var onForward: () -> Void
+    var onDelete: () -> Void
+    var onStar: () -> Void
     var onCancel: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button("Cancel", action: onCancel)
-            Spacer()
+        VStack(spacing: 10) {
             Text(count == 1 ? "1 selected" : "\(count) selected")
                 .font(.subheadline.weight(.semibold))
-            Spacer()
-            Button("Copy", action: onCopy)
-                .disabled(count == 0)
-            Button("Forward", action: onForward)
-                .disabled(count == 0)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 0) {
+                action("Copy", "doc.on.doc", onCopy)
+                action("Forward", "arrowshape.turn.up.right", onForward)
+                action("Delete", "trash", onDelete, destructive: true)
+                action("Star", "star", onStar)
+            }
         }
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .frame(minHeight: 48)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .accessibilityAction(.escape, onCancel)
         .accessibilityIdentifier("messages.selection.bar")
+    }
+
+    private func action(_ title: String, _ symbol: String, _ run: @escaping () -> Void, destructive: Bool = false) -> some View {
+        Button(action: run) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28, height: 28)
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .fixedSize()
+            }
+            .foregroundStyle(destructive ? Color.red : Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(count == 0)
+        .accessibilityLabel(title)
     }
 }
 
@@ -590,6 +650,7 @@ final class ChatLockStore {
 
 /// Glass cover over a locked chat until Face ID / passcode succeeds.
 struct ChatLockOverlay: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let conversationID: ConversationID
     let title: String
     @State private var failed = false
@@ -614,7 +675,7 @@ struct ChatLockOverlay: View {
                     .transition(.opacity)
             }
         }
-        .padding(32)
+        .padding(ModulaSpacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.ultraThinMaterial)
         .background(Color(uiColor: .systemBackground).opacity(0.55))
@@ -626,7 +687,7 @@ struct ChatLockOverlay: View {
     private func attempt() {
         Task {
             let ok = await ChatLockStore.shared.unlock(conversationID)
-            withAnimation(.snappy) { failed = !ok }
+            withAnimation(reduceMotion ? nil : .snappy) { failed = !ok }
             if !ok { bounce += 1; HapticEngine.shared.play(.warning) } else { HapticEngine.shared.play(.success) }
         }
     }
@@ -703,6 +764,7 @@ enum QuickReactionPrefs {
 }
 
 struct QuickReactionsEditor: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @State private var picks = QuickReactionPrefs.current
     @State private var slot = 0
@@ -714,23 +776,23 @@ struct QuickReactionsEditor: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     Text("Tap a slot, then pick an emoji.").font(.subheadline).foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         ForEach(0..<6, id: \.self) { i in
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(.snappy) { slot = i }
+                                withAnimation(reduceMotion ? nil : .snappy) { slot = i }
                             } label: {
                                 Text(picks[i]).font(.system(size: 30))
                                     .scaleEffect(slot == i ? 1.12 : 1)
                                     .frame(maxWidth: .infinity, minHeight: 56)
                                     .overlay {
-                                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
                                             .strokeBorder(Color.primary, lineWidth: slot == i ? 2 : 0)
                                     }
                                     .contentTransition(.opacity)
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
                             .accessibilityLabel("Slot \(i + 1), \(picks[i])")
                             .accessibilityAddTraits(slot == i ? .isSelected : [])
                         }
@@ -739,7 +801,7 @@ struct QuickReactionsEditor: View {
                         ForEach(Self.palette, id: \.self) { emoji in
                             Button {
                                 HapticEngine.shared.play(.selection)
-                                withAnimation(.snappy) {
+                                withAnimation(reduceMotion ? nil : .snappy) {
                                     if let existing = picks.firstIndex(of: emoji) { picks.swapAt(existing, slot) } else { picks[slot] = emoji }
                                     slot = (slot + 1) % 6
                                 }
@@ -749,9 +811,9 @@ struct QuickReactionsEditor: View {
                             .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
                         }
                     }
-                    Button("Restore default") { withAnimation(.snappy) { picks = QuickReactionPrefs.defaults } }
+                    Button("Restore default") { withAnimation(reduceMotion ? nil : .snappy) { picks = QuickReactionPrefs.defaults } }
                         .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                        .padding(.horizontal, 16).frame(minHeight: 44)
+                        .padding(.horizontal, ModulaSpacing.md).frame(minHeight: 44)
                         .modulaGlass(in: Capsule(), interactive: true)
                 }
                 .padding(20)

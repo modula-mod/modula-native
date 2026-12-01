@@ -198,14 +198,18 @@ final class DiscoverRoutingAndChromeTests: XCTestCase {
         let discover = ShellChromePolicy.policy(for: .discover(.people))
         XCTAssertTrue(discover.bottomBarVisible)
         XCTAssertFalse(discover.contextRailVisible)
-        XCTAssertTrue(discover.shellAccessoryVisible)
+        // Discover owns its chip row; the Home feed-mode accessory no longer floats over it.
+        XCTAssertFalse(discover.shellAccessoryVisible)
         XCTAssertFalse(discover.showsBack)
         let search = ShellChromePolicy.policy(for: .search(.root(nil)))
         XCTAssertTrue(search.bottomBarVisible)
         XCTAssertFalse(search.shellAccessoryVisible)
         XCTAssertTrue(search.showsBack)
+        // A module page is a focused detail page with its own floating action bar: no tab bar.
         let module = ShellChromePolicy.policy(for: .productHub(.module("digital.modula.vault-notes", .overview)))
-        XCTAssertTrue(module.bottomBarVisible)
+        XCTAssertFalse(module.bottomBarVisible)
+        XCTAssertFalse(module.shellAccessoryVisible)
+        XCTAssertTrue(module.showsBack)
     }
 
     func testDiscoverAccessoryIsToolsNotScopes() {
