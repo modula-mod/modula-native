@@ -298,8 +298,17 @@ struct InMailRow: View {
                         .foregroundStyle(.yellow)
                         .accessibilityLabel("Important")
                 }
-                Text(thread.participants.first?.displayName ?? "In-Mail")
+                Text(thread.displaySenderName)
                     .font(.subheadline.weight(thread.unread ? .semibold : .regular))
+                if thread.externalSender != nil {
+                    Text("External")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("External mail")
+                }
                 Spacer()
                 Text(ConversationRow.relative(thread.updatedAt))
                     .font(.caption)
@@ -318,7 +327,7 @@ struct InMailRow: View {
         .accessibilityLabel([
             thread.unread ? "Unread" : "Read",
             thread.important ? "Important" : nil,
-            thread.participants.first?.displayName ?? "In-Mail",
+            thread.displaySenderName,
             thread.subject,
             thread.preview,
             ConversationRow.relative(thread.updatedAt)
@@ -395,6 +404,7 @@ struct InMailThreadView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showingMove = false
+    @State private var viewingAttachment: InMailViewableAttachment?
 
     var body: some View {
         ScrollView {
@@ -440,6 +450,11 @@ struct InMailThreadView: View {
         .sheet(isPresented: $showingMove) {
             InMailMoveSheet(threadID: threadID)
         }
+        .sheet(item: $viewingAttachment) { viewable in
+            AttachmentViewerRouter(attachment: viewable.attachment) {
+                viewingAttachment = nil
+            }
+        }
     }
 
     private var thread: InMailThread? { app.inMail.thread(id: threadID) }
@@ -453,6 +468,11 @@ struct InMailThreadView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let external = thread?.externalSender {
+                Label("External mail · \(external.address)", systemImage: "envelope.badge")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if let thread, thread.important {
                 Label("Important", systemImage: "star.fill")
                     .font(.caption.weight(.semibold))
@@ -463,6 +483,9 @@ struct InMailThreadView: View {
     }
 
     private var participantLine: String {
+        if let thread, thread.participants.isEmpty, let external = thread.externalSender {
+            return external.display
+        }
         let names = (thread?.participants ?? []).map(\.displayName)
         if names.isEmpty { return "Participants unavailable" }
         return names.joined(separator: ", ")
@@ -471,19 +494,40 @@ struct InMailThreadView: View {
     private func article(_ message: InMailMessage) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             HStack {
-                Text(message.sender.displayName)
-                    .font(.subheadline.weight(.semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(message.senderDisplayName)
+                        .font(.subheadline.weight(.semibold))
+                    if let external = message.externalSender {
+                        Text(external.address)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
+                if message.isExternal {
+                    Text("External")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .foregroundStyle(.secondary)
+                }
                 Text(ConversationRow.relative(message.createdAt))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            // Plain text only in v1 — no HTML rendering, no remote images.
             Text(message.body)
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
+            if message.totalAttachmentCount > 0 {
+                InMailAttachmentList(message: message) { attachment in
+                    viewingAttachment = InMailViewableAttachment(attachment: attachment)
+                }
+            }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(message.sender.displayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
+        .accessibilityLabel("\(message.senderDisplayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
     }
 
     private var reply: some View {
@@ -506,6 +550,77 @@ struct InMailThreadView: View {
             get: { app.inMail.replyDrafts[threadID] ?? "" },
             set: { app.inMail.replyDrafts[threadID] = $0 }
         )
+    }
+}
+
+private struct InMailViewableAttachment: Identifiable {
+    let attachment: ModulaAttachment
+    var id: String { attachment.id }
+}
+
+/// Attachments on an external message (v1: ≤10 imported, ≤25 MB total).
+/// Rows open the shared attachment viewer when the server provided a URL;
+/// without one the file is listed but not openable, and a count beyond the
+/// imported list is shown as "N more attachments not imported" — never
+/// silently dropped.
+struct InMailAttachmentList: View {
+    let message: InMailMessage
+    let onOpen: (ModulaAttachment) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Attachments (\(message.totalAttachmentCount))")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(message.attachments) { attachment in
+                attachmentRow(attachment)
+            }
+            if message.totalAttachmentCount > message.attachments.count {
+                Text("\(message.totalAttachmentCount - message.attachments.count) more attachment\(message.totalAttachmentCount - message.attachments.count == 1 ? "" : "s") not imported.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, ModulaSpacing.xxs)
+        .accessibilityIdentifier("inmail.attachments")
+    }
+
+    @ViewBuilder
+    private func attachmentRow(_ attachment: InMailAttachment) -> some View {
+        if let platform = attachment.platformAttachment {
+            Button { onOpen(platform) } label: {
+                rowContent(attachment, openable: true)
+            }
+            .buttonStyle(.plain)
+        } else {
+            rowContent(attachment, openable: false)
+        }
+    }
+
+    private func rowContent(_ attachment: InMailAttachment, openable: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: attachment.symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: 28)
+            Text(attachment.filename)
+                .font(.subheadline)
+                .lineLimit(1)
+            Spacer()
+            if let size = attachment.displaySize {
+                Text(size)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if !openable {
+                Text("Not downloaded")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(attachment.filename), \(attachment.displaySize ?? "unknown size")\(openable ? "" : ", not downloaded")")
     }
 }
 
