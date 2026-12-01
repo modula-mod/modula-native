@@ -345,7 +345,7 @@ struct CommunicationCreateButton: View {
             }
             Button {
                 HapticEngine.shared.play(.navigation)
-                app.navigation.flash("Mailbox folders are coming soon", symbol: "folder", actionTitle: "OK", action: {})
+                app.navigation.push(.messages(.inMail(.folders)))
             } label: {
                 Label("Create mailbox folder", systemImage: "folder.badge.plus")
             }
@@ -353,7 +353,7 @@ struct CommunicationCreateButton: View {
         Section {
             Button {
                 HapticEngine.shared.play(.navigation)
-                app.navigation.flash("Mail preferences are coming soon", symbol: "gearshape", actionTitle: "OK", action: {})
+                app.navigation.push(.messages(.inMail(.preferences)))
             } label: {
                 Label("Mail preferences", systemImage: "gearshape")
             }

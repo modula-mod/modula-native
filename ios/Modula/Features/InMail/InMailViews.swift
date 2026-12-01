@@ -8,25 +8,90 @@ struct InMailRouteView: View {
         case .inbox: InMailInboxView()
         case .compose: InMailComposer()
         case .thread(let id): InMailThreadView(threadID: id)
+        case .folders: InMailFoldersView()
+        case .preferences: InMailPreferencesView()
+        case .folder(let folder): InMailInboxView(lockedFilter: InMailListFilter(folder: folder))
         }
     }
 }
 
 struct InMailInboxView: View {
     @Environment(AppEnvironment.self) private var app
+    @AppStorage("inmail.showCategoryTabs") private var showCategoryTabs = true
+
+    /// When set, this list is locked to one filter (Sent tab, a folder route).
+    /// Nil means the home inbox, where the folder menu picks the filter.
+    let lockedFilter: InMailListFilter?
+    let showsFolderPicker: Bool
+    let showsNavigationTitle: Bool
+
+    @State private var activeFilter: InMailListFilter
+    @State private var moveRequest: InMailMoveRequest?
+
+    init(
+        lockedFilter: InMailListFilter? = nil,
+        showsFolderPicker: Bool = true,
+        showsNavigationTitle: Bool = true
+    ) {
+        self.lockedFilter = lockedFilter
+        self.showsFolderPicker = showsFolderPicker
+        self.showsNavigationTitle = showsNavigationTitle
+        _activeFilter = State(initialValue: lockedFilter ?? InMailListFilter())
+    }
 
     var body: some View {
+        titledContent
+            .task {
+                await app.inMail.loadFoldersIfNeeded()
+                await app.inMail.applyFilter(activeFilter)
+            }
+            .onChange(of: activeFilter) { _, filter in
+                Task { await app.inMail.applyFilter(filter) }
+            }
+            .modulaRefreshable {
+                await app.inMail.loadFoldersIfNeeded()
+                await app.inMail.refresh()
+            }
+            .accessibilityIdentifier("inmail.inbox")
+            .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.inbox))))
+            .sheet(item: $moveRequest) { request in
+                InMailMoveSheet(threadID: request.threadID)
+            }
+    }
+
+    /// The hub scaffold sets the page title itself; a nested
+    /// `.navigationTitle("")` would blank it, so the title is only applied
+    /// for standalone routes (inbox, folder routes).
+    @ViewBuilder
+    private var titledContent: some View {
+        if showsNavigationTitle {
+            listContent
+                .navigationTitle(navigationTitle)
+                .navigationBarTitleDisplayMode(.inline)
+        } else {
+            listContent
+        }
+    }
+
+    private var listContent: some View {
         VStack(spacing: 0) {
             search
+            if showsFolderPicker {
+                folderBar
+            }
+            if showCategoryTabs, activeFilter.folder.isInbox, !app.inMail.foldersDisabled {
+                categoryTabs
+            }
             content
         }
         .modulaSoftScrollEdge()
-        .navigationTitle("In-Mail")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await app.inMail.loadIfNeeded() }
-        .modulaRefreshable { await app.inMail.refresh() }
-        .accessibilityIdentifier("inmail.inbox")
-        .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.inbox))))
+    }
+
+    private var navigationTitle: String {
+        if let lockedFilter {
+            return lockedFilter.folder.title(folders: app.inMail.folders)
+        }
+        return "In-Mail"
     }
 
     private var search: some View {
@@ -37,9 +102,122 @@ struct InMailInboxView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if app.inMail.foldersDisabled {
+                Label("Folders aren’t turned on yet — showing all mail.", systemImage: "folder.badge.questionmark")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("inmail.folders.disabled")
+            }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.top, ModulaSpacing.hairline)
+        .padding(.bottom, ModulaSpacing.xxs)
+    }
+
+    private var folderBar: some View {
+        HStack(spacing: 8) {
+            Menu {
+                folderMenuItems
+            } label: {
+                Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+            }
+            .disabled(app.inMail.foldersDisabled)
+            .accessibilityIdentifier("inmail.folder.menu")
+            Spacer()
+            if activeFilter.importantOnly || activeFilter.unreadOnly {
+                filterChip(title: "Important", symbol: "star.fill", active: activeFilter.importantOnly) {
+                    activeFilter.importantOnly.toggle()
+                }
+                filterChip(title: "Unread", symbol: "envelope.badge", active: activeFilter.unreadOnly) {
+                    activeFilter.unreadOnly.toggle()
+                }
+            } else {
+                filterChip(title: "Important", symbol: "star", active: false) {
+                    activeFilter.importantOnly = true
+                }
+                filterChip(title: "Unread", symbol: "envelope", active: false) {
+                    activeFilter.unreadOnly = true
+                }
+            }
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.bottom, ModulaSpacing.xxs)
+    }
+
+    @ViewBuilder
+    private var folderMenuItems: some View {
+        Button {
+            activeFilter = InMailListFilter(folder: .all, category: nil)
+        } label: {
+            Label("All Mail", systemImage: "tray.2")
+        }
+        ForEach(InMailSystemFolder.allCases, id: \.self) { system in
+            Button {
+                activeFilter = InMailListFilter(folder: .system(system))
+            } label: {
+                Label {
+                    Text(system.title)
+                } icon: {
+                    Image(systemName: system.symbol)
+                }
+            }
+        }
+        if !app.inMail.folders.isEmpty {
+            Divider()
+            ForEach(app.inMail.folders) { folder in
+                Button {
+                    activeFilter = InMailListFilter(folder: .custom(folder.id), category: nil)
+                } label: {
+                    Label(folder.name, systemImage: "folder")
+                }
+            }
+        }
+        Divider()
+        Button {
+            app.navigation.push(.messages(.inMail(.folders)))
+        } label: {
+            Label("Manage folders…", systemImage: "folder.badge.gearshape")
+        }
+    }
+
+    private func filterChip(title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.08), in: Capsule())
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("inmail.filter.\(title.lowercased())")
+    }
+
+    private var categoryTabs: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(InMailCategory.allCases, id: \.self) { category in
+                    let selected = activeFilter.category == category
+                    Button {
+                        activeFilter.category = category
+                    } label: {
+                        Text(category.title)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06), in: Capsule())
+                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("inmail.category.\(category.rawValue)")
+                }
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+        }
         .padding(.bottom, ModulaSpacing.xxs)
     }
 
@@ -73,6 +251,16 @@ struct InMailInboxView: View {
                         app.navigation.push(.messages(.inMail(.thread(thread.id))))
                     } label: { Label("Open", systemImage: "envelope.open") }
                     .tint(.accentColor)
+                    Button {
+                        moveRequest = InMailMoveRequest(threadID: thread.id)
+                    } label: { Label("Move", systemImage: "folder") }
+                    .tint(.orange)
+                }
+                .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                    Button {
+                        Task { await app.inMail.setImportant(thread.id, important: !thread.important) }
+                    } label: { Label(thread.important ? "Unmark" : "Important", systemImage: thread.important ? "star.slash" : "star") }
+                    .tint(.yellow)
                 }
             }
             .listStyle(.plain)
@@ -80,7 +268,19 @@ struct InMailInboxView: View {
             .modulaSoftScrollEdge()
             .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
         }
+        if let error = app.inMail.folderActionError {
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.bottom, ModulaSpacing.xs)
+        }
     }
+}
+
+private struct InMailMoveRequest: Identifiable {
+    let threadID: InMailThreadID
+    var id: InMailThreadID { threadID }
 }
 
 struct InMailRow: View {
@@ -91,6 +291,12 @@ struct InMailRow: View {
             HStack {
                 if thread.unread {
                     ModulaUnreadIndicator(count: 1, tone: .accent, maximum: 9).accessibilityHidden(true)
+                }
+                if thread.important {
+                    Image(systemName: "star.fill")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                        .accessibilityLabel("Important")
                 }
                 Text(thread.participants.first?.displayName ?? "In-Mail")
                     .font(.subheadline.weight(thread.unread ? .semibold : .regular))
@@ -111,12 +317,76 @@ struct InMailRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([
             thread.unread ? "Unread" : "Read",
+            thread.important ? "Important" : nil,
             thread.participants.first?.displayName ?? "In-Mail",
             thread.subject,
             thread.preview,
             ConversationRow.relative(thread.updatedAt)
-        ].joined(separator: ", "))
+        ].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("inmail.row.\(thread.id)")
+    }
+}
+
+/// Destination picker for moving a thread: system folders + custom folders,
+/// with a category picker when the destination is the inbox.
+struct InMailMoveSheet: View {
+    let threadID: InMailThreadID
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var destination: InMailFolderFilter = .system(.archive)
+    @State private var category: InMailCategory = .primary
+    @State private var moving = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Move to") {
+                    Picker("Folder", selection: $destination) {
+                        ForEach(moveDestinations, id: \.self) { folder in
+                            Text(folder.title(folders: app.inMail.folders)).tag(folder)
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    if destination.isInbox {
+                        Picker("Category", selection: $category) {
+                            ForEach(InMailCategory.allCases, id: \.self) { item in
+                                Text(item.title).tag(item)
+                            }
+                        }
+                    }
+                }
+                Section {
+                    Text("Moving to Trash keeps the mail for 30 days, then it is emptied automatically.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Move thread")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Move") {
+                        moving = true
+                        Task {
+                            await app.inMail.moveThread(threadID, to: destination, category: destination.isInbox ? category : nil)
+                            moving = false
+                            dismiss()
+                        }
+                    }
+                    .disabled(moving)
+                }
+            }
+            .accessibilityIdentifier("inmail.move.sheet")
+        }
+    }
+
+    /// Every folder a thread can move to. `all` is a view, not a folder.
+    private var moveDestinations: [InMailFolderFilter] {
+        InMailSystemFolder.allCases.map(InMailFolderFilter.system)
+            + app.inMail.folders.map { InMailFolderFilter.custom($0.id) }
     }
 }
 
@@ -124,6 +394,7 @@ struct InMailThreadView: View {
     let threadID: InMailThreadID
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var showingMove = false
 
     var body: some View {
         ScrollView {
@@ -144,6 +415,31 @@ struct InMailThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await app.inMail.loadThread(threadID) }
         .accessibilityIdentifier("inmail.thread.\(threadID)")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button {
+                        showingMove = true
+                    } label: {
+                        Label("Move to…", systemImage: "folder")
+                    }
+                    if let thread {
+                        Button {
+                            Task { await app.inMail.setImportant(threadID, important: !thread.important) }
+                        } label: {
+                            Label(thread.important ? "Remove Important" : "Mark Important", systemImage: thread.important ? "star.slash" : "star")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .disabled(app.inMail.foldersDisabled)
+                .accessibilityIdentifier("inmail.thread.actions")
+            }
+        }
+        .sheet(isPresented: $showingMove) {
+            InMailMoveSheet(threadID: threadID)
+        }
     }
 
     private var thread: InMailThread? { app.inMail.thread(id: threadID) }
@@ -157,6 +453,11 @@ struct InMailThreadView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if let thread, thread.important {
+                Label("Important", systemImage: "star.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.yellow)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -205,6 +506,355 @@ struct InMailThreadView: View {
             get: { app.inMail.replyDrafts[threadID] ?? "" },
             set: { app.inMail.replyDrafts[threadID] = $0 }
         )
+    }
+}
+
+// MARK: - Folders management
+
+struct InMailFoldersView: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var editor: InMailFolderEditorRequest?
+    @State private var deleteTarget: InMailFolder?
+
+    var body: some View {
+        Group {
+            if app.inMail.foldersDisabled {
+                ModulaEmptyState(
+                    title: "Folders aren’t turned on yet",
+                    message: "Mail folders live on the server, and they haven’t been switched on for this account yet. Your In-Mail inbox works today — folders will appear here when they’re turned on.",
+                    symbol: "folder.badge.questionmark",
+                    primaryTitle: "Open Inbox",
+                    primarySymbol: "tray",
+                    primaryAction: { app.navigation.push(.messages(.inMail(.inbox))) }
+                )
+                .padding(.bottom, CommunicationDock.barClearance)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    Section("Mailboxes") {
+                        folderRow(filter: .all, title: "All Mail", symbol: "tray.2", counts: allCounts)
+                        ForEach(InMailSystemFolder.allCases, id: \.self) { system in
+                            folderRow(filter: .system(system), title: system.title, symbol: system.symbol, counts: app.inMail.count(for: system))
+                        }
+                    }
+                    Section("Folders") {
+                        if app.inMail.folders.isEmpty {
+                            Text("No custom folders yet. Create one to organise mail your way.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(app.inMail.folders) { folder in
+                            customFolderRow(folder)
+                        }
+                    }
+                    Section {
+                        Text("Trash is emptied automatically after 30 days. Deleting a folder never deletes its mail — threads move back to the inbox.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .modulaSoftScrollEdge()
+            }
+        }
+        .navigationTitle("Folders")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await app.inMail.loadFolders() }
+        .modulaRefreshable { await app.inMail.loadFolders() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    editor = InMailFolderEditorRequest(folder: nil)
+                } label: {
+                    Image(systemName: "folder.badge.plus")
+                }
+                .disabled(app.inMail.foldersDisabled)
+                .accessibilityIdentifier("inmail.folders.create")
+            }
+        }
+        .accessibilityIdentifier("inmail.folders")
+        .sheet(item: $editor) { request in
+            InMailFolderEditorSheet(request: request)
+        }
+        .confirmationDialog(
+            "Delete folder?",
+            isPresented: Binding(
+                get: { deleteTarget != nil },
+                set: { if !$0 { deleteTarget = nil } }
+            ),
+            presenting: deleteTarget
+        ) { folder in
+            Button("Delete folder", role: .destructive) {
+                Task {
+                    await app.inMail.deleteFolder(folder.id)
+                    deleteTarget = nil
+                }
+            }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: { folder in
+            Text("“\(folder.name)” will be deleted. Its mail moves back to the inbox.")
+        }
+    }
+
+    /// All Mail is everything except spam and trash.
+    private var allCounts: InMailFolderCounts {
+        let excluded: [InMailSystemFolder] = [.spam, .trash]
+        let included = InMailSystemFolder.allCases.filter { !excluded.contains($0) }
+        return included.reduce(InMailFolderCounts()) { partial, system in
+            let counts = app.inMail.count(for: system)
+            return InMailFolderCounts(total: partial.total + counts.total, unread: partial.unread + counts.unread)
+        }
+    }
+
+    private func folderRow(filter: InMailFolderFilter, title: String, symbol: String, counts: InMailFolderCounts) -> some View {
+        Button {
+            app.navigation.push(.messages(.inMail(.folder(filter))))
+        } label: {
+            HStack {
+                Label(title, systemImage: symbol)
+                Spacer()
+                if counts.unread > 0 {
+                    ModulaUnreadIndicator(count: counts.unread, tone: .accent, maximum: 99)
+                }
+                Text("\(counts.total)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("inmail.folder.row.\(filter.queryValue)")
+    }
+
+    private func customFolderRow(_ folder: InMailFolder) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                app.navigation.push(.messages(.inMail(.folder(.custom(folder.id)))))
+            } label: {
+                HStack {
+                    if let colour = folder.colourValue {
+                        Circle().fill(colour).frame(width: 10, height: 10)
+                    } else {
+                        Image(systemName: "folder")
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(folder.name)
+                    Spacer()
+                    if folder.counts.unread > 0 {
+                        ModulaUnreadIndicator(count: folder.counts.unread, tone: .accent, maximum: 99)
+                    }
+                    Text("\(folder.counts.total)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, CGFloat(folder.depth(in: app.inMail.folders)) * 16)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button {
+                editor = InMailFolderEditorRequest(folder: folder)
+            } label: { Label("Edit", systemImage: "pencil") }
+            .tint(.accentColor)
+            Button(role: .destructive) {
+                deleteTarget = folder
+            } label: { Label("Delete", systemImage: "trash") }
+        }
+        .accessibilityIdentifier("inmail.folder.row.\(folder.id)")
+    }
+}
+
+/// Editor-sheet request: nil folder = create, set = edit.
+struct InMailFolderEditorRequest: Identifiable {
+    let folder: InMailFolder?
+    var id: String { folder?.id ?? "new" }
+}
+
+/// Create / rename / recolour / re-parent a custom folder.
+/// The server caps names at 40 chars, nesting at depth 5, and rejects a
+/// duplicate name under the same parent (409).
+struct InMailFolderEditorSheet: View {
+    let request: InMailFolderEditorRequest
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var colour: String?
+    @State private var parentId: InMailFolderID?
+    @State private var saving = false
+    @State private var error: String?
+
+    init(request: InMailFolderEditorRequest) {
+        self.request = request
+        _name = State(initialValue: request.folder?.name ?? "")
+        _colour = State(initialValue: request.folder?.colour)
+        _parentId = State(initialValue: request.folder?.parentId)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Folder") {
+                    TextField("Name", text: $name)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("inmail.folder.name")
+                    if let error = error ?? InMailFolderValidation.name(name) {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+                Section("Colour") {
+                    HStack(spacing: 12) {
+                        ForEach(InMailFolderValidation.colours, id: \.self) { hex in
+                            Button {
+                                colour = hex
+                            } label: {
+                                Circle()
+                                    .fill(Color(inMailHex: hex) ?? .gray)
+                                    .frame(width: 28, height: 28)
+                                    .overlay {
+                                        if colour == hex {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Colour \(hex)")
+                        }
+                    }
+                }
+                Section("Location") {
+                    Picker("Parent folder", selection: $parentId) {
+                        Text("Top level").tag(nil as InMailFolderID?)
+                        ForEach(parentOptions) { folder in
+                            Text(folder.name).tag(folder.id as InMailFolderID?)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(request.folder == nil ? "New folder" : "Edit folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await save() } }
+                        .disabled(saving || InMailFolderValidation.name(name) != nil)
+                }
+            }
+            .accessibilityIdentifier("inmail.folder.editor")
+        }
+    }
+
+    /// Parents this folder may sit under: never itself, never one of its own
+    /// descendants (the server would reject the cycle anyway).
+    private var parentOptions: [InMailFolder] {
+        guard let editing = request.folder else { return app.inMail.folders }
+        var excluded = Set<InMailFolderID>([editing.id])
+        var frontier = [editing.id]
+        while !frontier.isEmpty {
+            let children = app.inMail.folders.filter { $0.parentId.map(frontier.contains) ?? false }
+            for child in children { excluded.insert(child.id) }
+            frontier = children.map(\.id)
+        }
+        return app.inMail.folders.filter { !excluded.contains($0.id) }
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let folder = request.folder {
+            let changedName = trimmed != folder.name ? trimmed : nil
+            let changedParent: InMailFolderParentChange = parentId != folder.parentId
+                ? (parentId.map(InMailFolderParentChange.folder) ?? .topLevel)
+                : .unchanged
+            let changedColour = colour != folder.colour ? colour : nil
+            guard changedName != nil || changedParent != .unchanged || changedColour != nil else {
+                dismiss()
+                return
+            }
+            let ok = await app.inMail.updateFolder(folder.id, name: changedName, parentId: changedParent, colour: changedColour)
+            if ok { dismiss() } else { error = app.inMail.folderActionError ?? "Couldn't save the folder." }
+        } else {
+            if await app.inMail.createFolder(name: trimmed, parentId: parentId, colour: colour) != nil {
+                dismiss()
+            } else {
+                error = app.inMail.folderActionError ?? "Couldn't create the folder."
+            }
+        }
+    }
+}
+
+// MARK: - Mail Preferences
+//
+// There is no dedicated "mail preferences" endpoint. This screen composes the
+// existing surfaces: digests (`/v1/accounts/me/app-preferences`,
+// DigestsSettingsView), notification categories
+// (`/v1/accounts/me/notification-preferences`), push + quiet hours
+// (`/v1/push/preferences`), plus client-side display choices and the 30-day
+// trash note.
+
+struct InMailPreferencesView: View {
+    @Environment(AppEnvironment.self) private var app
+    @AppStorage("inmail.showCategoryTabs") private var showCategoryTabs = true
+
+    var body: some View {
+        List {
+            Section("Mail") {
+                Button {
+                    app.navigation.push(.messages(.inMail(.folders)))
+                } label: {
+                    Label("Folders", systemImage: "folder")
+                }
+                .accessibilityIdentifier("inmail.prefs.folders")
+                Button {
+                    app.navigation.push(.settings(.digests(.root)))
+                } label: {
+                    Label("Digests", systemImage: "envelope.open")
+                }
+                .accessibilityIdentifier("inmail.prefs.digests")
+                Button {
+                    app.navigation.push(.settings(.notifications(.root)))
+                } label: {
+                    Label("Notifications", systemImage: "bell")
+                }
+                .accessibilityIdentifier("inmail.prefs.notifications")
+                Button {
+                    app.navigation.push(.settings(.notifications(.push)))
+                } label: {
+                    Label("Push notifications", systemImage: "app.badge")
+                }
+                .accessibilityIdentifier("inmail.prefs.push")
+                Button {
+                    app.navigation.push(.settings(.notifications(.quietHours)))
+                } label: {
+                    Label("Quiet hours", systemImage: "moon.zzz")
+                }
+                .accessibilityIdentifier("inmail.prefs.quiet-hours")
+            }
+            Section("Display") {
+                Toggle("Show category tabs", isOn: $showCategoryTabs)
+                    .accessibilityIdentifier("inmail.prefs.category-tabs")
+            }
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Trash is emptied automatically after 30 days.")
+                    Text("Drafts are stored on this device.")
+                    Text("Mail you move to Spam stays out of the inbox.")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .modulaSoftScrollEdge()
+        .navigationTitle("Mail Preferences")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("inmail.preferences")
     }
 }
 
