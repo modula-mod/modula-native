@@ -100,10 +100,16 @@ struct ReelFeedView: View {
         .safeAreaInset(edge: .top) {
             // Floating glass chrome over a soft scrim instead of a solid band.
             HStack(spacing: ModulaSpacing.sm) {
-                ModulaGlassIconButton(title: "Back", systemImage: "chevron.left", foreground: .white) {
-                    app.navigation.close()
+                // Back only when Reels was pushed (Home / Discover / Composer): on the
+                // Reels tab root there is nowhere to go back to, so the button is dead
+                // chrome there (Andrei, 2026-11-30).
+                if app.navigation.selectedStackHasPushedViews {
+                    ModulaGlassIconButton(title: "Back", systemImage: "chevron.left", foreground: .white) {
+                        app.navigation.close()
+                    }
+                    .accessibilityIdentifier("reels.back")
                 }
-                .accessibilityIdentifier("reels.back")
+                Spacer()
                 ReelFeedTabs(tab: $feedTab)
                 Spacer()
                 Menu {
@@ -142,7 +148,8 @@ struct ReelFeedView: View {
         }
         // The navigation bar is hidden, which also removes the system
         // swipe-back. Restore it with a leading-edge drag (VoiceOver users
-        // keep the Back button and the escape gesture).
+        // keep the escape gesture; the visible Back button only appears
+        // when Reels was pushed, i.e. when there is somewhere to go back to).
         .overlay(alignment: .leading) {
             Color.clear
                 .frame(width: 22)

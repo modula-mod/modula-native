@@ -423,7 +423,8 @@ struct ReelFeedTabs: View {
     @Binding var tab: ReelFeedTab
     var body: some View {
         // Shared segmented control, forced dark so it reads over video.
-        ModulaSegmentedControl("Reels feed", selection: $tab, options: ReelFeedTab.allCases, compact: true,
+        // Same non-compact sizing as the Drafts filter bar (Andrei, 2026-11-30).
+        ModulaSegmentedControl("Reels feed", selection: $tab, options: ReelFeedTab.allCases,
                                identifier: { "reels.tab.\($0.rawValue)" }) { $0.title }
             .fixedSize()
             .environment(\.colorScheme, .dark)
