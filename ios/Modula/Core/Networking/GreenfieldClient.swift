@@ -390,13 +390,42 @@ actor GreenfieldClient {
         return account
     }
 
+    /// Bounded retries for the sign-out revocation DELETE: 3 attempts total.
+    private static let signOutRevocationAttempts = 3
+    /// Shorter than the default 20s request timeout so a black-holed network
+    /// can't stretch sign-out past ~30s (3 x 10s + 1.5s backoff). The server
+    /// answers this call in milliseconds when it is reachable.
+    private static let signOutRevocationTimeout: TimeInterval = 10
+
+    /// Revokes the server session before local tokens are cleared, retrying
+    /// transient failures while the bearer token is still held. A failed DELETE
+    /// used to leave a live session the app could never revoke: local tokens
+    /// were cleared first, then the DELETE fired once with no retry. Local
+    /// sign-out still always completes -- even if revocation is never confirmed,
+    /// the stored tokens are cleared and the last error is rethrown so the
+    /// caller can say so (AuthenticationStore keeps its existing message).
     func signOut() async throws {
         let bearer = tokens?.accessToken
         epoch += 1; refreshTask?.cancel(); refreshTask = nil
+        var revocationError: Error?
+        if let bearer {
+            for attempt in 0..<Self.signOutRevocationAttempts {
+                do {
+                    let _: JSONValue = try await send("DELETE", path: "/v1/sessions/current", bearer: bearer, timeout: Self.signOutRevocationTimeout)
+                    revocationError = nil
+                    break
+                } catch {
+                    revocationError = error
+                    guard Self.isSignOutRetryable(error), attempt + 1 < Self.signOutRevocationAttempts else { break }
+                    // Backoff 0.5s, then 1s. A cancelled sleep just retries at once.
+                    try? await Task.sleep(nanoseconds: Self.signOutRetryDelayNanoseconds(attempt: attempt))
+                }
+            }
+        }
         tokens = nil; accountID = nil
         try keychain.clear()
         try? offlineAccountKeychain.clear()
-        if let bearer { let _: JSONValue = try await send("DELETE", path: "/v1/sessions/current", bearer: bearer) }
+        if let revocationError { throw revocationError }
     }
 
     func requestPasswordReset(email: String) async throws -> PasswordResetRequestResult {
@@ -963,6 +992,23 @@ actor GreenfieldClient {
         try? keychain.clear()
         try? offlineAccountKeychain.clear()
         sessionInvalidated?()
+    }
+
+    /// Backoff between sign-out revocation attempts: 0.5s after the first
+    /// failure, 1s after the second.
+    nonisolated static func signOutRetryDelayNanoseconds(attempt: Int) -> UInt64 {
+        UInt64(500_000_000 * (attempt + 1))
+    }
+
+    /// Only transient failures are worth retrying at sign-out. A definitive
+    /// rejection (401/403/404 -- expired token, session already gone) can never
+    /// succeed with the same bearer, so it fails fast.
+    nonisolated static func isSignOutRetryable(_ error: Error) -> Bool {
+        if isConnectivityFailure(error) { return true }
+        if case .rejected(let status, _) = error as? APIError {
+            return status == 429 || status >= 500
+        }
+        return false
     }
 
     nonisolated static func isConnectivityFailure(_ error: Error) -> Bool {
