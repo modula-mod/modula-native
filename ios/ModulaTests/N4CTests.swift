@@ -2123,6 +2123,286 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.sendState, .failed)
         XCTAssertEqual(store.sendError, "Couldn't send message.")
     }
+
+    // MARK: Folders (server migration 106)
+
+    func testFolderListDecoding() {
+        let payload: JSONValue = .object([
+            "folders": .array([
+                .object([
+                    "id": .string("f-work"), "name": .string("Work"),
+                    "parentId": .null, "colour": .string("#0090FF"),
+                    "counts": .object(["total": .number(3), "unread": .number(1)]),
+                    "createdAt": .string("2026-09-01T00:00:00Z"),
+                    "updatedAt": .string("2026-09-02T00:00:00Z")
+                ]),
+                // Counts are optional in the decoder: missing counts read as zero.
+                .object(["id": .string("f-bare"), "name": .string("Bare")])
+            ]),
+            "system": .array([
+                .object(["id": .string("inbox"), "total": .number(5), "unread": .number(2)]),
+                .object(["id": .string("sent"), "total": .number(2), "unread": .number(0)])
+            ])
+        ])
+        let list = InMailPayloadDecoder.folders(from: payload)
+        XCTAssertEqual(list.folders.count, 2)
+        XCTAssertEqual(list.folders[0].name, "Work")
+        XCTAssertEqual(list.folders[0].counts, InMailFolderCounts(total: 3, unread: 1))
+        XCTAssertEqual(list.folders[0].colour, "#0090FF")
+        XCTAssertEqual(list.folders[1].counts, InMailFolderCounts(total: 0, unread: 0))
+        XCTAssertEqual(list.system[.inbox], InMailFolderCounts(total: 5, unread: 2))
+        XCTAssertEqual(list.system[.sent]?.total, 2)
+        XCTAssertNil(list.system[.trash])
+    }
+
+    func testThreadDecodingReadsFolderStateAndToleratesOldPayloads() {
+        let current = InMailPayloadDecoder.thread(.object([
+            "id": .string("t1"), "subject": .string("Hi"),
+            "folder": .string("inbox"), "category": .string("social"),
+            "important": .bool(true), "unread": .bool(false),
+            "updatedAt": .string("2026-09-01T00:00:00Z")
+        ]))
+        XCTAssertEqual(current?.folder, "inbox")
+        XCTAssertEqual(current?.category, .social)
+        XCTAssertTrue(current?.important ?? false)
+        // Payloads from before migration 106 carry no folder fields.
+        let old = InMailPayloadDecoder.thread(.object([
+            "id": .string("t2"), "subject": .string("Hi"),
+            "unread": .bool(true), "updatedAt": .string("2026-09-01T00:00:00Z")
+        ]))
+        XCTAssertNil(old?.folder)
+        XCTAssertNil(old?.category)
+        XCTAssertFalse(old?.important ?? true)
+    }
+
+    func testFolderStateDecoding() {
+        let state = InMailPayloadDecoder.folderState(from: .object([
+            "id": .string("t1"), "folder": .string("archive"),
+            "category": .null, "important": .bool(false),
+            "trashedAt": .null
+        ]))
+        XCTAssertEqual(state?.folder, "archive")
+        XCTAssertNil(state?.category)
+        XCTAssertFalse(state?.important ?? true)
+    }
+
+    func testInboxPathEncodesFilter() {
+        XCTAssertEqual(
+            InMailBackendCapabilities.Paths.inbox(cursor: nil, filter: InMailListFilter(folder: .system(.inbox), category: .social, importantOnly: true, unreadOnly: false)),
+            "/v1/in-mail?limit=30&folder=inbox&category=social&important=true"
+        )
+        // Category is only sent with folder=inbox (the server rejects it otherwise).
+        XCTAssertEqual(
+            InMailBackendCapabilities.Paths.inbox(cursor: nil, filter: InMailListFilter(folder: .system(.sent), category: .primary)),
+            "/v1/in-mail?limit=30&folder=sent"
+        )
+        XCTAssertEqual(
+            InMailBackendCapabilities.Paths.inbox(cursor: nil, filter: InMailListFilter(folder: .custom("f-work"), category: nil)),
+            "/v1/in-mail?limit=30&folder=f-work"
+        )
+        XCTAssertEqual(
+            InMailBackendCapabilities.Paths.inbox(cursor: nil, filter: InMailListFilter(folder: .all, category: nil)),
+            "/v1/in-mail?limit=30&folder=all"
+        )
+        // No filter: the plain unfiltered list the server serves while the
+        // folders flag is off.
+        XCTAssertEqual(
+            InMailBackendCapabilities.Paths.inbox(cursor: nil, filter: nil),
+            "/v1/in-mail?limit=30"
+        )
+        XCTAssertEqual(
+            InMailBackendCapabilities.Paths.inbox(cursor: "c1", filter: InMailListFilter(folder: .system(.trash))),
+            "/v1/in-mail?limit=30&folder=trash&cursor=c1"
+        )
+    }
+
+    func testFolderNameValidationAndColourParsing() {
+        XCTAssertNotNil(InMailFolderValidation.name("  "))
+        XCTAssertNotNil(InMailFolderValidation.name(String(repeating: "a", count: 41)))
+        XCTAssertNil(InMailFolderValidation.name("Work"))
+        XCTAssertNil(InMailFolderValidation.name(String(repeating: "a", count: 40)))
+        XCTAssertNotNil(Color(inMailHex: "#0090FF"))
+        XCTAssertNotNil(Color(inMailHex: "0090FF"))
+        XCTAssertNil(Color(inMailHex: "not-a-colour"))
+        XCTAssertNil(Color(inMailHex: "#12345"))
+        XCTAssertEqual(InMailFolderValidation.colours.count, 8)
+    }
+
+    func testStoreSendsSelectedFilterToRepository() async {
+        let fake = FakeInMailRepository()
+        fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.applyFilter(InMailListFilter(folder: .system(.inbox), category: .social))
+        let sent = await fake.lastFilter
+        XCTAssertEqual(sent?.folder, .system(.inbox))
+        XCTAssertEqual(sent?.category, .social)
+        XCTAssertEqual(store.threads.map(\.id), ["mail-sophia"])
+    }
+
+    func testStoreMarksFoldersDisabledOnCapabilityError() async {
+        let fake = FakeInMailRepository()
+        fake.foldersError = APIError.rejected(403, "CAPABILITY_DISABLED")
+        let store = InMailStore(repository: fake)
+        await store.loadFolders()
+        XCTAssertTrue(store.foldersDisabled)
+        XCTAssertTrue(store.folders.isEmpty)
+        // With the flag off, list requests carry no folder params.
+        fake.page = InMailPage(items: [InMailFixtures.unread], nextCursor: nil, hasMore: false)
+        await store.refresh()
+        let lastFilter = await fake.lastFilter
+        XCTAssertNil(lastFilter)
+    }
+
+    func testStoreMoveDropsThreadThatLeavesTheFilter() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t1", subject: "Hi", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: false
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        XCTAssertEqual(store.threads.count, 1)
+        await store.moveThread("t1", to: .system(.archive))
+        let move = await fake.lastMove
+        XCTAssertEqual(move?.folder, .system(.archive))
+        // Archived out of the inbox: gone from the list, not deleted.
+        XCTAssertTrue(store.threads.isEmpty)
+    }
+
+    func testStoreImportantToggleAndLocalFallbackFiltering() async {
+        let fake = FakeInMailRepository()
+        let flagged = InMailThread(
+            id: "t1", subject: "A", participants: [], preview: "", unread: true,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: true
+        )
+        let plain = InMailThread(
+            id: "t2", subject: "B", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now.addingTimeInterval(-60), folder: "inbox", category: .social, important: false
+        )
+        fake.page = InMailPage(items: [flagged, plain], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        await store.setImportant("t2", important: true)
+        XCTAssertTrue(store.thread(id: "t2")?.important ?? false)
+        // Folders-off fallback: local filtering by folder/category/important.
+        // (category nil = no category filter; the default .primary would
+        // exclude the .social thread below.)
+        store.markFoldersDisabledForTesting()
+        XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .system(.inbox), category: nil, importantOnly: true)).map(\.id), ["t1", "t2"])
+        XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .system(.inbox), category: .social)).map(\.id), ["t2"])
+        XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .system(.sent))).map(\.id), [])
+        XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .all)).map(\.id), ["t1", "t2"])
+    }
+
+    func testStoreDeleteFolderResetsSelectedCustomFilter() async {
+        let fake = FakeInMailRepository()
+        fake.folderList = InMailFixtures.folders
+        let store = InMailStore(repository: fake)
+        await store.loadFolders()
+        await store.applyFilter(InMailListFilter(folder: .custom("folder-work"), category: nil))
+        XCTAssertEqual(store.filter.folder, .custom("folder-work"))
+        let deleted = await store.deleteFolder("folder-work")
+        XCTAssertTrue(deleted)
+        XCTAssertEqual(store.filter.folder, .system(.inbox))
+        let deletedIDs = await fake.deletedFolderIDs
+        XCTAssertTrue(deletedIDs.contains("folder-work"))
+    }
+}
+
+/// In-memory stand-in for `GreenfieldInMailRepository`, so folder flows are
+/// testable without a network round-trip. A `@MainActor` class (not an actor)
+/// so `@MainActor` tests can set its state synchronously.
+@MainActor
+final class FakeInMailRepository: InMailRepository {
+    var page = InMailPage(items: [], nextCursor: nil, hasMore: false)
+    var folderList = InMailFolderList()
+    var foldersError: Error?
+    var lastFilter: InMailListFilter?
+    var lastMove: (thread: InMailThreadID, folder: InMailFolderFilter, category: InMailCategory?)?
+    var lastImportant: (thread: InMailThreadID, important: Bool)?
+    var createdFolderNames: [String] = []
+    var deletedFolderIDs: [InMailFolderID] = []
+
+    func cached() async -> InMailPage? { page.items.isEmpty ? nil : page }
+
+    func threads(cursor: String?, filter: InMailListFilter?) async throws -> InMailPage {
+        lastFilter = filter
+        if let foldersError { throw foldersError }
+        return page
+    }
+
+    func thread(_ id: InMailThreadID) async throws -> (InMailThread, [InMailMessage]) {
+        guard let thread = page.items.first(where: { $0.id == id }) else { throw APIError.invalidResponse }
+        return (thread, [])
+    }
+
+    func send(_ draft: InMailDraft) async throws -> InMailThread {
+        guard let thread = page.items.first else { throw APIError.invalidResponse }
+        return thread
+    }
+
+    func reply(thread: InMailThreadID, body: String) async throws -> InMailMessage {
+        InMailMessage(id: "reply", subject: nil, body: body, sender: MessagingFixtures.me, createdAt: Date(), isOwn: true)
+    }
+
+    func folders() async throws -> InMailFolderList {
+        if let foldersError { throw foldersError }
+        return folderList
+    }
+
+    func createFolder(name: String, parentId: InMailFolderID?, colour: String?) async throws -> InMailFolder {
+        if let foldersError { throw foldersError }
+        createdFolderNames.append(name)
+        let folder = InMailFolder(
+            id: "folder-\(name.lowercased())", name: name, parentId: parentId, colour: colour,
+            counts: InMailFolderCounts(), createdAt: Date(), updatedAt: Date()
+        )
+        folderList.folders.append(folder)
+        return folder
+    }
+
+    func updateFolder(_ id: InMailFolderID, name: String?, parentId: InMailFolderParentChange, colour: String?) async throws -> InMailFolder {
+        if let foldersError { throw foldersError }
+        guard let index = folderList.folders.firstIndex(where: { $0.id == id }) else { throw APIError.invalidResponse }
+        let current = folderList.folders[index]
+        let updated = InMailFolder(
+            id: current.id,
+            name: name ?? current.name,
+            parentId: {
+                switch parentId {
+                case .unchanged: return current.parentId
+                case .topLevel: return nil
+                case .folder(let parent): return parent
+                }
+            }(),
+            colour: colour ?? current.colour,
+            counts: current.counts,
+            createdAt: current.createdAt,
+            updatedAt: Date()
+        )
+        folderList.folders[index] = updated
+        return updated
+    }
+
+    func deleteFolder(_ id: InMailFolderID) async throws -> Int {
+        if let foldersError { throw foldersError }
+        deletedFolderIDs.append(id)
+        folderList.folders.removeAll { $0.id == id }
+        return 0
+    }
+
+    func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState {
+        if let foldersError { throw foldersError }
+        lastMove = (thread: id, folder: folder, category: category)
+        return InMailThreadFolderState(id: id, folder: folder.queryValue, category: category, important: false, trashedAt: nil)
+    }
+
+    func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool {
+        if let foldersError { throw foldersError }
+        lastImportant = (thread: id, important: important)
+        return important
+    }
 }
 
 @MainActor

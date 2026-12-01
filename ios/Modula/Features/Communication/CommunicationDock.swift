@@ -158,7 +158,7 @@ enum CommunicationDockItem: String, Identifiable, CaseIterable, Sendable {
             let count = app.messaging.requests.count
             return count > 0 ? count : nil
         case .important:
-            let count = app.inMail.threads.filter(\.unread).count
+            let count = app.inMail.threads.filter { $0.important && $0.unread }.count
             return count > 0 ? count : nil
         default:
             return nil
@@ -175,77 +175,46 @@ enum CommunicationDockItem: String, Identifiable, CaseIterable, Sendable {
 
 // MARK: - In-Mail secondary destinations
 //
-// In-Mail is a shell over a mail system that is only partly wired. The mode's
-// home is the real In-Mail inbox (`InMailInboxView`, backed by
-// `InMailBackendCapabilities.production`: list / thread / send / reply / unread
-// are all live). These secondary destinations only use data that actually
-// exists; anything without a backing API is an explicit "coming soon" card,
-// never a blank screen.
+// The mode's home is the real In-Mail inbox (`InMailInboxView`, backed by
+// `InMailBackendCapabilities.production`). These secondary destinations are
+// the same inbox list locked to one filter (server `?folder=` / `?important=`
+// queries, migration 106). While the folders flag is off in production the
+// list degrades to the unfiltered inbox filtered locally, with a notice.
 
-/// Important: the unread threads from the real In-Mail list, newest first.
+/// Important: threads flagged Important (`?important=true`), newest first.
 /// Rows open the thread exactly like the inbox does.
 struct CommunicationMailImportantView: View {
     @Bindable var dockState: CommunicationDockState
     @Environment(AppEnvironment.self) private var app
 
-    private var unreadThreads: [InMailThread] {
-        app.inMail.visibleThreads.filter(\.unread)
-    }
-
     var body: some View {
-        Group {
-            if unreadThreads.isEmpty {
-                MessagesFriendlyEmpty(scope: .inMail)
-            } else {
-                List(unreadThreads) { thread in
-                    Button {
-                        dockState.openMailThread(thread.id, app: app)
-                    } label: {
-                        InMailRow(thread: thread)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.clear)
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .modulaSoftScrollEdge()
-            }
-        }
-        .task { await app.inMail.loadIfNeeded() }
-        .refreshable { await app.inMail.refresh() }
+        InMailInboxView(
+            lockedFilter: InMailListFilter(folder: .system(.inbox), importantOnly: true),
+            showsFolderPicker: false,
+            showsNavigationTitle: false
+        )
         .accessibilityIdentifier("communication.mail.important")
     }
 }
 
-/// Sent: there is no server "sent" folder in the In-Mail list API, so this is
-/// an explicit gated state — not a blank screen, and not faked data. It says
-/// so and offers the inbox instead. (The composer itself works: sending mail
-/// is live in production.)
+/// Sent: the real Sent folder (`?folder=sent`), same list as the inbox.
 struct CommunicationMailSentView: View {
     @Bindable var dockState: CommunicationDockState
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        // Round 59: the shared empty state carries the action (the separate floating button sat
-        // under the dock and showed through it as ghost text).
-        ModulaEmptyState(
-            title: "Sent mail is coming soon",
-            message: "Mail you send lives in your mailbox, and the Sent folder isn't wired into Modula yet. Your In-Mail inbox works today.",
-            symbol: "paperplane",
-            primaryTitle: "Open Inbox",
-            primarySymbol: "tray",
-            primaryAction: { dockState.showHome(.inMail) }
+        InMailInboxView(
+            lockedFilter: InMailListFilter(folder: .system(.sent)),
+            showsFolderPicker: false,
+            showsNavigationTitle: false
         )
-        .padding(.bottom, CommunicationDock.barClearance)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("communication.mail.sent")
     }
 }
 
 /// More: Drafts is real (the Drafts destination has an In-Mail section);
-/// Spam, Archive and Trash have no backing API yet, so they sit here — under
-/// More, by default — as clearly-marked coming-soon rows. Spam stays under
-/// More unless it is promoted later.
+/// Spam, Archive and Trash are the real server folders now, as are All Mail,
+/// Folders and Mail preferences. Spam stays under More unless promoted later.
 struct CommunicationMailMoreView: View {
     @Bindable var dockState: CommunicationDockState
     @Environment(AppEnvironment.self) private var app
@@ -258,26 +227,53 @@ struct CommunicationMailMoreView: View {
                 Label("Drafts", systemImage: "doc.badge.plus")
             }
             .accessibilityIdentifier("communication.mail.more.drafts")
-            moreRow(title: "Spam", symbol: "tray", note: "Spam stays here for now")
-            moreRow(title: "Archive", symbol: "archivebox", note: "Coming soon")
-            moreRow(title: "Trash", symbol: "trash", note: "Coming soon")
+            folderRow(system: .spam)
+            folderRow(system: .archive)
+            folderRow(system: .trash)
+            Button {
+                app.navigation.push(.messages(.inMail(.folder(.all))))
+            } label: {
+                Label("All Mail", systemImage: "tray.2")
+            }
+            .accessibilityIdentifier("communication.mail.more.all")
+            Button {
+                app.navigation.push(.messages(.inMail(.folders)))
+            } label: {
+                Label("Folders", systemImage: "folder")
+            }
+            .accessibilityIdentifier("communication.mail.more.folders")
+            Button {
+                app.navigation.push(.messages(.inMail(.preferences)))
+            } label: {
+                Label("Mail preferences", systemImage: "gearshape")
+            }
+            .accessibilityIdentifier("communication.mail.more.preferences")
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .modulaSoftScrollEdge()
         .accessibilityIdentifier("communication.mail.more")
+        .task { await app.inMail.loadFoldersIfNeeded() }
     }
 
-    @ViewBuilder
-    private func moreRow(title: String, symbol: String, note: String) -> some View {
-        HStack {
-            Label(title, systemImage: symbol)
-            Spacer()
-            Text(note)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private func folderRow(system: InMailSystemFolder) -> some View {
+        Button {
+            app.navigation.push(.messages(.inMail(.folder(.system(system)))))
+        } label: {
+            HStack {
+                Label(system.title, systemImage: system.symbol)
+                Spacer()
+                if !app.inMail.foldersDisabled {
+                    let counts = app.inMail.count(for: system)
+                    if counts.unread > 0 {
+                        ModulaUnreadIndicator(count: counts.unread, tone: .accent, maximum: 99)
+                    }
+                    Text("\(counts.total)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
-        .foregroundStyle(.secondary)
-        .accessibilityLabel("\(title), \(note)")
+        .accessibilityIdentifier("communication.mail.more.\(system.rawValue)")
     }
 }
