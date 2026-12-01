@@ -99,41 +99,47 @@ struct ReelFeedView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: app.reels.loadState == .refreshing)
         .safeAreaInset(edge: .top) {
             // Floating glass chrome over a soft scrim instead of a solid band.
-            HStack(spacing: ModulaSpacing.sm) {
-                // Back only when Reels was pushed (Home / Discover / Composer): on the
-                // Reels tab root there is nowhere to go back to, so the button is dead
-                // chrome there (Andrei, 2026-11-30).
-                if app.navigation.selectedStackHasPushedViews {
-                    ModulaGlassIconButton(title: "Back", systemImage: "chevron.left", foreground: .white) {
-                        app.navigation.close()
-                    }
-                    .accessibilityIdentifier("reels.back")
-                }
-                Spacer()
+            ZStack(alignment: .center) {
+                // Truly centred: the switcher sits behind the Back/Create row,
+                // so Create width cannot push it off-centre (review, 2026-12-01).
+                // The row stays on top, so Back and Create keep their taps; on
+                // narrow phones the switcher trailing edge tucks behind Create
+                // instead of colliding with it.
                 ReelFeedTabs(tab: $feedTab)
-                Spacer()
-                Menu {
-                    Button("Post a reel", systemImage: "video.badge.plus") {
-                        HapticEngine.shared.play(.navigation)
-                        app.navigation.composeOrigin = .reels
-                        app.navigation.open(.compose(.video))
-                    }
-                    if LiveFeatureFlags.isEnabled {
-                        Button("Go Live (dev preview)", systemImage: "dot.radiowaves.left.and.right") {
-                            HapticEngine.shared.play(.navigation)
-                            showsLive = true
+                HStack(spacing: ModulaSpacing.sm) {
+                    // Back only when Reels was pushed (Home / Discover / Composer): on the
+                    // Reels tab root there is nowhere to go back to, so the button is dead
+                    // chrome there (Andrei, 2026-11-30).
+                    if app.navigation.selectedStackHasPushedViews {
+                        ModulaGlassIconButton(title: "Back", systemImage: "chevron.left", foreground: .white) {
+                            app.navigation.close()
                         }
+                        .accessibilityIdentifier("reels.back")
                     }
-                } label: {
-                    Label("Create", systemImage: "video.badge.plus")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        .contentShape(Capsule())
+                    Spacer()
+                    Menu {
+                        Button("Post a reel", systemImage: "video.badge.plus") {
+                            HapticEngine.shared.play(.navigation)
+                            app.navigation.composeOrigin = .reels
+                            app.navigation.open(.compose(.video))
+                        }
+                        if LiveFeatureFlags.isEnabled {
+                            Button("Go Live (dev preview)", systemImage: "dot.radiowaves.left.and.right") {
+                                HapticEngine.shared.play(.navigation)
+                                showsLive = true
+                            }
+                        }
+                    } label: {
+                        Label("Create", systemImage: "video.badge.plus")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .frame(height: 44)
+                            .contentShape(Capsule())
+                    }
+                    .modulaGlass(in: Capsule(), tint: nil, specular: true)
+                    .accessibilityLabel("Create")
+                    .accessibilityIdentifier("reels.create")
                 }
-                .modulaGlass(in: Capsule(), tint: nil, specular: true)
-                .accessibilityLabel("Create")
-                .accessibilityIdentifier("reels.create")
             }
             .foregroundStyle(.white)
             .padding(.horizontal, ModulaSpacing.sm)
