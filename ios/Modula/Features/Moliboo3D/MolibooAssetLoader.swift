@@ -9,11 +9,17 @@ import UIKit
 /// simulator crashed (Metal reflection objects freed inside `MaterialAssetLoader::registerAsset`). A loaded entity
 /// is kept as a template and every caller gets `clone(recursive: true)`, which shares mesh, material and texture
 /// resources. The cache is bounded: cosmetics plus the `characterCapacity` most recently used characters.
+///
+/// Parsing happens off the main actor (audit #10): `Entity(contentsOf:)` runs in a detached task and only the
+/// template store / clone runs on `@MainActor`, so the first 3D open no longer blocks the main thread while
+/// RealityKit parses the USDZ and compiles materials. Load-once / clone-per-open semantics are unchanged.
 @MainActor
 enum MolibooAssetLoader {
     enum LoadError: Error { case assetMissing(String) }
 
-    static var characterCapacity = 2
+    /// Room for a 3-character rotation plus one spare: at 2, flipping between three characters
+    /// re-parsed a USDZ on every switch. Memory-warning purge (below) still bounds the cache.
+    static var characterCapacity = 4
     private static var templates: [String: Entity] = [:]
     private static var inFlight: [String: Task<Entity, Error>] = [:]
     private static var recentCharacters: [String] = []   // most recent last
@@ -45,7 +51,10 @@ enum MolibooAssetLoader {
         if let running = inFlight[asset] { task = running } else {
             guard let url = url(for: asset, bundle: bundle) else { throw LoadError.assetMissing(asset) }
             stats.misses += 1
-            task = Task { @MainActor in try await Entity(contentsOf: url) }
+            // Parse off the main actor: USD parsing + material compile is the first-open stall.
+            // The template is stored / cloned on @MainActor afterwards; the entity is not
+            // attached to any scene until the caller adds the clone, so background parsing is safe.
+            task = Task.detached(priority: .userInitiated) { try await Entity(contentsOf: url) }
             inFlight[asset] = task
         }
         do {

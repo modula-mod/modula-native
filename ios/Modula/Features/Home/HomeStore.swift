@@ -144,6 +144,7 @@ final class HomeStore {
         state.lastError = nil
         state.loadMoreError = nil
         state.newerAvailable = false
+        state.newer = nil
         modes[mode] = state
         do {
             let page = try await repository.refresh(mode: mode)
@@ -151,6 +152,7 @@ final class HomeStore {
             postActions.ingest(page.items)
             if hasContent, let previousFirstID, let freshFirst = page.items.first?.id, freshFirst != previousFirstID {
                 state.newerAvailable = true
+                state.newer = HomeNewerSummary.make(previousFirstID: previousFirstID, fresh: page.items)
             }
             state.items = page.items.map(posts.resolved)
             state.nextCursor = page.nextCursor
@@ -228,6 +230,14 @@ final class HomeStore {
             postActions.ingest(page.items)
             let existing = Set(state.items.map(\.id))
             state.items.append(contentsOf: page.items.filter { !existing.contains($0.id) }.map(posts.resolved))
+            // Speed: the list used to grow without bound — a long scroll session
+            // kept every post in memory and in every derived computation. Keep
+            // the most recent window; the cursor is server-side, so paging on
+            // from the retained tail still works, and pull-to-refresh restores
+            // the head.
+            if state.items.count > Self.maxRetainedItemsPerMode {
+                state.items.removeFirst(state.items.count - Self.maxRetainedItemsPerMode)
+            }
             state.nextCursor = page.nextCursor
             state.hasMore = page.hasMore
             if let ranking = page.rankingVersion { state.rankingVersion = ranking }
@@ -257,6 +267,7 @@ final class HomeStore {
 
     func acknowledgeNewer(_ mode: HomeMode) {
         modes[mode]?.newerAvailable = false
+        modes[mode]?.newer = nil
     }
 
     func toggleLike(_ post: SocialPost, mode: HomeMode) async {
@@ -303,21 +314,19 @@ final class HomeStore {
         }
     }
 
+    /// Retained items per mode (see `loadMore`).
+    static let maxRetainedItemsPerMode = 150
+
+    /// Re-resolves one post from the shared post store after a like/save/repost.
+    /// Only the modes that actually contain the post are re-mapped — this used
+    /// to re-map all three modes' whole lists (and bump `modesRevision` for
+    /// each), invalidating every memoised feed list on every single like.
     private func sync(postID: SocialPostID, mode: HomeMode) {
-        guard var state = modes[mode] else { return }
-        state.items = state.items.map { item in
-            guard item.id == postID else { return item }
-            return posts.resolved(item)
-        }
-        // Also sync other modes that show the same post.
-        modes[mode] = state
-        for other in HomeMode.allCases where other != mode {
-            guard var otherState = modes[other] else { continue }
-            otherState.items = otherState.items.map { item in
-                guard item.id == postID else { return item }
-                return posts.resolved(item)
-            }
-            modes[other] = otherState
+        for other in HomeMode.allCases {
+            guard var state = modes[other] else { continue }
+            guard let index = state.items.firstIndex(where: { $0.id == postID }) else { continue }
+            state.items[index] = posts.resolved(state.items[index])
+            modes[other] = state
         }
     }
 

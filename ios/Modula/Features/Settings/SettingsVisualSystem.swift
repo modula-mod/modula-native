@@ -30,6 +30,7 @@ extension SettingsRegistry {
 }
 
 struct SettingsAnchorHighlight: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let anchor: String
     @Environment(AppEnvironment.self) private var app
     @State private var emphasized = false
@@ -47,10 +48,10 @@ struct SettingsAnchorHighlight: ViewModifier {
 
     private func flashIfNeeded() {
         guard app.navigation.settingsFocusAnchor == anchor else { return }
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { emphasized = true }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86)) { emphasized = true }
         Task {
             try? await Task.sleep(for: .milliseconds(900))
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) { emphasized = false }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.9)) { emphasized = false }
             if app.navigation.settingsFocusAnchor == anchor {
                 app.navigation.settingsFocusAnchor = nil
             }
@@ -350,6 +351,7 @@ struct SettingsGraphicFrame<Content: View>: View {
 }
 
 struct FocusAdaptationGraphic: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var dimActivity: Bool
     var hideBadges: Bool
     var allowMentions: Bool
@@ -391,11 +393,12 @@ struct FocusAdaptationGraphic: View {
             Text(dimmed ? "Adapted" : "Open").font(.caption2).foregroundStyle(.secondary)
         }
         .opacity(dimmed ? 0.55 : 1)
-        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: dimmed)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86), value: dimmed)
     }
 }
 
 struct SharingFlowGraphic: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var preferSheet: Bool
     var copyAsLink: Bool
     @Environment(AppEnvironment.self) private var app
@@ -429,7 +432,7 @@ struct SharingFlowGraphic: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(emphasized ? app.appearance.liveAccent.opacity(0.45) : Color.clear, lineWidth: 1.5)
         }
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: emphasized)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: emphasized)
     }
 }
 
@@ -467,6 +470,7 @@ struct FeedCompositionGraphic: View {
 }
 
 struct BatteryDataGraphic: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var dataSaver: Bool
     var pauseAutoplay: Bool
     @Environment(AppEnvironment.self) private var app
@@ -494,11 +498,12 @@ struct BatteryDataGraphic: View {
             }
             .frame(height: 10)
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: fraction)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86), value: fraction)
     }
 }
 
 struct MediaQualityGraphic: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var quality: String
     @Environment(AppEnvironment.self) private var app
 
@@ -522,7 +527,7 @@ struct MediaQualityGraphic: View {
             Text(title).font(.caption2.weight(selected ? .semibold : .regular))
             Text(selected ? "Selected" : " ").font(.caption2).foregroundStyle(.secondary)
         }
-        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: selected)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: selected)
     }
 }
 
@@ -623,6 +628,7 @@ struct ModuleOrbitGraphic: View {
 }
 
 struct AccessibilityPreviewGraphic: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var sample: String
     var scale: CGFloat
     @Environment(AppEnvironment.self) private var app
@@ -635,7 +641,7 @@ struct AccessibilityPreviewGraphic: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(8)
                 .background(app.appearance.liveAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .animation(.spring(response: 0.3, dampingFraction: 0.9), value: scale)
+                .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9), value: scale)
         }
     }
 }

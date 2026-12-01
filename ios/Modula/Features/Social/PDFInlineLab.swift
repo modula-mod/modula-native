@@ -77,7 +77,7 @@ struct PDFInlineLabView: View {
                         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                             HStack(spacing: ModulaSpacing.sm) {
                                 Circle().fill(Color.accentColor.opacity(0.4)).frame(width: 36, height: 36)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text("Alex Rivers").font(.subheadline.weight(.semibold))
                                     Text("2h · Public").font(.caption).foregroundStyle(.secondary)
                                 }

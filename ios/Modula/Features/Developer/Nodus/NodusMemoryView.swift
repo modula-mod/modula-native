@@ -126,7 +126,7 @@ struct NodusMemoryView: View {
             Text("\(item.kind.displayName) · \(item.scope.rawValue.capitalized) · \(item.active ? "Active" : "Archived")")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, ModulaSpacing.hairline)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) {
                 Task { try? await app.nodusMemoryStore.delete(id: item.id); await refresh() }

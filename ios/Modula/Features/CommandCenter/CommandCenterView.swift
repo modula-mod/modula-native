@@ -108,6 +108,11 @@ struct CommandCenterView: View {
                         .accessibilityIdentifier("command.notice")
                 }
 
+                // Speed: the sections (fuzzy match over every command) and the row → keyboard index map
+                // are built once per render. Before, each row re-ran `flatCommands`, which rebuilt every
+                // section and re-matched every command: O(rows²) matcher passes per keystroke.
+                let sectionList = sections
+                let indexByID = Self.indexByID(sectionList)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: sectionSpacing, pinnedViews: []) {
@@ -131,10 +136,10 @@ struct CommandCenterView: View {
                                     ProgressView().frame(maxWidth: .infinity)
                                 }
                             }
-                            ForEach(sections) { section in
+                            ForEach(sectionList) { section in
                                 CommandSectionView(title: section.title) {
-                                    ForEach(Array(section.commands.enumerated()), id: \.element.id) { _, command in
-                                        let globalIndex = flatCommands.firstIndex(where: { $0.id == command.id }) ?? 0
+                                    ForEach(section.commands, id: \.id) { command in
+                                        let globalIndex = indexByID[command.id] ?? 0
                                         CommandRow(
                                             command: command,
                                             selected: globalIndex == selectedIndex && !query.isEmpty
@@ -200,6 +205,15 @@ struct CommandCenterView: View {
                 return .handled
             }
         }
+    }
+
+    /// First keyboard index of each command across the flattened sections.
+    static func indexByID(_ sections: [CommandSectionModel]) -> [CommandID: Int] {
+        var map: [CommandID: Int] = [:]
+        for (index, command) in sections.flatMap(\.commands).enumerated() where map[command.id] == nil {
+            map[command.id] = index
+        }
+        return map
     }
 
     private var sectionSpacing: CGFloat {
@@ -268,6 +282,10 @@ struct CommandCenterView: View {
             }
             quickActionButton(title: "Search", symbol: "magnifyingglass") { openSearch() }
             quickActionButton(title: "AI Mode", symbol: "pencil.and.scribble") { openIntelligence() }
+            // Only when App Lock is on: lock Modula straight from the palette.
+            if app.appLock.enabled {
+                quickActionButton(title: "Lock", symbol: "lock.fill") { lockNow() }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -278,6 +296,8 @@ struct CommandCenterView: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
                 .modulaGlass(in: Capsule(), interactive: true)
@@ -310,6 +330,15 @@ struct CommandCenterView: View {
         }
     }
 
+    private func lockNow() {
+        dismiss()
+        // Let the sheet start closing so the lock fades in over the shell, not under the sheet.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            app.lockNow()
+        }
+    }
+
     private func openSearch() {
         app.navigation.open(.search(.root(nil)))
         dismiss()
@@ -334,12 +363,13 @@ struct CommandCenterView: View {
         }
     }
 
-    private func hitRow(icon: AnyView, title: String, subtitle: String?, action: @escaping () -> Void) -> some View {
+    // Round 11 speed: generic icon (was AnyView), so SwiftUI can diff result rows structurally while typing.
+    private func hitRow<Icon: View>(icon: Icon, title: String, subtitle: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 icon.frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.body.weight(.medium)).lineLimit(1)
+                    Text(title).font(.body.weight(.medium)).lineLimit(2)
                     if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
@@ -354,7 +384,7 @@ struct CommandCenterView: View {
     private func personRow(_ hit: SearchHit) -> some View {
         let person = hit.person
         return hitRow(
-            icon: AnyView(ModulaAvatar(initials: String((person?.displayName ?? hit.title).prefix(1)), url: person?.avatarURL, size: 32, name: person?.displayName ?? hit.title)),
+            icon: ModulaAvatar(initials: String((person?.displayName ?? hit.title).prefix(1)), url: person?.avatarURL, size: 32, name: person?.displayName ?? hit.title),
             title: person?.displayName ?? hit.title,
             subtitle: person.map { "@\($0.handle)" } ?? hit.handle.map { "@\($0)" }
         ) { open(hit) }
@@ -362,7 +392,7 @@ struct CommandCenterView: View {
 
     private func postRow(_ hit: SearchHit) -> some View {
         hitRow(
-            icon: AnyView(Image(systemName: "text.bubble").font(.body.weight(.semibold))),
+            icon: Image(systemName: "text.bubble").font(.body.weight(.semibold)),
             title: hit.post?.text ?? hit.title,
             subtitle: hit.post?.author.map { "@\($0.handle)" } ?? hit.excerpt
         ) { open(hit) }
@@ -370,7 +400,7 @@ struct CommandCenterView: View {
 
     private func moduleRow(_ product: CatalogueProduct) -> some View {
         hitRow(
-            icon: AnyView(ProductArtwork(product: product, size: 32)),
+            icon: ProductArtwork(product: product, size: 32),
             title: product.name,
             subtitle: app.catalogue.installedIDs.contains(product.id) ? "Installed" : "Module"
         ) {

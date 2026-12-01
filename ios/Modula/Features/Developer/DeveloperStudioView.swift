@@ -48,7 +48,7 @@ struct DeveloperStudioView: View {
                     editing = true
                     refreshPreview()
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(project.name).font(.headline)
                         Text("\(project.moduleId) · \(project.template) · \(project.version)")
                             .font(.caption)
@@ -122,7 +122,7 @@ struct DeveloperStudioView: View {
             }
             Section("Permissions") {
                 ForEach(ModuleProjectGenerator.permissions(draft), id: \.id) { permission in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(permission.id).font(.subheadline.weight(.semibold))
                         Text(permission.reason).font(.caption).foregroundStyle(.secondary)
                     }

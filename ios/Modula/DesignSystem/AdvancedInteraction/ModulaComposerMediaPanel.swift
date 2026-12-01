@@ -76,7 +76,7 @@ struct ModulaComposerMediaPanel: View {
                             .accessibilityIdentifier("composer.panel.\(item.rawValue.lowercased())")
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, ModulaSpacing.sm)
                 }
                 .padding(.bottom, 10)
             }
@@ -95,7 +95,7 @@ struct ModulaComposerMediaPanel: View {
             .transition(.opacity)
             // Keep content clear of the home indicator; the opaque fill still covers it.
             Color.clear.frame(height: 6)
-                .padding(.bottom, 4)
+                .padding(.bottom, ModulaSpacing.xxs)
         }
         .padding(.bottom, homeIndicatorPadding)
         .frame(maxWidth: .infinity)
@@ -212,8 +212,8 @@ struct ModulaEmojiGrid: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ModulaGlassSearchField(prompt: "Search emoji or words like “love”", text: $query)
                 Menu {
                     Picker("Skin tone", selection: $skinTone) {
@@ -225,7 +225,7 @@ struct ModulaEmojiGrid: View {
                     Text("👋" + Self.tones[skinTone])
                         .font(.title3)
                         .frame(width: 44, height: 44)
-                        .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1.2).padding(2))
+                        .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1.2).padding(ModulaSpacing.hairline))
                         .contentShape(Circle())
                 }
                 .modulaGlass(in: Circle(), interactive: true)
@@ -233,14 +233,14 @@ struct ModulaEmojiGrid: View {
                 .accessibilityLabel("Skin tone")
                 .accessibilityIdentifier("composer.emoji.skintone")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, ModulaSpacing.sm)
 
             // Explicit VStack so the category strip sits under the scroll view (never overlays labels).
             // Per-section LazyVGrid (not Section-in-LazyVGrid) keeps a dense, even keyboard layout.
             ScrollViewReader { proxy in
                 VStack(spacing: 0) {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
+                        LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                             let trimmed = query.trimmingCharacters(in: .whitespaces).lowercased()
                             if trimmed.isEmpty {
                                 if !frequent.isEmpty {
@@ -265,7 +265,7 @@ struct ModulaEmojiGrid: View {
                                         .font(.footnote)
                                         .foregroundStyle(.secondary)
                                         .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 24)
+                                        .padding(.vertical, ModulaSpacing.lg)
                                 } else if !matches.isEmpty {
                                     emojiBlock(
                                         title: "Results",
@@ -276,9 +276,9 @@ struct ModulaEmojiGrid: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, ModulaSpacing.xs)
                         // Last row scrolls fully clear of the category bar.
-                        .padding(.bottom, 18)
+                        .padding(.bottom, ModulaLayout.contentInset)
                     }
                     .coordinateSpace(name: "emoji.scroll")
                     .scrollIndicators(.hidden)
@@ -293,7 +293,7 @@ struct ModulaEmojiGrid: View {
                     if query.isEmpty {
                         categoryBar(proxy)
                             .padding(.top, 6)
-                            .padding(.bottom, 2)
+                            .padding(.bottom, ModulaSpacing.hairline)
                             // Translucent like the panel itself; the old opaque canvas
                             // read as a solid strip inside it.
                             .background(.ultraThinMaterial)
@@ -317,7 +317,7 @@ struct ModulaEmojiGrid: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, ModulaSpacing.xxs)
             LazyVGrid(columns: Self.columns, spacing: 2) {
                 ForEach(cells) { cell in
                     Button { pick(cell.glyph) } label: {
@@ -384,9 +384,9 @@ struct ModulaEmojiGrid: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 4)
+        .padding(.vertical, ModulaSpacing.xxs)
         .modulaGlass(in: Capsule(), interactive: false)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
     }
 
     private func pick(_ emoji: String) {
@@ -557,11 +557,14 @@ private struct ModulaDeliveredStickerView: View {
     let sticker: ModulaSticker
     let client: GreenfieldClient
     var size: CGFloat = 64
-    @State private var bytes: Data?
+    /// Round 46 speed: decoded once, downsampled to the tile size off the main thread. The body used
+    /// to run `UIImage(data:)` (a full decode of the sticker) on every redraw.
+    @State private var image: UIImage?
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         Group {
-            if let bytes, let image = UIImage(data: bytes) {
+            if let image {
                 Image(uiImage: image).resizable().scaledToFit()
             } else {
                 ModulaStickerView(emoji: sticker.emoji, size: size)
@@ -569,8 +572,12 @@ private struct ModulaDeliveredStickerView: View {
         }
         .frame(width: size, height: size)
         .task(id: sticker.asset?.sha256) {
-            guard let asset = sticker.asset else { return }
-            bytes = try? await ModulaSignedStickerCache.shared.image(for: asset, client: client)
+            guard let asset = sticker.asset,
+                  let bytes = try? await ModulaSignedStickerCache.shared.image(for: asset, client: client) else { return }
+            let pixels = size * max(displayScale, 2)
+            image = await Task.detached(priority: .userInitiated) {
+                ModulaRemoteImageDecoder.downsample(data: bytes, maximumPixelSize: pixels) ?? UIImage(data: bytes)
+            }.value
         }
     }
 }
@@ -647,19 +654,19 @@ struct ModulaStickerPicker: View {
                         .accessibilityLabel(section.title)
                         .accessibilityAddTraits(selected == section.id ? .isSelected : [])
                     }
-                    if loading { ProgressView().padding(.horizontal, 8) }
+                    if loading { ProgressView().padding(.horizontal, ModulaSpacing.xs) }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, ModulaSpacing.xxs)
             }
             .contentMargins(.horizontal, 12, for: .scrollContent)
             .modulaHorizontalEdgeFade()
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text(sections.first { $0.id == selected }?.title ?? "")
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     content
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .padding(.bottom, 10)
             }
         }
@@ -688,7 +695,7 @@ struct ModulaStickerPicker: View {
                     }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(sticker.label) sticker")
-                        .contextMenu { Button("Send") { pickSticker(sticker) } } preview: { ModulaStickerView(emoji: sticker.emoji, size: 180).padding(12) }
+                        .contextMenu { Button("Send") { pickSticker(sticker) } } preview: { ModulaStickerView(emoji: sticker.emoji, size: 180).padding(ModulaSpacing.sm) }
                 }
             }
         case "animated":
@@ -736,7 +743,7 @@ struct ModulaStickerPicker: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(kind.name) sticker\(locked ? ", Premium" : "")")
                     .contextMenu { if !locked { Button("Send") { pickSticker(ModulaLocalSticker(kind: .mascot, value: kind.rawValue).asSticker) } } } preview: {
-                        ModulaMascotSticker(kind: kind, size: 180).padding(12)
+                        ModulaMascotSticker(kind: kind, size: 180).padding(ModulaSpacing.sm)
                     }
                 }
             }
@@ -744,7 +751,7 @@ struct ModulaStickerPicker: View {
             VStack(alignment: .leading, spacing: 10) {
                 Button { creatingPack = true } label: {
                     Label("New sticker pack", systemImage: "plus").font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16).frame(height: 44).frame(maxWidth: .infinity)
+                        .padding(.horizontal, ModulaSpacing.md).frame(height: 44).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Color.modulaOnPrimary)
@@ -765,7 +772,7 @@ struct ModulaStickerPicker: View {
                             .accessibilityLabel("Delete \(pack.title)")
                     }
                     .padding(10)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 }
                 if custom.packs.isEmpty {
                     Text("Make your own packs from any emoji. They’re saved on this device and send as stickers in comments.")
@@ -787,7 +794,7 @@ struct ModulaStickerPicker: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(sticker.label) sticker")
-                        .contextMenu { Button("Send") { pickSticker(sticker) } } preview: { ModulaStickerView(emoji: sticker.emoji, size: 180).padding(12) }
+                        .contextMenu { Button("Send") { pickSticker(sticker) } } preview: { ModulaStickerView(emoji: sticker.emoji, size: 180).padding(ModulaSpacing.sm) }
                     }
                 }
             } else if failed {
@@ -848,7 +855,7 @@ struct ModulaGifPicker: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ModulaGlassSearchField(prompt: "Search GIPHY", text: $query).padding(.horizontal, 12)
+            ModulaGlassSearchField(prompt: "Search GIPHY", text: $query).padding(.horizontal, ModulaSpacing.sm)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     chip("★ Favourites", active: showingFavourites) { showingFavourites = true }
@@ -930,9 +937,9 @@ struct ModulaGifPicker: View {
 
     private func grid(_ gifs: [ModulaGif], paging: Bool) -> some View {
         ScrollView {
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: ModulaSpacing.xxs) {
                 ForEach(Array(masonry(gifs).enumerated()), id: \.offset) { _, column in
-                    LazyVStack(spacing: 4) {
+                    LazyVStack(spacing: ModulaSpacing.xxs) {
                         ForEach(column) { gif in
                             gifCell(gif, paging: paging)
                         }
@@ -986,17 +993,17 @@ struct ModulaGifPicker: View {
                 if retry {
                     Button("Try again") { Task { await load(reset: true) } }
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 16).frame(height: 36)
+                        .padding(.horizontal, ModulaSpacing.md).frame(height: 36)
                         .modulaGlass(in: Capsule())
                 }
                 if alternatives, let onAlternative {
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         ForEach(ModulaAnimatedSticker.Style.allCases.prefix(4)) { style in
                             ModulaAnimatedSticker(style: style, size: 52)
                         }
                     }
-                    .padding(.top, 2)
-                    HStack(spacing: 8) {
+                    .padding(.top, ModulaSpacing.hairline)
+                    HStack(spacing: ModulaSpacing.xs) {
                         Button { onAlternative(.stickers) } label: {
                             Label("Stickers", systemImage: "seal").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(height: 36)
                         }
@@ -1013,8 +1020,8 @@ struct ModulaGifPicker: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
+            .padding(.horizontal, ModulaSpacing.lg)
+            .padding(.vertical, ModulaSpacing.sm)
         }
     }
 

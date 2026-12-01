@@ -20,6 +20,8 @@ struct HomeView: View {
     /// Ambient colour: the post most on screen tints the page background.
     /// Isolated in its own observable so ambient changes never re-run this (large) body mid-scroll.
     @State private var ambient = HomeAmbientModel()
+    /// Round 42: read once per screen life, so the divider doesn't jump while you scroll.
+    @State private var lastVisitCutoff: Date? = HomeLastVisit.previous()
     /// Comments pulled down collapse into this floating bubble; tap it to reopen.
     @State private var commentsBubble: SocialPost?
     @State private var lastCommentsPost: SocialPost?
@@ -46,6 +48,8 @@ struct HomeView: View {
 
     var body: some View {
         let state = app.home.state(for: mode)
+        // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
+        let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
         ZStack(alignment: .top) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -53,7 +57,7 @@ struct HomeView: View {
                     // header and content 8pt apart (Gestalt proximity), matching the Home reference.
                     LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                         // Sections in the order (and visibility) chosen in Edit Home; the feed stays last.
-                        ForEach(HomeSectionLayout.visible(homeSectionsRaw)) { section in
+                        ForEach(visibleSections) { section in
                             homeSection(section, state: state)
                         }
 
@@ -109,7 +113,7 @@ struct HomeView: View {
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top > 2_400
             } action: { _, far in
-                withAnimation(.easeOut(duration: 0.2)) { showsBackToTop = far }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsBackToTop = far }
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { HomeMascotCompanion.noteActivity() }
@@ -123,18 +127,18 @@ struct HomeView: View {
             }
 
             if state.newerAvailable {
-                newerPill
+                newerPill(state.newer)
                     .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             } else if showsBackToTop {
                 backToTopPill
                     .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
-            if HomeSectionLayout.isVisible(.moliboo, in: homeSectionsRaw) {
-                HomeMascotCompanion()
+            if visibleSections.contains(.moliboo) {
+                HomeMascotCompanion(hidden: commentsPost != nil || editingHome)
                     .padding(.horizontal, 8)
                     .frame(height: 260)
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -188,7 +192,7 @@ struct HomeView: View {
                     Image(systemName: "bell")
                         .overlay(alignment: .topTrailing) {
                             if let count = app.activity.state(for: .all).unreadCount, count > 0 {
-                                UnreadBadge(count: count)
+                                ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
                                     .scaleEffect(0.7)
                                     .offset(x: 6, y: -6)
                             }
@@ -203,7 +207,7 @@ struct HomeView: View {
                     Image(systemName: "message")
                         .overlay(alignment: .topTrailing) {
                             if let count = app.messaging.accountUnreadCount, count > 0 {
-                                UnreadBadge(count: count)
+                                ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
                                     .scaleEffect(0.7)
                                     .offset(x: 6, y: -6)
                             }
@@ -240,7 +244,7 @@ struct HomeView: View {
                 CommentsFloatingBubble(post: app.posts.resolved(bubble), accent: app.appearance.liveAccent) {
                     reopenComments(bubble)
                 } onClose: {
-                    withAnimation(.spring(duration: 0.3)) { commentsBubble = nil }
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { commentsBubble = nil }
                 }
                 .padding(.trailing, 16 + trailingInteractionInset)
                 .padding(.bottom, 70)
@@ -635,47 +639,44 @@ struct HomeView: View {
             .accessibilityIdentifier("home.offline")
     }
 
+    /// Round 22: the shared `ModulaFloatingPill`; long-press still also refreshes.
     private var backToTopPill: some View {
-        Label("Back to top", systemImage: "arrow.up")
-            .font(.caption.weight(.bold))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .contentShape(Capsule())
-            .onTapGesture {
-                ModulaTabReselect.post(.home)
-                HapticEngine.shared.play(.selection)
-            }
-            .onLongPressGesture(minimumDuration: 0.45) {
-                // Long-press: back to top and refresh.
-                ModulaTabReselect.post(.home)
-                HapticEngine.shared.play(.lightImpact)
-                Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint("Long-press to also refresh")
-            .accessibilityAction(named: "Back to top and refresh") {
-                ModulaTabReselect.post(.home)
-                Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
-            }
-            .accessibilityIdentifier("home.backToTop")
+        ModulaFloatingPill(title: "Back to top", symbol: "arrow.up", identifier: "home.backToTop") {
+            ModulaTabReselect.post(.home)
+        }
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+            ModulaTabReselect.post(.home)
+            HapticEngine.shared.play(.lightImpact)
+            Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+        })
+        .accessibilityHint("Long-press to also refresh")
+        .accessibilityAction(named: "Back to top and refresh") {
+            ModulaTabReselect.post(.home)
+            Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+        }
     }
 
-    private var newerPill: some View {
-        Button {
+    /// New: the pill says how many posts arrived and shows up to three of their authors.
+    /// Tapping now also scrolls to the top (it used to only hide itself). Glass like Back to top,
+    /// never the accent fill.
+    private func newerPill(_ summary: HomeNewerSummary?) -> some View {
+        let summary = summary ?? HomeNewerSummary(count: nil, authors: [])
+        return ModulaFloatingPill(title: summary.title, symbol: summary.authors.isEmpty ? "arrow.up" : nil, identifier: "home.newer") {
             app.home.acknowledgeNewer(mode)
-            HapticEngine.shared.play(.selection)
-        } label: {
-            Text("New posts")
-                .font(.caption.weight(.bold))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(app.appearance.liveAccent, in: Capsule())
-                .foregroundStyle(.white)
+            ModulaTabReselect.post(.home)
+        } leading: {
+            if !summary.authors.isEmpty {
+                HStack(spacing: -8) {
+                    ForEach(summary.authors) { author in
+                        ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 22)
+                            .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                    }
+                }
+                .accessibilityHidden(true)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("home.newer")
+        .accessibilityLabel(summary.authors.isEmpty ? summary.title : "\(summary.title) from \(summary.authors.map(\.displayName).joined(separator: ", "))")
+        .accessibilityHint("Scrolls to the top")
     }
 
     @ViewBuilder
@@ -720,7 +721,18 @@ struct HomeView: View {
                         .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, 20)
                 }
+                // Round 12 speed: row positions computed once per pass; each row's onAppear used to
+                // scan the whole feed (firstIndex) to find what to prefetch next — O(n²) on long feeds.
+                let rowIndex = Dictionary(visiblePosts.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+                // Round 42: one scan per pass for the "Since your last visit" divider (Following only:
+                // For You is ranked, not chronological).
+                let lastVisitID = mode == .following
+                    ? HomeLastVisit.dividerID(in: visiblePosts.map { (id: $0.id, createdAt: $0.createdAt) }, cutoff: lastVisitCutoff)
+                    : nil
                 ForEach(visiblePosts) { post in
+                    if post.id == lastVisitID, let lastVisitCutoff {
+                        HomeLastVisitDivider(since: lastVisitCutoff)
+                    }
                     let resolved = app.posts.resolved(post)
                     // Speed: the card's body only re-runs when this row's inputs change (post state,
                     // ownership, mode) — not on every unrelated feed body pass (ambient, chips, pills).
@@ -788,8 +800,12 @@ struct HomeView: View {
                     }
                     .onAppear {
                         ModulaPerf.mark("firstFeedRow")
-                        prefetchAhead(after: post, in: visiblePosts)
-                        if post.id == state.items.suffix(3).first?.id || post.id == state.items.last?.id {
+                        prefetchAhead(from: rowIndex[post.id], in: visiblePosts)
+                        // Compare against the filtered list the user actually sees:
+                        // the trigger rows used to come from raw `state.items`, so
+                        // with a filter on they could be hidden and `loadMore`
+                        // never fired at the end of the feed.
+                        if post.id == visiblePosts.suffix(3).first?.id || post.id == visiblePosts.last?.id {
                             Task { await app.home.loadMore(mode) }
                         }
                     }
@@ -1011,7 +1027,7 @@ struct HomeView: View {
 
     private func openComments(_ post: SocialPost) {
         bubbleExpiry?.cancel()
-        withAnimation(.spring(duration: 0.3)) { commentsBubble = nil }
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { commentsBubble = nil }
         lastCommentsPost = post
         commentsPost = post
         HapticEngine.shared.play(.contextOpen)
@@ -1032,7 +1048,7 @@ struct HomeView: View {
         bubbleExpiry = Task { @MainActor in
             try? await Task.sleep(for: .seconds(25))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.3)) { commentsBubble = nil }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { commentsBubble = nil }
         }
     }
 
@@ -1046,12 +1062,12 @@ struct HomeView: View {
         guard !Task.isCancelled else { return }
         let media = app.posts.resolved(post).media.first
         guard let media, let url = media.thumbnailURL ?? media.previewURL ?? (media.isVideo ? nil : media.url) else {
-            withAnimation(.easeInOut(duration: 0.9)) { ambient.color = nil }
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = nil }
             return
         }
         let colour = await ModulaImageTint.tint(for: url, cacheKey: "ambient:\(url.path)", client: app.client)
         guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.9)) { ambient.color = colour }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = colour }
     }
 
     private func openPost(_ post: SocialPost) {
@@ -1163,8 +1179,8 @@ struct HomeView: View {
 extension HomeView {
     /// Uses the list the ForEach already built: recomputing `visiblePosts` (filter + resolve
     /// over the whole feed) on every row appearance was O(n²) while scrolling.
-    fileprivate func prefetchAhead(after post: SocialPost, in items: [SocialPost]) {
-        guard let index = items.firstIndex(where: { $0.id == post.id }) else { return }
+    fileprivate func prefetchAhead(from index: Int?, in items: [SocialPost]) {
+        guard let index, index < items.count else { return }
         for next in items.dropFirst(index + 1).prefix(4) {
             // Speed: author avatars too (160 px matches ModulaAvatar's minimum decode), so the
             // header of the next card is ready before it scrolls in.
@@ -1173,6 +1189,13 @@ extension HomeView {
             }
             for media in next.media.prefix(2) {
                 let attachment = ModulaPostMapper.attachment(media)
+                // Round 12: video posters too (same key and size the feed player's poster uses), so a
+                // video card scrolls in with its frame instead of a grey placeholder.
+                if attachment.kind == .video {
+                    ModulaImagePrefetcher.prefetch(url: attachment.bestPreviewURL, cacheKey: "media:\(attachment.id):poster",
+                                                   maximumPixelSize: 1_600, client: app.client)
+                    continue
+                }
                 guard attachment.kind == .image else { continue }
                 ModulaImagePrefetcher.prefetch(
                     url: attachment.bestPreviewURL ?? attachment.playableURL,
@@ -1351,6 +1374,7 @@ struct CommentsFloatingBubble: View {
     var accent: Color
     var onOpen: () -> Void
     var onClose: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drag: CGSize = .zero
 
     var body: some View {
@@ -1384,7 +1408,7 @@ struct CommentsFloatingBubble: View {
                     if abs(value.translation.width) > 90 || value.translation.height > 90 {
                         onClose()
                     }
-                    withAnimation(.spring(duration: 0.3)) { drag = .zero }
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { drag = .zero }
                 }
         )
         .contextMenu {
@@ -1454,7 +1478,10 @@ private struct HomeCatchUpSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // Round 42 speed: `posts` filters the whole For You feed; it used to run twice per pass
+        // (isEmpty + ForEach). Evaluated once now.
+        let posts = self.posts
+        return VStack(alignment: .leading, spacing: 10) {
             ModulaSectionHeader(title: "Catch up", subtitle: "Suggested for you")
             if posts.isEmpty {
                 Text("You're all caught up.")
@@ -2137,10 +2164,12 @@ struct HomeSectionEditor: View {
     private var activePreset: HomePreset? { HomePreset.allCases.first { HomeSectionLayout.encode(entries) == $0.raw } }
 
     var body: some View {
+        // Speed: resolved once per render (each preset chip used to re-encode the whole layout 5×).
+        let active = activePreset
         NavigationStack {
             List {
                 Section {
-                    preview
+                    preview(active: active)
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
@@ -2148,9 +2177,9 @@ struct HomeSectionEditor: View {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(HomePreset.allCases) { preset in
-                                let on = activePreset == preset
+                                let on = active == preset
                                 Button {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                    withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                                         entries = HomeSectionLayout.decode(preset.raw)
                                     }
                                     HapticEngine.shared.play(.success)
@@ -2189,7 +2218,7 @@ struct HomeSectionEditor: View {
                                 Spacer(minLength: 8)
                                 if entry.section.hasOptions && entry.visible {
                                     Button {
-                                        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
                                             expanded = expanded == entry.section ? nil : entry.section
                                         }
                                         HapticEngine.shared.play(.selection)
@@ -2214,13 +2243,13 @@ struct HomeSectionEditor: View {
                         .accessibilityIdentifier("home.edit.\(entry.section.rawValue)")
                     }
                     .onMove { from, to in
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { entries.move(fromOffsets: from, toOffset: to) }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82)) { entries.move(fromOffsets: from, toOffset: to) }
                         HapticEngine.shared.play(.success)
                     }
                 } header: {
                     Text("Sections")
                 } footer: {
-                    Text("Drag to reorder. Your feed always stays at the bottom. Weather arrives when the server offers it.")
+                    Text("Drag to reorder. Your feed always stays at the bottom.")
                 }
             }
             .toggleStyle(SettingsHapticToggleStyle())
@@ -2230,7 +2259,7 @@ struct HomeSectionEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Reset") {
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
                             entries = HomeSectionLayout.decode(HomeSectionLayout.defaultRaw)
                         }
                         optionsRaw = ""
@@ -2252,12 +2281,13 @@ struct HomeSectionEditor: View {
     }
 
     /// Miniature Home: a bar per visible section in order, springing as you edit.
-    private var preview: some View {
+    private func preview(active activePreset: HomePreset?) -> some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(spacing: 4) {
                 Capsule().fill(Color.primary.opacity(0.25)).frame(width: 28, height: 4).padding(.bottom, 4)
+                let options = HomeSectionOptions.decode(optionsRaw)
                 ForEach(visibleSections.prefix(9)) { section in
-                    let opt = HomeSectionOptions.value(section, in: optionsRaw)
+                    let opt = options[section] ?? HomeSectionOptions.Value()
                     HStack(spacing: 4) {
                         Image(systemName: section.symbol).font(.system(size: 7, weight: .bold))
                         RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(0.35)).frame(height: 3)
@@ -2368,16 +2398,7 @@ struct HomeExtraSection: View {
     }
 
     private func header(_ title: String, action: String, route: AppRoute) -> some View {
-        HStack {
-            Text(title).font(.headline)
-            Spacer()
-            Button(action) {
-                app.navigation.push(route)
-                HapticEngine.shared.play(.navigation)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-        }
+        ModulaSectionHeader(title: title, actionTitle: action, action: { app.navigation.push(route) }, style: .compact)
     }
 
     private var pinnedModules: some View {

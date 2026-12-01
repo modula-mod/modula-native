@@ -687,6 +687,8 @@ struct SettingsTileRow: View {
     var value: String? = nil
     var symbol: String
     var showsChevron = true
+    /// Round 25: search text to bold inside the title (Settings search results).
+    var highlight: String? = nil
     var action: () -> Void
 
     var body: some View {
@@ -697,9 +699,11 @@ struct SettingsTileRow: View {
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: symbol)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).foregroundStyle(.primary).lineLimit(1)
+                    // Round 23: wraps instead of shrinking / truncating.
+                    Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
+                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
                     if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 8)
@@ -714,7 +718,7 @@ struct SettingsTileRow: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ModulaRowPressStyle(nudgesChevron: showsChevron))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
@@ -761,7 +765,7 @@ struct SettingsProfileHeaderRow: View {
             HStack(spacing: 14) {
                 ModulaAvatar(initials: initials, url: avatarURL, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                    Text(name).font(.title3.weight(.semibold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
                     Text(handle.map { "\($0) · Edit profile" } ?? "Sign in").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
@@ -985,6 +989,13 @@ struct PrivacySafetySettingsPage: View {
                     get: { lock.settings.hideInAppSwitcher },
                     set: { lock.setHideInAppSwitcher($0) }
                 ))
+                if lock.enabled {
+                    SettingsDivider()
+                    SettingsTileRow(title: "Lock Now", subtitle: "Lock Modula without leaving the app", symbol: "lock.fill", showsChevron: false) {
+                        app.lockNow()
+                    }
+                    .accessibilityIdentifier("settings.applock.lock-now")
+                }
             }
             if lock.enabled {
                 SettingsGroup(title: "Unlock Method", subtitle: "Your passcode always works as a backup, so you can’t get locked out.") {
@@ -1259,7 +1270,7 @@ struct TelegramRow: View {
                     .accessibilityHidden(true)
                 Text(title)
                     .foregroundStyle(titleColor ?? .primary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if let badge, badge > 0 {
                     Text(badge > 99 ? "99+" : "\(badge)")
@@ -1270,7 +1281,7 @@ struct TelegramRow: View {
                         .background(Color.red, in: Capsule())
                 }
                 if let value, !value.isEmpty {
-                    Text(value).foregroundStyle(.secondary).lineLimit(1)
+                    Text(value).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
                 }
                 if titleColor == nil {
                     Image(systemName: "chevron.right")
@@ -1282,7 +1293,7 @@ struct TelegramRow: View {
             .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(TelegramRowPressStyle())
+        .buttonStyle(ModulaRowPressStyle(nudgesChevron: titleColor == nil))
         .accessibilityElement(children: .combine)
         .accessibilityValue([value, badge.map { "\($0) new" }].compactMap { $0 }.joined(separator: ", "))
     }
@@ -1305,11 +1316,17 @@ struct SettingsQRModal: View {
 
 
 /// Row press: a soft highlight inside the glass card instead of no feedback.
-private struct TelegramRowPressStyle: ButtonStyle {
+/// The one press style for list rows (Settings tiles, Telegram-style rows, `ModulaListRow`):
+/// a soft highlight, and an optional 3 pt nudge of the whole row toward its chevron.
+struct ModulaRowPressStyle: ButtonStyle {
+    var nudgesChevron = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
+        let calm = ModulaEffectGate.reduceMotion(reduceMotion)
         configuration.label
+            .offset(x: nudgesChevron && configuration.isPressed && !calm ? 3 : 0)
             .background(Color.primary.opacity(configuration.isPressed ? 0.08 : 0))
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(calm ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

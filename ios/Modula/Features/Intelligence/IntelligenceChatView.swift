@@ -115,12 +115,7 @@ struct IntelligenceChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
-                    }
-                    .accessibilityLabel("Close")
-                    .accessibilityIdentifier("intelligence.chat.close")
+                    ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                 }
             }
             .task { await refreshAvailability() }
@@ -143,7 +138,7 @@ struct IntelligenceChatView: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     ForEach(messages) { message in
                         bubble(message)
                             .id(message.id)
@@ -151,11 +146,11 @@ struct IntelligenceChatView: View {
                     if isSending {
                         ProgressView()
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 8)
+                            .padding(.leading, ModulaSpacing.xs)
                             .id("intelligence.chat.pending")
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ModulaSpacing.md)
                 .padding(.vertical, 14)
             }
             .modulaSoftScrollEdge()
@@ -182,7 +177,7 @@ struct IntelligenceChatView: View {
             .padding(.vertical, message.role == .status ? 2 : 10)
             .background {
                 if message.role != .status {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .fill(isUser ? app.appearance.liveAccent : Color(uiColor: .secondarySystemBackground))
                 }
             }
@@ -203,7 +198,7 @@ struct IntelligenceChatView: View {
             onSend: { Task { await send() } }
         )
         .accessibilityIdentifier("intelligence.chat.field")
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .padding(.vertical, 10)
     }
 

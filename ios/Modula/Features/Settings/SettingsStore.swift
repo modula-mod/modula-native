@@ -144,19 +144,46 @@ final class AppearanceStore {
         customAccentHex = nil
         edgePicker = .default
         tabBar = AppTab.defaultBar
+        flushPendingSave()
     }
 
     /// Custom navigation › Restore to default.
     func resetTabBar() {
         tabBar = AppTab.defaultBar
+        flushPendingSave()
     }
 
     /// Resets only Edge Picker preferences to canonical defaults.
     func resetEdgePicker() {
         edgePicker = .default
+        flushPendingSave()
     }
 
+    /// Coalesces the per-`didSet` writes: flipping accent → tab bar → density
+    /// in one interaction used to re-encode and write the whole snapshot 3
+    /// times. The write runs ~200 ms after the last change, encoding the
+    /// then-current values, so a burst collapses to one write.
+    private var pendingSaveTask: Task<Void, Never>?
+
     private func save() {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            self?.writeSnapshot()
+        }
+    }
+
+    /// Writes the snapshot now, cancelling any debounced write. Explicit user
+    /// actions (resets) flush immediately so a backgrounded app can't lose
+    /// them inside the 200 ms window.
+    func flushPendingSave() {
+        pendingSaveTask?.cancel()
+        pendingSaveTask = nil
+        writeSnapshot()
+    }
+
+    private func writeSnapshot() {
         let value = Snapshot(
             theme: theme, darkStyle: darkStyle, accent: accent, fontFamily: fontFamily, textSize: textSize,
             appIcon: appIcon, density: density, motion: motion, haptics: haptics,

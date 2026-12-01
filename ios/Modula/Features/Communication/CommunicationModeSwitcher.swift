@@ -163,7 +163,7 @@ struct CommunicationModeSwitcher: View {
                             .accessibilityHidden(true)
                     }
                 }
-                HStack(spacing: 2) {
+                HStack(spacing: ModulaSpacing.hairline) {
                     Text(dockState.mode.title)
                         .font(.caption2.weight(.semibold))
                         .lineLimit(1)
@@ -200,7 +200,7 @@ struct CommunicationModeMenu: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: ModulaSpacing.hairline) {
             ForEach(CommunicationMode.allCases) { mode in
                 let active = mode == dockState.mode
                 let count = CommunicationUnread.count(for: mode, app: app)
@@ -208,7 +208,7 @@ struct CommunicationModeMenu: View {
                     HapticEngine.shared.play(.navigation)
                     dockState.select(mode, app: app)
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: ModulaSpacing.sm) {
                         Image(systemName: active ? mode.selectedSymbol : mode.symbol)
                             .font(.system(size: 18, weight: .semibold))
                             .frame(width: 28)
@@ -243,9 +243,9 @@ struct CommunicationModeMenu: View {
             }
         }
         .padding(6)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
         .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
         .accessibilityIdentifier("communication.mode.menu")
     }

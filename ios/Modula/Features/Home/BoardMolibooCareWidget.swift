@@ -45,9 +45,9 @@ struct BoardMolibooCareFace: View {
     // MARK: - Small
 
     private var smallFace: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: ModulaSpacing.xxs) {
             molibooArt(size: 44)
-            HStack(spacing: 4) {
+            HStack(spacing: ModulaSpacing.xxs) {
                 Image(systemName: "flame.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.orange)
@@ -58,7 +58,7 @@ struct BoardMolibooCareFace: View {
             .accessibilityLabel("\(progress.streak) day streak")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(8)
+        .padding(ModulaSpacing.xs)
     }
 
     // MARK: - Medium
@@ -66,7 +66,7 @@ struct BoardMolibooCareFace: View {
     private var mediumFace: some View {
         HStack(spacing: 14) {
             molibooArt(size: 56)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 if let kind = equippedKind {
                     Text(kind.name)
                         .font(.system(size: 17, weight: .bold, design: .rounded))
@@ -76,7 +76,7 @@ struct BoardMolibooCareFace: View {
                         .font(.system(size: 17, weight: .bold, design: .rounded))
                         .lineLimit(1)
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: ModulaSpacing.xxs) {
                     Image(systemName: "flame.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.orange)
@@ -100,8 +100,8 @@ struct BoardMolibooCareFace: View {
         Group {
             if let next = nextAchievement {
                 let p = progress.progress(for: next)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                    HStack(spacing: ModulaSpacing.xxs) {
                         Image(systemName: next.symbol)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.secondary)

@@ -303,6 +303,7 @@ struct MessageFocusOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var shown = false
+    @State private var showingMore = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -360,45 +361,58 @@ struct MessageFocusOverlay: View {
         .accessibilityAddTraits(.isButton)
     }
 
+    /// Round 62: the shared ModulaReactionPicker (same component and emoji rendering as posts,
+    /// comments and Reels). Picking your current reaction again removes it.
     private var reactionBar: some View {
-        HStack(spacing: 2) {
-            ForEach(Self.quickReactions, id: \.self) { emoji in
-                Button {
-                    select(.init(id: "react:\(emoji)", title: emoji))
-                } label: {
-                    Text(emoji)
-                        .font(.system(size: 28))
-                        .frame(width: 42, height: 42)
-                        .background {
-                            if currentReaction == emoji { Circle().fill(Color.primary.opacity(0.16)) }
-                        }
-                }
-                .buttonStyle(ModulaPressStyle(scale: 0.85, haptic: .selection))
-                .accessibilityLabel(currentReaction == emoji ? "Remove \(emoji) reaction" : "React \(emoji)")
-            }
-            Button {
-                onMoreReactions()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.primary.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("More reactions")
-        }
-        .padding(.horizontal, 8)
+        ModulaReactionPicker(
+            options: app.messaging.quickReactions(for: request.message.conversationID).map { emoji in
+                ModulaEmojiReactionOption(id: emoji, emoji: emoji,
+                                          title: currentReaction == emoji ? "Remove \(emoji) reaction" : "React \(emoji)")
+            },
+            selectedID: currentReaction,
+            onPick: { option in select(.init(id: "react:\(option.emoji)", title: option.emoji)) },
+            onMore: { onMoreReactions() }
+        )
         .frame(height: MessageFocusLayout.barHeight)
-        .modulaGlass(in: Capsule(), interactive: true)
         .accessibilityIdentifier("messages.focus.reactions")
+    }
+
+    private var visibleMenuActions: [ModulaContextAction] {
+        if showingMore, let more = request.actions.first(where: { $0.id == MessageThreadMenu.Result.moreID }) {
+            return more.children
+        }
+        return request.actions
     }
 
     private var actionMenu: some View {
         VStack(spacing: 0) {
-            ForEach(Array(request.actions.enumerated()), id: \.element.id) { index, action in
+            if showingMore {
                 Button {
-                    select(action)
+                    showingMore = false
+                } label: {
+                    HStack {
+                        Image(systemName: "chevron.left")
+                        Text("Back")
+                        Spacer(minLength: 16)
+                    }
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to message actions")
+                .accessibilityIdentifier("messages.focus.action.more.back")
+                Divider().padding(.leading, 16)
+            }
+            ForEach(Array(visibleMenuActions.enumerated()), id: \.element.id) { index, action in
+                Button {
+                    if action.id == MessageThreadMenu.Result.moreID, !action.children.isEmpty {
+                        showingMore = true
+                    } else {
+                        select(action)
+                    }
                 } label: {
                     HStack {
                         Text(action.title)
@@ -407,17 +421,18 @@ struct MessageFocusOverlay: View {
                     }
                     .font(.body)
                     .foregroundStyle(action.role == .destructive ? Color.red : Color.primary)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .frame(minHeight: 44)
                     .frame(height: MessageFocusLayout.rowHeight)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("messages.focus.action.\(action.id)")
-                if index < request.actions.count - 1 { Divider().padding(.leading, 16) }
+                if index < visibleMenuActions.count - 1 { Divider().padding(.leading, ModulaSpacing.md) }
             }
         }
         .frame(width: 240)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("messages.focus.menu")
     }
 

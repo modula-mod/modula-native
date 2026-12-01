@@ -142,7 +142,11 @@ struct MolibooAnimatedFigure: View {
     private var animating: Bool { visible && scenePhase == .active && budget.isActive(id) && profile != nil }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !animating)) { ctx in
+        // Speed: was 60 fps with a radius-changing shadow — a full vector-figure
+        // re-evaluation every frame plus a per-frame shadow re-render. 30 fps
+        // matches the rest of the Moliboo surfaces, and the glow now animates only
+        // its opacity against a fixed-radius shadow (cheap compositing).
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animating)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
             let f = profile.map { MolibooMotionEngine.frame(profile: $0, t: t, seed: Double(kind.number) * 0.37, reaction: playback, reduceMotion: reduceMotion) } ?? .rest
             ModulaMascotFigure(kind: kind, pose: Self.pose(t: animating ? t : 0, frame: f, amp: animating && !reduceMotion ? 1 : 0), size: size, outfit: outfit)
@@ -150,7 +154,7 @@ struct MolibooAnimatedFigure: View {
                 .rotationEffect(.degrees(f.rotation), anchor: .bottom)
                 .offset(x: f.offset.width * size, y: f.offset.height * size)
                 .opacity(f.opacity)
-                .shadow(color: kind.palette.accent.opacity(0.55 * f.glow), radius: size * 0.12 * f.glow)
+                .shadow(color: kind.palette.accent.opacity(0.55 * f.glow), radius: size * 0.12)
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { react("doubleTap") }

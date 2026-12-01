@@ -105,18 +105,24 @@ struct ActivityScreen: View {
                     case .loading where state.events.isEmpty:
                         ActivityCardSkeleton()
                     case .failed(let message) where state.events.isEmpty:
-                        ActivityLivelyEmptyState(
+                        ModulaEmptyState(
                             title: "Couldn't load activity",
                             message: message,
                             symbol: "wifi.exclamationmark",
-                            actionTitle: "Try Again",
-                            action: { Task { await app.activity.refresh(mode, signedIn: true) } }
+                            primaryTitle: "Try Again",
+                            primaryAction: { Task { await app.activity.refresh(mode, signedIn: true) } },
+                            fillsHeight: false
                         )
                         .padding(.top, 40)
                         .accessibilityIdentifier("activity.error")
                     case _ where shown.isEmpty:
                         empty.padding(.top, 24)
                     default:
+                        // No `.id(chip)` here: the feed's grouping derives only
+                        // from `events`/`newIDs`, so it updates in place when the
+                        // chip changes — scroll position and the feed's
+                        // expanded/folded state survive a chip tap instead of
+                        // the whole feed being destroyed and recreated.
                         ActivityClusterFeed(
                             events: shown, mode: mode, newIDs: newIDs, onOpen: open,
                             onMarkRead: { events in Task { await app.activity.markRead(events, mode: mode) } },
@@ -129,7 +135,12 @@ struct ActivityScreen: View {
                             },
                             onDelete: { events in
                                 withAnimation(calm ? nil : .snappy(duration: 0.3)) { app.activity.dismiss(events, mode: mode) }
-                                app.navigation.flash(events.count > 1 ? "\(events.count) notifications removed" : "Notification removed", symbol: "trash")
+                                // New: removed by mistake? Undo puts it straight back.
+                                app.navigation.flash(events.count > 1 ? "\(events.count) notifications removed" : "Notification removed",
+                                                     symbol: "trash", actionTitle: "Undo") {
+                                    withAnimation(calm ? nil : .snappy(duration: 0.3)) { app.activity.restore(events, mode: mode) }
+                                    HapticEngine.shared.play(.selection)
+                                }
                             },
                             onMute: { cluster in mute(cluster) },
                             onAccept: { event in
@@ -145,7 +156,6 @@ struct ActivityScreen: View {
                             loadingMore: state.loadState == .loadingMore,
                             busyEventID: requestBusyID
                         )
-                        .id(chip)
                         .transition(.opacity)
                     }
                 }
@@ -201,10 +211,15 @@ struct ActivityScreen: View {
         }
     }
 
+    /// Unread counts per chip in a single pass over the events, instead of
+    /// one filter per chip (7 chips × n) on every body pass.
     private func chipUnread(_ events: [ActivityEvent]) -> [ActivityChip: Int] {
         var out: [ActivityChip: Int] = [:]
-        for chip in ActivityChip.allCases where chip != .all {
-            out[chip] = events.filter { !$0.isRead && chip.matches($0) }.count
+        for chip in ActivityChip.allCases where chip != .all { out[chip] = 0 }
+        for event in events where !event.isRead {
+            for chip in ActivityChip.allCases where chip != .all && chip.matches(event) {
+                out[chip, default: 0] += 1
+            }
         }
         return out
     }
@@ -227,11 +242,12 @@ struct ActivityScreen: View {
         let isMoliboo = chip == .moliboos
         let offersPeople = chip == .all || chip == .follows
         VStack(alignment: .leading, spacing: 0) {
-            ActivityLivelyEmptyState(
+            ModulaEmptyState(
                 title: copy.0, message: copy.1, symbol: copy.2,
                 footnote: isMoliboo ? "Coming soon" : nil,
-                actionTitle: isMoliboo ? "Visit your Moliboo" : (offersPeople ? "Find people" : nil),
-                action: emptyAction(moliboo: isMoliboo)
+                primaryTitle: isMoliboo ? "Visit your Moliboo" : (offersPeople ? "Find people" : nil),
+                primaryAction: emptyAction(moliboo: isMoliboo),
+                fillsHeight: false
             )
             if chip == .all || chip == .follows { ActivitySuggestedPeople() }
         }
@@ -267,7 +283,10 @@ private extension View {
             self.safeAreaBar(edge: .top, spacing: 0) { content }
         } else {
             let content = bar()
-            self.safeAreaInset(edge: .top, spacing: 0) { content.background(.bar) }
+            // iOS 18: the shared edge blur behind the bar, ramping out below it (was a hard `.bar` slab).
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+            }
         }
     }
 }

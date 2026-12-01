@@ -263,6 +263,11 @@ struct PersistedInMailDraft: Codable, Equatable, Hashable, DraftRecord {
     var subject: String
     var body: String
     var lastEdited: Date
+    /// Send-as fields (piece (c)). Defaulted so drafts saved before them
+    /// still decode.
+    var isExternal: Bool = false
+    var toEmailText: String = ""
+    var ccEmailText: String = ""
 
     var preview: String {
         let subjectTrim = subject.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -273,12 +278,17 @@ struct PersistedInMailDraft: Codable, Equatable, Hashable, DraftRecord {
 
     var hasContent: Bool {
         !toHandle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !toEmailText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !ccEmailText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func asComposerDraft() -> InMailDraft {
-        InMailDraft(toHandle: toHandle, subject: subject, body: body)
+        InMailDraft(
+            toHandle: toHandle, subject: subject, body: body,
+            isExternal: isExternal, toEmailText: toEmailText, ccEmailText: ccEmailText
+        )
     }
 }
 

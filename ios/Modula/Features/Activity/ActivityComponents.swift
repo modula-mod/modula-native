@@ -131,22 +131,6 @@ struct ActivitySubjectPreview: View {
     }
 }
 
-struct ActivitySectionHeader: View {
-    let title: String
-    var body: some View {
-        Text(title)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .modulaGlass(in: Capsule(), interactive: false)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
 struct ActivityRequestActions: View {
     let busy: Bool
     let onAccept: () -> Void
@@ -184,6 +168,7 @@ struct ActivityRequestActions: View {
 
 struct ActivityRow: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(ModulaPreferences.Key.focusFilterActive) private var focusFilterActive = false
     let event: ActivityEvent
 
@@ -248,7 +233,7 @@ struct ActivityRow: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.35), value: event.isRead)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: event.isRead)
         // Settings → Focus → "Dim Activity list" while an iOS Focus filter is on;
         // mentions stay bright when "Still allow @mentions" is on.
         .opacity(dimmedForFocus ? 0.5 : 1)
@@ -289,7 +274,9 @@ struct ActivityTimeline: View {
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(sections, id: \.section) { group in
-                ActivitySectionHeader(title: group.section.title)
+                ModulaSectionHeader(title: group.section.title, style: .capsule)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
                 ForEach(group.events) { event in
                     let busy = busyEventID == event.id
                     Button {
@@ -318,7 +305,7 @@ struct ActivityTimeline: View {
                         }
                         if let actor = event.primaryActors.first {
                             Button("Open Profile", systemImage: "person.crop.circle") {
-                                app.navigation.push(.profile(actor.id, .overview))
+                                app.navigation.push(.profile(actor.routeID, .overview))
                             }
                         }
                         Button("Notification Settings", systemImage: "bell.badge") {

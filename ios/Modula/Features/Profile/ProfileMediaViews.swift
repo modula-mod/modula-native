@@ -116,7 +116,7 @@ struct ProfileMediaWorkspace: ViewModifier {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .modulaGlass(in: Capsule(), interactive: false)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, ModulaSpacing.sm)
                         .accessibilityIdentifier("profile.media.progress")
                 } else if let message = app.profile.actionError {
                     HStack(spacing: 10) {
@@ -129,7 +129,7 @@ struct ProfileMediaWorkspace: ViewModifier {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, ModulaSpacing.sm)
                     .accessibilityIdentifier("profile.media.error")
                 }
             }
@@ -282,9 +282,9 @@ private struct ProfileMediaCropper: View {
                         Text(session.kind == .avatar ? "Drag and pinch to frame your photo." : "Drag and pinch to reposition the cover.")
                             .font(.footnote)
                             .foregroundStyle(.white.opacity(0.78))
-                            .padding(.bottom, 8)
+                            .padding(.bottom, ModulaSpacing.xs)
                         zoomControls
-                            .padding(.bottom, 18)
+                            .padding(.bottom, ModulaLayout.contentInset)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -559,9 +559,9 @@ struct ProfileMediaEditorRow: View {
             Text(kind.title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 thumbnail
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Button(url == nil ? "Add" : "Change", action: onChange)
                     if url != nil {
                         Button("View", action: onView)

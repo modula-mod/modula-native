@@ -12,6 +12,8 @@ struct DiscoverScreen: View {
     /// scroll view's top inset (which used to shift the offset back across the threshold
     /// and flip collapsed on/off forever, hanging the main thread).
     @State private var expandedHeaderHeight: CGFloat = 0
+    /// Round 52: people you marked "Not interested" (on this iPhone).
+    @AppStorage(DiscoverHiddenPeople.storageKey) private var hiddenPeopleRaw = ""
     @Namespace private var glassNS
 
     private var section: DiscoverRoute {
@@ -139,11 +141,14 @@ struct DiscoverScreen: View {
             // Shared progressive blur (as on Profile): content shows through, strongest at the
             // top and fading out below the bar. Only once the title has scrolled away; at rest
             // nothing sits behind the header.
-            ModulaTopProgressiveBlur(
+            ModulaEdgeBlur(
+                edge: .top,
                 tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                extendsIntoSafeArea: false,
+                solid: 0.45,
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             )
-            .padding(.bottom, -ModulaTopProgressiveBlur.restingFade)
+            .padding(.bottom, -ModulaEdgeBlur.restingFade)
             .ignoresSafeArea(edges: .top)
             .opacity(collapsed ? 1 : 0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: collapsed)
@@ -250,7 +255,10 @@ struct DiscoverScreen: View {
 
     @ViewBuilder private var peopleContent: some View {
         let state = app.discover.people
-        let items = app.discover.visiblePeople()
+        let hidden = DiscoverHiddenPeople.ids(hiddenPeopleRaw)
+        let all = app.discover.visiblePeople()
+        let items = hidden.isEmpty ? all : all.filter { !hidden.contains($0.id) }
+        let hiddenHere = all.count - items.count
         switch state.loadState {
         case .loading where state.items.isEmpty:
             ForEach(0..<6, id: \.self) { _ in DiscoverSkeleton(kind: .person) }
@@ -258,7 +266,9 @@ struct DiscoverScreen: View {
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.people) } }
                 .padding(.top, 40)
         case _ where items.isEmpty:
-            ModulaEmptyState(title: "No people found.", message: "Try another filter.", symbol: "person.2")
+            ModulaEmptyState(title: "No people found.", message: "Try another filter.", symbol: "person.2",
+                             primaryTitle: hiddenHere > 0 ? "Show \(hiddenHere) Hidden" : nil,
+                             primaryAction: hiddenHere > 0 ? { showHiddenPeople() } : nil)
                 .padding(.top, 28)
         default:
             LazyVStack(spacing: 0) {
@@ -269,7 +279,17 @@ struct DiscoverScreen: View {
                         onOpen: { openPerson(person) },
                         onFollow: { handleFollow(person) }
                     )
+                    .contextMenu {
+                        Button("Not Interested", systemImage: "hand.thumbsdown") { hidePerson(person) }
+                    }
                     Divider().padding(.leading, 56)
+                }
+                if hiddenHere > 0 {
+                    ModulaChip(title: "\(hiddenHere) hidden · Show", selected: false, symbol: "eye", size: .small) {
+                        showHiddenPeople()
+                    }
+                    .padding(.top, 14)
+                    .accessibilityIdentifier("discover.people.hidden.show")
                 }
             }
         }
@@ -278,17 +298,18 @@ struct DiscoverScreen: View {
     /// Two columns normally; one column at accessibility text sizes so
     /// topic titles are not truncated to a couple of letters.
     private var topicColumns: [GridItem] {
+        // Equal gutters both ways; 2 columns on phones, more on iPad / landscape (cards ≥ 160 pt).
         dynamicTypeSize.isAccessibilitySize
-            ? [GridItem(.flexible())]
-            : [GridItem(.flexible()), GridItem(.flexible())]
+            ? ModulaGrid.columns(1, spacing: ModulaSpacing.gutter)
+            : [GridItem(.adaptive(minimum: 160), spacing: ModulaSpacing.gutter)]
     }
 
     @ViewBuilder private var topicsContent: some View {
         let state = app.discover.topics
         switch state.loadState {
         case .loading where state.items.isEmpty:
-            LazyVGrid(columns: topicColumns, spacing: 12) {
-                ForEach(0..<4, id: \.self) { _ in DiscoverSkeleton(kind: .topic) }
+            LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
+                ForEach(0..<4, id: \.self) { _ in DiscoverSkeleton(kind: .topic, fillsWidth: true) }
             }
         case .failed(let message) where state.items.isEmpty:
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.topics) } }
@@ -297,9 +318,9 @@ struct DiscoverScreen: View {
             ModulaEmptyState(title: "Nothing trending here yet.", message: "Check back soon.", symbol: "number")
                 .padding(.top, 28)
         default:
-            LazyVGrid(columns: topicColumns, spacing: 12) {
+            LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
                 ForEach(Array(state.items.enumerated()), id: \.element.id) { item in
-                    DiscoverTopicCard(topic: item.element, rank: item.offset + 1) { openTopic(item.element) }
+                    DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { openTopic(item.element) }
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -309,6 +330,8 @@ struct DiscoverScreen: View {
     @ViewBuilder private var postsContent: some View {
         let state = app.discover.posts
         let items = app.discover.visiblePosts()
+        // Round 52 speed: ids mapped once per render (each row's onAppear re-mapped the whole list).
+        let ids = items.map(\.id)
         switch state.loadState {
         case .loading where state.items.isEmpty:
             ForEach(0..<3, id: \.self) { _ in DiscoverSkeleton(kind: .post) }
@@ -325,13 +348,23 @@ struct DiscoverScreen: View {
                     SharedFeedPostCard(post: post.asSocialPost(), identifierPrefix: "discover")
                         .padding(.horizontal, -ModulaLayout.contentInset)
                         .padding(.horizontal, ModulaLayout.postBleedGutter)
+                        .onAppear {
+                            // New: keeps paging as you near the end (the store ignores repeats
+                            // while a page is in flight). The button stays as a fallback.
+                            if DiscoverAutoPaging.shouldLoadMore(at: post.id, in: ids, hasMore: state.nextCursor != nil) {
+                                Task { await app.discover.loadMore(.posts) }
+                            }
+                        }
                 }
-                if state.nextCursor != nil {
+                if state.loadState == .loadingMore {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityLabel("Loading more posts")
+                } else if state.nextCursor != nil {
                     Button("Load more") {
                         Task { await app.discover.loadMore(.posts) }
                     }
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .disabled(state.loadState == .loadingMore)
                     .accessibilityIdentifier("discover.posts.load-more")
                 }
             }
@@ -351,7 +384,14 @@ struct DiscoverScreen: View {
             ModulaEmptyState(title: "No modules match this selection.", message: "Try another filter.", symbol: "shippingbox", illustration: .modules)
                 .padding(.top, 28)
         default:
-            VStack(alignment: .leading, spacing: 16) {
+            // Speed audit #20: "All Modules" rendered eagerly in a VStack and grows
+            // unboundedly with loadMore. Lazy so shelves are built as they approach
+            // the viewport. Partial fix, stated honestly: ProductShelf itself still
+            // builds every ProductCard eagerly in its own VStack
+            // (ProductHubView.swift:1635-1650), so making it lazy is follow-up work
+            // in that shared component — this change only stops the outer stack
+            // from instantiating everything up front.
+            LazyVStack(alignment: .leading, spacing: 16) {
                 if !state.featured.isEmpty, !app.discover.modules.filter.isActive {
                     ProductShelf(
                         title: "Featured",
@@ -410,6 +450,23 @@ struct DiscoverScreen: View {
         return Array(app.catalogue.products.prefix(3))
     }
 
+    private func hidePerson(_ person: DiscoverPerson) {
+        withAnimation(reduceMotion ? nil : .snappy) {
+            hiddenPeopleRaw = DiscoverHiddenPeople.adding(person.id, to: hiddenPeopleRaw)
+        }
+        HapticEngine.shared.play(.selection)
+        app.navigation.flash("You'll see less of \(person.displayName)", symbol: "hand.thumbsdown", actionTitle: "Undo") {
+            withAnimation(reduceMotion ? nil : .snappy) {
+                hiddenPeopleRaw = DiscoverHiddenPeople.removing(person.id, from: hiddenPeopleRaw)
+            }
+        }
+    }
+
+    private func showHiddenPeople() {
+        withAnimation(reduceMotion ? nil : .snappy) { hiddenPeopleRaw = "" }
+        HapticEngine.shared.play(.selection)
+    }
+
     private func openTopic(_ topic: DiscoverTopic) {
         app.navigation.open(.search(.section(.topics, topic.query)))
         HapticEngine.shared.play(.navigation)
@@ -450,6 +507,15 @@ struct DiscoverScreen: View {
     }
 }
 
+/// Infinite scroll for Discover posts and Search results: load the next page once one of the
+/// last `lead` rows appears.
+enum DiscoverAutoPaging {
+    static func shouldLoadMore(at id: String, in ids: [String], hasMore: Bool, lead: Int = 3) -> Bool {
+        guard hasMore, let index = ids.lastIndex(of: id) else { return false }
+        return index >= ids.count - lead
+    }
+}
+
 /// Collapse decision with a hysteresis band, so small offset shifts can't toggle the header.
 enum DiscoverHeaderCollapse {
     static let collapseAbove: CGFloat = 60
@@ -469,3 +535,4 @@ private struct DiscoverTopEdgeEffectHidden: ViewModifier {
         }
     }
 }
+

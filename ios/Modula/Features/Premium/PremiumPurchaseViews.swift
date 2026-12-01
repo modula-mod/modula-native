@@ -78,6 +78,9 @@ final class PremiumStoreKitController {
 
     func prepare() async {
         guard PremiumFeatureFlags.premiumEnabled() else { return }
+        // Speed audit #12: already prepared — don't re-fetch the purchase
+        // context and StoreKit products on every Premium open.
+        if phase == .ready, context != nil, !storeProducts.isEmpty { return }
         guard accountID != nil else {
             phase = .idle
             message = PremiumStoreKitError.signedOut.localizedDescription
@@ -427,7 +430,7 @@ struct PremiumProfilePreviewView: View {
             }
             HStack(spacing: 14) {
                 ModulaAvatar(initials: profile?.initials ?? initials(name), url: profile?.avatarURL, size: 72, name: name)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                     HStack(spacing: 6) {
                         Text(name).font(.title3.weight(.semibold)).lineLimit(2)
                         if store.showsOwnBadge {
@@ -473,7 +476,7 @@ struct PremiumProfilePreviewView: View {
     }
 
     private func count(_ label: String, _ value: Int) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: ModulaSpacing.hairline) {
             Text(value.formatted()).font(.headline.monospacedDigit())
             Text(label).font(.caption).foregroundStyle(.secondary)
         }
@@ -503,8 +506,7 @@ struct PremiumMemberSettingsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            Text("Premium settings").font(.largeTitle.weight(.bold))
-            Text(store.plan.title).font(.headline).foregroundStyle(.secondary)
+            ModulaPageTitle(title: "Premium settings", subtitle: store.plan.title)
             TelegramSettingsCard {
                 TelegramRow(title: "Badge", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.badgeVisible ? "Shown" : "Hidden") {
                     app.navigation.open(.settings(.premium(.badge)))

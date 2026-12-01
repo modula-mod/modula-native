@@ -249,12 +249,12 @@ struct ModulaPDFImmersiveReader: View {
             scrubber
         }
         .padding(.horizontal, ModulaSpacing.sm)
-        .padding(.bottom, 4)
+        .padding(.bottom, ModulaSpacing.xxs)
     }
 
     private var topBar: some View {
         ModulaGlassGroup(spacing: 10) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 ModulaGlassIconButton(title: "Close reader", systemImage: "chevron.down", size: 40) { model.close(); onDismiss() }
                     .accessibilityIdentifier("pdf.reader.close")
                 VStack(alignment: .leading, spacing: 1) {
@@ -264,7 +264,7 @@ struct ModulaPDFImmersiveReader: View {
                         .accessibilityIdentifier("pdf.reader.counter")
                         .accessibilityLabel("Page \(model.currentPage + 1) of \(model.pageCount)")
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modulaGlass(in: Capsule(), interactive: false)
                 ModulaGlassIconButton(title: "Search in document", systemImage: "magnifyingglass", size: 40) {
@@ -308,7 +308,7 @@ struct ModulaPDFImmersiveReader: View {
     }
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search text", text: Binding(get: { model.searchQuery }, set: { model.updateSearch($0) }))
                 .focused($searchFocused)
@@ -339,7 +339,7 @@ struct ModulaPDFImmersiveReader: View {
                                 }
                                 .overlay(alignment: .topTrailing) {
                                     if model.bookmarks.contains(index) {
-                                        Image(systemName: "bookmark.fill").font(.system(size: 8)).foregroundStyle(.primary).padding(2)
+                                        Image(systemName: "bookmark.fill").font(.system(size: 8)).foregroundStyle(.primary).padding(ModulaSpacing.hairline)
                                     }
                                 }
                         }
@@ -354,7 +354,7 @@ struct ModulaPDFImmersiveReader: View {
             .modulaHorizontalRail()
             .scrollIndicators(.hidden)
             .frame(height: 60)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             .accessibilityIdentifier("pdf.reader.thumbnails")
             .onChange(of: model.currentPage, initial: true) { _, page in
                 withAnimation(motion) { reader.scrollTo(page, anchor: .center) }
@@ -387,7 +387,7 @@ struct ModulaPDFImmersiveReader: View {
             )
         }
         .frame(height: 30)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, ModulaSpacing.md)
         .modulaGlass(in: Capsule(), interactive: false)
         .sensoryFeedback(.selection, trigger: scrubPage)
         .accessibilityElement()
@@ -409,7 +409,7 @@ struct ModulaPDFImmersiveReader: View {
             Text("Page \(page + 1)").font(.caption.weight(.semibold).monospacedDigit())
         }
         .padding(10)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("pdf.reader.preview")
         .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
@@ -557,7 +557,7 @@ struct PDFPageGridSheet: View {
                         Button {
                             model.go(to: index); onClose()
                         } label: {
-                            VStack(spacing: 4) {
+                            VStack(spacing: ModulaSpacing.xxs) {
                                 PDFThumbnailCell(url: model.url, page: index, width: 96)
                                     .overlay { if index == model.currentPage { RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 2) } }
                                 Text("\(index + 1)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)

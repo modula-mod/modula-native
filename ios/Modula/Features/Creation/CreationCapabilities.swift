@@ -38,7 +38,8 @@ struct CreationCapabilities: Sendable, Equatable {
         value.mediaUpload = true
         value.maxMediaCount = 10
         value.serverDrafts = CollectionDraftSyncFeatureFlags.isEnabled
-        value.characterLimit = 5_000
+        // Character limit stays nil: creation-backend.md marks it MISSING (hide the counter; do not invent one).
+        // (Restores #272, lost when Collections/Drafts sync was ported onto main.)
         // Same Greenfield search / suggest paths comments already use.
         value.mentionsLookup = true
         value.topicsLookup = true

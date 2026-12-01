@@ -24,7 +24,9 @@ enum MolibooPortrait {
         guard let d = MolibooRegistry.descriptor(for: id) else { return render2D(id, pointSize: 180, scale: 2) }
         if let i = cache[d.id] { return i }
         guard let url = Bundle.main.url(forResource: "Portrait_\(d.displayName)", withExtension: "png"),
-              let i = UIImage(contentsOfFile: url.path) else { return render2D(id, pointSize: 180, scale: 2) }
+              let raw = UIImage(contentsOfFile: url.path) else { return render2D(id, pointSize: 180, scale: 2) }
+        // Speed: decode the PNG once into the cache instead of lazily on every draw while scrolling.
+        let i = raw.preparingForDisplay() ?? raw
         cache[d.id] = i
         return i
     }
@@ -202,7 +204,7 @@ struct MolibooCollectionView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(ModulaSpacing.md)
         }
         .contentMargins(.bottom, 96, for: .scrollContent)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
@@ -215,7 +217,7 @@ struct MolibooCollectionView: View {
 
     private var headerCard: some View {
         HStack(spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 Text("The Originals")
                     .font(.system(.title3, design: .rounded).weight(.heavy))
                 Text("\(MolibooRegistry.available3D.count) of \(MolibooCosmetics.originals.count) Originals are ready to play")
@@ -226,11 +228,11 @@ struct MolibooCollectionView: View {
             Text("\(MolibooRegistry.available3D.count)/\(MolibooCosmetics.originals.count)")
                 .font(.subheadline.weight(.heavy).monospaced())
                 .foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 6)
                 .background(teal.gradient, in: Capsule())
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
     }
 
     private var filterBar: some View {
@@ -251,15 +253,15 @@ struct MolibooCollectionView: View {
             if kind != nil && unlocked { kindRaw = id }
             if has3D { studioFor = id }
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 ZStack(alignment: .topTrailing) {
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                         .fill(has3D
                               ? AnyShapeStyle(LinearGradient(colors: [(pal?.light ?? teal).opacity(0.9), (pal?.mid ?? teal).opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
                               : AnyShapeStyle(Color.secondary.opacity(0.12)))
                         .overlay {
                             if selected {
-                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
                                     .fill(.white.opacity(0.16))
                                     .molibooHoloFoil(0.5, animated: !reduceMotion)
                             }
@@ -284,7 +286,7 @@ struct MolibooCollectionView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    HStack(spacing: 4) {
+                    HStack(spacing: ModulaSpacing.xxs) {
                         if selected {
                             // Selection mark: black/white, readable on any family colour in light and dark.
                             Image(systemName: "checkmark")
@@ -296,7 +298,7 @@ struct MolibooCollectionView: View {
                         }
                         statusBadge(has3D: has3D, kind: kind, unlocked: unlocked)
                     }
-                    .padding(8)
+                    .padding(ModulaSpacing.xs)
                 }
                 .frame(height: 128)
 
@@ -318,15 +320,15 @@ struct MolibooCollectionView: View {
                         .multilineTextAlignment(.leading)
                         .frame(minHeight: 30, alignment: .topLeading)
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, ModulaSpacing.xxs)
             }
             .padding(10)
             .background(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                     .fill(Color(uiColor: .secondarySystemGroupedBackground))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous)
                     .strokeBorder(selected ? teal : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5)
             )
         }
@@ -340,19 +342,19 @@ struct MolibooCollectionView: View {
         if has3D {
             Text("Studio")
                 .font(.caption2.weight(.heavy))
-                .padding(.horizontal, 8).padding(.vertical, 4)
+                .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
                 .background(teal, in: Capsule())
                 .foregroundStyle(.white)
         } else if let kind, kind.isPremium && !unlocked {
             Label("Locked", systemImage: "lock.fill")
                 .font(.caption2.weight(.bold))
-                .padding(.horizontal, 7).padding(.vertical, 4)
+                .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.xxs)
                 .background(Color.orange.opacity(0.2), in: Capsule())
                 .foregroundStyle(.orange)
         } else {
             Text("Coming later")
                 .font(.caption2.weight(.bold))
-                .padding(.horizontal, 7).padding(.vertical, 4)
+                .padding(.horizontal, 7).padding(.vertical, ModulaSpacing.xxs)
                 .background(Color.secondary.opacity(0.2), in: Capsule())
                 .foregroundStyle(.secondary)
         }

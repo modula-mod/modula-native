@@ -1309,12 +1309,7 @@ struct ModulaStorageOverview: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Storage").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text("More room for what matters.").font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+        ModulaPageTitle(title: "Storage", subtitle: "More room for what matters.", spacing: 4) {
             Image("SceneStorageCloud")
                 .resizable().scaledToFit()
                 .frame(width: 130, height: 100)
@@ -1555,6 +1550,7 @@ enum SettingsRecents {
 }
 
 struct SettingsRecentsCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @State private var recents: [SettingsDestination] = []
 
@@ -1569,7 +1565,7 @@ struct SettingsRecentsCard: View {
                         Spacer()
                         Button("Clear") {
                             SettingsRecents.clear()
-                            withAnimation(.snappy) { recents = [] }
+                            withAnimation(reduceMotion ? nil : .snappy) { recents = [] }
                         }
                         .font(.footnote.weight(.semibold))
                         .accessibilityIdentifier("settings.recents.clear")
@@ -1660,6 +1656,7 @@ enum DeviceSettingsBackup {
 }
 
 struct DeviceSettingsBackupGroup: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var importing = false
     @State private var pendingURL: URL?
     @State private var status: String?
@@ -1673,10 +1670,10 @@ struct DeviceSettingsBackupGroup: View {
                         let file = try DeviceSettingsBackup.exportFile()
                         HapticEngine.shared.play(.success)
                         PostSharing.presentSystemSheet(items: [file.url])
-                        withAnimation(.snappy) { status = "Exported \(file.count) preferences." }
+                        withAnimation(reduceMotion ? nil : .snappy) { status = "Exported \(file.count) preferences." }
                     } catch {
                         HapticEngine.shared.play(.failure)
-                        withAnimation(.snappy) { status = "Couldn’t create the export." }
+                        withAnimation(reduceMotion ? nil : .snappy) { status = "Couldn’t create the export." }
                     }
                 }
                 .accessibilityIdentifier("settings.deviceBackup.export")
@@ -1703,11 +1700,11 @@ struct DeviceSettingsBackupGroup: View {
                 do {
                     let n = try DeviceSettingsBackup.restore(from: url)
                     HapticEngine.shared.play(.success)
-                    withAnimation(.snappy) { status = "Restored \(n) preferences. Some changes show after reopening Modula." }
+                    withAnimation(reduceMotion ? nil : .snappy) { status = "Restored \(n) preferences. Some changes show after reopening Modula." }
                     keyCount = DeviceSettingsBackup.snapshot().count
                 } catch {
                     HapticEngine.shared.play(.failure)
-                    withAnimation(.snappy) { status = "That file isn’t a Modula Settings export." }
+                    withAnimation(reduceMotion ? nil : .snappy) { status = "That file isn’t a Modula Settings export." }
                 }
                 pendingURL = nil
             }

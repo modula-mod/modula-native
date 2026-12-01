@@ -112,7 +112,7 @@ struct NodusPluginSheet: View {
             .navigationTitle("Plugins")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { NodusStudioClose() }
+                ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) }
             }
         }
         .accessibilityIdentifier("nodus.chat.plugins")
@@ -123,9 +123,9 @@ struct NodusPluginSheet: View {
             onSelect(plugin)
             dismiss()
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 NodusStudioGlyph(symbol: plugin.symbol)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(plugin.title)
                     Text(plugin.subtitle)
                         .font(.caption)
@@ -136,8 +136,8 @@ struct NodusPluginSheet: View {
                     Text("On")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(app.appearance.liveAccent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, ModulaSpacing.xs)
+                        .padding(.vertical, ModulaSpacing.xxs)
                         .background(app.appearance.liveAccent.opacity(0.12), in: Capsule())
                 }
             }
@@ -291,7 +291,7 @@ struct NodusMessageReactions: View {
                 Image(systemName: symbol)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, ModulaSpacing.xs)
                     .padding(.vertical, 5)
                     .background(app.appearance.liveAccent.opacity(0.12), in: Capsule())
                     .transition(.scale(scale: 0.7).combined(with: .opacity))
@@ -475,7 +475,7 @@ struct NodusPhotoStage: View {
     @State private var drag: CGSize = .zero
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: ModulaSpacing.xs) {
             Image(uiImage: image)
                 .resizable()
                 .scaledToFill()
@@ -483,7 +483,7 @@ struct NodusPhotoStage: View {
                 .frame(height: 240)
                 .scaleEffect(zoom)
                 .offset(drag)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
                 .matchedGeometryEffect(id: geometryID, in: namespace)
                 .gesture(magnify)
                 .simultaneousGesture(dismissDrag)
@@ -499,17 +499,10 @@ struct NodusPhotoStage: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.caption.weight(.bold))
-                        .frame(width: 28, height: 28)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close preview")
+                ModulaCloseButton(title: "Close preview", size: 28, action: onClose)
             }
         }
-        .padding(8)
+        .padding(ModulaSpacing.xs)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .accessibilityIdentifier("nodus.chat.photo.stage")
     }
@@ -560,7 +553,7 @@ struct NodusMessageSwipe<Content: View>: View {
                     .foregroundStyle(.tint)
                     .opacity(min(max(-offset / 70, 0), 1))
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, ModulaSpacing.xs)
             content()
                 .offset(x: offset)
                 .overlay {
@@ -615,18 +608,6 @@ struct NodusStudioGlyph: View {
     }
 }
 
-struct NodusStudioClose: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "xmark")
-                .font(.body.weight(.semibold))
-        }
-        .accessibilityLabel("Close")
-    }
-}
-
 struct NodusThinkBudgetPopover: View {
     var step: NodusThinkStep
     var onChange: (Int) -> Void
@@ -636,7 +617,7 @@ struct NodusThinkBudgetPopover: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 NodusStudioGlyph(symbol: "brain", size: 32)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(step.title).font(.headline)
                     Text("Reply budget").font(.caption).foregroundStyle(.secondary)
                 }
@@ -665,7 +646,7 @@ struct NodusThinkBudgetPopover: View {
                 }
             }
         }
-        .padding(16)
+        .padding(ModulaSpacing.md)
         .frame(width: 300)
         .accessibilityIdentifier("nodus.chat.think.slider")
     }
@@ -681,16 +662,16 @@ struct NodusModelSheet: View {
             List {
                 if let identity {
                     Section {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 NodusStudioGlyph(symbol: "brain", size: 52)
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                     Text(identity.displayName).font(.title3.weight(.semibold))
                                     Text(identity.stage.displayName)
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(.orange)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
+                                        .padding(.horizontal, ModulaSpacing.xs)
+                                        .padding(.vertical, ModulaSpacing.xxs)
                                         .background(.orange.opacity(0.12), in: Capsule())
                                 }
                             }
@@ -724,7 +705,7 @@ struct NodusModelSheet: View {
             }
             .navigationTitle("Models")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.models")
         }
     }
@@ -752,7 +733,7 @@ struct NodusSystemInfoSheet: View {
                         stat("Personas", personas, "person")
                         stat("Skills", skills, "wand.and.stars")
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, ModulaSpacing.xxs)
                 }
                 Section("This iPhone") {
                     LabeledContent("System", value: UIDevice.current.systemName + " " + UIDevice.current.systemVersion)
@@ -766,7 +747,7 @@ struct NodusSystemInfoSheet: View {
             }
             .navigationTitle("System Info")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.system-info")
         }
     }
@@ -778,8 +759,8 @@ struct NodusSystemInfoSheet: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(TintShapeStyle().opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(ModulaSpacing.sm)
+        .background(TintShapeStyle().opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
     }
 }
 
@@ -809,7 +790,7 @@ struct NodusConnectorsSheet: View {
             }
             .navigationTitle("Attached")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .task { await loadCollections() }
             .accessibilityIdentifier("nodus.chat.connectors")
         }
@@ -836,9 +817,9 @@ struct NodusConnectorsSheet: View {
 
     private func statusRow(_ title: String, symbol: String, value: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: ModulaSpacing.sm) {
                 NodusStudioGlyph(symbol: symbol)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(title).foregroundStyle(.primary)
                     Text(value).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -916,12 +897,12 @@ struct NodusMarketplaceSheet: View {
                 if queryTrimmed.isEmpty {
                     Section {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 12) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 ForEach(NodusMarketCatalog.featured) { prompt in
                                     featuredCard(prompt)
                                 }
                             }
-                            .padding(.vertical, 4)
+                            .padding(.vertical, ModulaSpacing.xxs)
                         }
                         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     } header: {
@@ -932,7 +913,7 @@ struct NodusMarketplaceSheet: View {
                 }
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: ModulaSpacing.xs) {
                             categoryChip(nil, title: "All")
                             ForEach(NodusMarketCategory.allCases) { item in
                                 categoryChip(item, title: item.title)
@@ -966,7 +947,7 @@ struct NodusMarketplaceSheet: View {
                     }
                     ForEach(saved) { prompt in
                         Button { insert(prompt.body) } label: {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(prompt.title)
                                 Text(prompt.body).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                             }
@@ -983,7 +964,7 @@ struct NodusMarketplaceSheet: View {
             .searchable(text: $query, prompt: "Search the marketplace")
             .navigationTitle("Marketplace")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .navigationDestination(item: $selected) { prompt in
                 marketDetail(prompt)
             }
@@ -1027,7 +1008,7 @@ struct NodusMarketplaceSheet: View {
             }
             .padding(14)
             .frame(width: 210, alignment: .leading)
-            .modulaChrome(in: RoundedRectangle(cornerRadius: 20, style: .continuous), opaque: false)
+            .modulaChrome(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), opaque: false)
         }
         .buttonStyle(.plain)
     }
@@ -1037,7 +1018,7 @@ struct NodusMarketplaceSheet: View {
         return Button { category = value } label: {
             Text(title)
                 .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .padding(.vertical, 7)
                 .foregroundStyle(on ? Color.white : Color.primary)
                 .background(on ? AnyShapeStyle(app.appearance.liveAccent) : AnyShapeStyle(Color.secondary.opacity(0.12)), in: Capsule())
@@ -1046,11 +1027,11 @@ struct NodusMarketplaceSheet: View {
     }
 
     private func marketRow(_ prompt: NodusMarketPrompt) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             Button { selected = prompt } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     NodusStudioGlyph(symbol: prompt.symbol)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(prompt.title).foregroundStyle(.primary)
                         Text(prompt.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
@@ -1076,7 +1057,7 @@ struct NodusMarketplaceSheet: View {
             if isSaved(prompt) { remove(prompt) } else { add([prompt]) }
         }
         .font(.subheadline.weight(.semibold))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, ModulaSpacing.sm)
         .padding(.vertical, 6)
         .foregroundStyle(isSaved(prompt) ? Color.secondary : app.appearance.liveAccent)
         .background(Color.secondary.opacity(isSaved(prompt) ? 0.12 : 0.14), in: Capsule())
@@ -1087,16 +1068,16 @@ struct NodusMarketplaceSheet: View {
     private func marketDetail(_ prompt: NodusMarketPrompt) -> some View {
         List {
             Section {
-                HStack(spacing: 12) {
+                HStack(spacing: ModulaSpacing.sm) {
                     NodusStudioGlyph(symbol: prompt.symbol, size: 48)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text(prompt.title).font(.title3.weight(.semibold))
                         Text(prompt.category.title)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(app.appearance.liveAccent)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, ModulaSpacing.xxs)
                 Text(prompt.summary).foregroundStyle(.secondary)
             }
             Section("Prompt") {
@@ -1157,9 +1138,9 @@ struct NodusSkillsSheet: View {
                         Button {
                             Task { await model.toggleSkill(skill) }
                         } label: {
-                            HStack(spacing: 12) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 NodusStudioGlyph(symbol: skill.symbol)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(skill.title).foregroundStyle(.primary)
                                     Text(skill.instruction).font(.caption).foregroundStyle(.secondary)
                                 }
@@ -1178,7 +1159,7 @@ struct NodusSkillsSheet: View {
             .animation(.spring(duration: 0.32, bounce: 0.28), value: model.activeSkills.map(\.rawValue))
             .navigationTitle("Skills")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.skills")
         }
     }
@@ -1197,9 +1178,9 @@ struct NodusPersonaSheet: View {
                         Button {
                             Task { await model.setPersona(preset.instruction) }
                         } label: {
-                            HStack(spacing: 12) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 NodusStudioGlyph(symbol: preset.symbol)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(preset.title).foregroundStyle(.primary)
                                     Text(preset.instruction.isEmpty ? "No extra instruction." : preset.instruction)
                                         .font(.caption)
@@ -1231,7 +1212,7 @@ struct NodusPersonaSheet: View {
             }
             .navigationTitle("Persona")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .onAppear { custom = model.activePersona }
             .animation(.spring(duration: 0.32, bounce: 0.25), value: model.activePersona)
             .accessibilityIdentifier("nodus.chat.persona")
@@ -1251,7 +1232,7 @@ struct NodusCustomiseSheet: View {
                         .font(model.messageFont)
                         .padding(model.messageDensity == "compact" ? 8 : 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(selectedTint.color(accent: app.appearance.liveAccent).opacity(0.22), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(selectedTint.color(accent: app.appearance.liveAccent).opacity(0.22), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                         .animation(.spring(duration: 0.35, bounce: 0.2), value: model.messageTextSize)
                         .animation(.spring(duration: 0.35, bounce: 0.2), value: model.messageDensity)
                         .animation(.spring(duration: 0.35, bounce: 0.25), value: selectedTint)
@@ -1299,7 +1280,7 @@ struct NodusCustomiseSheet: View {
             }
             .navigationTitle("Customise")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.customise")
         }
     }
@@ -1350,7 +1331,7 @@ struct NodusRemoteSheet: View {
             }
             .navigationTitle("Remote")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.remote")
         }
     }
@@ -1413,9 +1394,9 @@ struct NodusFunctionsSheet: View {
                             onSelect(function)
                             dismiss()
                         } label: {
-                            HStack(spacing: 12) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 NodusStudioGlyph(symbol: function.symbol)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(function.title).foregroundStyle(.primary)
                                     Text(function.detail).font(.caption).foregroundStyle(.secondary)
                                 }
@@ -1427,7 +1408,7 @@ struct NodusFunctionsSheet: View {
             }
             .navigationTitle("Reply tools")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { NodusStudioClose() } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.functions")
         }
     }

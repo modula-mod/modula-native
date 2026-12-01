@@ -43,7 +43,7 @@ struct MolibooCardCollectionView: View {
                     .padding(.bottom, 28)
                     .accessibilityIdentifier("cards.collection.count")
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, ModulaLayout.contentInset)
         }
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .sheet(item: $inspecting) { card in
@@ -63,12 +63,12 @@ struct MolibooCardCollectionView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.top, 8)
+        .padding(.top, ModulaSpacing.xs)
     }
 
     private var familyChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 chip("All", on: familyFilter == nil) { familyFilter = nil }
                 ForEach(families) { family in
                     chip(family.name, on: familyFilter == family.id) {
@@ -87,7 +87,7 @@ struct MolibooCardCollectionView: View {
             Text(title)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ModulaSpacing.sm)
                 .padding(.vertical, 7)
                 .foregroundStyle(on ? .white : .primary)
                 .modulaGlass(in: Capsule(), interactive: true, tint: on ? Color.accentColor : nil, prominent: on)
@@ -111,7 +111,7 @@ struct MolibooCardsHomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             ModulaSegmentedControl("Cards", selection: $tab, options: MolibooCardsHomeTab.allCases) { $0.title }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 10)
             .accessibilityIdentifier("cards.home.tab")
 
@@ -144,7 +144,7 @@ enum MolibooCardQA {
         let rows = Int(ceil(Double(cards.count) / Double(columns)))
         let width = CGFloat(columns) * cardW + CGFloat(columns + 1) * gap
         let height = CGFloat(rows) * cardH + CGFloat(rows + 1) * gap + 48
-        let view = VStack(alignment: .leading, spacing: 12) {
+        let view = VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Moliboo Trading Cards  ·  #001–#215")
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .padding(.leading, gap)
@@ -183,15 +183,15 @@ enum MolibooCostumeQA {
             ("Legend  ·  Kringle (blocked)", .kringle),
         ]
         let size: CGFloat = 72
-        let view = VStack(alignment: .leading, spacing: 16) {
+        let view = VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             Text("Moliboo Costumes")
                 .font(.system(size: 20, weight: .bold, design: .rounded))
             ForEach(subjects, id: \.0) { label, kind in
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Text(label).font(.system(size: 14, weight: .semibold, design: .rounded))
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(110), spacing: 8), count: 5), spacing: 10) {
                         ForEach(costumes, id: \.id) { item in
-                            VStack(spacing: 4) {
+                            VStack(spacing: ModulaSpacing.xxs) {
                                 ModulaMascotFigure(kind: kind, pose: .still(.happy), size: size, outfit: kind.supportsWardrobe ? .solo(item) : .empty)
                                     .frame(width: 110, height: 100)
                                 Text(item.name)

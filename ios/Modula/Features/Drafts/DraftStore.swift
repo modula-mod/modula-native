@@ -470,7 +470,10 @@ final class DraftStore {
     // MARK: - In-Mail and Story
 
     func upsertInMail(_ draft: InMailDraft, id: String = "inmail-primary", debounce: Bool = true) {
-        let record = PersistedInMailDraft(id: id, toHandle: draft.toHandle, subject: draft.subject, body: draft.body, lastEdited: Date())
+        let record = PersistedInMailDraft(
+            id: id, toHandle: draft.toHandle, subject: draft.subject, body: draft.body, lastEdited: Date(),
+            isExternal: draft.isExternal, toEmailText: draft.toEmailText, ccEmailText: draft.ccEmailText
+        )
         guard record.hasContent else { return }
         schedule(id: id, debounce: debounce) { [weak self] in self?.writeInMail(record) }
     }

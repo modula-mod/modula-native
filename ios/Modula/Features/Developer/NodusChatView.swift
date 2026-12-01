@@ -121,12 +121,7 @@ struct NodusChatView: View {
                     }
                     .accessibilityLabel("Export Nodus evaluations")
                 } else {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
-                    }
-                    .accessibilityLabel("Close")
-                    .accessibilityIdentifier("intelligence.chat.close")
+                    ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                 }
             }
         }
@@ -289,7 +284,7 @@ struct NodusChatView: View {
     }
 
     private var statusHeader: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: ModulaSpacing.sm) {
             ZStack {
                 if model.isGenerating {
                     NodusThinkingOrb(stage: model.progressStage, reduceMotion: reduceMotion, size: 36)
@@ -300,7 +295,7 @@ struct NodusChatView: View {
                 }
             }
             .animation(motion(.morph), value: model.isGenerating)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(presentation.showsDeveloperDiagnostics ? (model.modelIdentity?.displayName ?? "Nodus R7 Experimental") : "Nodus")
                     .font(.headline)
                     .accessibilityIdentifier("nodus.chat.screen")
@@ -454,7 +449,7 @@ struct NodusChatView: View {
                 if let answer = message.answer {
                     responseBadges(message, answer: answer)
                     if !message.citations.isEmpty { sourceList(message.citations) }
-                    HStack(spacing: 8) {
+                    HStack(spacing: ModulaSpacing.xs) {
                         if answer.verificationRecommended {
                             Button("Verify") {
                                 Task { await model.queueVerification(for: message, store: app.nodusVerificationStore) }
@@ -480,17 +475,17 @@ struct NodusChatView: View {
             .padding(model.messageDensity == "compact" ? 8 : 12)
             .background {
                 if message.role == .user {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(chatTint.color(accent: app.appearance.liveAccent).opacity(0.22))
                 } else if presentation.showsDeveloperDiagnostics {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(Color.secondary.opacity(0.11))
                 }
             }
             .modifier(NodusReplyGlass(enabled: message.role == .nodus && !presentation.showsDeveloperDiagnostics && message.id == latestNodusID))
             .background {
                 if message.role == .nodus, !presentation.showsDeveloperDiagnostics, message.id != latestNodusID {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
                         .fill(.ultraThinMaterial)
                 }
             }
@@ -583,7 +578,7 @@ struct NodusChatView: View {
                     }
                 }
             }
-            .padding(.top, 4)
+            .padding(.top, ModulaSpacing.xxs)
         }
         .font(.caption)
     }
@@ -623,12 +618,12 @@ struct NodusChatView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             if let status = model.errorMessage ?? model.verificationStatus ?? model.evaluationStatus ?? dictation.status {
                 Text(status).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("nodus.chat.composer-status")
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 activeContextChips
                 attachmentStrip
                 if showingCamera {
@@ -657,7 +652,7 @@ struct NodusChatView: View {
                     .disabled(model.availability != .available || model.isGenerating)
                     .accessibilityIdentifier("nodus.chat.input")
 
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     composerMenu
                     Button { showingChatSettings = true } label: {
                         Image(systemName: "slider.horizontal.3")
@@ -692,8 +687,8 @@ struct NodusChatView: View {
                     sendButton
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
+            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.top, ModulaSpacing.sm)
             .padding(.bottom, 9)
             .modulaChrome(in: RoundedRectangle(cornerRadius: composerCorner, style: .continuous), opaque: false)
             .modulaMascotPerch()
@@ -712,8 +707,8 @@ struct NodusChatView: View {
             .animation(.easeInOut(duration: 0.35), value: model.isGenerating)
             .modulaComposerMascot(.nodus, busy: model.isGenerating, text: model.input, attachmentCount: attachments.count, trailingInset: 30)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.top, ModulaSpacing.xs)
         .padding(.bottom, 10)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: sendTick)
         .sensoryFeedback(.selection, trigger: model.thinkStep)
@@ -723,7 +718,7 @@ struct NodusChatView: View {
     private var attachmentStrip: some View {
         if !attachments.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(attachments) { item in
                         if let image = item.image {
                             let geometryID = "draft-\(item.id.uuidString)"
@@ -748,7 +743,7 @@ struct NodusChatView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Remove \(item.title)")
                             }
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, ModulaSpacing.xs)
                             .padding(.vertical, 6)
                             .background(accent.opacity(0.12), in: Capsule())
                         }
@@ -771,8 +766,8 @@ struct NodusChatView: View {
                 geometryID: expandedPhoto,
                 onClose: { self.expandedPhoto = nil }
             )
-            .padding(.horizontal, 16)
-            .padding(.bottom, 18)
+            .padding(.horizontal, ModulaSpacing.md)
+            .padding(.bottom, ModulaLayout.contentInset)
             .transition(.opacity)
         }
     }
@@ -811,7 +806,7 @@ struct NodusChatView: View {
                     Image(systemName: "plus.bubble")
                         .font(.title3.weight(.semibold))
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text("New chat")
                         .font(.subheadline.weight(.semibold))
                     Text("The new chat stays on this iPhone.")
@@ -821,8 +816,8 @@ struct NodusChatView: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(accent)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.horizontal, ModulaSpacing.md)
+            .padding(.vertical, ModulaSpacing.sm)
             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
             .modulaChrome(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), opaque: false)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
@@ -1084,7 +1079,7 @@ struct NodusChatView: View {
     }
 
     private func messageActions(_ message: NodusMessage) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: ModulaSpacing.xs) {
             replyAction(
                 copiedMessageID == message.id ? "Copied" : "Copy",
                 symbol: copiedMessageID == message.id ? "checkmark" : "doc.on.doc"
@@ -1241,10 +1236,10 @@ struct NodusChatView: View {
 
     private var welcome: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                HStack(spacing: ModulaSpacing.sm) {
                     NodusThinkingOrb(stage: .finalizing, reduceMotion: reduceMotion, size: 56)
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text("Nodus")
                             .font(.title2.weight(.semibold))
                         if let identity = model.molibooIdentity {
@@ -1260,27 +1255,27 @@ struct NodusChatView: View {
                 .opacity(welcomeAppeared || reduceMotion ? 1 : 0)
                 .offset(y: welcomeAppeared || reduceMotion ? 0 : 10)
                 .animation(motion(.morph), value: welcomeAppeared)
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     welcomeChip("Marketplace", symbol: "storefront") { showingPrompts = true }
                     welcomeChip("Knowledge", symbol: "books.vertical") { showingKnowledge = true }
                     welcomeChip("Memory", symbol: "memorychip") { showingMemory = true }
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     welcomeChip("Skills", symbol: "wand.and.stars") { showingSkills = true }
                     welcomeChip("Persona", symbol: "person") { showingPersona = true }
                     welcomeChip("Reply tools", symbol: "speaker.wave.2") { showingFunctions = true }
                 }
                 toolsSection
                 newChatHandle
-                VStack(spacing: 8) {
+                VStack(spacing: ModulaSpacing.xs) {
                     ForEach(Array(NodusMarketCatalog.featured.enumerated()), id: \.element.id) { index, prompt in
                         Button {
                             model.input = prompt.body
                             composerFocused = true
                         } label: {
-                            HStack(spacing: 12) {
+                            HStack(spacing: ModulaSpacing.sm) {
                                 NodusStudioGlyph(symbol: prompt.symbol)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                     Text(prompt.title).foregroundStyle(.primary)
                                     Text(prompt.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                                 }
@@ -1289,8 +1284,8 @@ struct NodusChatView: View {
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(.tertiary)
                             }
-                            .padding(12)
-                            .modulaChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), opaque: false)
+                            .padding(ModulaSpacing.sm)
+                            .modulaChrome(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), opaque: false)
                         }
                         .buttonStyle(.plain)
                         .opacity(welcomeAppeared || reduceMotion ? 1 : 0)
@@ -1519,7 +1514,7 @@ private struct NodusReplyGlass: ViewModifier {
 
     @ViewBuilder func body(content: Content) -> some View {
         if enabled {
-            content.modulaChrome(in: RoundedRectangle(cornerRadius: 22, style: .continuous), opaque: false)
+            content.modulaChrome(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), opaque: false)
         } else {
             content
         }

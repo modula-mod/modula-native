@@ -15,7 +15,9 @@ final class NativeFoundationTests: XCTestCase {
         coordinator.close()
         XCTAssertTrue(coordinator.path(for: .modules).isEmpty)
         coordinator.open(.profile("user-1", .overview))
-        XCTAssertEqual(coordinator.selectedTab, .profile)
+        // Profile is no longer a bottom-bar tab: it pushes on the current (Modules) stack.
+        XCTAssertEqual(coordinator.selectedTab, .modules)
+        XCTAssertEqual(coordinator.path(for: .modules).last, .profile("user-1", .overview))
         coordinator.home()
         coordinator.close()
         XCTAssertEqual(coordinator.currentRoute, .home(.following))

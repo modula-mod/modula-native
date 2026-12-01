@@ -27,8 +27,8 @@ struct AudiencePicker: View {
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.vertical, ModulaSpacing.xs)
             .modulaGlass(
                 in: Capsule(),
                 interactive: true,

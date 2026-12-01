@@ -457,7 +457,7 @@ enum MolibooPackageQAAutoUpdater {
             let manager = MolibooPackageManager.shared
             packageLog.info("QA auto-update on, source=\(manager.baseURL?.absoluteString ?? "none", privacy: .public)")
             while !Task.isCancelled {
-                await manager.refreshCatalog()
+                await manager.refreshCatalog(force: true)
                 let installed = manager.installedVersions
                 for d in manager.latestByPackage.values.sorted(by: { $0.packageId < $1.packageId }) where !rejected.contains(d.id) {
                     let current = installed[d.packageId]
@@ -602,6 +602,11 @@ final class MolibooPackageManager {
     }
     private(set) var statusHistory: [Status] = [.notInstalled]
     private(set) var lastError: String?
+    /// Speed audit #12: the catalogue was re-fetched on every Marketplace open,
+    /// every detail open and every equip tap. Once loaded, later opens reuse it;
+    /// `force` is for flows that genuinely need a fresh look (equip with no
+    /// known pack, QA auto-update polling).
+    private(set) var catalogLoaded = false
     var baseURL: URL?
 
     @ObservationIgnored let runtime: MolibooPackageRuntime
@@ -648,7 +653,8 @@ final class MolibooPackageManager {
 
     func storageBytes() -> Int64 { runtime.store.sizeOnDisk() }
 
-    func refreshCatalog() async {
+    func refreshCatalog(force: Bool = false) async {
+        guard force || !catalogLoaded else { return }
         guard let baseURL else { status = .failed("No package source"); lastError = "No package source is configured."; return }
         status = .checking
         do {
@@ -674,6 +680,7 @@ final class MolibooPackageManager {
                 catalog = cat.packages
             }
             status = updates.first.map { .updateAvailable($0.id) } ?? (installedVersions.isEmpty ? .notInstalled : .installed("ready"))
+            catalogLoaded = true
             lastError = nil
         } catch {
             status = .failed("catalogue")
@@ -923,6 +930,15 @@ final class MolibooOwnershipStore {
 
     func canActivate(characterID: String) -> Bool {
         ownershipConfirmedOnline && owns(characterID: characterID)
+    }
+
+    /// Speed audit #12: Marketplace open/detail re-fetched ownership every time.
+    /// Once this account's ownership was confirmed online, re-entry skips the
+    /// network round trip. Equip still calls `refresh()` directly — a fresh
+    /// check is the point there.
+    func refreshIfNeeded() async {
+        guard !ownershipConfirmedOnline else { return }
+        await refresh()
     }
 
     func refresh() async {

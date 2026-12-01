@@ -437,7 +437,13 @@ private struct WebGameSurface: UIViewRepresentable {
         var handler: VerifiedGameSchemeHandler?
         var progressObservation: NSKeyValueObservation?
         var onNavigationComplete: ((Error?) -> Void)?
+        /// The main-frame document committed (the WebContent process is up and parsing it).
+        var onNavigationCommitted: (() -> Void)?
         init(_ parent: WebGameSurface) { self.parent = parent }
+
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            onNavigationCommitted?()
+        }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             DispatchQueue.main.async { self.parent.documentReady = false }
@@ -498,6 +504,8 @@ private struct WebGameSurface: UIViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // Report it instead of leaving a waiter hanging: the load will never finish.
+            onNavigationComplete?(WebGameContentProcessError.terminated)
             DispatchQueue.main.async { self.parent.processFailed = true }
         }
 
@@ -505,7 +513,22 @@ private struct WebGameSurface: UIViewRepresentable {
             onNavigationComplete?(error)
             DispatchQueue.main.async { self.parent.processFailed = true }
         }
+
+        /// A failure after commit (previously unhandled: the load just never completed).
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            // A cancelled load (stopLoading, a superseding navigation) is not a failure.
+            let ns = error as NSError
+            if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
+            if ns.domain == WKError.errorDomain, ns.code == 102 { return } // frame load interrupted by policy change
+            onNavigationComplete?(error)
+            DispatchQueue.main.async { self.parent.processFailed = true }
+        }
     }
+}
+
+/// The game's WebContent process exited (crash, jetsam, or it never launched).
+enum WebGameContentProcessError: Error, Equatable {
+    case terminated
 }
 
 /// Serves only bytes from one reverified content-addressed archive. A custom
@@ -643,7 +666,8 @@ enum WebGameResourceProbe {
     static var resourceContentSecurityPolicy: String { VerifiedGameSchemeHandler.resourceContentSecurityPolicy }
     static var htmlContentSecurityPolicy: String { VerifiedGameSchemeHandler.contentSecurityPolicy }
 
-    static func browser(entry: URL, onNavigationComplete: @escaping (Error?) -> Void) throws -> WebGameBrowserProbe {
+    static func browser(entry: URL, onNavigationComplete: @escaping (Error?) -> Void,
+                        onNavigationCommitted: (() -> Void)? = nil) throws -> WebGameBrowserProbe {
         let handler = try VerifiedGameSchemeHandler(entry: entry)
         let surface = WebGameSurface(entry: entry, processFailed: .constant(false),
                                      webView: .constant(nil), packageVerified: .constant(false),
@@ -651,6 +675,7 @@ enum WebGameResourceProbe {
         let delegate = WebGameSurface.Coordinator(surface)
         delegate.handler = handler
         delegate.onNavigationComplete = onNavigationComplete
+        delegate.onNavigationCommitted = onNavigationCommitted
         let browser = WKWebView(frame: .zero, configuration: WebGameSurface.configuration(handler: handler))
         browser.navigationDelegate = delegate
         browser.uiDelegate = delegate

@@ -554,6 +554,14 @@ final class StoryStore {
     private(set) var groups: [StoryGroup] = []
     private(set) var loadState: MessagingLoadState = .idle
     private(set) var actionError: String?
+    /// A `refresh()` rail fetch in flight. Home pull-to-refresh, account change
+    /// and Community home refresh all call `refresh()`; without this, concurrent
+    /// calls fetched the rail twice.
+    private var isRefreshing = false
+    /// Item IDs a "viewed" POST was already sent for this session. The viewer
+    /// calls `markSeen` on every appearance while paging through stories; the
+    /// server needs the POST once per item, not once per appearance.
+    private var viewedItemIDs: Set<StoryID> = []
 
     func setActionError(_ message: String?) { actionError = message }
 
@@ -580,6 +588,7 @@ final class StoryStore {
         probed = false
         highlightsByHandle = [:]
         groups = []
+        viewedItemIDs = []
         loadState = .idle
     }
 
@@ -671,6 +680,9 @@ final class StoryStore {
     }
 
     func refresh() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
         await probeCapabilities()
         guard capabilities.list else {
             loadState = .loaded
@@ -679,6 +691,10 @@ final class StoryStore {
         loadState = groups.isEmpty ? .loading : .refreshing
         do {
             groups = Self.merge(rail: try await repository.rail(), previous: groups)
+            // Keep the coalescing set bounded to the current rail: the server
+            // reports `seen` on the refreshed items, so the seen-flag check in
+            // `markSeen` still skips a repeat POST for them.
+            viewedItemIDs.formIntersection(groups.flatMap { $0.items.map(\.id) })
             loadState = .loaded
             actionError = nil
         } catch {
@@ -781,35 +797,48 @@ final class StoryStore {
     }
 
     func markSeen(storyID: StoryID) {
+        // Coalesce: send the "viewed" POST once per item, and skip it entirely
+        // when the item is already seen. The viewer calls this on every
+        // appearance while paging, so without this each flip fired a POST.
+        guard !viewedItemIDs.contains(storyID) else { return }
+        if let item = groups.flatMap(\.items).first(where: { $0.id == storyID }), item.seen {
+            viewedItemIDs.insert(storyID)
+            return
+        }
+        viewedItemIDs.insert(storyID)
         applySeen(storyID: storyID)
         Task {
             try? await repository.markViewed(itemID: storyID)
         }
     }
 
+    /// Marks one item seen by patching that item in its group, instead of
+    /// re-mapping every group × item and reassigning `groups` (which churned
+    /// the tray and the viewer on every story flip).
     private func applySeen(storyID: StoryID) {
-        groups = groups.map { group in
-            var copy = group
-            copy.items = group.items.map { item in
-                guard item.id == storyID else { return item }
-                return StoryItem(
-                    id: item.id,
-                    author: item.author,
-                    createdAt: item.createdAt,
-                    expiresAt: item.expiresAt,
-                    kind: item.kind,
-                    media: item.media,
-                    text: item.text,
-                    background: item.background,
-                    seen: true,
-                    isOwn: item.isOwn,
-                    viewerCount: item.viewerCount
-                )
+        for groupIndex in groups.indices {
+            guard let itemIndex = groups[groupIndex].items.firstIndex(where: { $0.id == storyID }) else { continue }
+            guard !groups[groupIndex].items[itemIndex].seen else { return }
+            var group = groups[groupIndex]
+            let item = group.items[itemIndex]
+            group.items[itemIndex] = StoryItem(
+                id: item.id,
+                author: item.author,
+                createdAt: item.createdAt,
+                expiresAt: item.expiresAt,
+                kind: item.kind,
+                media: item.media,
+                text: item.text,
+                background: item.background,
+                seen: true,
+                isOwn: item.isOwn,
+                viewerCount: item.viewerCount
+            )
+            if !group.isOwn {
+                group.reportedRing = group.items.contains(where: { !$0.seen }) ? .unseen : .seen
             }
-            if copy.items.contains(where: { $0.id == storyID }), !copy.isOwn {
-                copy.reportedRing = copy.items.contains(where: { !$0.seen }) ? .unseen : .seen
-            }
-            return copy
+            groups[groupIndex] = group
+            return
         }
     }
 

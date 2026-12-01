@@ -195,9 +195,9 @@ struct PremiumBadgeSettingsView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Marks by tier").font(.headline)
-                HStack(spacing: 8) {
+                HStack(spacing: ModulaSpacing.xs) {
                     ForEach(PremiumBadgeAsset.tierMarks) { asset in
                         VStack(spacing: 6) {
                             PremiumBadgeImage(asset: asset, size: 56)
@@ -209,7 +209,7 @@ struct PremiumBadgeSettingsView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .modulaGlass(
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous),
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous),
                             interactive: false,
                             tint: asset.plan == store.plan ? app.appearance.liveAccent.opacity(0.35) : nil,
                             specular: asset.plan == store.plan
@@ -220,9 +220,9 @@ struct PremiumBadgeSettingsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 Text("Artwork").font(.headline)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 10)], spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
                     ForEach(PremiumBadgeAsset.gallery) { asset in
                         VStack(spacing: 6) {
                             PremiumBadgeImage(asset: asset, size: 48)
@@ -243,7 +243,7 @@ struct PremiumBadgeSettingsView: View {
             }
 
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+                ModulaNotice(tone: .error, message: error)
                     .accessibilityIdentifier("premium.badge.error")
             }
             Text(PremiumCatalog.membershipDisclaimer)

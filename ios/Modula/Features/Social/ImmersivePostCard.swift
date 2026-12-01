@@ -163,7 +163,12 @@ struct ImmersivePostCard: View {
     @State private var saveBounce = 0
     @State private var showsTranslation = false
     /// Finger position (card space) while the reaction picker is open — drives dock magnification.
-    @State private var fingerPoint: CGPoint?
+    /// Round 62: a reference box, not @State: the finger moving no longer re-renders the card.
+    @State private var fingerBox = ModulaFrameBox()
+    private var fingerPoint: CGPoint? {
+        get { fingerBox.frame.width == 1 ? fingerBox.frame.origin : nil }
+        nonmutating set { fingerBox.frame = newValue.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) } ?? .zero }
+    }
     @State private var barSize: CGSize = .zero
     @State private var bursts: [ReactionBurst] = []
 
@@ -216,7 +221,7 @@ struct ImmersivePostCard: View {
             .modulaGlassPresentation()
         }
         .fullScreenCover(item: $viewer) { item in
-            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery) { viewer = nil }
+            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
                 .environment(app)
                 .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
         }
@@ -290,7 +295,7 @@ struct ImmersivePostCard: View {
                 .environment(\.colorScheme, .dark)
                 .overlay(alignment: .top) { mediaHeader(canonical, pages: pages, current: current) }
                 .overlay(alignment: .bottomLeading) { captionBlock(canonical, pages: pages, current: current, isVideo: isVideo) }
-                .postMenuLongPress(enabled: !showsReactions && !suppressHeartTap) { menuRequest(anchor: $0) }
+                .postMenuLongPress(enabled: !showsReactions && !suppressHeartTap, previewStyle: .immersive) { menuRequest(anchor: $0) }
                 .environment(\.colorScheme, appScheme)
                 .overlay(alignment: .bottom) {
                     if showsCommentAffordances { mediaCommentStrip(isVideo: isVideo) }
@@ -524,6 +529,7 @@ struct ImmersivePostCard: View {
                 .font(.system(.caption, design: font))
                 .foregroundStyle(onMedia ? Color.white.opacity(0.9) : Color.primary.opacity(0.62))
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .layoutPriority(-1)
                 // Pointer hover (iPad) and VoiceOver get the exact date.
                 .help(ModulaPostDateText.complete(post.createdAt))
@@ -538,12 +544,14 @@ struct ImmersivePostCard: View {
                 .font(.system(.caption2, design: font, weight: .medium))
                 .foregroundStyle(onMedia ? Color.white.opacity(0.85) : Color.secondary)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
                 .labelStyle(TightLabelStyle())
         } else if let handle = post.author?.handle, !onMedia {
             Text("@\(handle)")
                 .font(.system(.caption2, design: font))
                 .foregroundStyle(Color.secondary.opacity(0.7))
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
         }
     }
 
@@ -636,6 +644,7 @@ struct ImmersivePostCard: View {
                             Label(chip.1, systemImage: chip.0)
                                 .font(.system(.caption2, design: font, weight: .semibold))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                                 .labelStyle(TightLabelStyle())
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -964,7 +973,9 @@ struct ImmersivePostCard: View {
                     Color.black.opacity(0.001)
                         .contentShape(Rectangle())
                         .onTapGesture { closePicker() }
-                    let barCenter = CGPoint(x: geo.size.width / 2, y: max(34, heartFrame.minY - 36))
+                    // Round 62: anchored to the heart (directly above it, aligned to it) and clamped
+                    // to the card's edges, instead of floating over the middle of the post.
+                    let barCenter = ImmersiveReactionPlacement.center(heart: heartFrame, barSize: barSize, container: geo.size)
                     reactionBar
                         .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
                         .position(barCenter)
@@ -986,25 +997,16 @@ struct ImmersivePostCard: View {
 
     private var reactionBar: some View {
         // Shared strip (same component as the comments sheet and Reels).
-        ModulaEmojiReactionStrip(
+        ModulaReactionPicker(
             options: PostEmojiReaction.quick.map { ModulaEmojiReactionOption(id: $0.emoji, emoji: $0.emoji, title: $0.title) },
             selectedID: reacted ? (PostEmojiReactionStore.shared.emoji(for: post.id) ?? post.viewerReaction?.emoji ?? PostEmojiReaction.heart.emoji) : nil,
             hoveredID: hoveredReaction,
             coordinateSpace: space,
             onFrame: { id, frame in reactionFrames[id] = frame },
-            magnification: { magnification(for: $0) },
             onPick: { apply(.custom($0.emoji)) },
             onMore: { openGrid() }
         )
         .accessibilityIdentifier("post.reaction.picker")
-    }
-
-    /// Dock-style magnification: emoji near the finger swell, the one under it lifts and shows its name.
-    private func magnification(for id: String) -> CGFloat {
-        guard !calm else { return hoveredReaction == id ? 1.3 : 1 }
-        guard let finger = fingerPoint, let frame = reactionFrames[id], reactionBand?.contains(finger) == true else { return 1 }
-        let distance = abs(finger.x - frame.midX)
-        return 1 + 0.75 * max(0, 1 - distance / 70)
     }
 
     private func perform(_ action: ModulaContextAction) {
@@ -1114,6 +1116,9 @@ struct ImmersivePostCard: View {
                     .padding(.horizontal, 4)
             }
         }
+        // Round 11: poll + quoted post under media posts too.
+        PostExtras(post: post)
+            .padding(.horizontal, 4)
     }
 
     // MARK: Text card
@@ -1144,6 +1149,12 @@ struct ImmersivePostCard: View {
                 translationBlock
                     .padding(.horizontal, 4)
                     .padding(.bottom, showsTranslation ? 8 : 0)
+                if post.text?.isEmpty ?? true {
+                    // Text-less poll / quote posts (PostBody shows them when there is text).
+                    PostExtras(post: post)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                }
 
                 Group {
                     if case .audio(let value)? = canonical.content.first {
@@ -1165,7 +1176,7 @@ struct ImmersivePostCard: View {
                 .padding(.horizontal, 0)
                 .padding(.bottom, 6)
             }
-            .postMenuLongPress(enabled: !showsReactions && !suppressHeartTap) { menuRequest(anchor: $0) }
+            .postMenuLongPress(enabled: !showsReactions && !suppressHeartTap, previewStyle: .immersive) { menuRequest(anchor: $0) }
 
             // Soft fade into the action band (one system — horizontal only).
             textActions
@@ -1445,6 +1456,7 @@ struct ImmersivePostContextPanel: View {
 struct ReactionGridSheet: View {
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query = ""
 
     private var results: [(String, String)] {
@@ -1480,7 +1492,7 @@ struct ReactionGridSheet: View {
                             }
                         }
                         .padding(16)
-                        .animation(.snappy, value: query)
+                        .animation(reduceMotion ? nil : .snappy, value: query)
                     }
                 }
                 .scrollDismissesKeyboard(.immediately)
@@ -1646,13 +1658,10 @@ struct ImmersiveMusicPlayer: View {
                     .font(.system(.caption, design: app.appearance.fontDesign))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                GeometryReader { geo in
-                    Capsule().fill(Color.primary.opacity(0.12))
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(accent).frame(width: max(4, geo.size.width * audio.progress))
-                        }
-                }
-                .frame(height: 4)
+                // Round 12 speed: fraction shape instead of a GeometryReader in the feed row.
+                Capsule().fill(Color.primary.opacity(0.12))
+                    .overlay { ModulaFractionFill(fraction: audio.progress, cornerRadius: 2, minimumWidth: 4).fill(accent) }
+                    .frame(height: 4)
                 .accessibilityHidden(true)
             }
             Spacer(minLength: 0)
@@ -1770,6 +1779,7 @@ struct ImmersiveVideoProgress: View {
                                     HapticEngine.shared.play(.selection)
                                 }
                                 scrubProgress = fraction
+                                controller.scrub(to: fraction)
                             }
                             .onEnded { value in
                                 let fraction = min(max(value.location.x / max(geo.size.width, 1), 0), 1)
@@ -1908,4 +1918,23 @@ extension EnvironmentValues {
     /// Global Y of the bottom edge of the current screen's top chrome (navigation bar incl. the
     /// safe area). 0 = unknown. Set by scrolling feeds so floating card chrome can stay below it.
     @Entry var modulaTopChromeBottom: CGFloat = 0
+}
+
+
+/// Round 62: where the reaction picker sits: centred over the heart, just above it, clamped so
+/// the whole pill stays inside the card (and below its top edge).
+enum ImmersiveReactionPlacement {
+    static let gap: CGFloat = 8
+    static let margin: CGFloat = 8
+
+    static func center(heart: CGRect, barSize: CGSize, container: CGSize) -> CGPoint {
+        let size = barSize == .zero
+            ? CGSize(width: CGFloat(PostEmojiReaction.quick.count + 1) * 44 + 12, height: ModulaReactionPicker.height)
+            : barSize
+        let half = size.width / 2
+        let anchor = heart == .zero ? CGRect(x: container.width / 2, y: container.height - 44, width: 0, height: 44) : heart
+        let x = min(max(anchor.midX, half + margin), max(half + margin, container.width - half - margin))
+        let y = max(size.height / 2 + margin, anchor.minY - gap - size.height / 2)
+        return CGPoint(x: x, y: y)
+    }
 }

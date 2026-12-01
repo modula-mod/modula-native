@@ -7,24 +7,59 @@ enum SpatialRecents {
     static let key = "spatial.recentDestinations"
     static let limit = 8
 
+    /// Speed audit #18: every navigation push did a synchronous UserDefaults
+    /// read-modify-write on the main thread. The list now lives in memory and
+    /// flushes to UserDefaults debounced (0.5 s), so `note()` is cheap.
+    /// The cache is only used for `.standard` — callers passing explicit
+    /// defaults (tests) keep the old direct behaviour.
+    // Only touched from navigation on the main thread.
+    nonisolated(unsafe) private static var cachedPaths: [String]?
+    nonisolated(unsafe) private static var pendingFlush: DispatchWorkItem?
+    private static let flushDelay: TimeInterval = 0.5
+
     struct Label: Equatable {
         var title: String
         var symbol: String
     }
 
     static func load(defaults: UserDefaults = .standard) -> [AppRoute] {
-        (defaults.stringArray(forKey: key) ?? []).compactMap { RouteParser.parse($0) }
+        let paths: [String]
+        if defaults == .standard, let cached = cachedPaths {
+            paths = cached
+        } else {
+            paths = defaults.stringArray(forKey: key) ?? []
+            if defaults == .standard { cachedPaths = paths }
+        }
+        return paths.compactMap { RouteParser.parse($0) }
     }
 
     static func note(_ route: AppRoute, defaults: UserDefaults = .standard) {
         guard isRecordable(route) else { return }
         let path = RouteSerializer.serialize(route)
-        var list = (defaults.stringArray(forKey: key) ?? []).filter { $0 != path }
+        var list: [String]
+        if defaults == .standard, let cached = cachedPaths {
+            list = cached
+        } else {
+            list = defaults.stringArray(forKey: key) ?? []
+        }
+        list.removeAll { $0 == path }
         list.insert(path, at: 0)
-        defaults.set(Array(list.prefix(limit)), forKey: key)
+        list = Array(list.prefix(limit))
+        guard defaults == .standard else {
+            defaults.set(list, forKey: key)
+            return
+        }
+        cachedPaths = list
+        pendingFlush?.cancel()
+        let work = DispatchWorkItem { defaults.set(list, forKey: key) }
+        pendingFlush = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + flushDelay, execute: work)
     }
 
     static func clear(defaults: UserDefaults = .standard) {
+        pendingFlush?.cancel()
+        pendingFlush = nil
+        if defaults == .standard { cachedPaths = [] }
         defaults.removeObject(forKey: key)
     }
 

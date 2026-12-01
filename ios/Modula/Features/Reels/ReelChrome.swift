@@ -52,7 +52,7 @@ struct ReelTikTokRail: View {
         }
         .foregroundStyle(.white)
         .padding(.trailing, 10)
-        .padding(.bottom, 24)
+        .padding(.bottom, ModulaSpacing.lg)
     }
 
     private var creator: some View {
@@ -76,9 +76,9 @@ struct ReelTikTokRail: View {
                         followBusy = false
                         guard ok else { return }
                         HapticEngine.shared.play(.followComplete)
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { justFollowed = true }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.6)) { justFollowed = true }
                         try? await Task.sleep(for: .milliseconds(reduceMotion ? 300 : 850))
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { following = true }
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { following = true }
                     }
                 } label: {
                     // White badge, black glyph (never accent/coral). Hit area padded to 44 pt.
@@ -101,7 +101,7 @@ struct ReelTikTokRail: View {
                 .accessibilityIdentifier("reels.follow")
             }
         }
-        .padding(.bottom, 8)
+        .padding(.bottom, ModulaSpacing.xs)
     }
 
     private var soundDisc: some View {
@@ -123,7 +123,7 @@ struct ReelTikTokRail: View {
 
     private func railButton(_ symbol: String, count: Int, active: Bool, tint: Color = .white, label: String, id: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 2) {
+            VStack(spacing: ModulaSpacing.hairline) {
                 Image(systemName: symbol)
                     .font(.system(size: 27, weight: .semibold))
                     .foregroundStyle(active ? tint : .white)
@@ -152,6 +152,8 @@ struct ReelTikTokRail: View {
 struct ReelCaptionBlock: View {
     let reel: Reel
     var showsCaption = true
+    /// Round 37: drives the sound pill's equalizer and the marquee (active, playing reel only).
+    var isPlaying = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
@@ -163,7 +165,7 @@ struct ReelCaptionBlock: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Button {
                 appOpenProfile()
             } label: {
@@ -177,7 +179,7 @@ struct ReelCaptionBlock: View {
                     withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { expanded.toggle() }
                     HapticEngine.shared.play(.selection)
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         // Expanded: scrolls inside a capped height instead of pushing the rail off.
                         if expanded {
                             ScrollView(.vertical) {
@@ -209,7 +211,7 @@ struct ReelCaptionBlock: View {
                     .background {
                         // Legibility backing only while expanded (cheap: a flat colour, no blur).
                         if expanded {
-                            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.black.opacity(0.38))
+                            RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(.black.opacity(0.38))
                                 .transition(.opacity)
                         }
                     }
@@ -220,19 +222,27 @@ struct ReelCaptionBlock: View {
             }
             if showsCaption, !hashtags.isEmpty {
                 // Tappable hashtags → Search (was static text).
+                // Round 37: glass chips, "+N" for the rest.
+                let chips = ReelSoundPillText.chips(hashtags)
                 HStack(spacing: 6) {
-                    ForEach(Array(hashtags.prefix(4)), id: \.self) { tag in
+                    ForEach(chips.shown, id: \.self) { tag in
                         Button {
                             app.navigation.push(.search(.root(tag)))
                             HapticEngine.shared.play(.navigation)
                         } label: {
-                            Text(tag)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .lineLimit(1)
+                            ReelTagChip(title: tag)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
                         .accessibilityLabel("Search \(tag)")
+                    }
+                    if chips.more > 0 {
+                        Button {
+                            withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { expanded = true }
+                        } label: {
+                            ReelTagChip(title: "+\(chips.more)")
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .accessibilityLabel("\(chips.more) more hashtags in the caption")
                     }
                 }
             }
@@ -247,14 +257,11 @@ struct ReelCaptionBlock: View {
         HapticEngine.shared.play(.navigation)
     }
 
+    /// Round 37: glass sound pill (was a bare marquee line).
     private var musicMarquee: some View {
-        let title = reel.audio.map { a in a.artist.map { "\($0) · \(a.title)" } ?? a.title } ?? "Original audio · \(reel.creator.displayName)"
-        return HStack(spacing: 6) {
-            Image(systemName: "music.note").font(.caption.weight(.bold))
-            ReelMarqueeText(text: title, reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion))
-                .frame(width: 180, alignment: .leading)
-        }
-        .foregroundStyle(.white.opacity(0.9))
+        ReelSoundPill(title: ReelSoundPillText.title(audio: reel.audio, creator: reel.creator.displayName),
+                      isPlaying: isPlaying,
+                      reduceMotion: ModulaEffectGate.reduceMotion(reduceMotion))
     }
 }
 
@@ -283,13 +290,13 @@ struct ReelQuickMenu: View {
     var sleepMinutesLeft: Int? = nil
     var onDismiss: () -> Void
 
-    private static let rates: [Double] = [0.5, 1.0, 1.25, 1.5, 2.0]
+    private static let rates: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
 
     var body: some View {
         // Compact Notes-style menu: a row of three icon actions, then a short list with normal
         // row heights. Speed is a picker in the first tile instead of four separate rows.
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Menu {
                     Picker("Playback speed", selection: Binding(
                         get: { Self.rates.min(by: { abs($0 - Double(rate)) < abs($1 - Double(rate)) }) ?? 1 },
@@ -314,9 +321,9 @@ struct ReelQuickMenu: View {
                         .accessibilityIdentifier("reels.menu.copylink")
                 }
             }
-            .padding(8)
+            .padding(ModulaSpacing.xs)
 
-            Divider().padding(.horizontal, 12)
+            Divider().padding(.horizontal, ModulaSpacing.sm)
 
             VStack(spacing: 0) {
                 if let onMiniPlayer {
@@ -338,15 +345,7 @@ struct ReelQuickMenu: View {
                             Button("Turn Off", systemImage: "xmark", role: .destructive) { onSleepTimer(0); onDismiss() }
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            Text(sleepMinutesLeft.map { "Sleep timer · \($0) min" } ?? "Sleep timer").font(.body).lineLimit(1).minimumScaleFactor(0.85)
-                            Spacer(minLength: 8)
-                            Image(systemName: "moon.zzz").font(.body).frame(width: 22)
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+                        rowLabel(sleepMinutesLeft.map { "Sleep timer · \($0) min" } ?? "Sleep timer", symbol: "moon.zzz", checked: false)
                     }
                     .accessibilityIdentifier("reels.menu.sleep")
                 }
@@ -362,15 +361,15 @@ struct ReelQuickMenu: View {
                         .accessibilityHint("Not available yet")
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, ModulaSpacing.xxs)
 
-            Divider().padding(.horizontal, 12)
+            Divider().padding(.horizontal, ModulaSpacing.sm)
 
             row("Not interested", symbol: "eye.slash", id: "reels.menu.notinterested", action: onNotInterested)
-                .padding(.vertical, 4)
+                .padding(.vertical, ModulaSpacing.xxs)
         }
         .frame(width: 270)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)
         .shadow(color: .black.opacity(0.3), radius: 18, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, onDismiss)
@@ -379,35 +378,42 @@ struct ReelQuickMenu: View {
     private func tile(_ title: String, symbol: String) -> some View {
         VStack(spacing: 5) {
             Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
+            // Round 53: wraps instead of shrinking or cutting off (large text, long localisations).
             Text(title)
                 .font(.caption.weight(.medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: 60)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.08)))
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous).fill(Color.primary.opacity(0.08)))
+        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
     }
 
     private func row(_ title: String, symbol: String, checked: Bool? = nil, id: String, action: @escaping () -> Void) -> some View {
         Button { action(); onDismiss() } label: {
-            HStack(spacing: 12) {
-                Text(title).font(.body).lineLimit(1).minimumScaleFactor(0.85)
-                Spacer(minLength: 8)
-                if checked == true {
-                    Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
-                }
-                Image(systemName: symbol).font(.body).frame(width: 22)
-            }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(Rectangle())
+            rowLabel(title, symbol: symbol, checked: checked == true)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(checked == true ? .isSelected : [])
         .accessibilityIdentifier(id)
+    }
+
+    /// Round 53: one row label for buttons and the sleep-timer menu (it was a hand-copied twin).
+    private func rowLabel(_ title: String, symbol: String, checked: Bool) -> some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Text(title).font(.body)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            if checked {
+                Image(systemName: "checkmark").font(.subheadline.weight(.semibold))
+            }
+            Image(systemName: symbol).font(.body).frame(width: 22)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, ModulaSpacing.md)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -415,9 +421,13 @@ struct ReelQuickMenu: View {
 
 struct ReelFeedTabs: View {
     @Binding var tab: ReelFeedTab
+    /// Compact variant for narrow phones (<388pt), where the full-size control
+    /// would push the "For You" label behind Create (review, 2026-12-01).
+    /// Wider phones keep the non-compact Drafts sizing (Andrei, 2026-11-30).
+    var compact = false
     var body: some View {
         // Shared segmented control, forced dark so it reads over video.
-        ModulaSegmentedControl("Reels feed", selection: $tab, options: ReelFeedTab.allCases, compact: true,
+        ModulaSegmentedControl("Reels feed", selection: $tab, options: ReelFeedTab.allCases, compact: compact,
                                identifier: { "reels.tab.\($0.rawValue)" }) { $0.title }
             .fixedSize()
             .environment(\.colorScheme, .dark)
@@ -446,14 +456,14 @@ struct ReelLoadingShimmer: View {
                         Capsule().fill(.white.opacity(0.1)).frame(width: 160, height: 12)
                     }
                     Spacer()
-                    VStack(spacing: 16) {
+                    VStack(spacing: ModulaSpacing.md) {
                         Circle().fill(.white.opacity(0.15)).frame(width: 48, height: 48)
                         ForEach(0..<4, id: \.self) { _ in
                             Capsule().fill(.white.opacity(0.12)).frame(width: 36, height: 36)
                         }
                     }
                 }
-                .padding(24)
+                .padding(ModulaSpacing.lg)
             }
         }
         .ignoresSafeArea()
@@ -477,6 +487,8 @@ private struct DiscSpin: ViewModifier {
 struct ReelMarqueeText: View {
     let text: String
     var reduceMotion: Bool
+    /// Round 37 speed: only the active, playing reel scrolls.
+    var active = true
     @State private var textWidth: CGFloat = 0
     @State private var boxWidth: CGFloat = 0
     private let gap: CGFloat = 36
@@ -484,9 +496,9 @@ struct ReelMarqueeText: View {
 
     var body: some View {
         let overflow = textWidth > boxWidth && boxWidth > 0 && !reduceMotion
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !overflow)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !overflow || !active)) { context in
             let cycle = Double(textWidth + gap)
-            let offset = overflow ? (context.date.timeIntervalSinceReferenceDate * speed).truncatingRemainder(dividingBy: max(cycle, 1)) : 0
+            let offset = overflow && active ? (context.date.timeIntervalSinceReferenceDate * speed).truncatingRemainder(dividingBy: max(cycle, 1)) : 0
             HStack(spacing: gap) {
                 label
                 if overflow { label }
