@@ -247,6 +247,9 @@ struct CommunicationModeMenu: View {
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xs)
         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+        // Group element (see CommunicationDock): without this, this identifier
+        // replaces the identifiers of the mode buttons inside the menu.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("communication.mode.menu")
     }
 }
