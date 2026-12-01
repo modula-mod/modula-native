@@ -2290,11 +2290,13 @@ struct BoardView: View {
                 // Progressive blur under the inline nav bar (same component as
                 // Discover/Profile): fades in as the page scrolls, so content
                 // never collides with the bar. At rest nothing sits behind it.
-                ModulaTopProgressiveBlur(
+                ModulaEdgeBlur(
+                    edge: .top,
                     tint: ModulaPalette.resolve(app.appearance, scheme: layout.wallpaper == "none" ? systemScheme : .dark).canvas,
+                    solid: 0.45,
                     reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
                 )
-                .frame(height: outer.safeAreaInsets.top + 44 + ModulaTopProgressiveBlur.restingFade)
+                .frame(height: outer.safeAreaInsets.top + 44 + ModulaEdgeBlur.restingFade)
                 .ignoresSafeArea(edges: .top)
                 .opacity(topBlurOpacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
