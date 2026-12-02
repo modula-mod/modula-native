@@ -959,13 +959,25 @@ struct ProfileView: View {
         ))
         // No swipe-to-switch: horizontal gestures belong to post carousels / media; tabs switch by tap.
         .task(id: selected) {
-            guard selected == .modules else { return }
-            await app.profile.loadModulesIfNeeded(
-                identity,
-                handle: profile.handle,
-                featuredIDs: profile.featuredModuleIds,
-                catalogue: app.catalogue.products
-            )
+            switch selected {
+            case .posts, .media, .reels:
+                // The overview route's only posts fetch lived in `refresh()` as a
+                // silent `try?` — a throw left the shelf on "No posts yet" with no
+                // error and no retry, because the pushed route's section is
+                // `.overview` and `bootstrap()` only loads posts for `.posts`.
+                // The shelf now retries through `loadPostsIfNeeded`, which is a
+                // no-op once the first page has landed.
+                await app.profile.loadPostsIfNeeded(identity, handle: profile.handle)
+            case .modules:
+                await app.profile.loadModulesIfNeeded(
+                    identity,
+                    handle: profile.handle,
+                    featuredIDs: profile.featuredModuleIds,
+                    catalogue: app.catalogue.products
+                )
+            case .replies, .saved, .liked:
+                break
+            }
         }
     }
 
@@ -979,6 +991,13 @@ struct ProfileView: View {
             if items.isEmpty {
                 if case .loading = session.posts.loadState {
                     ProfilePostGridSkeleton()
+                } else if case .failed = session.posts.loadState {
+                    // Mirrors postsSection: a failed first page shows retry,
+                    // not "No posts yet" under a header count that says otherwise.
+                    ModulaErrorState(message: session.posts.lastError ?? "Unable to load posts.") {
+                        Task { await app.profile.refreshPosts(identity, handle: profile.handle) }
+                    }
+                    .padding(.vertical, 8)
                 } else if mediaOnly {
                     ModulaEmptyState(
                         title: videoOnly ? "No reels yet" : "No media yet",
