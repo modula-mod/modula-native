@@ -102,6 +102,14 @@ struct NodusChatView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 ModulaHeaderActionGroup {
+                    if presentation.showsDeveloperDiagnostics {
+                        ShareLink(item: app.nodusEvaluationStore.exportURL) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Export Nodus evaluations")
+                    } else {
+                        ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
+                    }
                     Menu {
                         Button("New Chat", systemImage: "plus") { Task { await model.newConversation() } }
                         Button("Rename", systemImage: "pencil") {
@@ -116,14 +124,6 @@ struct NodusChatView: View {
                     } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("Chat actions")
                     .accessibilityIdentifier("nodus.chat.actions")
-                    if presentation.showsDeveloperDiagnostics {
-                        ShareLink(item: app.nodusEvaluationStore.exportURL) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        .accessibilityLabel("Export Nodus evaluations")
-                    } else {
-                        ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
-                    }
                 }
             }
         }

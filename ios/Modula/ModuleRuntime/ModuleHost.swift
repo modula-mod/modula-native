@@ -131,14 +131,6 @@ struct ModuleHost: View {
                     }
                     .accessibilityLabel("Info")
                     .accessibilityIdentifier("module.host.info")
-                    Menu {
-                        Button("Module info", systemImage: "info.circle") { showsModuleInfo = true }
-                        Button("Close module", systemImage: "xmark") { app.navigation.close() }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }
-                    .accessibilityLabel("More")
-                    .accessibilityIdentifier("module.host.more")
                     #if DEBUG
                     if moduleDebugEnabled {
                         Menu {
@@ -155,6 +147,14 @@ struct ModuleHost: View {
                         .accessibilityIdentifier("module.host.debug")
                     }
                     #endif
+                    Menu {
+                        Button("Module info", systemImage: "info.circle") { showsModuleInfo = true }
+                        Button("Close module", systemImage: "xmark") { app.navigation.close() }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel("More")
+                    .accessibilityIdentifier("module.host.more")
                 }
             }
         }
