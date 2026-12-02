@@ -2248,6 +2248,17 @@ final class InMailDomainTests: XCTestCase {
         )
     }
 
+    /// A2: the category control binds `activeFilter.category ?? .primary` —
+    /// the default filter must select Primary and send it, so a nil
+    /// category outside the inbox still reads as Primary in the control.
+    func testDefaultFilterSelectsPrimaryCategory() {
+        XCTAssertEqual(InMailListFilter().category, .primary)
+        XCTAssertEqual(
+            InMailBackendCapabilities.Paths.inbox(cursor: nil, filter: InMailListFilter()),
+            "/v1/in-mail?limit=30&folder=inbox&category=primary"
+        )
+    }
+
     func testFolderNameValidationAndColourParsing() {
         XCTAssertNotNil(InMailFolderValidation.name("  "))
         XCTAssertNotNil(InMailFolderValidation.name(String(repeating: "a", count: 41)))

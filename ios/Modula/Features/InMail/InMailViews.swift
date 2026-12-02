@@ -119,11 +119,14 @@ struct InMailInboxView: View {
             Menu {
                 folderMenuItems
             } label: {
+                // The shared chip fill (ModulaChipFill): glass capsule, the
+                // same language as the Important/Unread chips beside it and
+                // the segmented category row below — no bespoke pill tint.
                 Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.08), in: Capsule())
+                    .modifier(ModulaChipFill(selected: false, interactive: true))
             }
             .disabled(app.inMail.foldersDisabled)
             .accessibilityIdentifier("inmail.folder.menu")
@@ -184,44 +187,40 @@ struct InMailInboxView: View {
         }
     }
 
+    /// Important/Unread chips in the shared chip language (ModulaChipFill):
+    /// selected is the black/white primary fill, unselected is a glass
+    /// capsule — the same as the folder menu and the segmented control's
+    /// neutral thumb, never the old accent tint.
     private func filterChip(title: String, symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(active ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.08), in: Capsule())
-                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                .modifier(ModulaChipFill(selected: active, interactive: true))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("inmail.filter.\(title.lowercased())")
     }
 
+    /// Category filter as the shared segmented control in scrolling mode
+    /// (D4): the same control Drafts uses for its 5-segment filter. The
+    /// control applies its own `modulaHorizontalRail` internally, so the
+    /// rail fix A1 needed on the bespoke pills is not repeated here.
+    /// `activeFilter.category` is nil outside the inbox (where this row is
+    /// hidden); the binding reads nil as `.primary`, the filter default.
     private var categoryTabs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(InMailCategory.allCases, id: \.self) { category in
-                    let selected = activeFilter.category == category
-                    Button {
-                        activeFilter.category = category
-                    } label: {
-                        Text(category.title)
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06), in: Capsule())
-                            .foregroundStyle(selected ? Color.accentColor : Color.primary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("inmail.category.\(category.rawValue)")
-                }
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-        }
-        // The hub shell's bottom contentMargins leak into horizontal rails
-        // (see modulaHorizontalRail): without this the rail is 108 pt tall
-        // and the pills sit on 76 pt of dead space — the gap A1 fixes.
-        .modulaHorizontalRail()
+        ModulaSegmentedControl(
+            segments: InMailCategory.allCases.map { .init(id: $0, title: $0.title) },
+            selection: Binding(
+                get: { activeFilter.category ?? .primary },
+                set: { activeFilter.category = $0 }
+            ),
+            forceScroll: true,
+            accessibilityLabel: "Mail categories",
+            identifier: { "inmail.category.\($0.rawValue)" }
+        )
+        .scrollInset(ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xxs)
     }
 

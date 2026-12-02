@@ -86,6 +86,26 @@ final class InMailInboxUITests: XCTestCase {
         XCTAssertTrue(firstRow.label.contains("Has attachments"), "First fixture thread carries an attachment, got: \(firstRow.label)")
     }
 
+    /// A2: the category row is the shared segmented control in scrolling
+    /// mode — every category reachable by tap (the control auto-scrolls the
+    /// selection into view), and the selection follows the tap. Fixture mode
+    /// serves all six threads regardless of filter, so row counts are not
+    /// asserted here; the re-filter path itself is covered by
+    /// InMailDomainTests (`testStoreSendsSelectedFilterToRepository`).
+    func testCategoryControlReachesEveryCategory() throws {
+        _ = try openInbox()
+        for rawValue in ["primary", "social", "promotions", "updates", "forums"] {
+            let button = app.buttons["inmail.category.\(rawValue)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 30), "Category \(rawValue) missing from the control")
+            button.tap()
+            XCTAssertTrue(button.isSelected, "Category \(rawValue) did not become selected after tap")
+        }
+        // Back to Primary: the thumb slides back and the first segment is selected again.
+        let primary = app.buttons["inmail.category.primary"]
+        primary.tap()
+        XCTAssertTrue(primary.isSelected, "Primary did not become selected again")
+    }
+
     /// A1 regression: the ~145 pt dead gap between the category tabs and the
     /// first row (phone screenshot 2026-12-01) must not come back. A healthy
     /// layout is the tab padding plus the row's own top padding — well under
