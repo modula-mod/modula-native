@@ -137,9 +137,8 @@ private struct ContentPostCatalogPage: View {
         }
         .sheet(isPresented: $commentsPresented) {
             Group {
-                ModulaSheet(detents: [.compact, .medium, .large]) {
+                ModulaSheet(sizing: .content(), title: "Comments") {
                     VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                        Text("Comments").font(.title2.bold())
                         Text("The production post route supplies live comments. This lab verifies the shared sheet and composer without creating fake network state.")
                             .font(.footnote).foregroundStyle(.secondary)
                         ModulaComposer(text: $commentText, prompt: "Add a comment…", onSend: {})
