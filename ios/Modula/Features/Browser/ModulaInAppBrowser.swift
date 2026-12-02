@@ -92,6 +92,12 @@ enum ModulaLinkRouter {
             UIApplication.shared.open(url)
             return
         }
+        // Speed (telemetry): the tap time for this open. Noted before the
+        // universal-links IPC hop — the hop is on the critical path, so the
+        // tap→present phase must include it. If the check hands off to an
+        // external app, the note simply sits unclaimed (exact-URL match,
+        // 10 s window) until the next open.
+        ModulaBrowserTiming.noteTap(url)
         // Universal links (YouTube, Spotify, Maps…) hand off to their installed app;
         // everything else stays in the Modula browser.
         UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { opened in
@@ -169,6 +175,26 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     @ObservationIgnored private var lastOffsetY: CGFloat = 0
     /// Set once torn down; teardown is idempotent (close + disappear both call it).
     @ObservationIgnored private var tornDown = false
+    /// Speed (telemetry): tap → present → first paint for this open, as one
+    /// `os_log` line (see `ModulaBrowserTiming`). Ignored by observation:
+    /// phase marks must not re-render the browser view.
+    @ObservationIgnored private(set) var timing: ModulaBrowserTiming
+    /// The `WKScriptMessageHandler` name the paint observer posts to.
+    /// Nonisolated: the message-handler callback is nonisolated, and a
+    /// plain string constant is safe to read from anywhere.
+    nonisolated static let timingMessageHandler = "modulaBrowserTiming"
+    /// Wall-clock anchor for the paint observer: the wall time and
+    /// `performance.now()` of the `evaluateJavaScript` call that installed
+    /// it, so a paint entry's `startTime` converts to a wall-clock date.
+    @ObservationIgnored private var paintAnchor: (wall: Date, performanceNow: Double)?
+    /// Paint entries that arrived before the anchor landed (the observer
+    /// can post before the installing `evaluateJavaScript` returns).
+    /// Drained when the anchor is set, so no entry is lost to that race.
+    @ObservationIgnored private var pendingPaintEntries: [(kind: String, startTime: Double)] = []
+    /// The observer install is attempted once per open (at commit, retried
+    /// at finish); the in-page `__modulaTimingInstalled` flag is the second
+    /// guard, for the adopted-preload path.
+    @ObservationIgnored private var paintInstallRequested = false
 
     /// Speed: a dismissed browser used to keep its web content process, JS and
     /// media running until the navigation stack discarded the view. Mirrors the
@@ -183,6 +209,7 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         webView.loadHTMLString("", baseURL: nil)
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.timingMessageHandler)
         observations.removeAll()
     }
 
@@ -361,6 +388,10 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
 
     init(url: URL, preloadedWebView: WKWebView? = nil) {
         self.url = url
+        // Speed (telemetry): the tap (if `ModulaLinkRouter.open` noted one
+        // for this exact URL) and the cache mode are captured here, so the
+        // line can be emitted even if the open fails before presenting.
+        self.timing = ModulaBrowserTiming(url: url, preloaded: preloadedWebView != nil, cachePersistent: ModulaBrowserWarmup.persistentCacheEnabled)
         // Speed: the shared process pool + shared non-persistent store (see
         // ModulaBrowserWarmup.makeConfiguration) — this page runs in the same
         // WebContent process the warm-up view already spun up, so opening the
@@ -398,6 +429,11 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         webView.navigationDelegate = self
         applyContentPolicies(for: url)
         webView.uiDelegate = self
+        // Speed (telemetry): the page reports its own first-paint entries
+        // through this handler (see `installPaintObserver`). Not a user
+        // script, so `applyContentPolicies`' `removeAllUserScripts()` never
+        // removes it; removed again in `tearDown()`.
+        webView.configuration.userContentController.add(self, name: Self.timingMessageHandler)
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(pullToRefresh(_:)), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
@@ -446,6 +482,11 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         } else if webView.url == nil, !webView.isLoading {
             webView.load(URLRequest(url: url))
         }
+        // An adopted view may already have committed (or painted) before
+        // this page existed, so its `didCommit` will never fire — install
+        // the paint observer now. The observer is `buffered`, so paint
+        // entries from before the install are still delivered.
+        if preloadedWebView != nil { installPaintObserver() }
     }
 
     var domain: String { (url.host ?? url.absoluteString).replacingOccurrences(of: "www.", with: "") }
@@ -483,13 +524,37 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         Task { @MainActor in self.record(error) }
     }
 
+    nonisolated func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        Task { @MainActor in
+            // Speed (telemetry): the navigation committed — first bytes in,
+            // the closest in-app signal before paint.
+            self.timing.mark(.committed)
+            self.installPaintObserver()
+        }
+    }
+
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
             self.failure = nil
             if let url = webView.url { ModulaBrowserHistory.record(url, title: webView.title) }
+            // Speed (telemetry): the main-frame load finished — the closest
+            // in-app proxy for "fully rendered". Install the paint observer
+            // as a backstop (buffered entries still arrive if the commit
+            // install failed). Skipped when torn down: the blank load
+            // `tearDown()` triggers fires `didFinish` too, and it is not a
+            // real finish.
+            if !self.tornDown {
+                self.timing.mark(.finished)
+                self.installPaintObserver()
+            }
             // Give the layout a beat to settle before reading the offset.
             try? await Task.sleep(for: .milliseconds(350))
             self.offerResumeIfNeeded()
+            // Emit only for a real finish (see the guard above): the
+            // teardown blank load's Task never marked one, so it stays
+            // silent, while a finish that landed just before teardown
+            // still gets its line.
+            if self.timing.finishedAt != nil { self.timing.emit() }
         }
     }
 
@@ -505,6 +570,92 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         let ns = error as NSError
         guard ns.code != NSURLErrorCancelled else { return }
         failure = ns.localizedDescription
+        // Speed (telemetry): a failed load still gets its line, with the
+        // phases recorded so far and `finish=failed`.
+        timing.mark(.failed)
+        timing.emit()
+    }
+
+    /// The sheet is on screen (view `.onAppear`): the `presented` phase.
+    /// The tap→present time is only real when a tap was noted; the DEBUG
+    /// harness presents with no tap and the line omits that phase.
+    func notePresented() {
+        timing.mark(.presented)
+    }
+
+    /// Installs the page's first-paint observer: a `PerformanceObserver`
+    /// for `paint` entries, `buffered` so entries from before the install
+    /// (an adopted preload that already painted, a late install at finish)
+    /// are still delivered. The `evaluateJavaScript` result is the
+    /// `performance.now()` anchor that converts an entry's `startTime`
+    /// to a wall-clock date. Attempted once per open; the in-page
+    /// `__modulaTimingInstalled` flag guards the re-install at finish.
+    /// If the page never reports paint (non-HTML content, script blocked)
+    /// the line simply omits the paint phases.
+    private func installPaintObserver() {
+        guard !paintInstallRequested else { return }
+        paintInstallRequested = true
+        Task { @MainActor in
+            let script = """
+            (() => {
+              if (window.__modulaTimingInstalled) return -1;
+              window.__modulaTimingInstalled = true;
+              try {
+                const observer = new PerformanceObserver((list) => {
+                  for (const entry of list.getEntries()) {
+                    window.webkit.messageHandlers.modulaBrowserTiming.postMessage({ kind: entry.name, startTime: entry.startTime });
+                  }
+                });
+                observer.observe({ type: 'paint', buffered: true });
+              } catch (e) {}
+              return performance.now();
+            })()
+            """
+            guard let now = try? await webView.evaluateJavaScript(script) as? Double, now >= 0 else { return }
+            self.paintAnchor = (wall: Date(), performanceNow: now)
+            // Drain any paint entries that arrived before the anchor
+            // landed (see `recordPaint`): they are real paints, not late.
+            let pending = self.pendingPaintEntries
+            self.pendingPaintEntries.removeAll()
+            for entry in pending { self.recordPaint(kind: entry.kind, startTime: entry.startTime) }
+        }
+    }
+
+    /// A paint entry arrived from the observer. Records the phase, and —
+    /// if the load never finishes — schedules the line 10 s after first
+    /// paint so a never-finishing page still produces its telemetry
+    /// instead of going silent.
+    private func recordPaint(kind: String, startTime: Double) {
+        // The observer can post before the installing `evaluateJavaScript`
+        // returns and sets the anchor — buffer the entry and drain it when
+        // the anchor lands, rather than dropping a real paint.
+        guard let anchor = paintAnchor else {
+            pendingPaintEntries.append((kind: kind, startTime: startTime))
+            return
+        }
+        let date = ModulaBrowserTiming.paintDate(anchorWall: anchor.wall, anchorPerformanceNow: anchor.performanceNow, entryStartTime: startTime)
+        switch kind {
+        case "first-paint":
+            timing.mark(.firstPaint, at: date)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(10))
+                self.timing.emitIfPendingFinish()
+            }
+        case "first-contentful-paint":
+            timing.mark(.firstContentfulPaint, at: date)
+        default:
+            return
+        }
+    }
+}
+
+extension ModulaWebPage: WKScriptMessageHandler {
+    nonisolated func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == Self.timingMessageHandler,
+              let body = message.body as? [String: Any],
+              let kind = body["kind"] as? String,
+              let startTime = body["startTime"] as? Double else { return }
+        Task { @MainActor in self.recordPaint(kind: kind, startTime: startTime) }
     }
 }
 
@@ -636,7 +787,7 @@ struct ModulaInAppBrowserView: View {
             .offset(y: pullOffset)
             .scaleEffect(1 - min(pullOffset / 3000, 0.06), anchor: .top)
             .ignoresSafeArea()
-            .onAppear { open(); ModulaBrowserWarmup.warm() }
+            .onAppear { open(); page.notePresented(); ModulaBrowserWarmup.warm() }
             .task {
                 // Hidden unless the server advertises browser extensions.
                 await ModulaBrowserExtensions.shared.probeIfNeeded(client: app.client)
