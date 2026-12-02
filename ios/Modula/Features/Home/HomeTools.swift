@@ -2398,6 +2398,7 @@ struct BoardView: View {
                 .accessibilityIdentifier("board.done")
             } else {
                 ModulaHeaderActionGroup {
+                    addWidgetButton
                     Menu {
                         Button("Add Widget", systemImage: "plus.square.on.square") { showsGallery = true }
                         Button("Edit Board", systemImage: "square.and.pencil") { startEditing() }
@@ -2450,7 +2451,6 @@ struct BoardView: View {
                     }
                     .accessibilityLabel("Board options")
                     .accessibilityIdentifier("board.menu")
-                    addWidgetButton
                 }
             }
         }

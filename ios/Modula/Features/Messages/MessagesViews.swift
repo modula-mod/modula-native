@@ -60,7 +60,7 @@ struct MessagesRootView: View {
             }
         }
         .modulaCanvas()
-        .navigationBarBackButtonHidden(false)
+        .navigationBarBackButtonHidden(hidesSystemBackButton)
         .toolbar(isTabRoot ? .automatic : .hidden, for: .tabBar)
         // Messaging batch 1: scheduled messages go out while any messaging screen is open.
         .messagingScheduleDispatcher()
@@ -72,6 +72,16 @@ struct MessagesRootView: View {
         case .inbox, .conversation: true
         default: false
         }
+    }
+
+    /// The conversation route draws its own Back (custom chevron + avatar +
+    /// name) and hides the system back on the pushed screen itself. An
+    /// explicit `false` on this wrapper overrode that inner `true`: the leaked
+    /// system back took the leading slot's width and the name was squeezed to
+    /// nothing (PR 3). Every other route keeps the system back.
+    private var hidesSystemBackButton: Bool {
+        if case .conversation = route { return true }
+        return false
     }
 }
 
@@ -224,7 +234,7 @@ struct ConversationListView: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Round 61: circle · ••• · + read as ONE glass group (same cells as the chat header).
+                    // Round 61: circle · + · ••• read as ONE glass group (same cells as the chat header; options last).
                     ModulaHeaderActionGroup {
                         if !circle.isEmpty {
                             Button {
@@ -239,6 +249,7 @@ struct ConversationListView: View {
                             .accessibilityLabel(circleOpen ? "Hide your circle" : "Show your circle")
                             .accessibilityIdentifier("messages.circle.toggle")
                         }
+                        if !selecting { inboxCreateMenu }
                         if selecting {
                             Menu {
                                 Section {
@@ -290,7 +301,6 @@ struct ConversationListView: View {
                             }
                             .accessibilityLabel("Inbox options")
                             .accessibilityIdentifier("messages.inbox.menu")
-                            if !selecting { inboxCreateMenu }
                         }
                     }
                 }
@@ -2252,6 +2262,11 @@ struct ConversationView: View {
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                    // The iOS 26 toolbar measured this Text at zero width (avatar
+                    // showed, name never did, with room to spare): take the ideal
+                    // width, capped so long group titles still truncate.
+                    .frame(maxWidth: 180, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
             }
             .contentShape(Rectangle())
