@@ -86,6 +86,71 @@ final class InMailStore {
         }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
+#if DEBUG
+    /// UITest-only fixture threads, enabled by the `--uitest-inmail-fixture`
+    /// launch argument (with `--uitest-local-module-session`). Lets UI tests
+    /// exercise the real inbox layout — rows, avatars, filters — with no
+    /// signed-in session and no network. The store serves these instead of
+    /// calling the repository; nothing else in the app sees a difference.
+    /// Never compiled into Release.
+    static var fixtureEnabled: Bool {
+        ProcessInfo.processInfo.arguments.contains("--uitest-inmail-fixture")
+    }
+
+    /// Six realistic threads: internal + external senders, unread/important
+    /// mix, every category. Dates are relative to now so relative-time
+    /// rendering stays stable.
+    static var fixtureThreads: [InMailThread] {
+        let now = Date()
+        func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
+        return [
+            InMailThread(
+                id: "fx-inmail-1", subject: "Testing again",
+                participants: [], preview: "Hi — just checking the reply lands in the same thread.",
+                unread: true, updatedAt: ago(60 * 12),
+                category: .primary, important: true,
+                externalSender: InMailExternalSender(address: "msjoy.andre@gmail.com", displayName: "Ms Joy"),
+                hasAttachments: true
+            ),
+            InMailThread(
+                id: "fx-inmail-2", subject: "Partnership idea",
+                participants: [ConversationParticipant(id: "u-sophia", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil)],
+                preview: "I wanted to ask about the module marketplace and how listings work.",
+                unread: false, updatedAt: ago(60 * 60 * 2),
+                category: .primary
+            ),
+            InMailThread(
+                id: "fx-inmail-3", subject: "Your weekly digest",
+                participants: [], preview: "This week in Modula: new modules, community picks and more.",
+                unread: false, updatedAt: ago(60 * 60 * 5),
+                category: .promotions,
+                externalSender: InMailExternalSender(address: "newsletter@example.com", displayName: nil)
+            ),
+            InMailThread(
+                id: "fx-inmail-4", subject: "Weekend plans",
+                participants: [ConversationParticipant(id: "u-marcus", handle: "marcus", displayName: "Marcus Lee", avatarURL: nil)],
+                preview: "Are we still on for Saturday morning?",
+                unread: true, updatedAt: ago(60 * 60 * 26),
+                category: .social
+            ),
+            InMailThread(
+                id: "fx-inmail-5", subject: "Re: Testing again",
+                participants: [], preview: "Looks good on my end — the reply came through.",
+                unread: false, updatedAt: ago(60 * 60 * 49),
+                category: .updates,
+                externalSender: InMailExternalSender(address: "modula.digital@modula.digital", displayName: "Andrei milea")
+            ),
+            InMailThread(
+                id: "fx-inmail-6", subject: "Board widgets",
+                participants: [ConversationParticipant(id: "u-noor", handle: "noor", displayName: "Noor Haddad", avatarURL: nil)],
+                preview: "The new care widget is looking really nice.",
+                unread: false, updatedAt: ago(60 * 60 * 73),
+                category: .forums
+            ),
+        ]
+    }
+#endif
+
     func loadIfNeeded() async {
         guard loadState == .idle || threads.isEmpty else { return }
         await loadFoldersIfNeeded()
@@ -97,6 +162,15 @@ final class InMailStore {
     private var requestFilter: InMailListFilter? { foldersDisabled ? nil : filter }
 
     func refresh() async {
+#if DEBUG
+        if Self.fixtureEnabled {
+            threads = Self.fixtureThreads
+            nextCursor = nil
+            hasMore = false
+            loadState = .loaded
+            return
+        }
+#endif
         guard capabilities.list else { loadState = .loaded; return }
         let hasContent = !threads.isEmpty
         loadState = hasContent ? .refreshing : .loading
@@ -149,6 +223,14 @@ final class InMailStore {
     }
 
     func loadFolders() async {
+#if DEBUG
+        if Self.fixtureEnabled {
+            folders = []
+            systemCounts = [:]
+            foldersState = .loaded
+            return
+        }
+#endif
         guard !foldersDisabled else { return }
         foldersState = .loading
         foldersError = nil

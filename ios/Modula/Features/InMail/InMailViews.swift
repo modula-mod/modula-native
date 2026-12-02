@@ -218,6 +218,10 @@ struct InMailInboxView: View {
             }
             .padding(.horizontal, ModulaLayout.contentInset)
         }
+        // The hub shell's bottom contentMargins leak into horizontal rails
+        // (see modulaHorizontalRail): without this the rail is 108 pt tall
+        // and the pills sit on 76 pt of dead space — the gap A1 fixes.
+        .modulaHorizontalRail()
         .padding(.bottom, ModulaSpacing.xxs)
     }
 
@@ -287,52 +291,79 @@ struct InMailRow: View {
     let thread: InMailThread
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                if thread.unread {
-                    ModulaUnreadIndicator(count: 1, tone: .accent, maximum: 9).accessibilityHidden(true)
-                }
-                if thread.important {
-                    Image(systemName: "star.fill")
+        HStack(alignment: .top, spacing: 12) {
+            avatar
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    if thread.unread {
+                        ModulaUnreadIndicator(count: 1, tone: .accent, maximum: 9).accessibilityHidden(true)
+                    }
+                    if thread.important {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                            .accessibilityLabel("Important")
+                    }
+                    Text(thread.displaySenderName)
+                        .font(.subheadline.weight(thread.unread ? .semibold : .regular))
+                    if thread.externalSender != nil {
+                        Text("External")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.primary.opacity(0.08), in: Capsule())
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("External mail")
+                    }
+                    if thread.hasAttachments {
+                        Image(systemName: "paperclip")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Has attachments")
+                    }
+                    Spacer()
+                    Text(ConversationRow.relative(thread.updatedAt))
                         .font(.caption)
-                        .foregroundStyle(.yellow)
-                        .accessibilityLabel("Important")
-                }
-                Text(thread.displaySenderName)
-                    .font(.subheadline.weight(thread.unread ? .semibold : .regular))
-                if thread.externalSender != nil {
-                    Text("External")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel("External mail")
                 }
-                Spacer()
-                Text(ConversationRow.relative(thread.updatedAt))
-                    .font(.caption)
+                Text(thread.subject)
+                    .font(.body.weight(thread.unread ? .semibold : .regular))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(thread.preview)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
-            Text(thread.subject)
-                .font(.body.weight(thread.unread ? .semibold : .regular))
-                .fixedSize(horizontal: false, vertical: true)
-            Text(thread.preview)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([
             thread.unread ? "Unread" : "Read",
             thread.important ? "Important" : nil,
+            thread.hasAttachments ? "Has attachments" : nil,
             thread.displaySenderName,
             thread.subject,
             thread.preview,
             ConversationRow.relative(thread.updatedAt)
         ].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("inmail.row.\(thread.id)")
+    }
+
+    /// Leading avatar: the real photo for internal participants, an initials
+    /// circle for external senders (never a profile lookup — external
+    /// correspondents are never actors), "?" when the thread names nobody.
+    /// Attachment indicator: the server S0 hasAttachments field is on
+    /// server main (PR 301), so the paperclip shows when the thread has
+    /// one (boolean only - no count in the DTO).
+    @ViewBuilder
+    private var avatar: some View {
+        if let participant = thread.participants.first {
+            ModulaAvatar(initials: participant.initials, url: participant.avatarURL, size: 40, name: participant.displayName)
+        } else if let external = thread.externalSender {
+            ModulaAvatar(initials: external.initials, size: 40, name: external.display)
+        } else {
+            ModulaAvatar(initials: "?", size: 40)
+        }
     }
 }
 
