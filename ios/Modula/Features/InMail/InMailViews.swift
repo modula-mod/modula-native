@@ -224,11 +224,12 @@ struct InMailInboxView: View {
         .padding(.bottom, ModulaSpacing.xxs)
     }
 
-    /// Empty-state copy for the filter actually showing (locked filter for
-    /// the Sent/Important tabs, the live filter for the inbox). The plain
+    /// Empty-state copy for the filter actually showing. activeFilter starts
+    /// as the locked filter (or the plain inbox) and follows every filter
+    /// change the user makes, so the copy always matches the list. The plain
     /// inbox returns nil and keeps the global "Your In-Mail is clear".
     private var emptyCopy: (title: String, message: String)? {
-        let filter = lockedFilter ?? activeFilter
+        let filter = activeFilter
         let customName: String? = {
             guard case .custom(let id) = filter.folder else { return nil }
             return app.inMail.folder(id: id)?.name

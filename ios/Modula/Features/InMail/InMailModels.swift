@@ -108,7 +108,7 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
             return ("No sent mail yet", "Mail you send will show up here.")
         }
         if filter.importantOnly {
-            return ("No important mail", "Star a message to find it here.")
+            return ("No important mail", "Mark a message as Important to find it here.")
         }
         if filter.unreadOnly {
             if filter.folder.isInbox, let category = filter.category, category != .primary {
