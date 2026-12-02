@@ -2437,3 +2437,120 @@ func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePa
         if feeds.waitForExistence(timeout: 1.5), feeds.isHittable { return }
     }
 }
+
+
+/// Motion polish step 1: the 18 Pro simulator is shared, so `launch()` may
+/// foreground Modula on whatever a previous run left open (e.g. In-Mail
+/// pushed over the shell) instead of cold-starting on Home — and the shared
+/// `launchThroughAppGate` waiter only accepts `native.home`. Launch the same
+/// way, accept any shell state, and navigate back to Home before asserting.
+@MainActor
+private func launchAndNormalizeToHome() throws -> XCUIApplication {
+    let fixture = try requireN1FixtureOrSkip()
+    let app = XCUIApplication()
+    app.launchArguments = ["--uitest-n1-api", "--uitest-skip-first-run"]
+    app.launch()
+    let deadline = Date().addingTimeInterval(90)
+    var didAttemptSignIn = false
+    while Date() < deadline {
+        if app.descendants(matching: .any)["native.home"].waitForExistence(timeout: 1) {
+            return app
+        }
+        // Pushed over the shell (e.g. In-Mail): the nav back button returns to it.
+        let back = app.buttons["BackButton"].firstMatch
+        if back.exists {
+            back.tap()
+            continue
+        }
+        if app.tabBars.firstMatch.exists {
+            selectTab(app, "Home")
+            if app.descendants(matching: .any)["native.home"].waitForExistence(timeout: 10) {
+                return app
+            }
+            continue
+        }
+        if app.descendants(matching: .any)["appgate.failed"].exists {
+            XCTFail("AppGate failed to boot")
+            return app
+        }
+        if app.descendants(matching: .any)["auth.login"].exists
+            || app.descendants(matching: .any)["appgate.signed-out"].exists {
+            if !didAttemptSignIn {
+                didAttemptSignIn = true
+                signInThroughAppGate(app, credentials: fixture)
+            }
+            continue
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    }
+    XCTFail("Timed out waiting for the shell to reach Home")
+    return app
+}
+
+@MainActor
+final class MotionSheetHeroUITests: XCTestCase {
+    /// Motion polish step 1: the profile sheet injects its own route-transition
+    /// namespace, so a grid tile zooms into the post detail (and back) instead
+    /// of a plain push. The zoom itself is a visual transition; this test pins
+    /// the flow it enables — tile → detail inside the sheet → back to the grid.
+    func testProfileSheetGridTileOpensPostDetailAndBack() throws {
+        let app = try launchAndNormalizeToHome()
+        // Profile left the tab bar, so open the own sheet from the sidebar chip.
+        XCTAssertTrue(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 8),
+                      "Sidebar trigger missing on Home")
+        app.buttons["shell.sidebar.trigger"].tap()
+        XCTAssertTrue(app.buttons["shell.sidebar.profile"].waitForExistence(timeout: 8),
+                      "Sidebar profile chip missing")
+        app.buttons["shell.sidebar.profile"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["spatial.profile.sheet"].waitForExistence(timeout: 8),
+            "Profile sheet did not open")
+        // The N1 fixture account has 0 posts, so go through Following (5 people)
+        // to a profile whose grid has posts — pushed inside the same sheet.
+        let following = app.descendants(matching: .button)
+            .matching(NSPredicate(format: "identifier == 'profile.stats' AND label ENDSWITH 'following'")).firstMatch
+        XCTAssertTrue(following.waitForExistence(timeout: 30), "Following stat missing in own sheet")
+        following.tap()
+        let people = app.descendants(matching: .button)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "profile.person."))
+        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 30),
+                      "Following list showed no people")
+        var openedDetail = false
+        // Tap by handle, not by index: boundBy() re-resolves after the back
+        // navigation and tapped the same row twice. Alex 4d1b750d's grid is
+        // empty despite a "1 posts" header, so try Marcus first.
+        for handle in ["n1marcusc2d1fdb0", "n1alexe78ac7be", "n1marcus106c74a1", "n1alex4d1b750d"] {
+            let person = app.buttons["profile.person.\(handle)"].firstMatch
+            guard person.waitForExistence(timeout: 10) else { continue }
+            person.tap()
+            // The person opens pushed inside the sheet (same stack the namespace serves).
+            XCTAssertTrue(
+                app.descendants(matching: .any)["spatial.profile.sheet"].waitForExistence(timeout: 8),
+                "Person did not open inside the profile sheet")
+            let tile = app.descendants(matching: .button)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "profile.grid.")).firstMatch
+            if tile.waitForExistence(timeout: 20) {
+                tile.tap()
+                // Mid-transition frame for the record: the tile zooms into the detail.
+                add(XCTAttachment(screenshot: app.screenshot()))
+                XCTAssertTrue(
+                    app.descendants(matching: .any)["native.post"].waitForExistence(timeout: 8),
+                    "Post detail did not open from the sheet grid tile")
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+                XCTAssertTrue(
+                    app.descendants(matching: .any)["spatial.profile.sheet"].waitForExistence(timeout: 8),
+                    "Back did not return to the profile sheet")
+                XCTAssertTrue(app.buttons["profile.tab.posts"].exists, "Sheet grid lost after back")
+                openedDetail = true
+                break
+            }
+            // This person's grid is empty — back to the people list, try the next.
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 10),
+                          "Back did not return to the Following list")
+        }
+        if !openedDetail {
+            throw XCTSkip("N1 fixture: no followed profile has grid posts, so the sheet tile tap is unexercised here")
+        }
+    }
+}

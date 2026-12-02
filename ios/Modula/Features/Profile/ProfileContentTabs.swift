@@ -89,7 +89,7 @@ struct ProfilePostGrid: View {
             ForEach(posts) { post in
                 Button {
                     // Grid → post: the detail zooms out of this tile (RouteView consumes the arm;
-                    // no-op without a namespace, e.g. in the profile side sheet, or with Reduce Motion).
+                    // no-op with Reduce Motion (the profile side sheet injects its own namespace).
                     ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "post", key: post.id), for: .post(post.id, .root))
                     onOpen(post)
                 } label: {
