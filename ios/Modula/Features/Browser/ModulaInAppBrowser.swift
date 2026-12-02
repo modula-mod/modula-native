@@ -111,8 +111,12 @@ final class ModulaBrowserPresenter {
             UIApplication.shared.open(url)
             return
         }
+        // Speed (preload): adopt the preloaded view for this URL when one is
+        // ready or still loading; anything else held is discarded by take(for:),
+        // so a background load never competes with the foreground page.
+        let preloaded = ModulaBrowserPreload.take(for: url)
         var host: UIViewController?
-        let root = ModulaInAppBrowserView(initialURL: url, source: source, chat: chat) {
+        let root = ModulaInAppBrowserView(initialURL: url, source: source, chat: chat, preloadedWebView: preloaded) {
             // The view animates its own post→drawer transition; UIKit just hosts it.
             host?.dismiss(animated: false)
         }
@@ -352,7 +356,7 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     })()
     """#
 
-    init(url: URL) {
+    init(url: URL, preloadedWebView: WKWebView? = nil) {
         self.url = url
         // Speed: the shared process pool + shared non-persistent store (see
         // ModulaBrowserWarmup.makeConfiguration) — this page runs in the same
@@ -361,18 +365,27 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         // private store (no cookies or site data shared with the app or kept
         // after closing), no script-opened windows, mobile content,
         // fraudulent-site warnings on.
-        let configuration = ModulaBrowserWarmup.makeConfiguration()
-        if let rules = ModulaBrowserWarmup.trackerRules, ModulaPreferences.bool("settings.links.blockTrackers", true) {
-            configuration.userContentController.add(rules)
+        // Speed (preload): a preloaded view was built with the same configuration
+        // defaults (see ModulaBrowserPreload.preloadConfiguration) and is already
+        // loading — or has loaded — this URL, so adopt it instead of starting a
+        // cold load. The view-level settings below are (re)applied here so both
+        // paths end up identical.
+        if let preloadedWebView {
+            webView = preloadedWebView
+        } else {
+            let configuration = ModulaBrowserWarmup.makeConfiguration()
+            if let rules = ModulaBrowserWarmup.trackerRules, ModulaPreferences.bool("settings.links.blockTrackers", true) {
+                configuration.userContentController.add(rules)
+            }
+            configuration.allowsPictureInPictureMediaPlayback = true
+            configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+            configuration.preferences.isFraudulentWebsiteWarningEnabled = true
+            configuration.defaultWebpagePreferences.preferredContentMode = .mobile
+            configuration.allowsInlineMediaPlayback = true
+            configuration.mediaTypesRequiringUserActionForPlayback = .all
+            configuration.dataDetectorTypes = []
+            webView = WKWebView(frame: .zero, configuration: configuration)
         }
-        configuration.allowsPictureInPictureMediaPlayback = true
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        configuration.preferences.isFraudulentWebsiteWarningEnabled = true
-        configuration.defaultWebpagePreferences.preferredContentMode = .mobile
-        configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = .all
-        configuration.dataDetectorTypes = []
-        webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = true
         webView.isFindInteractionEnabled = true
@@ -423,7 +436,13 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
             }
         ]
         applySiteZoom()
-        webView.load(URLRequest(url: url))
+        // A fresh view starts its load here; an adopted view is already loading
+        // (or loaded) — only load if it somehow has nothing in flight.
+        if preloadedWebView == nil {
+            webView.load(URLRequest(url: url))
+        } else if webView.url == nil, !webView.isLoading {
+            webView.load(URLRequest(url: url))
+        }
     }
 
     var domain: String { (url.host ?? url.absoluteString).replacingOccurrences(of: "www.", with: "") }
@@ -543,12 +562,12 @@ struct ModulaInAppBrowserView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    init(initialURL: URL, source: ModulaBrowserSource?, chat: ModulaChatLinkContext? = nil, onClose: @escaping () -> Void) {
+    init(initialURL: URL, source: ModulaBrowserSource?, chat: ModulaChatLinkContext? = nil, preloadedWebView: WKWebView? = nil, onClose: @escaping () -> Void) {
         self.initialURL = initialURL
         self.source = source
         self.chat = chat
         self.onClose = onClose
-        _page = State(initialValue: ModulaWebPage(url: initialURL))
+        _page = State(initialValue: ModulaWebPage(url: initialURL, preloadedWebView: preloadedWebView))
         _post = State(initialValue: source?.post)
     }
 
@@ -1948,10 +1967,22 @@ struct ModulaRichLinkCard: View {
         .task(id: url) {
             // Speed: a link on screen spins up the web processes so the tap opens instantly.
             if ModulaPreferences.openLinksInApp { ModulaBrowserWarmup.warm() }
+            // Speed (preload): once the link-safety verdict allows it, load the page
+            // in a hidden view sharing the pool + store, so a tap opens a page that
+            // is already loading. One at a time; discarded on timeout, scroll-away,
+            // memory warning, or when the user opens another link. See
+            // ModulaBrowserPreload — the later preconnect step must not
+            // double-connect when a preload is already active for the same host.
+            if ModulaPreferences.openLinksInApp, !ModulaPreferences.dataSaver {
+                ModulaBrowserPreload.request(url) {
+                    await ModulaBrowserPreload.safetyAllows(url: url, client: app.client)
+                }
+            }
             guard !loaded, !ModulaPreferences.dataSaver else { return }
             loaded = true
             preview = await ModulaLinkPreviewStore.shared.preview(for: url, client: app.client)
         }
+        .onDisappear { ModulaBrowserPreload.cancel(for: url) }
     }
 
     private func card(_ preview: ModulaLinkPreviewData) -> some View {
