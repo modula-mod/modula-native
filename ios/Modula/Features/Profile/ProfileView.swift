@@ -980,6 +980,14 @@ struct ProfileView: View {
         }
     }
 
+    /// Grid ↔ list swap: crossfade + rise (opacity only under Reduce Motion).
+    private var gridListTransition: AnyTransition {
+        ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 10)),
+            removal: .opacity
+        )
+    }
+
     private func postsShelf(_ profile: ModulaProfile, mediaOnly: Bool, videoOnly: Bool = false) -> some View {
         let items = ProfilePostFilter.items(
             session.posts.items.isEmpty ? session.overviewPreviewPosts : session.posts.items,
@@ -1021,6 +1029,7 @@ struct ProfileView: View {
                         Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                     }
                 )
+                .transition(gridListTransition)
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items) { post in
@@ -1041,6 +1050,7 @@ struct ProfileView: View {
                         Divider().opacity(0.35)
                     }
                 }
+                .transition(gridListTransition)
             }
         }
         .accessibilityIdentifier(mediaOnly ? "profile.preview.media" : "profile.preview.posts")
@@ -1208,6 +1218,8 @@ struct ProfileView: View {
                     ProfilePostLayoutToggle(layout: postLayout, tint: heroTint)
                 }
             }
+            // The grid-size panel overlays the grid below; keep the header above it.
+            .zIndex(1)
             if items.isEmpty {
                 if case .loading = session.posts.loadState {
                     ProfilePostGridSkeleton()
@@ -1226,6 +1238,7 @@ struct ProfileView: View {
                         Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                     }
                 )
+                .transition(gridListTransition)
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items) { post in
@@ -1246,6 +1259,7 @@ struct ProfileView: View {
                         Divider().opacity(0.35)
                     }
                 }
+                .transition(gridListTransition)
             }
         }
         .accessibilityIdentifier("profile.preview.posts")
