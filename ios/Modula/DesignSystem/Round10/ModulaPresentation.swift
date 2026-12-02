@@ -73,3 +73,15 @@ extension View {
         modifier(ModulaEnvZoomDestination(id: id))
     }
 }
+
+extension ModulaSheetPreset {
+    /// The shared-sheet sizing this preset folds into. `ModulaSheetSizing`
+    /// replaces the preset; the enum itself is deleted in shared-sheet step 6.
+    var sizing: ModulaSheetSizing {
+        switch self {
+        case .form: .form
+        case .card: .card
+        case .full: .full
+        }
+    }
+}

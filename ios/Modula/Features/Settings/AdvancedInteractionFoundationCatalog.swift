@@ -191,26 +191,44 @@ struct OverlaysCatalogPage: View {
 struct SheetsCatalogPage: View {
     @State private var sheetPresented = false
     @State private var detent: ModulaSheetDetent = .medium
+    @State private var sizingIndex = 0
+    @State private var saveCount = 0
     @State private var scrollable = false
     @State private var dismissible = true
     @State private var backgroundInteraction = false
     @State private var morphPresented = false
 
+    /// The sizings the lab exercises, in picker order.
+    private static let sizingOptions: [(label: String, sizing: ModulaSheetSizing)] = [
+        ("Content", .content()),
+        ("Content · capped at medium", .content(maxHeight: .medium)),
+        ("Form", .form),
+        ("Card", .card),
+        ("Full", .full),
+        ("Custom · compact/medium/large", .custom([.compact, .medium, .large])),
+    ]
+
+    private var sizing: ModulaSheetSizing { Self.sizingOptions[sizingIndex].sizing }
+    private var sizingLabel: String { Self.sizingOptions[sizingIndex].label }
+
     var body: some View {
         ModulaMorphSheetHost(isPresented: $morphPresented) {
             Form {
                 Section("Lab") {
-                    Picker("Initial detent", selection: $detent) {
-                        ForEach(ModulaSheetDetent.allCases) { Text($0.rawValue.capitalized).tag($0) }
+                    Picker("Sizing", selection: $sizingIndex) {
+                        ForEach(Self.sizingOptions.indices, id: \.self) { Text(Self.sizingOptions[$0].label).tag($0) }
                     }
+                    .accessibilityIdentifier("sheet.sizing.picker")
                     Toggle("Scrollable content", isOn: $scrollable)
                     Toggle("Dismissible", isOn: $dismissible)
                     Toggle("Background interaction", isOn: $backgroundInteraction)
                 }
                 Section("Examples") {
-                    Button("Present detented sheet") { sheetPresented = true }
+                    Button("Present sheet") { sheetPresented = true }
                         .buttonStyle(.modulaPrimary)
-                    Text("Use the floating source button to exercise the connected morph path.")
+                    Text("The sheet sizes to its content; the Save action in its header is the shared primary-action slot.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Use the floating source button to exercise the connected morph path — morph lives in ModulaMorphSheetHost, not in a system sheet.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -222,19 +240,23 @@ struct SheetsCatalogPage: View {
                 .background(.tint, in: Capsule())
                 .foregroundStyle(.white)
         } sheet: {
-            SheetCatalogContent(scrollable: scrollable)
+            VStack(spacing: 0) {
+                ModulaSheetHeader("Morphing Sheet", subtitle: "Grows from the floating button")
+                SheetCatalogContent(scrollable: scrollable, saveCount: saveCount)
+            }
         }
         .sheet(isPresented: $sheetPresented) {
             Group {
                 ModulaSheet(
-                    detents: [.content, .compact, .medium, .large, .full],
+                    sizing: sizing,
                     selectedDetent: $detent,
+                    title: "Sheet Lab",
+                    subtitle: sizingLabel,
+                    primaryAction: .init("Save") { saveCount += 1 },
                     dismissible: dismissible,
-                    backgroundInteractionEnabled: backgroundInteraction,
-                    transition: .morph,
-                    morphSource: .init("catalog.sheet.button")
+                    backgroundInteractionEnabled: backgroundInteraction
                 ) {
-                    SheetCatalogContent(scrollable: scrollable)
+                    SheetCatalogContent(scrollable: scrollable, saveCount: saveCount)
                 }
             }
             .modulaSheetStyle()
@@ -243,24 +265,34 @@ struct SheetsCatalogPage: View {
     }
 }
 
+/// The sheet body for both the system-sheet and the morph-host demos. The
+/// component owns the handle and header, so this is content only — and the
+/// non-scrollable variant is intrinsically sized (no Spacer), so `.content`
+/// sizing can be seen working: the sheet is exactly this tall.
 private struct SheetCatalogContent: View {
     let scrollable: Bool
+    var saveCount = 0
     @State private var text = ""
 
     var body: some View {
-        VStack(spacing: 0) {
-            ModulaSheetHandle()
-            ModulaSheetHeader("Morphing Sheet", subtitle: "Drag between detents")
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            if saveCount > 0 {
+                Text("Saved \(saveCount) time\(saveCount == 1 ? "" : "s") via the header action.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if scrollable {
                 ScrollView {
                     LazyVStack { ForEach(1...30, id: \.self) { Text("Scrollable row \($0)").frame(maxWidth: .infinity, alignment: .leading).padding() } }
                 }
             } else {
+                Text("Three short rows, a text field, nothing else — the sheet ends here.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Second row")
+                Text("Third row")
                 TextField("Keyboard avoidance test", text: $text)
                     .textFieldStyle(.roundedBorder)
-                    .padding()
-                Spacer()
             }
         }
+        .padding(ModulaSpacing.md)
     }
 }

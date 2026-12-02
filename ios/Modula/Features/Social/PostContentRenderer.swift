@@ -751,6 +751,17 @@ struct ModulaLinkPreview: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(content.title ?? content.domain ?? "Link")
         .accessibilityHint("Opens in browser")
+        .task(id: content.destination) {
+            // Speed (preconnect): structured-link posts render this preview,
+            // not a card, so no preload ever fires for them — the preconnect
+            // (DNS + TLS, no fetch) is the cheap fallback. Skipped when a
+            // preload is already live for the host; see ModulaBrowserPreconnect.
+            guard let url = content.destination, ["http", "https"].contains(url.scheme?.lowercased()) else { return }
+            ModulaBrowserPreconnect.request(url)
+        }
+        .onDisappear {
+            if let url = content.destination { ModulaBrowserPreconnect.cancel(for: url) }
+        }
     }
 }
 

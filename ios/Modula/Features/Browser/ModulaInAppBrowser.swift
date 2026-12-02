@@ -115,6 +115,9 @@ final class ModulaBrowserPresenter {
         // ready or still loading; anything else held is discarded by take(for:),
         // so a background load never competes with the foreground page.
         let preloaded = ModulaBrowserPreload.take(for: url)
+        // Speed (preconnect): a tap must never leave a handshake competing
+        // with the foreground page load either.
+        ModulaBrowserPreconnect.cancelAll()
         var host: UIViewController?
         let root = ModulaInAppBrowserView(initialURL: url, source: source, chat: chat, preloadedWebView: preloaded) {
             // The view animates its own post→drawer transition; UIKit just hosts it.
@@ -1972,11 +1975,22 @@ struct ModulaRichLinkCard: View {
                     await ModulaBrowserPreload.safetyAllows(url: url, client: app.client)
                 }
             }
+            // Speed (preconnect): DNS + TLS only, no fetch — the cheap
+            // fallback for links the preload does not cover (a media post's
+            // raw URL, a structured-link preview, or a preload skipped by
+            // its safety verdict / gates). Skipped automatically when a
+            // preload is already loading for this host; see
+            // ModulaBrowserPreconnect. The post-text trigger below fires for
+            // the same URL too — the manager dedupes by host.
+            ModulaBrowserPreconnect.request(url)
             guard !loaded, !ModulaPreferences.dataSaver else { return }
             loaded = true
             preview = await ModulaLinkPreviewStore.shared.preview(for: url, client: app.client)
         }
-        .onDisappear { ModulaBrowserPreload.cancel(for: url) }
+        .onDisappear {
+            ModulaBrowserPreload.cancel(for: url)
+            ModulaBrowserPreconnect.cancel(for: url)
+        }
     }
 
     private func card(_ preview: ModulaLinkPreviewData) -> some View {
