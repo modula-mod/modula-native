@@ -81,6 +81,10 @@ struct ModulaHeaderActionGroup: View {
     /// One cell size for every glyph in a header group (Round 60).
     static let cell: CGFloat = 40
 
+    /// A little breathing room between the items (PR 3): the separator stays
+    /// between them, so each divider keeps a small gap on both sides.
+    static let itemSpacing: CGFloat = 4
+
     private let items: [AnyView]
     /// Draw the group's own capsule glass instead of relying on the toolbar
     /// (for custom overlay chrome such as the PDF reader top bar, where no
@@ -96,7 +100,7 @@ struct ModulaHeaderActionGroup: View {
         if items.isEmpty {
             EmptyView()
         } else {
-            HStack(spacing: 0) {
+            HStack(spacing: Self.itemSpacing) {
                 ForEach(items.indices, id: \.self) { index in
                     if index > 0 {
                         ModulaHeaderActionDivider()
