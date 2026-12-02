@@ -22,6 +22,10 @@ final class Round60Tests: XCTestCase {
         XCTAssertEqual(ModulaHeaderActionGroup.cell, 40)
     }
 
+    func testSharedHeaderActionGroupItemSpacingIs4() {
+        XCTAssertEqual(ModulaHeaderActionGroup.itemSpacing, 4)
+    }
+
     func testReactionAccessibilityLabels() {
         let mine = MessageReaction(emoji: "👍", count: 1, mine: true)
         XCTAssertEqual(MessageReactionsRow.accessibilityLabel(mine), "Your 👍 reaction")
