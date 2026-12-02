@@ -492,8 +492,11 @@ final class InMailStore {
             messages[id] = items
             HapticEngine.shared.play(.success)
         } catch {
-            // Keep the text so the user can retry without retyping.
-            replyDrafts[id] = text
+            // Keep the text so the user can retry without retyping — but
+            // only if the user hasn't typed something new mid-flight.
+            if (replyDrafts[id] ?? "").isEmpty {
+                replyDrafts[id] = text
+            }
             actionError = "Couldn't send message."
             HapticEngine.shared.play(.failure)
         }
