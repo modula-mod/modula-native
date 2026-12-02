@@ -170,8 +170,8 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
     /// Speed: a dismissed browser used to keep its web content process, JS and
     /// media running until the navigation stack discarded the view. Mirrors the
     /// WebGameHost teardown (stop, suspend media, blank, nil delegates). Called
-    /// on disappear — not on close — so the dismiss animation can still snapshot
-    /// the live page for its warp transition.
+    /// on disappear — not on close — so the dismiss morph still shows the live
+    /// page while it runs (the morph has no snapshot to fall back on).
     func tearDown() {
         guard !tornDown else { return }
         tornDown = true
@@ -533,10 +533,8 @@ struct ModulaInAppBrowserView: View {
     @State private var post: SocialPost?
     @State private var progress: CGFloat = 0
     @State private var dragStart: CGFloat?
-    @State private var dragVelocity: CGFloat = 0
     @State private var openSide = false
-    @State private var warpActive = false
-    @State private var snapshot: UIImage?
+    @State private var morphActive = false
     @State private var drawerHeight: CGFloat = 0
     @State private var mediaHeight: CGFloat = 0
     @State private var reader: ModulaReaderArticle?
@@ -585,33 +583,20 @@ struct ModulaInAppBrowserView: View {
                 Color.black.opacity(0.55 * clamped)
                     .allowsHitTesting(false)
                 // Live page card: a fixed-size web view clipped to the region above the drawer.
-                pageCard(height: height, top: top, progress: clamped, safeTop: safe.top) {
+                // Never covered by anything opaque — the glass morph veil below is a
+                // translucent sibling over this live view, so first paint shows through it.
+                pageCard(height: height, top: top, progress: clamped, safeTop: safe.top, scaleAnchor: morphAnchor(size: proxy.size)) {
                     ModulaWebViewRepresentable(page: page)
                 }
-                // SwiftUI-only layer that carries the glass warp: a page snapshot (only while the
-                // transition moves — shaders can't rasterise WKWebView) plus the drawer.
-                ZStack(alignment: .top) {
-                    if warpActive, !reduceMotion {
-                        pageCard(height: height, top: top, progress: clamped, safeTop: safe.top) {
-                            if let snapshot {
-                                Image(uiImage: snapshot).resizable().frame(width: proxy.size.width, height: height)
-                            } else {
-                                Color(uiColor: .systemBackground)
-                            }
-                        }
+                // Glass morph veil: real iOS 26 glass over the LIVE page (glass samples the
+                // live web view as its backdrop). Peaks mid-morph, gone at rest. No snapshot.
+                if morphActive, !reduceMotion {
+                    morphVeil(height: height, top: top, progress: clamped, scaleAnchor: morphAnchor(size: proxy.size))
                         .allowsHitTesting(false)
-                    }
-                    if let post, let source {
-                        drawer(post: post, source: source, layout: layout, top: top, progress: clamped, safeBottom: safe.bottom)
-                    }
                 }
-                .modifier(ModulaGlassWarp(
-                    progress: progress,
-                    velocity: dragVelocity,
-                    startY: layout.startY,
-                    compactTop: layout.compactTop,
-                    enabled: warpActive && !reduceMotion
-                ))
+                if let post, let source {
+                    drawer(post: post, source: source, layout: layout, top: top, progress: clamped, safeBottom: safe.bottom)
+                }
                 // Opened from a chat: who shared it, and a way back. No post card.
                 if !hasDrawer, let chat, clamped > 0.5, !page.barsHidden {
                     chatContextCard(chat)
@@ -742,7 +727,7 @@ struct ModulaInAppBrowserView: View {
     private func open() {
         guard !opened else { return }
         opened = true
-        if reduceMotion {
+        if !morphEnabled {
             progress = 1
             withAnimation(.easeOut(duration: 0.25)) { fade = 1 }
             return
@@ -796,13 +781,12 @@ struct ModulaInAppBrowserView: View {
 
     /// Interruptible spring: a new drag simply takes over `progress` mid-flight.
     private func settle(to target: CGFloat, velocity: CGFloat = 0) {
-        beginWarp {
+        beginMorph {
             withAnimation(.spring(response: 0.46, dampingFraction: 0.84)) {
                 progress = target
             } completion: {
                 guard dragStart == nil else { return }
-                warpActive = false
-                dragVelocity = 0
+                morphActive = false
                 if target == 0 {
                     onClose()
                 } else {
@@ -812,18 +796,14 @@ struct ModulaInAppBrowserView: View {
         }
     }
 
-    private func beginWarp(_ then: @escaping () -> Void) {
-        guard !reduceMotion, !reduceTransparency else { then(); return }
-        if warpActive || page.webView.url == nil {
-            warpActive = true
-            then()
-            return
-        }
-        page.webView.takeSnapshot(with: nil) { image, _ in
-            snapshot = image
-            warpActive = true
-            then()
-        }
+    /// Glass morph: no snapshot, no cover — the morph runs over the live WKWebView
+    /// (see the veil in `body`), so first paint shows through it. Synchronous:
+    /// the old warp waited for `takeSnapshot` before starting the spring, which
+    /// put a snapshot round-trip on the entrance path.
+    private func beginMorph(_ then: @escaping () -> Void) {
+        guard morphEnabled else { then(); return }
+        morphActive = true
+        then()
     }
 
     private func rubberBand(_ distance: CGFloat, limit: CGFloat) -> CGFloat {
@@ -835,7 +815,7 @@ struct ModulaInAppBrowserView: View {
             .onChanged { value in
                 if dragStart == nil {
                     dragStart = progress
-                    if !warpActive { beginWarp {} }
+                    if !morphActive { beginMorph {} }
                 }
                 var next = (dragStart ?? 1) + value.translation.height / layout.span
                 if next > 1 { next = 1 + rubberBand((next - 1) * layout.span, limit: 80) / layout.span }
@@ -844,7 +824,6 @@ struct ModulaInAppBrowserView: View {
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     progress = next
-                    dragVelocity = value.velocity.height
                 }
                 // Detent haptic when crossing between "post" and "page".
                 let side = next > 0.5
@@ -862,39 +841,83 @@ struct ModulaInAppBrowserView: View {
 
     // MARK: Page card
 
-    private func pageCard<Content: View>(height: CGFloat, top: CGFloat, progress p: CGFloat, safeTop: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        let visible = max(min(top + 30, height), 0)
-        return ZStack(alignment: .top) {
-            Color(uiColor: .systemBackground)
-            content()
-            if let reader {
-                ModulaReaderView(article: reader, scale: page.zoom, bottomInset: height - top, domain: page.domain,
-                                 tweaks: ModulaBrowserExtensions.shared.readerTweaks(for: page.url)) { self.reader = nil }
-                    .modifier(ModulaKeepAwake(key: ModulaKeepAwake.readerKey))
-                    .transition(.opacity)
-            }
-            if let failure = page.failure {
-                ContentUnavailableView {
-                    Label("Couldn’t open this page", systemImage: "exclamationmark.triangle")
-                } description: { Text(failure) } actions: {
-                    Button("Try again") { page.reload() }
+    private func pageCard<Content: View>(height: CGFloat, top: CGFloat, progress p: CGFloat, safeTop: CGFloat, scaleAnchor: UnitPoint = .top, @ViewBuilder content: () -> Content) -> some View {
+        cardFrame(height: height, top: top, progress: p, scaleAnchor: scaleAnchor) {
+            ZStack(alignment: .top) {
+                Color(uiColor: .systemBackground)
+                content()
+                if let reader {
+                    ModulaReaderView(article: reader, scale: page.zoom, bottomInset: height - top, domain: page.domain,
+                                     tweaks: ModulaBrowserExtensions.shared.readerTweaks(for: page.url)) { self.reader = nil }
+                        .modifier(ModulaKeepAwake(key: ModulaKeepAwake.readerKey))
+                        .transition(.opacity)
                 }
-                .background(Color(uiColor: .systemBackground))
+                if let failure = page.failure {
+                    ContentUnavailableView {
+                        Label("Couldn’t open this page", systemImage: "exclamationmark.triangle")
+                    } description: { Text(failure) } actions: {
+                        Button("Try again") { page.reload() }
+                    }
+                    .background(Color(uiColor: .systemBackground))
+                }
+                if let safety, safety.level == .blocked, !safetyBypassed {
+                    blockedInterstitial(safety)
+                }
+                VStack(spacing: 0) {
+                    progressBar
+                    pullHandle
+                }
+                .padding(.top, safeTop)
             }
-            if let safety, safety.level == .blocked, !safetyBypassed {
-                blockedInterstitial(safety)
-            }
-            VStack(spacing: 0) {
-                progressBar
-                pullHandle
-            }
-            .padding(.top, safeTop)
         }
-        .frame(height: height)
-        .frame(height: visible, alignment: .top)
-        .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
-        .scaleEffect(0.94 + 0.06 * p, anchor: .top)
-        .opacity(Double(min(1, 0.25 + p * 1.6)))
+    }
+
+    /// The card frame the live page and the morph veil share, so the veil tracks
+    /// the page exactly through the morph (same clip, scale, fade).
+    private func cardFrame<Content: View>(height: CGFloat, top: CGFloat, progress p: CGFloat, scaleAnchor: UnitPoint, @ViewBuilder content: () -> Content) -> some View {
+        let visible = max(min(top + 30, height), 0)
+        return content()
+            .frame(height: height)
+            .frame(height: visible, alignment: .top)
+            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+            .scaleEffect(0.94 + 0.06 * p, anchor: scaleAnchor)
+            .opacity(Double(min(1, 0.25 + p * 1.6)))
+    }
+
+    /// Translucent glass over the live page during the morph. Direct `Glass.clear`
+    /// — NOT `modulaGlass`: its opaque fallbacks (Reduce Transparency, Low Power /
+    /// thermal "lighter") would re-introduce the blank cover this morph removes.
+    /// On iOS < 26 there is no glass to show; the scale morph still runs.
+    private func morphVeil(height: CGFloat, top: CGFloat, progress p: CGFloat, scaleAnchor: UnitPoint) -> some View {
+        cardFrame(height: height, top: top, progress: p, scaleAnchor: scaleAnchor) {
+            if #available(iOS 26.0, *) {
+                Color.clear
+                    .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 44, style: .continuous))
+                    .opacity(ModulaBrowserMorph.veilOpacity(progress: p))
+            } else {
+                Color.clear
+            }
+        }
+    }
+
+    /// The card grows out of the tapped link: anchor at the post's frame centre.
+    /// No origin (debug hook, notification) → centre.
+    private func morphAnchor(size: CGSize) -> UnitPoint {
+        ModulaBrowserMorph.anchor(originFrame: source?.originFrame, size: size)
+    }
+
+    /// The morph runs only when the effect gate allows motion, transparency is
+    /// on, and glass isn't thinned to opaque. DEBUG `--debug-browser-no-morph`
+    /// forces the plain entrance (same-binary no-animation baseline for timing).
+    private var morphEnabled: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--debug-browser-no-morph") { return false }
+        #endif
+        return ModulaBrowserMorph.shouldMorph(
+            calm: ModulaEffectGate.reduceMotion(reduceMotion),
+            reduceTransparency: reduceTransparency,
+            lighterGlass: ModulaGlassSettings.shared.lighter
+        )
     }
 
     private var progressBar: some View {
@@ -1471,35 +1494,6 @@ struct ModulaInAppBrowserView: View {
     }
 }
 
-// MARK: - Glass warp (Metal)
-
-/// Lens refraction + chromatic fringe along the moving seam; animates with progress, zero when idle.
-private struct ModulaGlassWarp: ViewModifier, @MainActor Animatable {
-    var progress: CGFloat
-    var velocity: CGFloat
-    var startY: CGFloat
-    var compactTop: CGFloat
-    var enabled: Bool
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let clamped = min(max(progress, 0), 1)
-        let seam = startY + (compactTop - startY) * progress
-        let motion = Double(sin(.pi * clamped)) * 0.75 + min(abs(Double(velocity)) / 2400, 0.45)
-        let strength = enabled ? Float(min(motion, 1)) : 0
-        content.visualEffect { view, proxy in
-            view.layerEffect(
-                ShaderLibrary.modulaGlassWarp(.float2(proxy.size), .float(Float(seam)), .float(strength), .float(26)),
-                maxSampleOffset: CGSize(width: 24, height: 32),
-                isEnabled: strength > 0.002
-            )
-        }
-    }
-}
 
 // MARK: - Safety, reader, history
 
