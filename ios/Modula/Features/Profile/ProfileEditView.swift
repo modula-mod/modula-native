@@ -154,8 +154,10 @@ struct ProfileEditView: View {
             }
         }
         .sheet(isPresented: $showsAvatarOverlays) {
-            ProfileAvatarOverlayEditor()
-                .modulaSheetPreset(.full)
+            ModulaSheet(sizing: .full) {
+                ProfileAvatarOverlayEditor()
+            }
+            .modulaSheetStyle()
         }
         .confirmationDialog("Unsaved changes", isPresented: $confirmsDiscard, titleVisibility: .visible) {
             Button("Save Changes") { save() }
