@@ -30,6 +30,13 @@ struct ModulaApp: App {
                     appDelegate.environment = environment
                     // Speed: quick actions are refreshed by bootstrapLaunch's deferred utility task;
                     // doing it here as well ran it on the first-frame path twice.
+                    // Speed (browser): spin up the shared WebContent process while idle, so the
+                    // first browser open doesn't pay for a cold process spawn. Delayed off the
+                    // first-frame path; the warm view runs in the shared pool (ModulaBrowserWarmup).
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1))
+                        ModulaBrowserWarmup.warm()
+                    }
                 }
                 #if DEBUG
                 .task {
