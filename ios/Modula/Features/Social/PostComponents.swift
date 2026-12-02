@@ -379,6 +379,24 @@ struct PostBody: View {
                         }
                         return ModulaLinkRouter.handle(url, source: linkSource)
                     })
+                    // Speed (preconnect): the tappable raw URLs in this text
+                    // have no card when the post has media (and no preview
+                    // when it has no structured link), so no preload ever
+                    // fires for them — preconnect to each link's host
+                    // (DNS + TLS, no fetch) while the post is on screen.
+                    // The card's own trigger fires for the same URL on
+                    // no-media posts; the manager dedupes by host. The scan
+                    // runs once per appearance, not per render.
+                    .task(id: text) {
+                        for url in ModulaLinkDetector.webURLs(in: text) {
+                            ModulaBrowserPreconnect.request(url)
+                        }
+                    }
+                    .onDisappear {
+                        for url in ModulaLinkDetector.webURLs(in: text) {
+                            ModulaBrowserPreconnect.cancel(for: url)
+                        }
+                    }
                 // Rich preview for the first web link when the post has no structured link card.
                 if post.link == nil, !post.hasMedia, let url = ModulaLinkDetector.firstWebURL(in: text) {
                     ModulaRichLinkCard(url: url)

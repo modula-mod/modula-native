@@ -127,6 +127,24 @@ enum ModulaLinkDetector {
         memo.setObject(Box(found), forKey: key)
         return found
     }
+
+    /// Every web link in free text (bounded: the first 3), for the
+    /// preconnect trigger — the post body fires it for each link the text
+    /// contains, not just the first (which is what the card shows). Not
+    /// memoized: it runs once per appearance from a `.task`, not per render.
+    static func webURLs(in text: String, limit: Int = 3) -> [URL] {
+        guard text.contains(".") || text.contains(":") else { return [] }
+        guard let detector = shared else { return [] }
+        var found: [URL] = []
+        let range = NSRange(text.startIndex..., in: text)
+        for match in detector.matches(in: text, range: range) {
+            if let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                found.append(url)
+                if found.count >= limit { break }
+            }
+        }
+        return found
+    }
 }
 
 // MARK: - Animated remote image (GIFs animate; stills decode once)
