@@ -2124,6 +2124,24 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.sendError, "Couldn't send message.")
     }
 
+
+    func testDisplaySenderNamePrefersInternalParticipantOverExternal() throws {
+        let thread = InMailThread(
+            id: "t-internal-first", subject: "Internal first", participants: [
+                ConversationParticipant(id: "u-1", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil),
+            ],
+            preview: "p", unread: false, updatedAt: Date(),
+            externalSender: InMailExternalSender(address: "outside@example.com", displayName: "Outside Person")
+        )
+        XCTAssertEqual(thread.displaySenderName, "Sophia Chen")
+    }
+
+    func testExternalSenderInitials() throws {
+        XCTAssertEqual(InMailExternalSender(address: "msjoy.andre@gmail.com", displayName: "Ms Joy").initials, "MJ")
+        XCTAssertEqual(InMailExternalSender(address: "newsletter@example.com", displayName: nil).initials, "NE")
+        XCTAssertEqual(InMailExternalSender(address: "msjoy.andre@gmail.com", displayName: "").initials, "MA")
+    }
+
     // MARK: Folders (server migration 106)
 
     func testFolderListDecoding() {
@@ -2173,6 +2191,20 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertNil(old?.folder)
         XCTAssertNil(old?.category)
         XCTAssertFalse(old?.important ?? true)
+    }
+
+    func testThreadDecodingReadsHasAttachments() {
+        let withAttachments = InMailPayloadDecoder.thread(.object([
+            "id": .string("t-att"), "subject": .string("Hi"),
+            "unread": .bool(false), "updatedAt": .string("2026-09-01T00:00:00Z"),
+            "hasAttachments": .bool(true)
+        ]))
+        XCTAssertTrue(withAttachments?.hasAttachments ?? false)
+        let old = InMailPayloadDecoder.thread(.object([
+            "id": .string("t-old"), "subject": .string("Hi"),
+            "unread": .bool(false), "updatedAt": .string("2026-09-01T00:00:00Z")
+        ]))
+        XCTAssertFalse(old?.hasAttachments ?? true)
     }
 
     func testFolderStateDecoding() {

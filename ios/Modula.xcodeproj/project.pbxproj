@@ -34,6 +34,7 @@
 		838D878E1CDE4F0798B71159 /* PDFInlinePostUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2C02 /* ReelsTapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */; };
+		16EB51CD8E07734617B59AD1 /* BrowserFirstPaintUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1BFACBBC834D4858D54F5EA /* BrowserFirstPaintUITests.swift */; };
 		647C9C0055154B72875252C7 /* PDFInlineCarouselTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA7F7ED971B64DE79A592E1E /* PDFInlineCarouselTests.swift */; };
 		4725F6109BFA4B45A3FAB4FD /* PDFInlineLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E1CFA0E65045DBBB9D7870 /* PDFInlineLab.swift */; };
 		498A2A6A47D9466587CF839C /* PDFInlineCarousel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60B54CD0D8A4495985F84DD /* PDFInlineCarousel.swift */; };
@@ -173,6 +174,7 @@
 		8B2C0F451A3D47FAB653C333 /* ModulaBrowserPreload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92274D211C914B11903FE10A /* ModulaBrowserPreload.swift */; };
 		9E36E886A3914944920FC852 /* ModulaBrowserMorph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BC44F5A76AB419D8BECE3E0 /* ModulaBrowserMorph.swift */; };
 		5B305044805243399E76AF28 /* ModulaBrowserPreconnect.swift in Sources */ = {isa = PBXBuildFile; fileRef = 143B5FB357ED4AA3B6F1A933 /* ModulaBrowserPreconnect.swift */; };
+		41393F9854117958F89943B8 /* ModulaBrowserTiming.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3258EE680317AC5C0AFFCB0C /* ModulaBrowserTiming.swift */; };
 		BE1E1D1248EADD5F00F85A68 /* BrowserToolbarExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAD1390BE1E1D1248EADD5F /* BrowserToolbarExtras.swift */; };
 		C11D7B0B13F8243B07F10A44 /* ComposerServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */; };
 		C14CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */; };
@@ -211,6 +213,7 @@
 		R3B100000000000000000005 /* Ecosystem01R3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R3A100000000000000000005 /* Ecosystem01R3Tests.swift */; };
 		R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */; };
 		D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CK000000000000000000001 /* CommunicationDockUITests.swift */; };
+		9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1B00000000000000000001 /* InMailInboxUITests.swift */; };
 		0139D48F433333A6C105C394 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9539623085AAA12077638F /* SettingsView.swift */; };
 		AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */; };
 		5BC2CD708605BE414A846142 /* SettingsSecurityCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */; };
@@ -400,6 +403,8 @@
 		8127A38D953A4E03AFC90C56 /* BrowserPreloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E13E6E7FF474A0781D324B9 /* BrowserPreloadTests.swift */; };
 		8349B770E47F4A2BB4389B2F /* BrowserGlassMorphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F9F983D8C7B427CB0CF5A23 /* BrowserGlassMorphTests.swift */; };
 		6F3EDCCFBF324AE2ABD26D6C /* BrowserPreconnectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1948835D097413483DAA178 /* BrowserPreconnectTests.swift */; };
+		CC218CBF5BE9D3005882B983 /* BrowserCacheSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25431EF356B1D982F24E23B /* BrowserCacheSwitchTests.swift */; };
+		2B4FB2AEA1950F3341173B51 /* BrowserTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EAC580F296B687F88110CDC /* BrowserTimingTests.swift */; };
 		03199E947761FF178910EB1E /* Round34Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F73D091503199E947761FF17 /* Round34Tests.swift */; };
 		C80100000000000000000001 /* NodusChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90100000000000000000001 /* NodusChatView.swift */; };
 		C80100000000000000000002 /* NodusChatViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90100000000000000000002 /* NodusChatViewModel.swift */; };
@@ -745,6 +750,7 @@
 		B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFInlinePostUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarSwipeFreezeUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReelsTapUITests.swift; sourceTree = "<group>"; };
+		C1BFACBBC834D4858D54F5EA /* BrowserFirstPaintUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserFirstPaintUITests.swift; sourceTree = "<group>"; };
 		AA7F7ED971B64DE79A592E1E /* PDFInlineCarouselTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFInlineCarouselTests.swift; sourceTree = "<group>"; };
 		F7E1CFA0E65045DBBB9D7870 /* PDFInlineLab.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFInlineLab.swift; path = Features/Social/PDFInlineLab.swift; sourceTree = "<group>"; };
 		C60B54CD0D8A4495985F84DD /* PDFInlineCarousel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFInlineCarousel.swift; path = Features/Social/PDFInlineCarousel.swift; sourceTree = "<group>"; };
@@ -885,6 +891,7 @@
 		92274D211C914B11903FE10A /* ModulaBrowserPreload.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaBrowserPreload.swift; path = Features/Browser/ModulaBrowserPreload.swift; sourceTree = "<group>"; };
 		3BC44F5A76AB419D8BECE3E0 /* ModulaBrowserMorph.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaBrowserMorph.swift; path = Features/Browser/ModulaBrowserMorph.swift; sourceTree = "<group>"; };
 		143B5FB357ED4AA3B6F1A933 /* ModulaBrowserPreconnect.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaBrowserPreconnect.swift; path = Features/Browser/ModulaBrowserPreconnect.swift; sourceTree = "<group>"; };
+		3258EE680317AC5C0AFFCB0C /* ModulaBrowserTiming.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaBrowserTiming.swift; path = Features/Browser/ModulaBrowserTiming.swift; sourceTree = "<group>"; };
 		4DAD1390BE1E1D1248EADD5F /* BrowserToolbarExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BrowserToolbarExtras.swift; path = Features/Browser/BrowserToolbarExtras.swift; sourceTree = "<group>"; };
 		C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerServices.swift; path = Core/Composer/ComposerServices.swift; sourceTree = "<group>"; };
 		C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaComposerMediaPanel.swift; path = DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift; sourceTree = "<group>"; };
@@ -1173,6 +1180,8 @@
 		7E13E6E7FF474A0781D324B9 /* BrowserPreloadTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPreloadTests.swift; sourceTree = "<group>"; };
 		0F9F983D8C7B427CB0CF5A23 /* BrowserGlassMorphTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserGlassMorphTests.swift; sourceTree = "<group>"; };
 		D1948835D097413483DAA178 /* BrowserPreconnectTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPreconnectTests.swift; sourceTree = "<group>"; };
+		E25431EF356B1D982F24E23B /* BrowserCacheSwitchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserCacheSwitchTests.swift; sourceTree = "<group>"; };
+		6EAC580F296B687F88110CDC /* BrowserTimingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserTimingTests.swift; sourceTree = "<group>"; };
 		F73D091503199E947761FF17 /* Round34Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round34Tests.swift; path = Round34Tests.swift; sourceTree = "<group>"; };
 		E30100000000000000000001 /* PostModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostModels.swift; path = Features/Social/PostModels.swift; sourceTree = "<group>"; };
 		EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostPollQuoteViews.swift; path = Features/Social/PostPollQuoteViews.swift; sourceTree = "<group>"; };
@@ -1241,6 +1250,7 @@
 		R3A100000000000000000005 /* Ecosystem01R3Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Ecosystem01R3Tests.swift; sourceTree = "<group>"; };
 		R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EcosystemBasicLifecycleUITests.swift; sourceTree = "<group>"; };
 		D0CK000000000000000000001 /* CommunicationDockUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommunicationDockUITests.swift; sourceTree = "<group>"; };
+		9A1B00000000000000000001 /* InMailInboxUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InMailInboxUITests.swift; sourceTree = "<group>"; };
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
 		F00100000000000000000001 /* ProfileModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileModels.swift; path = Features/Profile/ProfileModels.swift; sourceTree = "<group>"; };
@@ -1574,6 +1584,8 @@
 				7E13E6E7FF474A0781D324B9 /* BrowserPreloadTests.swift */,
 				0F9F983D8C7B427CB0CF5A23 /* BrowserGlassMorphTests.swift */,
 				D1948835D097413483DAA178 /* BrowserPreconnectTests.swift */,
+				E25431EF356B1D982F24E23B /* BrowserCacheSwitchTests.swift */,
+				6EAC580F296B687F88110CDC /* BrowserTimingTests.swift */,
 				F73D091503199E947761FF17 /* Round34Tests.swift */,
 				D98B000000000000000000A4 /* ProductHubLayoutTests.swift */,
 				15B9B9C7623E5312951F7AA3 /* GubicBridgeTests.swift */,
@@ -1618,6 +1630,7 @@
 				D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */,
 				R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */,
 				D0CK000000000000000000001 /* CommunicationDockUITests.swift */,
+				9A1B00000000000000000001 /* InMailInboxUITests.swift */,
 				A0MOL01ACC0000000000000F /* MOL01AcceptanceUITests.swift */,
 				A1B2C3D4E5F6A7B8C9D0E106 /* MOL02PipAcceptanceUITests.swift */,
 				A1B2C3D4E5F6A7B8C9D0E110 /* MOL02MossAcceptanceUITests.swift */,
@@ -1627,6 +1640,7 @@
 				05594AC12F22DBDCED56C4CE /* MOL03SettingsHubUITests.swift */,
 				B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */,
 				5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */,
+				C1BFACBBC834D4858D54F5EA /* BrowserFirstPaintUITests.swift */,
 				5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */,
 				5E18744FE79D44EEB5422B45 /* MOL04CardsUITests.swift */,
 				471F7AF99CDC198799763F9B /* MOL03WorldUITests.swift */,
@@ -1978,6 +1992,7 @@
 				92274D211C914B11903FE10A /* ModulaBrowserPreload.swift */,
 				3BC44F5A76AB419D8BECE3E0 /* ModulaBrowserMorph.swift */,
 				143B5FB357ED4AA3B6F1A933 /* ModulaBrowserPreconnect.swift */,
+				3258EE680317AC5C0AFFCB0C /* ModulaBrowserTiming.swift */,
 				4DAD1390BE1E1D1248EADD5F /* BrowserToolbarExtras.swift */,
 				C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */,
 				C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */,
@@ -2490,6 +2505,7 @@
 				FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */,
 				R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */,
 				D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */,
+				9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */,
 				A0MOL01ACC0000000000000B /* MOL01AcceptanceUITests.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E105 /* MOL02PipAcceptanceUITests.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E109 /* MOL02MossAcceptanceUITests.swift in Sources */,
@@ -2499,6 +2515,7 @@
 				ECD753AFA25857E5171A9671 /* MOL03SettingsHubUITests.swift in Sources */,
 				838D878E1CDE4F0798B71159 /* PDFInlinePostUITests.swift in Sources */,
 				5EE15A11C0DE4A7E8B1A2C02 /* ReelsTapUITests.swift in Sources */,
+				16EB51CD8E07734617B59AD1 /* BrowserFirstPaintUITests.swift in Sources */,
 				5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */,
 				8597201344E341F88520A56D /* MOL04CardsUITests.swift in Sources */,
 				78F1133071E4CE06BFD5A6E8 /* MOL03WorldUITests.swift in Sources */,
@@ -2597,6 +2614,8 @@
 				8127A38D953A4E03AFC90C56 /* BrowserPreloadTests.swift in Sources */,
 				8349B770E47F4A2BB4389B2F /* BrowserGlassMorphTests.swift in Sources */,
 				6F3EDCCFBF324AE2ABD26D6C /* BrowserPreconnectTests.swift in Sources */,
+				CC218CBF5BE9D3005882B983 /* BrowserCacheSwitchTests.swift in Sources */,
+				2B4FB2AEA1950F3341173B51 /* BrowserTimingTests.swift in Sources */,
 				03199E947761FF178910EB1E /* Round34Tests.swift in Sources */,
 				D98B000000000000000000B4 /* ProductHubLayoutTests.swift in Sources */,
 				37A0D700A836919B30D8D080 /* GubicBridgeTests.swift in Sources */,
@@ -2923,6 +2942,7 @@
 				8B2C0F451A3D47FAB653C333 /* ModulaBrowserPreload.swift in Sources */,
 				9E36E886A3914944920FC852 /* ModulaBrowserMorph.swift in Sources */,
 				5B305044805243399E76AF28 /* ModulaBrowserPreconnect.swift in Sources */,
+				41393F9854117958F89943B8 /* ModulaBrowserTiming.swift in Sources */,
 				BE1E1D1248EADD5F00F85A68 /* BrowserToolbarExtras.swift in Sources */,
 				C11D7B0B13F8243B07F10A44 /* ComposerServices.swift in Sources */,
 				C14CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift in Sources */,

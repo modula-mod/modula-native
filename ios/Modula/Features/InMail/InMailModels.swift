@@ -182,6 +182,11 @@ struct InMailExternalSender: Hashable, Sendable, Equatable {
     /// Display name when the sender gave one, else the bare address.
     /// Never a profile lookup — external correspondents are never actors.
     var display: String { displayName?.isEmpty == false ? displayName! : address }
+
+    /// Initials for the avatar circle: from the display name when present,
+    /// else from the address ("msjoy.andre@gmail.com" -> "MA"). Same rule as
+    /// `ModulaAvatar.initials(from:)` — kept here so domain tests can cover it.
+    var initials: String { ModulaAvatar.initials(from: display) }
 }
 
 struct InMailAttachment: Identifiable, Hashable, Sendable {
@@ -236,6 +241,9 @@ struct InMailThread: Identifiable, Hashable, Sendable {
     /// External correspondent for inbound-mail threads (Phase 4 PR 5).
     /// Internal threads carry participants instead.
     var externalSender: InMailExternalSender? = nil
+    /// True when any message in the thread carries a mail attachment
+    /// (server S0 `hasAttachments`, PR #301). Absent on older payloads.
+    var hasAttachments: Bool = false
 
     /// Who to show in the list: the first participant, else the external
     /// sender, else a generic label.
@@ -384,7 +392,8 @@ enum InMailPayloadDecoder {
             category: category,
             important: value["important"]?.bool ?? false,
             trashedAt: trashedAt,
-            externalSender: externalSender(from: value)
+            externalSender: externalSender(from: value),
+            hasAttachments: value["hasAttachments"]?.bool ?? false
         )
     }
 

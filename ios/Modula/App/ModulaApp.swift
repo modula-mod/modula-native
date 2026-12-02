@@ -41,6 +41,21 @@ struct ModulaApp: App {
                 #if DEBUG
                 .task {
                     guard let url = DebugSettingsHarness.browserURL else { return }
+                    if ProcessInfo.processInfo.arguments.contains("--debug-browser-cache") {
+                        // DEBUG measurement only: act as if the user turned on
+                        // Settings → Links → "Keep browsing data" — the same
+                        // UserDefaults key the toggle writes, so the browser
+                        // opens with the persistent store. Compare against the
+                        // same binary without this flag.
+                        ModulaBrowserWarmup.persistentCacheEnabled = true
+                    }
+                    if ProcessInfo.processInfo.arguments.contains("--debug-browser-clear-data") {
+                        // DEBUG measurement only: run "Clear browsing data"
+                        // before presenting, so a run after a cached run shows
+                        // the escape hatch working (slow again, like the
+                        // first open).
+                        await ModulaBrowserWarmup.clearBrowsingData()
+                    }
                     if ProcessInfo.processInfo.arguments.contains("--debug-browser-preconnect") {
                         // DEBUG measurement only: simulate a visible link —
                         // preconnect to this host now, so the present ~3 s later
