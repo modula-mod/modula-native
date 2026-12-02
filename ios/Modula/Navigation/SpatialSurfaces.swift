@@ -46,6 +46,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
     private var closeDrag = SpatialDragTrack()
     /// Keeps the outgoing profile on screen for the dismiss animation.
     @State private var shownTarget: SpatialProfileTarget?
+    /// Own zoom namespace for the sheet's stack: the tab-root stacks get theirs
+    // from RootView, but the sheet lives outside that injection, so without this
+    // every hero source inside the sheet (grid tiles, cards) was a no-op.
+    @Namespace private var sheetRouteTransitions
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
     private var reduceTransparency: Bool {
@@ -149,6 +153,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: false))
                 }
         }
+        .environment(\.routeTransitionNamespace, sheetRouteTransitions)
         .id(target)
         .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: .policy(for: target.route, isTabRoot: true)))
         .fontDesign(app.appearance.fontDesign)

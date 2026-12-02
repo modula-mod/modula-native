@@ -36,4 +36,29 @@ final class EffectKitTests: XCTestCase {
     func testReduceMotionGate() {
         XCTAssertTrue(ModulaEffectGate.reduceMotion(true))
     }
+
+    // MARK: - Hero morph hand-off (motion polish, sheet hero namespace)
+
+    @MainActor func testHeroMorphArmConsumeOnce() {
+        let route = AppRoute.post("post-1", .root)
+        ModulaHeroMorph.disarm()
+        ModulaHeroMorph.arm("hero.root.post.post-1", for: route)
+        XCTAssertEqual(ModulaHeroMorph.consume(route), "hero.root.post.post-1")
+        XCTAssertNil(ModulaHeroMorph.consume(route), "armed id is one-shot")
+    }
+
+    @MainActor func testHeroMorphConsumeIgnoresOtherRoute() {
+        let route = AppRoute.post("post-1", .root)
+        ModulaHeroMorph.disarm()
+        ModulaHeroMorph.arm("hero.root.post.post-1", for: route)
+        XCTAssertNil(ModulaHeroMorph.consume(.post("post-2", .root)))
+        XCTAssertEqual(ModulaHeroMorph.consume(route), "hero.root.post.post-1")
+        ModulaHeroMorph.disarm()
+    }
+
+    @MainActor func testHeroMorphSourceIDFormat() {
+        XCTAssertEqual(
+            ModulaHeroMorph.sourceID(scope: "profile", kind: "post", key: "abc"),
+            "hero.profile.post.abc")
+    }
 }
