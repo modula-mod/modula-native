@@ -364,53 +364,52 @@ struct ProfileView: View {
                 .accessibilityHidden(t < 0.5)
                 .accessibilityLabel(compactTitle)
             }
-            // Own profile: QR (My Code) and Edit get their own glass circles beside "…".
-            if profile != nil, isOwnProfile {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("My Modula Code", systemImage: "qrcode") {
-                        showsModulaCode = true
-                        HapticEngine.shared.play(.selection)
-                    }
-                    .accessibilityIdentifier("profile.qr.toolbar")
-                }
-                if #available(iOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Edit Profile", systemImage: "pencil") {
-                        openSection(.edit)
-                        HapticEngine.shared.play(.navigation)
-                    }
-                    .accessibilityIdentifier("profile.edit.toolbar")
-                }
-                if #available(iOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
-            }
+            // Own profile: QR and Edit share one capsule with "…" (was three
+            // separate glass circles with fixed spacers between them).
             if let profile {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Notes-style: a row of three icon actions on top, then grouped lists.
-                    Menu {
-                        let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: isOwnProfile), isOwn: isOwnProfile)
-                        if !menu.row.isEmpty {
-                            ControlGroup {
-                                ForEach(menu.row) { action in
-                                    moreMenuButton(action, profile: profile, short: true)
+                    ModulaHeaderActionGroup {
+                        if isOwnProfile {
+                            Button {
+                                showsModulaCode = true
+                                HapticEngine.shared.play(.selection)
+                            } label: {
+                                Image(systemName: "qrcode")
+                            }
+                            .accessibilityLabel("My Modula Code")
+                            .accessibilityIdentifier("profile.qr.toolbar")
+                            Button {
+                                openSection(.edit)
+                                HapticEngine.shared.play(.navigation)
+                            } label: {
+                                Image(systemName: "pencil")
+                            }
+                            .accessibilityLabel("Edit Profile")
+                            .accessibilityIdentifier("profile.edit.toolbar")
+                        }
+                        // Notes-style: a row of three icon actions on top, then grouped lists.
+                        Menu {
+                            let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: isOwnProfile), isOwn: isOwnProfile)
+                            if !menu.row.isEmpty {
+                                ControlGroup {
+                                    ForEach(menu.row) { action in
+                                        moreMenuButton(action, profile: profile, short: true)
+                                    }
                                 }
                             }
-                        }
-                        ForEach(menu.sections.indices, id: \.self) { index in
-                            Section {
-                                ForEach(menu.sections[index]) { action in
-                                    moreMenuButton(action, profile: profile, short: false)
+                            ForEach(menu.sections.indices, id: \.self) { index in
+                                Section {
+                                    ForEach(menu.sections[index]) { action in
+                                        moreMenuButton(action, profile: profile, short: false)
+                                    }
                                 }
                             }
+                        } label: {
+                            Image(systemName: "ellipsis")
                         }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                        .accessibilityLabel("More")
+                        .accessibilityIdentifier("profile.more")
                     }
-                    .accessibilityLabel("More")
-                    .accessibilityIdentifier("profile.more")
                 }
             }
         }

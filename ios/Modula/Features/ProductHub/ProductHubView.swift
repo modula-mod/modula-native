@@ -2313,22 +2313,24 @@ struct ModuleDetailView: View {
         .navigationTitle(product?.name ?? "Module")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                ShareLink(item: ModulaShareLink.module(moduleID)) {
-                    Image(systemName: "square.and.arrow.up")
-                }
-                Menu {
-                    Button("Version History", systemImage: "clock.arrow.circlepath") {
-                        app.navigation.open(.productHub(.module(moduleID, .versionHistory)))
+            ToolbarItem(placement: .topBarTrailing) {
+                ModulaHeaderActionGroup {
+                    ShareLink(item: ModulaShareLink.module(moduleID)) {
+                        Image(systemName: "square.and.arrow.up")
                     }
-                    Button("Compatibility", systemImage: "checkmark.seal") {
-                        app.navigation.open(.productHub(.module(moduleID, .compatibility)))
+                    Menu {
+                        Button("Version History", systemImage: "clock.arrow.circlepath") {
+                            app.navigation.open(.productHub(.module(moduleID, .versionHistory)))
+                        }
+                        Button("Compatibility", systemImage: "checkmark.seal") {
+                            app.navigation.open(.productHub(.module(moduleID, .compatibility)))
+                        }
+                        Button("Support", systemImage: "questionmark.circle") {
+                            app.navigation.open(.productHub(.module(moduleID, .support)))
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
                     }
-                    Button("Support", systemImage: "questionmark.circle") {
-                        app.navigation.open(.productHub(.module(moduleID, .support)))
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
                 }
             }
         }

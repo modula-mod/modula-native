@@ -602,7 +602,7 @@ struct CommunityBuildersView: View {
     @ToolbarContentBuilder
     private var buildersToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            HStack(spacing: 12) {
+            ModulaHeaderActionGroup {
                 Button { app.navigation.push(.community(.poll)) } label: { Image(systemName: "chart.bar") }
                     .accessibilityLabel("Community polls")
                 if app.auth.isSignedIn {

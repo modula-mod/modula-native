@@ -70,18 +70,18 @@ struct ModuleDetailV2View: View {
         .modulaImmersiveSystemNavigation()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: ModulaShareLink.module(moduleID)) {
-                    Image(systemName: "square.and.arrow.up")
+                ModulaHeaderActionGroup {
+                    ShareLink(item: ModulaShareLink.module(moduleID)) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Share")
+                    Menu {
+                        if let product { moreMenu(product) }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel("More")
                 }
-                .accessibilityLabel("Share")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if let product { moreMenu(product) }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .accessibilityLabel("More")
             }
         }
         .sheet(isPresented: $confirmInstall) {
