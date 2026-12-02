@@ -2259,6 +2259,53 @@ final class InMailDomainTests: XCTestCase {
         )
     }
 
+    /// List bug 2026-12-02: an empty filtered view showed the global
+    /// "Your In-Mail is clear" even when only the selected category was
+    /// empty. The copy must narrow to the filter actually showing.
+    func testEmptyCopyNarrowsToFilter() {
+        // Plain inbox: no override - the caller keeps the global copy.
+        XCTAssertNil(InMailListFilter.emptyCopy(for: InMailListFilter(), query: ""))
+        XCTAssertNil(InMailListFilter.emptyCopy(for: InMailListFilter(folder: .all, category: nil), query: ""))
+        // The reported case: an empty Social category names the category.
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(category: .social), query: "")?.title,
+            "Nothing in Social"
+        )
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(category: .promotions), query: "")?.message,
+            "No mail in this category yet."
+        )
+        // The tabs that reuse this list: Sent and Important.
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(folder: .system(.sent)), query: "")?.title,
+            "No sent mail yet"
+        )
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(importantOnly: true), query: "")?.title,
+            "No important mail"
+        )
+        // Unread-only, with and without a category.
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(unreadOnly: true), query: "")?.title,
+            "All caught up"
+        )
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(category: .forums, unreadOnly: true), query: "")?.message,
+            "No unread mail in Forums."
+        )
+        // Search wins over the category: the query is the narrowest filter.
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(category: .social), query: "zzzqqq")?.title,
+            "No matches"
+        )
+        // A custom folder names itself; without a name it falls back to nil.
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("f-1"), category: nil), query: "", customFolderName: "Work")?.title,
+            "Work is empty"
+        )
+        XCTAssertNil(InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("f-1"), category: nil), query: ""))
+    }
+
     func testFolderNameValidationAndColourParsing() {
         XCTAssertNotNil(InMailFolderValidation.name("  "))
         XCTAssertNotNil(InMailFolderValidation.name(String(repeating: "a", count: 41)))

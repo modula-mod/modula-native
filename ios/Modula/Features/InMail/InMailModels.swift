@@ -93,6 +93,38 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
     var importantOnly = false
     var unreadOnly = false
 
+    /// Copy for the inbox empty state, narrowed to the filter actually
+    /// showing. Nil means the plain inbox - the caller keeps the global
+    /// "Your In-Mail is clear". A selected category, folder, flag or search
+    /// gets its own copy, so an empty Social tab never claims the whole
+    /// In-Mail is clear (list bug 2026-12-02: tapping Social showed the
+    /// global copy even though Primary still had threads).
+    static func emptyCopy(for filter: InMailListFilter, query: String, customFolderName: String? = nil) -> (title: String, message: String)? {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            return ("No matches", "Nothing in In-Mail matches that search.")
+        }
+        if case .system(.sent) = filter.folder {
+            return ("No sent mail yet", "Mail you send will show up here.")
+        }
+        if filter.importantOnly {
+            return ("No important mail", "Star a message to find it here.")
+        }
+        if filter.unreadOnly {
+            if filter.folder.isInbox, let category = filter.category, category != .primary {
+                return ("All caught up", "No unread mail in \(category.title).")
+            }
+            return ("All caught up", "No unread mail in this view.")
+        }
+        if filter.folder.isInbox, let category = filter.category, category != .primary {
+            return ("Nothing in \(category.title)", "No mail in this category yet.")
+        }
+        if case .custom = filter.folder, let name = customFolderName {
+            return ("\(name) is empty", "Move mail here to find it later.")
+        }
+        return nil
+    }
+
     /// Query items for `GET /v1/in-mail`. Category is only sent with
     /// folder=inbox (the server rejects it otherwise); the inbox always sends
     /// a category because an uncategorised inbox query silently means Primary.

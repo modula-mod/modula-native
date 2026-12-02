@@ -4660,17 +4660,23 @@ struct MessagesSkeletonList: View {
 struct MessagesFriendlyEmpty: View {
     let scope: MessagesScope
     var retryMessage: String? = nil
+    /// Overrides the scope's default title/message (e.g. In-Mail narrows
+    /// the copy to the active filter). Nil keeps the scope copy. The symbol
+    /// and actions stay per scope.
+    var title: String? = nil
+    var message: String? = nil
     var retry: (() async -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
 
     private var copy: (title: String, message: String, symbol: String) {
-        switch scope {
+        let scoped: (title: String, message: String, symbol: String) = switch scope {
         case .inbox: ("Your chats will bloom here", "Say hi to someone — a little hello goes a long way.", "bubble.left.and.bubble.right.fill")
         case .inMail: ("Your In-Mail is clear", "Longer, thoughtful messages live here. Tap the pencil to write one.", "envelope.open.fill")
         case .requests: ("No requests right now", "When someone new wants to chat, you’ll decide here first.", "person.crop.circle.badge.checkmark")
         case .calls: ("No calls yet", "Your voice and video calls will show up here.", "phone.fill")
         }
+        return (title ?? scoped.title, message ?? scoped.message, scoped.symbol)
     }
 
     private var startAction: (() -> Void)? {
