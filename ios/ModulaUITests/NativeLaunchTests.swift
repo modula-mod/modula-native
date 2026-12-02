@@ -2487,6 +2487,173 @@ private func launchAndNormalizeToHome() throws -> XCUIApplication {
     return app
 }
 
+// MARK: - Motion polish step 2: grid layout morph
+
+/// Motion polish step 2: the grid-size Menu is a custom expanding panel and the
+/// grid/list swap + column changes animate. Pins the panel open/select/close
+/// flow, the outside-tap dismiss, the column reflow (tile width changes) and
+/// the grid ↔ list swap, on a followed profile with real posts.
+@MainActor
+final class MotionGridMorphUITests: XCTestCase {
+    func testGridSizePanelAndLayoutMorph() throws {
+        let app = try launchAndNormalizeToHome()
+        // Fresh installs show a first-run celebration and the "What's new in
+        // Modula" sheet (Lab30WhatsNewSheet, no identifier — tap by label) over
+        // Home; dismiss either so the sidebar trigger is hittable.
+        let celebration = app.buttons["celebration.dismiss"].firstMatch
+        if celebration.waitForExistence(timeout: 3) { celebration.tap() }
+        let whatsNew = app.buttons["Not now"].firstMatch
+        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
+        // Open the own profile sheet from the sidebar chip (Profile left the tab bar).
+        XCTAssertTrue(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 8),
+                      "Sidebar trigger missing on Home")
+        app.buttons["shell.sidebar.trigger"].tap()
+        XCTAssertTrue(app.buttons["shell.sidebar.profile"].waitForExistence(timeout: 8),
+                      "Sidebar profile chip missing")
+        app.buttons["shell.sidebar.profile"].tap()
+        let sheet = app.descendants(matching: .any)["spatial.profile.sheet"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "Profile sheet did not open")
+        // The shelf renders twice (in-scroll + floating copies); take the hittable one.
+        func hittableButton(_ id: String) -> XCUIElement {
+            let q = sheet.descendants(matching: .button)
+                .matching(NSPredicate(format: "identifier == %@", id))
+            for i in 0..<q.count where q.element(boundBy: i).isHittable {
+                return q.element(boundBy: i)
+            }
+            return q.firstMatch
+        }
+        func firstTile() -> XCUIElement {
+            sheet.descendants(matching: .button)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "profile.grid.")).firstMatch
+        }
+        /// Swipe the sheet up to materialise LazyVGrid/LazyVStack cells - but only
+        /// when the sheet is hittable. After a back-navigation the sheet can exist
+        /// with an empty visible frame (mid-transition / overlay), and an
+        /// unconditional swipeUp then fails the whole test outright. Skipping the
+        /// swipe is safe: the tile/row waits below still find on-screen cells.
+        func swipeSheetUpIfPossible() {
+            for _ in 0..<10 where !sheet.isHittable {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            }
+            if sheet.isHittable { sheet.swipeUp() }
+        }
+        // The N1 fixture account has 0 posts, so go through Following (5 people)
+        // to a profile whose grid has posts — pushed inside the same sheet.
+        let following = app.descendants(matching: .button)
+            .matching(NSPredicate(format: "identifier == 'profile.stats' AND label ENDSWITH 'following'")).firstMatch
+        XCTAssertTrue(following.waitForExistence(timeout: 30), "Following stat missing in own sheet")
+        following.tap()
+        let people = app.descendants(matching: .button)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "profile.person."))
+        XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 30),
+                      "Following list showed no people")
+        var reachedGrid = false
+        for handle in ["n1marcusc2d1fdb0", "n1alexe78ac7be", "n1marcus106c74a1", "n1alex4d1b750d"] {
+            let person = app.buttons["profile.person.\(handle)"].firstMatch
+            guard person.waitForExistence(timeout: 10) else { continue }
+            person.tap()
+            // Force grid mode: a previous run may have left the persisted post
+            // layout on list, in which case no grid tile ever appears.
+            let gridSegment = hittableButton("profile.posts.layout.Grid")
+            if gridSegment.waitForExistence(timeout: 10) { gridSegment.tap() }
+            // The grid is a LazyVGrid below the hero: its cells only exist once
+            // scrolled into view, so swipe the sheet up before waiting for tiles.
+            swipeSheetUpIfPossible()
+            let tile = firstTile()
+            if tile.waitForExistence(timeout: 30) {
+                reachedGrid = true
+                break
+            }
+            // This person's grid is empty — back to the people list, try the next.
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(people.firstMatch.waitForExistence(timeout: 10),
+                          "Back did not return to the Following list")
+        }
+        guard reachedGrid else {
+            throw XCTSkip("N1 fixture: no followed profile has grid posts, so the grid morph is unexercised here")
+        }
+
+        func gridSizeButton() -> XCUIElement { hittableButton("profile.posts.grid-size") }
+        /// Tile width once the snappy reflow has settled (two equal reads 0.2 s apart).
+        func settledTileWidth() -> CGFloat {
+            var last: CGFloat = -1
+            for _ in 0..<25 {
+                let width = firstTile().frame.width
+                if width == last, width > 0 { return width }
+                last = width
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            return last
+        }
+
+        let gridSize = gridSizeButton()
+        XCTAssertTrue(gridSize.waitForExistence(timeout: 10), "Grid-size button missing on the Posts shelf")
+        XCTAssertTrue(firstTile().waitForExistence(timeout: 10), "Grid tile missing")
+        // The grid size persists in AppStorage across runs: a previous run may
+        // have left it on Large, so pin Standard before measuring the baseline.
+        gridSize.tap()
+        XCTAssertTrue(app.buttons["profile.posts.grid-size.standard"].waitForExistence(timeout: 5),
+                      "Grid-size panel did not open for the Standard pin")
+        app.buttons["profile.posts.grid-size.standard"].tap()
+        XCTAssertEqual(gridSize.value as? String, "Standard", "Grid-size did not pin to Standard")
+        let standardWidth = settledTileWidth()
+        XCTAssertGreaterThan(standardWidth, 0, "Grid tile has no width")
+
+        // Panel opens out of the button, lists the three sizes, selects one and closes.
+        gridSize.tap()
+        let compactRow = app.buttons["profile.posts.grid-size.compact"]
+        XCTAssertTrue(compactRow.waitForExistence(timeout: 5), "Grid-size panel did not open")
+        XCTAssertTrue(app.buttons["profile.posts.grid-size.large"].exists, "Large row missing from panel")
+        XCTAssertTrue(app.buttons["profile.posts.grid-size.standard"].exists, "Standard row missing from panel")
+        compactRow.tap()
+        XCTAssertFalse(compactRow.waitForExistence(timeout: 2), "Panel did not close after picking Compact")
+        XCTAssertEqual(gridSize.value as? String, "Compact", "Grid-size value did not follow the pick")
+        // The reflow narrows the tiles (Standard 3-col → Compact 4-col on this width).
+        XCTAssertLessThan(settledTileWidth(), standardWidth, "Tiles did not narrow on Compact")
+        add(XCTAttachment(screenshot: app.screenshot()))
+
+        // Large widens them again (2-col).
+        gridSizeButton().tap()
+        XCTAssertTrue(app.buttons["profile.posts.grid-size.large"].waitForExistence(timeout: 5),
+                      "Panel did not reopen")
+        app.buttons["profile.posts.grid-size.large"].tap()
+        XCTAssertEqual(gridSize.value as? String, "Large", "Grid-size value did not follow the pick")
+        XCTAssertGreaterThan(settledTileWidth(), standardWidth, "Tiles did not widen on Large")
+
+        // Outside-tap dismiss: tapping the (already selected) Posts tab hits the
+        // catcher above it and closes the panel instead of navigating.
+        gridSizeButton().tap()
+        XCTAssertTrue(app.buttons["profile.posts.grid-size.standard"].waitForExistence(timeout: 5),
+                      "Panel did not reopen for the dismiss check")
+        hittableButton("profile.tab.posts").tap()
+        XCTAssertFalse(app.buttons["profile.posts.grid-size.standard"].waitForExistence(timeout: 2),
+                       "Panel did not close on outside tap")
+
+        // Grid ↔ list: the list shows post cards, the grid shows tiles, and back.
+        let layoutList = hittableButton("profile.posts.layout.List")
+        XCTAssertTrue(layoutList.waitForExistence(timeout: 5), "List layout segment missing")
+        layoutList.tap()
+        // The list is a LazyVStack below the hero: its rows only exist once
+        // scrolled into view, same as the grid's LazyVGrid cells.
+        swipeSheetUpIfPossible()
+        swipeSheetUpIfPossible()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        // The sheet cards are profile.post.<id>, not home.post.<id>:
+        // postCard() (ProfileView.swift:1620) overrides the card identifier
+        // for the profile context; home.post.* here is only the Home feed.
+        let listRow = sheet.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "profile.post.")).firstMatch
+        XCTAssertTrue(listRow.waitForExistence(timeout: 10), "List did not show post cards")
+        XCTAssertFalse(firstTile().waitForExistence(timeout: 2), "Grid tiles still present in list layout")
+        add(XCTAttachment(screenshot: app.screenshot()))
+        hittableButton("profile.posts.layout.Grid").tap()
+        swipeSheetUpIfPossible()
+        XCTAssertTrue(firstTile().waitForExistence(timeout: 10), "Grid did not return after list")
+    }
+}
+
+
+
 @MainActor
 final class MotionSheetHeroUITests: XCTestCase {
     /// Motion polish step 1: the profile sheet injects its own route-transition

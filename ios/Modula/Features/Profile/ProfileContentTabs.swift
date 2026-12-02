@@ -36,25 +36,16 @@ struct ProfilePostLayoutToggle: View {
     var tint: Color
 
     @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @State private var panelOpen = false
+
+    private var reduce: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
     var body: some View {
         HStack(spacing: ModulaSpacing.xs) {
             // Grid size (Large / Standard / Compact): tiles stay square, columns follow the width.
             if layout == .grid {
-                Menu {
-                    Picker("Grid size", selection: $gridSizeRaw) {
-                        ForEach(ModulaGridSize.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                } label: {
-                    Image(systemName: "square.grid.3x3.square")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: ModulaLayout.minimumTouch, height: 36)
-                        .modulaGlass(in: Capsule(), interactive: true)
-                }
-                .accessibilityLabel("Grid size")
-                .accessibilityValue(ModulaGridSize(rawValue: gridSizeRaw)?.title ?? "Standard")
-                .accessibilityIdentifier("profile.posts.grid-size")
+                gridSizeButton
             }
             ModulaSegmentedControl(segments: ProfilePostLayout.allCases.map {
                 .init(id: $0, title: $0.title, systemImage: $0.symbol)
@@ -63,6 +54,97 @@ struct ProfilePostLayoutToggle: View {
             .frame(width: CGFloat(ProfilePostLayout.allCases.count) * 46)
             .accessibilityIdentifier("profile.posts.layout")
         }
+        .onChange(of: layout) { _, new in
+            // The size panel only exists for the grid; switching to list closes it.
+            if new != .grid, panelOpen { panelOpen = false }
+        }
+    }
+
+    /// The grid-size button: same capsule, icon and `profile.posts.grid-size`
+    /// identifier as the old system Menu label, but it grows a custom glass
+    /// panel out of itself instead of popping a Menu (a Menu cannot morph).
+    private var gridSizeButton: some View {
+        Button {
+            withAnimation(reduce ? nil : .snappy(duration: 0.28)) { panelOpen.toggle() }
+        } label: {
+            Image(systemName: "square.grid.3x3.square")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: ModulaLayout.minimumTouch, height: 36)
+                .modulaGlass(in: Capsule(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Grid size")
+        .accessibilityValue(ModulaGridSize(rawValue: gridSizeRaw)?.title ?? "Standard")
+        .accessibilityIdentifier("profile.posts.grid-size")
+        // Tap-outside catcher: a clear sheet centred on the button, large enough
+        // to cover the screen; it sits under the panel, so rows still receive taps.
+        .overlay {
+            if panelOpen {
+                Color.clear
+                    .frame(width: 4000, height: 4000)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(reduce ? nil : .snappy(duration: 0.28)) { panelOpen = false }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if panelOpen {
+                gridSizePanel
+                    .offset(y: 44)
+                    .transition(.scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+            }
+        }
+        .animation(reduce ? nil : .snappy(duration: 0.28), value: panelOpen)
+    }
+
+    /// The three sizes — same rows and checkmark the system Menu showed, in the
+    /// same glass capsule language as the segmented control; grows out of the
+    /// button (scale from its top-trailing anchor + fade) and collapses the same way.
+    private var gridSizePanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(ModulaGridSize.allCases) { size in
+                let selected = size.rawValue == gridSizeRaw
+                Button {
+                    withAnimation(reduce ? nil : .snappy(duration: 0.28)) {
+                        gridSizeRaw = size.rawValue
+                        panelOpen = false
+                    }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Text(size.title)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        if selected {
+                            Image(systemName: "checkmark")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .frame(width: 200, alignment: .leading)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(size.title)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityIdentifier("profile.posts.grid-size.\(size.rawValue)")
+                if size != ModulaGridSize.allCases.last {
+                    Divider().opacity(0.35).padding(.horizontal, ModulaSpacing.md)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Grid size")
+        .accessibilityIdentifier("profile.posts.grid-size.panel")
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
     }
 }
 
@@ -77,6 +159,7 @@ struct ProfilePostGrid: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
     @State private var width: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     /// Even grid: square tiles, one gutter size both ways, columns from the real width.
     private var columnCount: Int {
@@ -128,6 +211,9 @@ struct ProfilePostGrid: View {
                 .accessibilityIdentifier("profile.grid.\(post.id)")
             }
         }
+        // Column changes (Large ↔ Standard ↔ Compact) reflow with a snappy morph
+        // instead of snapping; static under Reduce Motion.
+        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy, value: columnCount)
         .modulaMeasureWidth($width)
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
     }
@@ -237,6 +323,7 @@ struct ProfilePostGridSkeleton: View {
     @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var width: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     var body: some View {
         // Same column maths as the real grid, so nothing jumps when posts arrive.
@@ -249,6 +336,7 @@ struct ProfilePostGridSkeleton: View {
                     .aspectRatio(1, contentMode: .fit)
             }
         }
+        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .snappy, value: count)
         .modulaMeasureWidth($width)
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         .modulaShimmer()
