@@ -487,7 +487,6 @@ struct CreationStudioView: View {
                         mediaPanelActive = false
                     }
                 )
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 .accessibilityIdentifier("compose.media-panel")
             }
         }

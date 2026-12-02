@@ -415,29 +415,6 @@ struct MessageRecentTokensRow: View {
     }
 }
 
-struct MessageGifPickerSheet: View {
-    var onPick: (ModulaGif) -> Void
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ModulaGifPicker(repository: GreenfieldGifRepository(client: app.client), onPick: { gif in
-                onPick(gif)
-                dismiss()
-            })
-            .navigationTitle("GIFs")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
-        .accessibilityIdentifier("messages.gif.picker")
-    }
-}
-
 struct MessageReactionPickerSheet: View {
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss

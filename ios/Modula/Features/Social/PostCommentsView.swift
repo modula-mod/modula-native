@@ -1748,7 +1748,6 @@ struct PostCommentsView: View {
                     }
                 )
                 .id("\(mediaPanelTab.rawValue)-\(stickerSection ?? "")")
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                 .zIndex(1)
             }
         }
