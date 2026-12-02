@@ -224,6 +224,19 @@ struct InMailInboxView: View {
         .padding(.bottom, ModulaSpacing.xxs)
     }
 
+    /// Empty-state copy for the filter actually showing. activeFilter starts
+    /// as the locked filter (or the plain inbox) and follows every filter
+    /// change the user makes, so the copy always matches the list. The plain
+    /// inbox returns nil and keeps the global "Your In-Mail is clear".
+    private var emptyCopy: (title: String, message: String)? {
+        let filter = activeFilter
+        let customName: String? = {
+            guard case .custom(let id) = filter.folder else { return nil }
+            return app.inMail.folder(id: id)?.name
+        }()
+        return InMailListFilter.emptyCopy(for: filter, query: app.inMail.query, customFolderName: customName)
+    }
+
     @ViewBuilder
     private var content: some View {
         let items = app.inMail.visibleThreads
@@ -231,9 +244,9 @@ struct InMailInboxView: View {
         case .loading where items.isEmpty:
             MessagesSkeletonList(label: "Loading In-Mail")
         case .failed(let message) where items.isEmpty:
-            MessagesFriendlyEmpty(scope: .inMail, retryMessage: message) { await app.inMail.refresh() }
+            MessagesFriendlyEmpty(scope: .inMail, retryMessage: message, title: emptyCopy?.title, message: emptyCopy?.message) { await app.inMail.refresh() }
         case _ where items.isEmpty:
-            MessagesFriendlyEmpty(scope: .inMail)
+            MessagesFriendlyEmpty(scope: .inMail, title: emptyCopy?.title, message: emptyCopy?.message)
         default:
             List(items) { thread in
                 Button {

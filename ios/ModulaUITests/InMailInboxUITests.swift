@@ -135,4 +135,42 @@ final class InMailInboxUITests: XCTestCase {
         XCTAssertLessThan(gap, 40, "Dead gap between category tabs and first row is back: \(gap) pt (category maxY \(category.frame.maxY), \(folderFrame), scrolls \(scrolls), rows \(frames))")
         XCTAssertGreaterThanOrEqual(gap, 0, "First row overlaps the category tabs: \(gap) pt")
     }
+
+    /// List bug 2026-12-02: an empty filtered view showed the global
+    /// "Your In-Mail is clear". Fixture mode serves all threads regardless
+    /// of category, so the empty state is reached through search (the query
+    /// filter applies locally): a search with no matches must show the
+    /// scoped "No matches" copy, never the global clear copy.
+    func testEmptySearchShowsScopedCopyNotGlobalClear() throws {
+        _ = try openInbox()
+        let search = app.textFields["Search In-Mail"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30), "Search field missing")
+        search.tap()
+        search.typeText("zzzqqq")
+        XCTAssertTrue(
+            app.staticTexts["No matches"].waitForExistence(timeout: 10),
+            "Empty search did not show the scoped copy"
+        )
+        XCTAssertFalse(
+            app.staticTexts["Your In-Mail is clear"].exists,
+            "Empty search still claims the whole In-Mail is clear"
+        )
+    }
+
+    /// The reported flip, guarded: tapping Social must not empty the list
+    /// or show the global clear copy when the category has threads.
+    func testTappingSocialKeepsThreadsVisible() throws {
+        _ = try openInbox()
+        let social = app.buttons["inmail.category.social"]
+        XCTAssertTrue(social.waitForExistence(timeout: 30), "Social category missing")
+        social.tap()
+        XCTAssertTrue(social.isSelected, "Social did not become selected after tap")
+        let rows = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'inmail.row.'"))
+        XCTAssertGreaterThanOrEqual(rows.count, 1, "Tapping Social emptied the list")
+        XCTAssertFalse(
+            app.staticTexts["Your In-Mail is clear"].exists,
+            "Tapping Social showed the global clear copy"
+        )
+    }
 }
