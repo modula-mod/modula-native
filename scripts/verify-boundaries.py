@@ -40,5 +40,220 @@ for p in (root / 'ios/Modula').rglob('*.swift'):
         for m in re.finditer(pattern, code):
             line = code.count('\n', 0, m.start()) + 1
             violations.append(f'Component unification: {label}: {p.relative_to(root)}:{line}')
+# Shared bottom sheet, step 0 (plan: ~/workspace/modules-bottom-sheet/PLAN.md §4):
+# report-only sheet-boundary rules. These collect into `sheet_violations`
+# and are PRINTED, never added to `violations`, so they cannot fail the
+# build or CI. Tighten per family at step 5, repo-wide at step 6.
+#   (a) inline `.presentationDetents(` outside ModulaSheet.swift
+#   (b) hand-drawn grabber `Capsule().frame(width: 36-46, height: 5)` outside ModulaSheet.swift
+#   (c) `ModulaPageTitle` trailing closures with a bare `Image(systemName: "plus")`
+#       circle or any Button that is not ModulaCloseButton / .modulaPrimary
+SHEET_HOME = 'ModulaSheet.swift'
+sheet_violations = []
+
+
+def _mask_swift(source):
+    """Blank out Swift string literals and comments, preserving offsets and
+    newlines, so structural scans never match inside them. A string literal
+    (including any \\(...\\) interpolation, which is balanced inside the
+    string) is masked whole, so delimiter balance is preserved."""
+    out = list(source)
+    i, n = 0, len(source)
+    while i < n:
+        c = source[i]
+        if c == '/' and i + 1 < n and source[i + 1] == '/':
+            j = source.find('\n', i)
+            j = n if j < 0 else j
+            for k in range(i, j):
+                out[k] = ' '
+            i = j
+        elif c == '/' and i + 1 < n and source[i + 1] == '*':
+            depth = 1
+            j = i + 2
+            while j < n and depth:
+                if source[j:j + 2] == '/*':
+                    depth += 1
+                    j += 2
+                elif source[j:j + 2] == '*/':
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            for k in range(i, min(j, n)):
+                if out[k] != '\n':
+                    out[k] = ' '
+            i = j
+        elif c == '"':
+            if source[i:i + 3] == '"""':
+                j = source.find('"""', i + 3)
+                j = n if j < 0 else j + 3
+            else:
+                j = i + 1
+                while j < n:
+                    if source[j] == '\\':
+                        j += 2
+                        continue
+                    if source[j] == '"':
+                        j += 1
+                        break
+                    if source[j] == '\n':
+                        break
+                    j += 1
+            for k in range(i, min(j, n)):
+                if out[k] != '\n':
+                    out[k] = ' '
+            i = j
+        else:
+            i += 1
+    return ''.join(out)
+
+
+def _match_balanced(masked, start, open_c, close_c):
+    """Index just past the delimiter matching the opener at `start`, or None.
+    Call on masked source only (no strings/comments left to confuse it)."""
+    depth = 0
+    for i in range(start, len(masked)):
+        ch = masked[i]
+        if ch == open_c:
+            depth += 1
+        elif ch == close_c:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return None
+
+
+def _sheet_line(masked, offset):
+    return masked.count('\n', 0, offset) + 1
+
+
+def _button_end(masked, start):
+    """End index (exclusive) of the Button starting at `start`, or None.
+    Covers `Button { }`, `Button(action:) { }`, `Button("title") { }` and
+    `Button { } label: { }`."""
+    i = start + len('Button')
+    n = len(masked)
+    while i < n and masked[i] in ' \t\n':
+        i += 1
+    if i >= n:
+        return None
+    if masked[i] == '(':
+        end = _match_balanced(masked, i, '(', ')')
+        if end is None:
+            return None
+        i = end
+        while i < n and masked[i] in ' \t\n':
+            i += 1
+        if i < n and masked[i] == '{':
+            return _match_balanced(masked, i, '{', '}')
+        return end
+    if masked[i] == '{':
+        end = _match_balanced(masked, i, '{', '}')
+        if end is None:
+            return None
+        i = end
+        while i < n and masked[i] in ' \t\n':
+            i += 1
+        if masked[i:i + 6] == 'label:':
+            i += 6
+            while i < n and masked[i] in ' \t\n':
+                i += 1
+            if i < n and masked[i] == '{':
+                return _match_balanced(masked, i, '{', '}')
+        return end
+    return None
+
+
+_sheet_files = sorted((root / 'ios/Modula').rglob('*.swift'))
+
+# (a) Inline detents: the sizing choice lives in ModulaSheet.swift only.
+for p in _sheet_files:
+    if p.name == SHEET_HOME:
+        continue
+    masked = _mask_swift(p.read_text())
+    for m in re.finditer(r'\.presentationDetents\(', masked):
+        sheet_violations.append(
+            f'Sheet boundary (report-only): inline .presentationDetents( outside ModulaSheet.swift: '
+            f'{p.relative_to(root)}:{_sheet_line(masked, m.start())}')
+
+# (b) Hand-drawn grabbers: Capsule().frame(width: 36-46, height: 5), same
+# line or a `.fill(...)` chain away. The width band is the grabber family
+# (ModulaSheet.swift:60 documents the folded 36 pt one); other Capsule
+# frames (dividers, mascots) are not grabbers and are left alone.
+_GRABBER_FRAME = re.compile(r'\.frame\(\s*width:\s*(?:3[6-9]|4[0-6])\s*,\s*height:\s*5(?:\.0)?\s*\)')
+for p in _sheet_files:
+    if p.name == SHEET_HOME:
+        continue
+    masked_lines = _mask_swift(p.read_text()).split('\n')
+    for idx, line in enumerate(masked_lines):
+        if 'Capsule()' not in line:
+            continue
+        window = '\n'.join(masked_lines[idx:idx + 6])
+        m = _GRABBER_FRAME.search(window)
+        if not m:
+            continue
+        frame_offset = window[:m.start()].count('\n')
+        chain_ok = True
+        for j in range(idx + 1, idx + frame_offset + 1):
+            stripped = masked_lines[j].strip()
+            if stripped and not stripped.startswith('.'):
+                chain_ok = False
+        if frame_offset and not masked_lines[idx + frame_offset].strip().startswith('.'):
+            chain_ok = False
+        if chain_ok:
+            sheet_violations.append(
+                f'Sheet boundary (report-only): hand-drawn Capsule grabber outside ModulaSheet.swift '
+                f'(use ModulaSheetHandle): {p.relative_to(root)}:{idx + frame_offset + 1}')
+
+# (c) ModulaPageTitle trailing closures: no bare plus circle, no button
+# other than ModulaCloseButton / .modulaPrimary. `.modulaPrimary\b` (not a
+# substring test) so `Color.modulaPrimaryFill` — the white + circle's fill —
+# does NOT count as the shared primary style.
+_PLUS_IMAGE = re.compile(r'Image\(systemName:\s*"plus"\)')
+_BUTTON = re.compile(r'\bButton\s*[\({]')
+_CLOSE_BUTTON = re.compile(r'\bModulaCloseButton\b')
+_PRIMARY_STYLE = re.compile(r'\.modulaPrimary\b')
+for p in _sheet_files:
+    code = p.read_text()
+    masked = _mask_swift(code)
+    for m in re.finditer(r'\bModulaPageTitle\s*\(', masked):
+        call_end = _match_balanced(masked, m.end() - 1, '(', ')')
+        if call_end is None:
+            continue
+        j = call_end
+        while j < len(masked) and masked[j] in ' \t\n':
+            j += 1
+        if j >= len(masked) or masked[j] != '{':
+            continue
+        close_end = _match_balanced(masked, j, '{', '}')
+        if close_end is None:
+            continue
+        trailing = code[j:close_end]
+        trailing_masked = masked[j:close_end]
+        title_line = _sheet_line(masked, m.start())
+        problems = []
+        pm = _PLUS_IMAGE.search(trailing)
+        if pm:
+            problems.append(f'bare Image(systemName: "plus") circle at line '
+                            f'{title_line + trailing.count(chr(10), 0, pm.start())}')
+        for bm in _BUTTON.finditer(trailing_masked):
+            bend = _button_end(trailing_masked, bm.start())
+            if bend is None:
+                continue
+            button_text = trailing[bm.start():bend]
+            if _CLOSE_BUTTON.search(button_text) or _PRIMARY_STYLE.search(button_text):
+                continue
+            problems.append(f'Button that is not ModulaCloseButton / .modulaPrimary at line '
+                            f'{title_line + trailing_masked.count(chr(10), 0, bm.start())}')
+        if problems:
+            sheet_violations.append(
+                f'Sheet boundary (report-only): ModulaPageTitle trailing closure with non-shared action '
+                f'({"; ".join(problems)}): {p.relative_to(root)}:{title_line}')
+
+print(f'Sheet boundary report (report-only, shared-sheet step 0): {len(sheet_violations)} violation(s)')
+for item in sheet_violations:
+    print(f'  - {item}')
+print('Sheet boundary report complete (report-only; does not fail the build)')
+
 assert not violations, '\n'.join(violations)
 print('Native/runtime ownership boundaries passed')
