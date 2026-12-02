@@ -179,41 +179,47 @@ struct HomeView: View {
             }
             // Search + Activity + Messages share one glass capsule (Create moved to the
             // "What's on your mind?" composer card on the page).
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Search", systemImage: "magnifyingglass") {
-                    app.navigation.open(.search(.root(nil)))
-                    HapticEngine.shared.play(.navigation)
-                }
-                .accessibilityIdentifier("home.search")
-                Button {
-                    app.navigation.select(.activity)
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    Image(systemName: "bell")
-                        .overlay(alignment: .topTrailing) {
-                            if let count = app.activity.state(for: .all).unreadCount, count > 0 {
-                                ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
-                                    .scaleEffect(0.7)
-                                    .offset(x: 6, y: -6)
+            ToolbarItem(placement: .topBarTrailing) {
+                ModulaHeaderActionGroup {
+                    Button {
+                        app.navigation.open(.search(.root(nil)))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel("Search")
+                    .accessibilityIdentifier("home.search")
+                    Button {
+                        app.navigation.select(.activity)
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        Image(systemName: "bell")
+                            .overlay(alignment: .topTrailing) {
+                                if let count = app.activity.state(for: .all).unreadCount, count > 0 {
+                                    ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
+                                        .scaleEffect(0.7)
+                                        .offset(x: 6, y: -6)
+                                }
                             }
-                        }
-                }
-                .accessibilityLabel("Activity")
-                .accessibilityIdentifier("home.activity")
-                Button {
-                    app.navigation.push(.messages(.inbox))
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    Image(systemName: "message")
-                        .overlay(alignment: .topTrailing) {
-                            if let count = app.messaging.accountUnreadCount, count > 0 {
-                                ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
-                                    .scaleEffect(0.7)
-                                    .offset(x: 6, y: -6)
+                    }
+                    .accessibilityLabel("Activity")
+                    .accessibilityIdentifier("home.activity")
+                    Button {
+                        app.navigation.push(.messages(.inbox))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        Image(systemName: "message")
+                            .overlay(alignment: .topTrailing) {
+                                if let count = app.messaging.accountUnreadCount, count > 0 {
+                                    ModulaUnreadIndicator(count: max(count, 1), tone: .accent, maximum: 9).accessibilityHidden(true)
+                                        .scaleEffect(0.7)
+                                        .offset(x: 6, y: -6)
+                                }
                             }
-                        }
+                    }
+                    .accessibilityLabel(messagesAccessibilityLabel)
+                    .accessibilityIdentifier("home.messages")
                 }
-                .accessibilityLabel(messagesAccessibilityLabel)
             }
         }
         .task(id: mode) {
