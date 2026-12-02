@@ -212,7 +212,11 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             }
             .font(.subheadline.weight(selected ? .semibold : .medium))
             .foregroundStyle(segment.isEnabled ? Color.primary : Color.secondary)
-            .padding(.horizontal, compact ? 10 : 14)
+            // Compact tabs are icon-only rails on narrow phones: 5 pt keeps
+            // five icons inside the ~199 pt slot beside the Posts toggle on a
+            // 375 pt phone (measured SE: 202 pt of content at 10 pt, Saved cut
+            // off past the slot edge; ~152 pt at 5 pt). Wider tabs keep 14 pt.
+            .padding(.horizontal, compact ? 5 : 14)
             .frame(maxWidth: scrolling ? nil : .infinity, minHeight: compact ? 32 : 36)
             .background {
                 if selected {
