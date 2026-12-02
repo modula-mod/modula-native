@@ -17,6 +17,11 @@ final class Round60Tests: XCTestCase {
         XCTAssertEqual(CallHeaderButtons.cell, 40)
     }
 
+    /// The shared header group standardises on the same 40 pt cell.
+    func testSharedHeaderActionGroupCellIs40() {
+        XCTAssertEqual(ModulaHeaderActionGroup.cell, 40)
+    }
+
     func testReactionAccessibilityLabels() {
         let mine = MessageReaction(emoji: "👍", count: 1, mine: true)
         XCTAssertEqual(MessageReactionsRow.accessibilityLabel(mine), "Your 👍 reaction")

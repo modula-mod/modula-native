@@ -179,6 +179,7 @@
 		C11D7B0B13F8243B07F10A44 /* ComposerServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */; };
 		C14CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */; };
 		C16FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift */; };
+		C16FA2EE1AB23C72883DE0F5 /* ModulaHeaderActionGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06FA2EE1AB23C72883DE0F5 /* ModulaHeaderActionGroup.swift */; };
 		3255EBE1D2AAA002CF54E311 /* ModulaChromeKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 507D434B3255EBE1D2AAA002 /* ModulaChromeKit.swift */; };
 		E10D878678BB29171537E410 /* ModulaPolishIntegration.swift in Sources */ = {isa = PBXBuildFile; fileRef = E00D878678BB29171537E410 /* ModulaPolishIntegration.swift */; };
 		E1F95CDB2C2504B6A2FBC88D /* ModulaPolishKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0F95CDB2C2504B6A2FBC88D /* ModulaPolishKit.swift */; };
@@ -895,6 +896,7 @@
 		C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerServices.swift; path = Core/Composer/ComposerServices.swift; sourceTree = "<group>"; };
 		C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaComposerMediaPanel.swift; path = DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift; sourceTree = "<group>"; };
 		C06FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaGlass.swift; path = DesignSystem/Glass/ModulaGlass.swift; sourceTree = "<group>"; };
+		C06FA2EE1AB23C72883DE0F5 /* ModulaHeaderActionGroup.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaHeaderActionGroup.swift; path = DesignSystem/Glass/ModulaHeaderActionGroup.swift; sourceTree = "<group>"; };
 		507D434B3255EBE1D2AAA002 /* ModulaChromeKit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaChromeKit.swift; path = DesignSystem/Glass/ModulaChromeKit.swift; sourceTree = "<group>"; };
 		E00D878678BB29171537E410 /* ModulaPolishIntegration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPolishIntegration.swift; path = Features/SystemIntegration/ModulaPolishIntegration.swift; sourceTree = "<group>"; };
 		E0F95CDB2C2504B6A2FBC88D /* ModulaPolishKit.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaPolishKit.swift; path = DesignSystem/Polish/ModulaPolishKit.swift; sourceTree = "<group>"; };
@@ -1995,6 +1997,7 @@
 				C01D7B0B13F8243B07F10A44 /* ComposerServices.swift */,
 				C04CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift */,
 				C06FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift */,
+				C06FA2EE1AB23C72883DE0F5 /* ModulaHeaderActionGroup.swift */,
 				507D434B3255EBE1D2AAA002 /* ModulaChromeKit.swift */,
 				E00D878678BB29171537E410 /* ModulaPolishIntegration.swift */,
 				E0F95CDB2C2504B6A2FBC88D /* ModulaPolishKit.swift */,
@@ -2944,6 +2947,7 @@
 				C11D7B0B13F8243B07F10A44 /* ComposerServices.swift in Sources */,
 				C14CDCC3ACCE8BD216B3782A /* ModulaComposerMediaPanel.swift in Sources */,
 				C16FA2EE1AB23C72883DE0F4 /* ModulaGlass.swift in Sources */,
+				C16FA2EE1AB23C72883DE0F5 /* ModulaHeaderActionGroup.swift in Sources */,
 				3255EBE1D2AAA002CF54E311 /* ModulaChromeKit.swift in Sources */,
 				E10D878678BB29171537E410 /* ModulaPolishIntegration.swift in Sources */,
 				E1F95CDB2C2504B6A2FBC88D /* ModulaPolishKit.swift in Sources */,

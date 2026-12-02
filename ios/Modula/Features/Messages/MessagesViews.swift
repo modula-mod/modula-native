@@ -225,7 +225,7 @@ struct ConversationListView: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     // Round 61: circle · ••• · + read as ONE glass group (same cells as the chat header).
-                    HStack(spacing: 0) {
+                    ModulaHeaderActionGroup {
                         if !circle.isEmpty {
                             Button {
                                 HapticEngine.shared.play(.selection)
@@ -235,11 +235,7 @@ struct ConversationListView: View {
                             } label: {
                                 // A single glyph: the overlapping avatar stack read as a broken "AN P6" pill.
                                 Image(systemName: circleOpen ? "person.2.fill" : "person.2")
-                                    .font(.body.weight(.semibold))
-                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .accessibilityLabel(circleOpen ? "Hide your circle" : "Show your circle")
                             .accessibilityIdentifier("messages.circle.toggle")
                         }
@@ -283,9 +279,6 @@ struct ConversationListView: View {
                                 }
                             } label: {
                                 Image(systemName: "ellipsis")
-                                    .font(.body.weight(.semibold))
-                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
-                                    .contentShape(Rectangle())
                             }
                             .disabled(selectedIDs.isEmpty)
                             .accessibilityLabel("Actions for selected chats")
@@ -294,18 +287,12 @@ struct ConversationListView: View {
                                 inboxOptionsMenu
                             } label: {
                                 Image(systemName: "ellipsis")
-                                    .font(.body.weight(.semibold))
-                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
-                                    .contentShape(Rectangle())
                             }
                             .accessibilityLabel("Inbox options")
                             .accessibilityIdentifier("messages.inbox.menu")
                             if !selecting { inboxCreateMenu }
                         }
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Color.primary)
-                    .modifier(ChatHeaderGlassGroup())
                 }
             }
             // Round 61: select mode swaps the dock for a Read · Pin · Mute · Archive bar.
@@ -2119,13 +2106,9 @@ struct ConversationView: View {
                         EmptyView()
                     } else {
                         // One Liquid Glass capsule: Call, Video, Options (thin dividers, no separate circles).
-                        HStack(spacing: 0) {
+                        ModulaHeaderActionGroup {
                             if showsCallButtons {
                                 CallHeaderButtons(conversationID: conversationID, showsVideo: true)
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.14))
-                                    .frame(width: 1, height: 16)
-                                    .accessibilityHidden(true)
                             }
                             Menu {
                                 Section {
@@ -2152,16 +2135,10 @@ struct ConversationView: View {
                                 }
                             } label: {
                                 Image(systemName: "ellipsis")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(Color.primary)
-                                    .frame(width: CallHeaderButtons.cell, height: CallHeaderButtons.cell)
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             .accessibilityLabel("Chat options")
                             .accessibilityIdentifier("messages.conversation.info")
                         }
-                        .modifier(ChatHeaderGlassGroup())
                     }
                 }
             }
@@ -8031,20 +8008,6 @@ enum InboxSwipeAction: String, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self { case .readToggle: "checkmark.message"; case .pin: "pin"; case .mute: "bell.slash"; case .archive: "archivebox" }
-    }
-}
-
-
-/// Round 60: the conversation's trailing phone + options buttons as one glass group. On iOS 26
-/// the toolbar draws a single shared glass capsule around the item; earlier systems get the
-/// same capsule from `modulaGlass`, so neither shows a bare glyph beside a separate circle.
-struct ChatHeaderGlassGroup: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content
-        } else {
-            content.modulaGlass(in: Capsule(), interactive: true)
-        }
     }
 }
 

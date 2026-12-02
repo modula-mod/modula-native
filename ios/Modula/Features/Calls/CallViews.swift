@@ -883,7 +883,7 @@ struct CallVideoView: UIViewRepresentable {
 /// enabled for this build's protocol; otherwise nothing is drawn (no disabled placeholder).
 struct CallHeaderButtons: View {
     /// Round 60: one cell size for every glyph in the chat header's glass group.
-    static let cell: CGFloat = 40
+    static let cell: CGFloat = ModulaHeaderActionGroup.cell
     let conversationID: String
     /// When false, only the voice-call button is shown (video lives in the thread overflow).
     var showsVideo = true
@@ -902,10 +902,7 @@ struct CallHeaderButtons: View {
     }
 
     private var headerGlyphDivider: some View {
-        Rectangle()
-            .fill(Color.primary.opacity(0.14))
-            .frame(width: 1, height: 16)
-            .accessibilityHidden(true)
+        ModulaHeaderActionDivider()
     }
 
     private func button(symbol: String, label: String, kind: CallMediaKind) -> some View {
