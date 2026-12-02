@@ -325,6 +325,8 @@ enum SavedRoute: Hashable { case root, posts, modules, links }
 enum CollectionsRoute: Hashable { case root, collection(String) }
 enum DraftsRoute: Hashable { case root, posts, inMail, stories }
 
+enum FeedsRoute: Hashable { case list, feed(String) }
+
 enum AppRoute: Hashable {
     case boot
     case auth(AuthRoute)
@@ -354,11 +356,13 @@ enum AppRoute: Hashable {
     case community(CommunityRoute)
     /// Board: the widget console (t240u).
     case board
+    case feeds(FeedsRoute)
 
     var tab: AppTab? {
         switch self {
         case .home: .home
         case .discover, .search: .discover
+        case .feeds: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
         case .profile, .me, .saved, .collections, .drafts: .profile
@@ -451,6 +455,10 @@ enum RouteParser {
             return .command
         case "board":
             return p.count == 1 ? .board : nil
+        case "feeds":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .feeds(.list) }
+            return validID(p[1]) ? .feeds(.feed(p[1])) : nil
         case "saved":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .saved(.root) }
@@ -706,6 +714,8 @@ enum RouteSerializer {
             case .collection(let id): "/collections/\(id)"
             }
         case .board: "/board"
+        case .feeds(let route):
+            switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
         case .drafts(let route):
             switch route {
             case .root: "/drafts"

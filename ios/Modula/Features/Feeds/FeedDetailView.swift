@@ -1,0 +1,371 @@
+import SwiftUI
+
+// One feed timeline (design section 4). Items reuse the cards that exist:
+// PostCard for posts, the Discover rows for topics, modules, people and
+// media, the Reels viewer for video. No new card types in phase 1.
+struct FeedDetailView: View {
+    @Environment(AppEnvironment.self) private var app
+    let feedID: String
+
+    private var feed: ModulaFeed? { app.feeds.feed(id: feedID) }
+    private var state: FeedDetailState { app.feeds.detailState(for: feedID) }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                if let feed {
+                    detailHeader(feed)
+                }
+                switch state.loadState {
+                case .loading where state.items.isEmpty:
+                    ProgressView()
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 40)
+                        .accessibilityIdentifier("feeds.detail.loading")
+                case .failed(let message) where state.items.isEmpty:
+                    ModulaErrorState(message: message) {
+                        Task { await app.feeds.refreshFeed(feedID) }
+                    }
+                    .padding(.top, 40)
+                    .accessibilityIdentifier("feeds.detail.error")
+                case _ where state.items.isEmpty:
+                    if app.feeds.myFeedsState == .loaded, feed == nil {
+                        ModulaErrorState(message: "This feed does not exist.") {}
+                            .padding(.top, 40)
+                            .accessibilityIdentifier("feeds.detail.missing")
+                    } else {
+                        ModulaEmptyState(
+                            title: "Nothing here yet.",
+                            message: "New posts will show up here.",
+                            symbol: "rectangle.stack"
+                        )
+                        .padding(.top, 28)
+                        .accessibilityIdentifier("feeds.detail.empty")
+                    }
+                default:
+                    timeline
+                }
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, 24)
+        }
+        .modulaCanvas()
+        .modulaSoftScrollEdge()
+        .navigationTitle(feed?.title ?? "Feed")
+        .task {
+            await app.feeds.loadMyFeedsIfNeeded()
+            await app.feeds.loadFeedIfNeeded(feedID)
+        }
+        .refreshable {
+            await app.feeds.refreshMyFeeds()
+            await app.feeds.refreshFeed(feedID)
+        }
+        .onChange(of: state.items) { _, items in
+            // Keep engagement consistent when returning to a post: the
+            // canonical Post Detail reads the same store.
+            app.postActions.ingest(items.compactMap { item in
+                if case .post(let post) = item.payload { return post }
+                return nil
+            })
+        }
+        .overlay(alignment: .bottom) {
+            if let message = app.feeds.actionError {
+                ModulaErrorBanner(message: message, identifier: "feeds.detail.banner") {
+                    app.feeds.clearActionError()
+                }
+            }
+        }
+        .accessibilityIdentifier("feeds.detail.\(feedID)")
+    }
+
+    private func detailHeader(_ feed: ModulaFeed) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                Image(systemName: feed.symbol)
+                    .font(.title3)
+                    .foregroundStyle(app.appearance.liveAccent)
+                    .frame(width: 48, height: 48)
+                    .background(Circle().fill(app.appearance.liveAccent.opacity(0.12)))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(feed.title)
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Feed by \(feed.author)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                likeButton(feed)
+                pinButton(feed)
+            }
+            if !feed.description.isEmpty {
+                Text(feed.description)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if let likeLabel = feed.likeCountLabel {
+                Text(likeLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func likeButton(_ feed: ModulaFeed) -> some View {
+        Button {
+            guardSignedIn {
+                Task { await app.feeds.toggleLike(feed) }
+                HapticEngine.shared.play(.selection)
+            }
+        } label: {
+            Label(feed.liked ? "Liked" : "Like", systemImage: feed.liked ? "heart.fill" : "heart")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(feed.liked ? .red : .primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(app.feeds.likeBusyID == feed.id)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel(feed.liked ? "Unlike \(feed.title)" : "Like \(feed.title)")
+        .accessibilityIdentifier("feeds.detail.\(feed.id).like")
+    }
+
+    private func pinButton(_ feed: ModulaFeed) -> some View {
+        Button {
+            guardSignedIn {
+                Task { await app.feeds.togglePin(feed) }
+                HapticEngine.shared.play(.selection)
+            }
+        } label: {
+            Label(feed.pinned ? "Pinned" : "Pin feed", systemImage: feed.pinned ? "pin.fill" : "pin")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(app.feeds.pinBusyID == feed.id)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel(feed.pinned ? "Unpin \(feed.title)" : "Pin \(feed.title)")
+        .accessibilityIdentifier("feeds.detail.\(feed.id).pin")
+    }
+
+    private func guardSignedIn(_ action: () -> Void) {
+        if app.auth.isSignedIn {
+            action()
+        } else {
+            app.navigation.requestAuthentication(returningTo: .feeds(.feed(feedID)))
+            HapticEngine.shared.play(.navigation)
+        }
+    }
+
+    private var timeline: some View {
+        LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(state.items, id: \.stableID) { item in
+                FeedItemRow(item: item, feedID: feedID)
+                    .onAppear {
+                        if item.stableID == state.items.last?.stableID {
+                            Task { await app.feeds.loadMoreFeed(feedID) }
+                        }
+                    }
+            }
+            if state.loadState == .loadingMore {
+                ProgressView()
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 12)
+            }
+        }
+    }
+}
+
+struct FeedItemRow: View {
+    @Environment(AppEnvironment.self) private var app
+    let item: FeedItem
+    let feedID: String
+
+    var body: some View {
+        switch item.payload {
+        case .post(let post):
+            PostCard(
+                post: post,
+                isOwnPost: post.author?.id == app.auth.account?.accountId,
+                onOpenPost: { openPost(post) },
+                onOpenAuthor: { openAuthor(post) },
+                onLike: {
+                    if !post.liked { ModulaMascotEvent.post(.like) }
+                    Task { await app.postActions.toggleLike(post) }
+                },
+                onComment: { openPost(post) },
+                onRepost: {
+                    ModulaMascotEvent.post(.repost)
+                    Task { await app.postActions.toggleRepost(post) }
+                },
+                onSave: {
+                    if !post.saved { ModulaMascotEvent.post(.save) }
+                    Task { await app.postActions.toggleSave(post) }
+                },
+                onShare: {
+                    ModulaMascotEvent.post(.share)
+                    PostSharing.send(post, app: app)
+                },
+                onOpenMedia: { _ in openPost(post) },
+                onOpenModule: { module in
+                    app.navigation.push(.productHub(.module(module.id, .overview)))
+                    HapticEngine.shared.play(.navigation)
+                },
+                style: .immersive
+            )
+            .accessibilityIdentifier("feeds.item.\(item.stableID)")
+        case .reel(let reel):
+            FeedReelRow(reel: reel)
+                .accessibilityIdentifier("feeds.item.\(item.stableID)")
+        case .topic(let topic):
+            Button {
+                app.navigation.open(.search(.section(.topics, topic.query)))
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "flame.fill")
+                        .foregroundStyle(.orange)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(Color.orange.opacity(0.12)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(topic.label).font(.body.weight(.semibold)).lineLimit(1)
+                        if let count = topic.postCountLabel {
+                            Text(count).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .accessibilityIdentifier("feeds.item.\(item.stableID)")
+        case .featuredModule(let featured):
+            Button {
+                Task {
+                    if let product = await app.feeds.resolveModule(featured) {
+                        app.navigation.push(.productHub(.module(product.id, .overview)))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "shippingbox.fill")
+                        .foregroundStyle(app.appearance.liveAccent)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(app.appearance.liveAccent.opacity(0.12)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(featured.name).font(.body.weight(.semibold)).lineLimit(1)
+                        if let status = featured.status {
+                            Text(status).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .accessibilityIdentifier("feeds.item.\(item.stableID)")
+        case .profile(let person):
+            DiscoverPersonRow(
+                person: person,
+                followBusy: app.discover.followBusyID == person.id,
+                onOpen: {
+                    app.navigation.push(.profile(person.routeID, .overview))
+                    HapticEngine.shared.play(.navigation)
+                },
+                onFollow: { handleFollow(person) }
+            )
+            .accessibilityIdentifier("feeds.item.\(item.stableID)")
+        case .media(let media):
+            DiscoverMediaPreview(media: media)
+                .accessibilityIdentifier("feeds.item.\(item.stableID)")
+        }
+    }
+
+    private func openPost(_ post: SocialPost) {
+        app.postActions.ingest(post)
+        app.navigation.push(.post(post.id, .root))
+        HapticEngine.shared.play(.navigation)
+    }
+
+    private func openAuthor(_ post: SocialPost) {
+        guard let author = post.author else { return }
+        let routeID = author.handle.isEmpty ? author.id : author.handle
+        app.navigation.push(.profile(routeID, .overview))
+        HapticEngine.shared.play(.navigation)
+    }
+
+    private func handleFollow(_ person: DiscoverPerson) {
+        if !app.auth.isSignedIn {
+            app.navigation.requestAuthentication(returningTo: .profile(person.routeID, .overview))
+            HapticEngine.shared.play(.navigation)
+            return
+        }
+        Task {
+            if person.isFollowing {
+                await app.discover.unfollow(person)
+            } else {
+                _ = await app.discover.follow(person, signedIn: true)
+            }
+        }
+    }
+}
+
+struct FeedReelRow: View {
+    @Environment(AppEnvironment.self) private var app
+    let reel: Reel
+
+    var body: some View {
+        Button {
+            app.reels.ingest(seed: [reel])
+            app.navigation.push(.reels(.reel(reel.id)))
+            HapticEngine.shared.play(.navigation)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    if let url = reel.media?.posterURL ?? reel.media?.url {
+                        ModulaDownsampledImage(url: url, pointSize: 160)
+                            .frame(width: 72, height: 96)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.secondary.opacity(0.2))
+                            .frame(width: 72, height: 96)
+                    }
+                    Image(systemName: "play.fill")
+                        .foregroundStyle(.white)
+                        .shadow(radius: 4)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(reel.caption ?? "Reel")
+                        .font(.body.weight(.semibold))
+                        .lineLimit(2)
+                    Text(reel.creator.displayName)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let duration = reel.durationLabel {
+                        Text(duration)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+    }
+}
