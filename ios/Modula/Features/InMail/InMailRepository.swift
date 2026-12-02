@@ -111,10 +111,14 @@ actor GreenfieldInMailRepository: InMailRepository {
     func reply(thread: InMailThreadID, body: String) async throws -> InMailMessage {
         guard capabilities.reply else { throw APIError.unavailable("Couldn't send message.") }
         let started = Date()
+        // One Idempotency-Key per submit, generated here so the 401 retry
+        // inside `authenticated` reuses it. A parallel server change honours
+        // the key on the replies route; until then the header is ignored.
         let value: JSONValue = try await client.authenticatedJSON(
             "POST",
             path: InMailBackendCapabilities.Paths.reply(thread),
-            body: .object(["body": .string(body)])
+            body: .object(["body": .string(body)]),
+            idempotencyKey: UUID().uuidString
         )
         log(op: "reply", id: thread, started: started)
         if let message = InMailPayloadDecoder.message(value["message"] ?? value, viewerID: nil) { return message }

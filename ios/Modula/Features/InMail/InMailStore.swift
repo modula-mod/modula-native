@@ -20,6 +20,10 @@ final class InMailStore {
     private(set) var messages: [InMailThreadID: [InMailMessage]] = [:]
     private(set) var threadState: [InMailThreadID: MessagingLoadState] = [:]
     var replyDrafts: [InMailThreadID: String] = [:]
+    /// Threads with a reply in flight. A second tap while a reply is sending
+    /// is a no-op: without this, two taps 85 ms apart each posted their own
+    /// message (2026-12-02 double-send — one tap, two "Hi"s, two SENT jobs).
+    private(set) var replyingIDs: Set<InMailThreadID> = []
     private(set) var actionError: String?
 
     // MARK: - Folders (server migration 106)
@@ -461,22 +465,38 @@ final class InMailStore {
         }
     }
 
+    /// True while a reply to `id` is in flight; the composer binds `sending:`
+    /// to this so the send button disables and shows a spinner.
+    func isReplying(to id: InMailThreadID) -> Bool { replyingIDs.contains(id) }
+
     func reply(to id: InMailThreadID) async {
         let text = (replyDrafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        guard !replyingIDs.contains(id) else { return }
         guard capabilities.reply else {
             actionError = "Couldn't send message."
             return
         }
+        replyingIDs.insert(id)
+        defer { replyingIDs.remove(id) }
+        // Clear the draft before the await (like chat): a second tap then
+        // finds nothing to send even if it races past the in-flight guard,
+        // and the field empties immediately instead of inviting a
+        // "did it register?" re-tap.
+        replyDrafts[id] = ""
         HapticEngine.shared.play(.lightImpact)
         do {
             let message = try await repository.reply(thread: id, body: text)
             var items = messages[id] ?? []
             items.append(message)
             messages[id] = items
-            replyDrafts[id] = ""
             HapticEngine.shared.play(.success)
         } catch {
+            // Keep the text so the user can retry without retyping — but
+            // only if the user hasn't typed something new mid-flight.
+            if (replyDrafts[id] ?? "").isEmpty {
+                replyDrafts[id] = text
+            }
             actionError = "Couldn't send message."
             HapticEngine.shared.play(.failure)
         }

@@ -603,6 +603,7 @@ struct InMailThreadView: View {
                 text: replyBinding,
                 prompt: "Write a reply",
                 enabled: app.inMail.capabilities.reply,
+                sending: app.inMail.isReplying(to: threadID),
                 showsAttachmentButton: false,
                 onSend: { Task { await app.inMail.reply(to: threadID) } }
             )

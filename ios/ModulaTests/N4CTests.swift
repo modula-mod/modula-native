@@ -2578,6 +2578,65 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(sent?.totalRecipients, 2)
     }
 
+    /// Regression test for the 2026-12-02 double-send: one tap on reply sent
+    /// "Hi" twice (two messages 85 ms apart, two SENT jobs). A second
+    /// submission while the first is still in flight must be a no-op, so the
+    /// repository sees exactly one call.
+    func testReplyDuplicateSubmissionSendsOnce() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 300_000_000
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        let first = Task { await store.reply(to: "t1") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(store.isReplying(to: "t1"))
+        // Second tap while the first is still in flight: no second POST.
+        await store.reply(to: "t1")
+        await first.value
+        XCTAssertFalse(store.isReplying(to: "t1"))
+        XCTAssertEqual(fake.replyCalls, 1)
+        XCTAssertEqual(fake.replyBodies, ["Hi"])
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.replyDrafts["t1"], "")
+    }
+
+    /// The in-flight guard is per thread: replies to different threads do
+    /// not block each other.
+    func testReplyToDifferentThreadsNotBlocked() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 200_000_000
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hello one"
+        store.replyDrafts["t2"] = "Hello two"
+        async let first: Void = store.reply(to: "t1")
+        async let second: Void = store.reply(to: "t2")
+        await first
+        await second
+        XCTAssertEqual(fake.replyCalls, 2)
+        XCTAssertEqual(Set(fake.replyBodies), ["Hello one", "Hello two"])
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.messages["t2"]?.count, 1)
+    }
+
+    /// A failed reply restores the draft so the user can retry, and clears
+    /// the in-flight flag so the retry is allowed.
+    func testReplyFailureRestoresDraftAndClearsInFlight() async {
+        let fake = FakeInMailRepository()
+        fake.replyError = APIError.invalidResponse
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        await store.reply(to: "t1")
+        XCTAssertFalse(store.isReplying(to: "t1"))
+        XCTAssertEqual(store.replyDrafts["t1"], "Hi")
+        XCTAssertEqual(store.messages["t1"]?.count ?? 0, 0)
+        XCTAssertEqual(store.actionError, "Couldn't send message.")
+        fake.replyError = nil
+        await store.reply(to: "t1")
+        XCTAssertEqual(fake.replyCalls, 2)
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.replyDrafts["t1"], "")
+    }
+
     func testExternalDraftPersistsFields() {
         let record = PersistedInMailDraft(
             id: "inmail-primary", toHandle: "", subject: "Hi", body: "Hello", lastEdited: Date(),
@@ -2624,6 +2683,12 @@ final class FakeInMailRepository: InMailRepository {
     var deletedFolderIDs: [InMailFolderID] = []
     var sendError: Error?
     var lastSentDraft: InMailDraft?
+    var replyCalls = 0
+    var replyBodies: [String] = []
+    var replyError: Error?
+    /// When > 0, `reply` waits this long before answering, so tests can
+    /// observe (and re-tap during) an in-flight reply.
+    var replyDelayNanoseconds: UInt64 = 0
 
     func cached() async -> InMailPage? { page.items.isEmpty ? nil : page }
 
@@ -2646,7 +2711,11 @@ final class FakeInMailRepository: InMailRepository {
     }
 
     func reply(thread: InMailThreadID, body: String) async throws -> InMailMessage {
-        InMailMessage(id: "reply", subject: nil, body: body, sender: MessagingFixtures.me, createdAt: Date(), isOwn: true)
+        replyCalls += 1
+        replyBodies.append(body)
+        if let replyError { throw replyError }
+        if replyDelayNanoseconds > 0 { try? await Task.sleep(nanoseconds: replyDelayNanoseconds) }
+        return InMailMessage(id: "reply", subject: nil, body: body, sender: MessagingFixtures.me, createdAt: Date(), isOwn: true)
     }
 
     func folders() async throws -> InMailFolderList {
