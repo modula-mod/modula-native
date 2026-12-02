@@ -2075,7 +2075,34 @@ private struct ModulaLinkPeek: View {
 /// tracker rule list compiles once in the background.
 @MainActor
 enum ModulaBrowserWarmup {
-    static let sharedStore: WKWebsiteDataStore = .nonPersistent()
+    /// UserDefaults key behind Settings → Links → "Keep browsing data".
+    /// The settings toggle (`@AppStorage` with this same key) and this
+    /// accessor must stay in sync — `BrowserCacheSwitchTests` asserts the value.
+    static let keepBrowsingDataDefaultsKey = "settings.links.keepBrowsingData"
+
+    /// The private store: in-memory only, nothing written to disk.
+    /// Today's behaviour, and the default while the switch is off.
+    static let privateStore: WKWebsiteDataStore = .nonPersistent()
+
+    /// The persistent store: cookies and cached pages written to disk, shared
+    /// across launches. Used only while the switch is on. Created once and
+    /// kept, so turning the switch back on finds the data it left behind.
+    static let persistentStore: WKWebsiteDataStore = .default()
+
+    /// Whether the persistent-cache switch is on. Read live from UserDefaults
+    /// on every access, so a toggle applies to the next browser open without
+    /// a relaunch — and the choice survives relaunches, because it IS the
+    /// persisted setting.
+    static var persistentCacheEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: keepBrowsingDataDefaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: keepBrowsingDataDefaultsKey) }
+    }
+
+    /// The store new browser opens (and the speculative preload) use.
+    /// Resolved per call, so the switch takes effect for the next open, not
+    /// for a page already open. The shared process pool is unaffected:
+    /// pool ≠ store — toggling never respawns the WebContent process.
+    static var sharedStore: WKWebsiteDataStore { persistentCacheEnabled ? persistentStore : privateStore }
     /// One process pool for every browser web view in the app. A fresh
     /// WKWebViewConfiguration gets its own default pool — i.e. its own cold
     /// WebContent process on every browser open — so every browser
@@ -2086,8 +2113,8 @@ enum ModulaBrowserWarmup {
     private static var warmed = false
 
     /// The single way to build a browser web view configuration: shared process
-    /// pool + shared non-persistent store. The data store is unchanged by the
-    /// shared-pool work (private by default; the persistent-cache switch is separate).
+    /// pool + the current shared store (private by default; persistent while
+    /// Settings → Links → "Keep browsing data" is on).
     static func makeConfiguration() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.processPool = sharedProcessPool
@@ -2099,12 +2126,18 @@ enum ModulaBrowserWarmup {
     /// Test seam: asserts the warm view really runs in the shared pool.
     static var warmedViewProcessPool: WKProcessPool? { warmView?.configuration.processPool }
 
-    /// Settings → Links → "Clear browsing data": history, cookies/caches of this session's
-    /// shared store, and remembered per-site text sizes.
+    /// Settings → Links → "Clear browsing data": history, remembered per-site
+    /// text sizes, and website data from BOTH stores. Toggling the switch off
+    /// never wipes the persistent store by itself — its data stays on disk
+    /// (and comes back if the switch is turned on again) until this runs.
+    /// So this is the escape hatch in either mode: in private mode it clears
+    /// this session's store, and it also erases anything the persistent
+    /// store still holds from when the switch was on.
     static func clearBrowsingData() async {
         ModulaBrowserHistory.clear()
         UserDefaults.standard.removeObject(forKey: "browser.siteZoom.v1")
-        await sharedStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        await privateStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        await persistentStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
 
     static func warm() {
