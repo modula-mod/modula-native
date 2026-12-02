@@ -2304,6 +2304,59 @@ final class InMailDomainTests: XCTestCase {
             "Work is empty"
         )
         XCTAssertNil(InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("f-1"), category: nil), query: ""))
+
+    // MARK: - A3 quote parser
+
+    func testQuoteParserSplitsGmailQuote() {
+        let body = "Sounds good — see you then.\n\nOn Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:\n> Hi\n>\n> — Ms Joy"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "Sounds good — see you then.")
+        XCTAssertEqual(parsed.quote?.header, "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:")
+        XCTAssertEqual(parsed.quote?.lines, ["Hi", "", "— Ms Joy"])
+    }
+
+    func testQuoteParserLeavesBodyWithoutQuoteUntouched() {
+        let body = "Hi — just checking the reply lands in the same thread."
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, body)
+        XCTAssertNil(parsed.quote)
+    }
+
+    func testQuoteParserIgnoresQuotedLinesWithoutHeader() {
+        // Code-ish bodies carry `> ` lines with no "On … wrote:" header:
+        // they are not a quote and must not collapse.
+        let body = "Here's the diff:\n> - old line\n> + new line\nLooks right to me."
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, body)
+        XCTAssertNil(parsed.quote)
+    }
+
+    func testQuoteParserIgnoresHeaderWithoutQuotedLines() {
+        let body = "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:\nHi there"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, body)
+        XCTAssertNil(parsed.quote)
+    }
+
+    func testQuoteParserNestsOneLevel() {
+        let body = "See below.\n\nOn Mon, 30 Nov 2026 at 09:00, Ms Joy <msjoy.andre@gmail.com> wrote:\n> Original note\n>> Nested reply\n> Back to the first level"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "See below.")
+        XCTAssertEqual(parsed.quote?.lines, ["Original note", "> Nested reply", "Back to the first level"])
+    }
+
+    func testQuoteParserHandlesQuoteOnlyBody() {
+        let body = "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:\n> Hi"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "")
+        XCTAssertEqual(parsed.quote?.lines, ["Hi"])
+    }
+
+    func testQuoteParserHandlesAppleMailHeader() {
+        let body = "Agreed.\n\nOn Dec 1, 2026, at 2:56 PM, Andrei milea wrote:\n> Hi"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "Agreed.")
+        XCTAssertNotNil(parsed.quote)
     }
 
     func testFolderNameValidationAndColourParsing() {

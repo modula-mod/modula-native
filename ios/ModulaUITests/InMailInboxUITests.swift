@@ -86,6 +86,33 @@ final class InMailInboxUITests: XCTestCase {
         XCTAssertTrue(firstRow.label.contains("Has attachments"), "First fixture thread carries an attachment, got: \(firstRow.label)")
     }
 
+    /// A3: the "Testing again" thread renders as message cards with the
+    /// Gmail quote collapsed by default; expanding shows the quoted text.
+    /// Only the latest own message shows "Sent" (the older own send does
+    /// not); the failed send keeps its error line.
+    func testThreadQuoteCollapsesAndExpands() throws {
+        let (_, firstRow) = try openInbox()
+        firstRow.tap()
+        let quoteToggle = app.buttons["inmail.thread.quote.toggle"]
+        XCTAssertTrue(quoteToggle.waitForExistence(timeout: 30), "Thread did not load the quoted message")
+        XCTAssertEqual(quoteToggle.label, "Show quoted text", "Quote must start collapsed")
+        let quoteHeader = "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:"
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", quoteHeader)).count, 0, "Quoted text must be hidden while collapsed")
+        // Exactly one "Sent" row: the latest own message only. Count distinct
+        // frames, not raw matches: the combined status row and its inner label
+        // share a frame and label, so XCUI matches that one row twice.
+        let sent = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sent"))
+        let sentFrames = Set(sent.allElementsBoundByIndex.map(\.frame))
+        print("PROBE Sent matches: \(sent.count) distinct frames: \(sentFrames.count) — \(sentFrames)")
+        XCTAssertEqual(sentFrames.count, 1, "Only the latest own message shows its send status")
+        // The failed send keeps its error line.
+        let failedFrames = Set(app.staticTexts.matching(NSPredicate(format: "label == %@", "Couldn't send message.")).allElementsBoundByIndex.map(\.frame))
+        XCTAssertEqual(failedFrames.count, 1, "Failed send must keep its error line")
+        quoteToggle.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", quoteHeader)).firstMatch.waitForExistence(timeout: 10), "Quoted text did not expand")
+        XCTAssertEqual(quoteToggle.label, "Hide quoted text")
+    }
+
     /// A2: the category row is the shared segmented control in scrolling
     /// mode — every category reachable by tap (the control auto-scrolls the
     /// selection into view), and the selection follows the tap. Fixture mode

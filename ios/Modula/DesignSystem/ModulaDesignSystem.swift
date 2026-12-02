@@ -1058,7 +1058,11 @@ struct ModulaBadge: View {
     }
     private var foreground: Color { style == .filled ? .white : color }
 }
-struct ModulaCard<Content: View>: View { @ViewBuilder var content: Content; @Environment(AppEnvironment.self) private var app; @Environment(\.colorScheme) private var scheme; var body: some View { content.padding(ModulaSpacing.md * app.appearance.density.spacingScale).frame(maxWidth: .infinity, alignment: .leading).background(ModulaPalette.resolve(app.appearance, scheme: scheme).surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous)).overlay(RoundedRectangle(cornerRadius: radius).stroke(.primary.opacity(ModulaLayout.hairlineOpacity))).accessibilityElement(children: .contain) }; private var radius: Double { switch app.appearance.interfaceShape { case .soft: ModulaRadius.large; case .balanced: ModulaRadius.balanced; case .precise: ModulaRadius.small } } }
+/// THE card: palette surface, hairline stroke, density-aware padding, shape-aware radius.
+/// `tint` is an optional faint wash over the surface (A3: own In-Mail messages read
+/// slightly tinted against incoming ones — the only tinted use so far; default nil keeps
+/// every existing card exactly as it was).
+struct ModulaCard<Content: View>: View { @ViewBuilder var content: Content; var tint: Color? = nil; @Environment(AppEnvironment.self) private var app; @Environment(\.colorScheme) private var scheme; init(tint: Color? = nil, @ViewBuilder content: () -> Content) { self.tint = tint; self.content = content() }; var body: some View { content.padding(ModulaSpacing.md * app.appearance.density.spacingScale).frame(maxWidth: .infinity, alignment: .leading).background { ZStack { ModulaPalette.resolve(app.appearance, scheme: scheme).surface; if let tint { tint.opacity(0.07) } }.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }.overlay(RoundedRectangle(cornerRadius: radius).stroke(.primary.opacity(ModulaLayout.hairlineOpacity))).accessibilityElement(children: .contain) }; private var radius: Double { switch app.appearance.interfaceShape { case .soft: ModulaRadius.large; case .balanced: ModulaRadius.balanced; case .precise: ModulaRadius.small } } }
 
 private struct ModulaCanvasModifier: ViewModifier {
     @Environment(AppEnvironment.self) private var app

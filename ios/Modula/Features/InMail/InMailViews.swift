@@ -453,9 +453,13 @@ struct InMailThreadView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 header
-                ForEach(app.inMail.messages[threadID] ?? []) { message in
-                    article(message)
-                    Divider().opacity(0.35)
+                ForEach(threadMessages) { message in
+                    InMailMessageCard(
+                        message: message,
+                        showSendStatus: message.id == latestOwnMessageID || message.sendStatus == .failed
+                    ) { attachment in
+                        viewingAttachment = InMailViewableAttachment(attachment: attachment)
+                    }
                 }
                 reply
             }
@@ -502,6 +506,13 @@ struct InMailThreadView: View {
 
     private var thread: InMailThread? { app.inMail.thread(id: threadID) }
 
+    private var threadMessages: [InMailMessage] { app.inMail.messages[threadID] ?? [] }
+
+    /// The latest own message is the only one that shows its send status —
+    /// five "✓ Sent" rows in a row are noise (A3). A failed send keeps its
+    /// red error line wherever it sits (that is load-bearing, not noise).
+    private var latestOwnMessageID: InMailMessageID? { threadMessages.last(where: \.isOwn)?.id }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(thread?.subject ?? "In-Mail")
@@ -534,67 +545,6 @@ struct InMailThreadView: View {
         return names.joined(separator: ", ")
     }
 
-    private func article(_ message: InMailMessage) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(message.senderDisplayName)
-                        .font(.subheadline.weight(.semibold))
-                    if let external = message.externalSender {
-                        Text(external.address)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-                if message.isExternal {
-                    Text("External")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
-                        .foregroundStyle(.secondary)
-                }
-                Text(ConversationRow.relative(message.createdAt))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            // Plain text only in v1 — no HTML rendering, no remote images.
-            Text(message.body)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-            if let status = message.sendStatus {
-                sendStatusRow(status: status, error: message.sendError)
-            }
-            if message.totalAttachmentCount > 0 {
-                InMailAttachmentList(message: message) { attachment in
-                    viewingAttachment = InMailViewableAttachment(attachment: attachment)
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(message.senderDisplayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
-    }
-
-    /// Delivery state of an outbound send-as message (DESIGN.md §3).
-    /// Queued means the API accepted it and the worker will send it;
-    /// failed carries the user-facing reason, never a credential or SMTP
-    /// transcript.
-    private func sendStatusRow(status: InMailSendStatus, error: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Label(status.label, systemImage: status == .failed ? "exclamationmark.circle" : status == .sent ? "checkmark.circle" : "clock")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(status == .failed ? .red : .secondary)
-            if status == .failed, let error {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(status == .failed && error != nil ? "\(status.label): \(error!)" : status.label)
-    }
-
     private var reply: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text("Reply")
@@ -616,6 +566,154 @@ struct InMailThreadView: View {
             get: { app.inMail.replyDrafts[threadID] ?? "" },
             set: { app.inMail.replyDrafts[threadID] = $0 }
         )
+    }
+}
+
+/// One message as a full-width card (D1: mail is not chat — cards, not
+/// bubbles). Sender row with avatar/initials, body, collapsed quote,
+/// attachments, send status. Own messages carry a faint accent tint over
+/// the shared card surface; incoming ones are the plain surface.
+/// The sender + body read as one VoiceOver element (as before); the quote
+/// toggle, attachments and send status stay separately reachable.
+private struct InMailMessageCard: View {
+    let message: InMailMessage
+    let showSendStatus: Bool
+    let onOpenAttachment: (ModulaAttachment) -> Void
+
+    private var parsed: InMailParsedBody { InMailQuoteParser.parse(message.body) }
+
+    var body: some View {
+        ModulaCard(tint: message.isOwn ? Color.accentColor : nil) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    senderRow
+                    // Plain text only in v1 — no HTML rendering, no remote images.
+                    if !parsed.main.isEmpty {
+                        Text(parsed.main)
+                            .font(.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(message.senderDisplayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
+                if let quote = parsed.quote {
+                    InMailQuoteBlock(quote: quote)
+                }
+                if showSendStatus, let status = message.sendStatus {
+                    sendStatusRow(status: status, error: message.sendError)
+                }
+                if message.totalAttachmentCount > 0 {
+                    InMailAttachmentList(message: message, onOpen: onOpenAttachment)
+                }
+            }
+        }
+    }
+
+    private var senderRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            avatar
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message.senderDisplayName)
+                    .font(.subheadline.weight(.semibold))
+                if let external = message.externalSender {
+                    Text(external.address)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if message.isExternal {
+                Text("External")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("External mail")
+            }
+            Text(ConversationRow.relative(message.createdAt))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Leading avatar: the real photo for internal participants, an initials
+    /// circle for external senders (never a profile lookup), per D2/A1.
+    @ViewBuilder
+    private var avatar: some View {
+        if let external = message.externalSender {
+            ModulaAvatar(initials: external.initials, size: 32, name: external.display)
+        } else {
+            ModulaAvatar(initials: message.sender.initials, url: message.sender.avatarURL, size: 32, name: message.sender.displayName)
+        }
+    }
+
+    /// Delivery state of an outbound send-as message (DESIGN.md §3).
+    /// Queued means the API accepted it and the worker will send it;
+    /// failed carries the user-facing reason, never a credential or SMTP
+    /// transcript.
+    private func sendStatusRow(status: InMailSendStatus, error: String?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(status.label, systemImage: status == .failed ? "exclamationmark.circle" : status == .sent ? "checkmark.circle" : "clock")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(status == .failed ? .red : .secondary)
+            if status == .failed, let error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(status == .failed && error != nil ? "\(status.label): \(error!)" : status.label)
+    }
+}
+
+/// A Gmail-style quote, collapsed by default (D3): muted text behind a
+/// left rule, one tap to expand. The plain-text body is untouched — only
+/// the rendering changes. Reduce Motion expands without animation.
+private struct InMailQuoteBlock: View {
+    let quote: InMailQuote
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
+                HapticEngine.shared.play(.selection)
+            } label: {
+                Label(expanded ? "Hide quoted text" : "Show quoted text", systemImage: expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("inmail.thread.quote.toggle")
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(quote.header)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(quote.lines.enumerated()), id: \.offset) { _, line in
+                        if line.hasPrefix(">") {
+                            // Nested one level: the extra rule is an indent.
+                            Text(String(line.dropFirst()).trimmingCharacters(in: .whitespaces))
+                                .padding(.leading, 8)
+                        } else {
+                            Text(line)
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.4))
+                        .frame(width: 2)
+                }
+                .accessibilityIdentifier("inmail.thread.quote.body")
+            }
+        }
     }
 }
 

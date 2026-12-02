@@ -316,6 +316,74 @@ struct InMailMessage: Identifiable, Hashable, Sendable {
     var sendError: String? = nil
 }
 
+/// A Gmail-shaped quoted block inside a plain-text body, split out by
+/// `InMailQuoteParser` so the thread view can render it collapsed.
+/// `lines` have one `>` level stripped; a line that still starts with `>`
+/// is a quote-within-a-quote (nested one level, then stops — no recursion).
+struct InMailQuote: Equatable, Sendable {
+    var header: String
+    var lines: [String]
+}
+
+/// A plain-text body split into its new text and its quoted history.
+/// `quote` is nil when the body carries no Gmail-shaped quote.
+struct InMailParsedBody: Equatable, Sendable {
+    var main: String
+    var quote: InMailQuote?
+}
+
+/// Splits a Gmail-shaped quote out of a plain-text body (A3).
+/// The shape is an "On <date>, <name> <address> wrote:" line followed by
+/// `> `-prefixed lines. Only the rendering changes — the stored body is
+/// untouched, and a body with no such shape parses to itself.
+/// Deliberately narrow: `> ` lines with no "On … wrote:" header (code,
+/// diffs, pasted text) are NOT a quote and stay in the main text.
+enum InMailQuoteParser {
+    static func parse(_ body: String) -> InMailParsedBody {
+        let lines = body.components(separatedBy: "\n")
+        for index in lines.indices {
+            guard isQuoteHeader(lines[index]) else { continue }
+            var end = index + 1
+            var quoted: [String] = []
+            while end < lines.count {
+                let line = lines[end]
+                if line.hasPrefix(">") {
+                    quoted.append(stripOneLevel(line))
+                    end += 1
+                } else if line.trimmingCharacters(in: .whitespaces).isEmpty,
+                          end + 1 < lines.count, lines[end + 1].hasPrefix(">") {
+                    // Blank line inside the quote (some clients emit a bare
+                    // empty line instead of `>`); keep it only when another
+                    // quoted line follows, so trailing blanks end the quote.
+                    quoted.append("")
+                    end += 1
+                } else {
+                    break
+                }
+            }
+            guard !quoted.isEmpty else { continue }
+            let main = (Array(lines[..<index]) + Array(lines[end...]))
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return InMailParsedBody(main: main, quote: InMailQuote(header: lines[index], lines: quoted))
+        }
+        return InMailParsedBody(main: body, quote: nil)
+    }
+
+    /// "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:"
+    /// (Gmail) or "On Dec 1, 2026, at 2:56 PM, Andrei milea wrote:" (Apple Mail).
+    private static func isQuoteHeader(_ line: String) -> Bool {
+        line.hasPrefix("On ") && line.hasSuffix("wrote:") && line.count > 12
+    }
+
+    /// Strips one `>` level: "> Hi" -> "Hi", ">> Hi" -> "> Hi", ">" -> "".
+    private static func stripOneLevel(_ line: String) -> String {
+        var rest = line.dropFirst()
+        if rest.hasPrefix(" ") { rest = rest.dropFirst() }
+        return String(rest)
+    }
+}
+
 struct InMailDraft: Equatable, Sendable {
     var toHandle: String = ""
     var subject: String = ""
