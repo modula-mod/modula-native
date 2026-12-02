@@ -2046,6 +2046,7 @@ struct ProductHubView: View {
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @AppStorage("modula.productHub.layout") private var layoutRaw = ProductHubLayout.story.rawValue
     @State private var query = ""
+    @State private var isSearchPresented = false
     @State private var categoryFilter: String?
     @State private var segment = ProductHubSpaceSegment.discover
 
@@ -2099,58 +2100,69 @@ struct ProductHubView: View {
         .environment(\.modulaHeroScope, "hub.\(String(describing: route))")
         .navigationTitle("Product Hub")
         .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $query, prompt: "Search Product Hub")
-        .modulaMinimizedSearchToolbar()
+        .searchable(text: $query, isPresented: $isSearchPresented, prompt: "Search Product Hub")
         .modulaSidebarTrigger()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Section("Library") {
-                        Button("Installed", systemImage: "checkmark.circle") {
-                            app.navigation.open(.productHub(.collection(.installed)))
-                        }
-                        Button("Updates", systemImage: "arrow.triangle.2.circlepath") {
-                            app.navigation.open(.productHub(.collection(.updates)))
-                        }
+                // Search first, options last: the search entry is an explicit
+                // button here, not the system-minimised search icon — the system
+                // icon sat after the menu in the same capsule with no separator.
+                ModulaHeaderActionGroup {
+                    Button {
+                        isSearchPresented = true
+                    } label: {
+                        Image(systemName: "magnifyingglass")
                     }
-                    Section("Layout") {
-                        ForEach(ProductHubLayout.allCases) { item in
-                            Button {
-                                layoutRaw = item.rawValue
-                                HapticEngine.shared.play(.selection)
-                            } label: {
-                                if layout == item {
-                                    Label(item.title, systemImage: "checkmark")
-                                } else {
-                                    Text(item.title)
-                                }
+                    .accessibilityLabel("Search Product Hub")
+                    .accessibilityIdentifier("product-hub.search")
+                    Menu {
+                        Section("Library") {
+                            Button("Installed", systemImage: "checkmark.circle") {
+                                app.navigation.open(.productHub(.collection(.installed)))
                             }
-                            .accessibilityIdentifier("product-hub.layout.\(item.rawValue)")
+                            Button("Updates", systemImage: "arrow.triangle.2.circlepath") {
+                                app.navigation.open(.productHub(.collection(.updates)))
+                            }
                         }
+                        Section("Layout") {
+                            ForEach(ProductHubLayout.allCases) { item in
+                                Button {
+                                    layoutRaw = item.rawValue
+                                    HapticEngine.shared.play(.selection)
+                                } label: {
+                                    if layout == item {
+                                        Label(item.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(item.title)
+                                    }
+                                }
+                                .accessibilityIdentifier("product-hub.layout.\(item.rawValue)")
+                            }
+                        }
+                        Section("Manage") {
+                            Button("Module Settings", systemImage: "gearshape") {
+                                app.navigation.open(.settings(.modules(.root)))
+                            }
+                        }
+                        Section("Developers") {
+                            Button("Developer Studio", systemImage: "hammer") {
+                                app.navigation.open(.developer(.studio))
+                            }
+                            .accessibilityIdentifier("product-hub.developer-studio")
+                            Button("Create Module", systemImage: "plus.square.on.square") {
+                                app.navigation.open(.developer(.studio))
+                            }
+                            .accessibilityIdentifier("product-hub.create-module")
+                            Button("Web Studio", systemImage: "safari") {
+                                app.openDeveloperStudio()
+                            }
+                            .accessibilityIdentifier("product-hub.web-studio")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
                     }
-                    Section("Manage") {
-                        Button("Module Settings", systemImage: "gearshape") {
-                            app.navigation.open(.settings(.modules(.root)))
-                        }
-                    }
-                    Section("Developers") {
-                        Button("Developer Studio", systemImage: "hammer") {
-                            app.navigation.open(.developer(.studio))
-                        }
-                        .accessibilityIdentifier("product-hub.developer-studio")
-                        Button("Create Module", systemImage: "plus.square.on.square") {
-                            app.navigation.open(.developer(.studio))
-                        }
-                        .accessibilityIdentifier("product-hub.create-module")
-                        Button("Web Studio", systemImage: "safari") {
-                            app.openDeveloperStudio()
-                        }
-                        .accessibilityIdentifier("product-hub.web-studio")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
+                    .accessibilityLabel("Product Hub menu")
                 }
-                .accessibilityLabel("Product Hub menu")
             }
         }
         .accessibilityIdentifier("product-hub")
@@ -2159,7 +2171,7 @@ struct ProductHubView: View {
             if case .collection(.installed) = route { segment = .installed }
             if case .collection(.updates) = route { segment = .updates }
             if case .category(let kind) = route { categoryFilter = kind }
-            if case .search(let text) = route, query.isEmpty, let text { query = text }
+            if case .search(let text) = route, query.isEmpty, let text { query = text; isSearchPresented = true }
         }
     }
 
