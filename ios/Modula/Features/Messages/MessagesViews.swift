@@ -2262,6 +2262,11 @@ struct ConversationView: View {
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                    // The iOS 26 toolbar measured this Text at zero width (avatar
+                    // showed, name never did, with room to spare): take the ideal
+                    // width, capped so long group titles still truncate.
+                    .frame(maxWidth: 180, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
                     .layoutPriority(1)
             }
             .contentShape(Rectangle())
