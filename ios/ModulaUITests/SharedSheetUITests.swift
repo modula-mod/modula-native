@@ -1,7 +1,7 @@
 import XCTest
 
 /// Shared-sheet step 1: the catalog Sheets lab presents the v2 component and
-/// sizes to its content. Screenshots land in $SHARED_SHEET_SHOTS when set.
+/// sizes to its content. Screenshots land in /tmp/sheet-s1-shots and as xcresult attachments.
 /// Reduce Motion is seeded from the shell before the run
 /// (`simctl spawn <udid> defaults write com.apple.Accessibility ReduceMotion -bool true`);
 /// the test then verifies the sheet still presents and dismisses.
@@ -33,8 +33,38 @@ final class SharedSheetUITests: XCTestCase {
         XCTAssertTrue(sheetElement(app).waitForExistence(timeout: 10), "sheet presents")
     }
 
+    /// The sheet's container: the `Other` element whose frame is the sheet
+    /// itself. The `modula.sheet` identifier propagates to every child of the
+    /// sheet root, so `sheetElement` resolves to the drag-indicator capsule
+    /// (34.6 x 4.8 pt) — never the sheet. The container is the smallest
+    /// `Other` that contains the capsule and is shorter than the screen (the
+    /// full-screen `Other`s are app chrome). On iOS 27 it is inset 8 pt on
+    /// each side, and a `.medium` sheet renders ~14 pt taller than the
+    /// detent (drag-zone / safe-area chrome), which the `.form` assertion's
+    /// tolerance absorbs.
+    private func sheetContainer(_ app: XCUIApplication) -> XCUIElement {
+        let handle = sheetElement(app).frame
+        let screen = screenHeight(app)
+        let candidates = app.descendants(matching: .other).allElementsBoundByIndex.filter {
+            $0.frame.height > 100 && $0.frame.height < screen && $0.frame.contains(handle)
+        }
+        return candidates.first ?? sheetElement(app)
+    }
+
+    /// Sheet height from the container's frame, after the sheet settles: the
+    /// measured `.content` detent animates in from the medium fallback, so
+    /// the container moves for the first second.
     private func sheetHeight(_ app: XCUIApplication) -> CGFloat {
-        sheetElement(app).frame.height
+        var last = sheetContainer(app).frame.minY
+        let deadline = Date().addingTimeInterval(6)
+        while Date() < deadline {
+            usleep(400_000)
+            let container = sheetContainer(app)
+            let now = container.frame.minY
+            if abs(now - last) <= 1 { return container.frame.height }
+            last = now
+        }
+        return sheetContainer(app).frame.height
     }
 
     private func screenHeight(_ app: XCUIApplication) -> CGFloat {
@@ -65,9 +95,15 @@ final class SharedSheetUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Present sheet"].waitForExistence(timeout: 10), "back on the lab")
     }
 
+    /// Screenshot to a fixed /tmp path (xcodebuild does not propagate the
+    /// shell environment into the UI test runner, so an env-var directory
+    /// never arrives) and as an attachment in the xcresult.
     private func shot(_ name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["SHARED_SHEET_SHOTS"] else { return }
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        let shot = XCUIScreen.main.screenshot()
+        add(XCTAttachment(screenshot: shot))
+        let dir = "/tmp/sheet-s1-shots"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? shot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
     }
 
     /// Default sizing (.content): the sheet is shorter than half height — no void —
@@ -95,7 +131,7 @@ final class SharedSheetUITests: XCTestCase {
         openSheetsLab(app)
         selectSizing(app, "Form")
         presentSheet(app)
-        XCTAssertEqual(sheetHeight(app), screenHeight(app) * 0.5, accuracy: 12, "form opens at medium")
+        XCTAssertEqual(sheetHeight(app), screenHeight(app) * 0.5, accuracy: 20, "form opens at medium")
         shot("sheet-form")
         dismissSheet(app)
     }
