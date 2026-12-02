@@ -100,28 +100,30 @@ struct NodusChatView: View {
                     .accessibilityLabel("Conversations")
                     .accessibilityIdentifier("nodus.chat.conversations")
             }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Menu {
-                    Button("New Chat", systemImage: "plus") { Task { await model.newConversation() } }
-                    Button("Rename", systemImage: "pencil") {
-                        renameText = model.activeConversation?.title ?? ""
-                        showingRename = true
+            ToolbarItem(placement: .topBarTrailing) {
+                ModulaHeaderActionGroup {
+                    Menu {
+                        Button("New Chat", systemImage: "plus") { Task { await model.newConversation() } }
+                        Button("Rename", systemImage: "pencil") {
+                            renameText = model.activeConversation?.title ?? ""
+                            showingRename = true
+                        }
+                        Button("Clear", systemImage: "eraser") { model.clear() }
+                            .disabled(model.messages.isEmpty)
+                        Button("Delete Chat", systemImage: "trash", role: .destructive) {
+                            confirmingDelete = true
+                        }
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("Chat actions")
+                    .accessibilityIdentifier("nodus.chat.actions")
+                    if presentation.showsDeveloperDiagnostics {
+                        ShareLink(item: app.nodusEvaluationStore.exportURL) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Export Nodus evaluations")
+                    } else {
+                        ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                     }
-                    Button("Clear", systemImage: "eraser") { model.clear() }
-                        .disabled(model.messages.isEmpty)
-                    Button("Delete Chat", systemImage: "trash", role: .destructive) {
-                        confirmingDelete = true
-                    }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("Chat actions")
-                .accessibilityIdentifier("nodus.chat.actions")
-                if presentation.showsDeveloperDiagnostics {
-                    ShareLink(item: app.nodusEvaluationStore.exportURL) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .accessibilityLabel("Export Nodus evaluations")
-                } else {
-                    ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                 }
             }
         }

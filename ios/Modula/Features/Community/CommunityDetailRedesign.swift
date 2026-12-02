@@ -666,7 +666,7 @@ struct CommunityDetailRedesignView: View {
     @ToolbarContentBuilder
     private var detailToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            HStack(spacing: ModulaSpacing.sm) {
+            ModulaHeaderActionGroup {
                 Button { app.navigation.push(.community(.poll)) } label: { Image(systemName: "chart.bar") }
                     .accessibilityLabel("Community polls")
                 if app.auth.isSignedIn {

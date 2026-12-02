@@ -400,7 +400,7 @@ struct CommunityLocalBuildersView: View {
     @ToolbarContentBuilder
     private var buildersToolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
-            HStack(spacing: ModulaSpacing.sm) {
+            ModulaHeaderActionGroup {
                 Button {
                     app.navigation.push(.community(.poll))
                 } label: {

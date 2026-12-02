@@ -2397,65 +2397,74 @@ struct BoardView: View {
                 .buttonStyle(.modulaPrimary)
                 .accessibilityIdentifier("board.done")
             } else {
-                Menu {
-                    Button("Add Widget", systemImage: "plus.square.on.square") { showsGallery = true }
-                    Button("Edit Board", systemImage: "square.and.pencil") { startEditing() }
-                    Divider()
-                    Button("New Page", systemImage: "plus.rectangle.on.rectangle") {
-                        store.mutate { $0.pages.append(BoardPage(name: "Page \($0.pages.count + 1)", widgets: [])) }
-                        withAnimation(reduceMotion ? nil : .snappy) { page = store.layout.pages.count - 1 }
-                    }
-                    Button("Rename Page", systemImage: "character.cursor.ibeam") {
-                        pageName = store.layout.pages.indices.contains(page) ? store.layout.pages[page].name : ""
-                        renaming = true
-                    }
-                    if store.layout.pages.count > 1 {
-                        Button("Delete Page", systemImage: "trash", role: .destructive) {
-                            let index = page
-                            let before = store.layout
-                            let name = before.pages.indices.contains(index) ? before.pages[index].name : "Page"
-                            withAnimation(reduceMotion ? nil : .snappy) { page = max(0, index - 1) }
-                            store.mutate { if $0.pages.indices.contains(index) { $0.pages.remove(at: index) } }
-                            // New: a deleted page (and every widget on it) can be brought back.
-                            offerLayoutUndo("“\(name)” deleted", symbol: "trash", snapshot: before, page: index)
-                        }
-                    }
-                    Divider()
-                    Menu("Wallpaper", systemImage: "photo.artframe") {
-                        Button("Choose Wallpaper…", systemImage: "rectangle.on.rectangle") { showsWallpaperPicker = true }
+                ModulaHeaderActionGroup {
+                    Menu {
+                        Button("Add Widget", systemImage: "plus.square.on.square") { showsGallery = true }
+                        Button("Edit Board", systemImage: "square.and.pencil") { startEditing() }
                         Divider()
-                        Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
-                            Text("Spectral").tag("spectral")
-                            ForEach(ModulaMeshPalette.allCases) { palette in Text(palette.title).tag("mesh.\(palette.rawValue)") }
-                            ForEach(NatureWallpaperView.Kind.allCases, id: \.rawValue) { kind in
-                                Text(MessagesWallpaperTheme(rawValue: kind.rawValue)?.title ?? kind.rawValue.capitalized).tag(kind.rawValue)
+                        Button("New Page", systemImage: "plus.rectangle.on.rectangle") {
+                            store.mutate { $0.pages.append(BoardPage(name: "Page \($0.pages.count + 1)", widgets: [])) }
+                            withAnimation(reduceMotion ? nil : .snappy) { page = store.layout.pages.count - 1 }
+                        }
+                        Button("Rename Page", systemImage: "character.cursor.ibeam") {
+                            pageName = store.layout.pages.indices.contains(page) ? store.layout.pages[page].name : ""
+                            renaming = true
+                        }
+                        if store.layout.pages.count > 1 {
+                            Button("Delete Page", systemImage: "trash", role: .destructive) {
+                                let index = page
+                                let before = store.layout
+                                let name = before.pages.indices.contains(index) ? before.pages[index].name : "Page"
+                                withAnimation(reduceMotion ? nil : .snappy) { page = max(0, index - 1) }
+                                store.mutate { if $0.pages.indices.contains(index) { $0.pages.remove(at: index) } }
+                                // New: a deleted page (and every widget on it) can be brought back.
+                                offerLayoutUndo("“\(name)” deleted", symbol: "trash", snapshot: before, page: index)
                             }
-                            Text("None").tag("none")
                         }
                         Divider()
-                        BoardEffectsMenuPicker()
+                        Menu("Wallpaper", systemImage: "photo.artframe") {
+                            Button("Choose Wallpaper…", systemImage: "rectangle.on.rectangle") { showsWallpaperPicker = true }
+                            Divider()
+                            Picker("Wallpaper", selection: Binding(get: { store.layout.wallpaper }, set: { v in withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = v } } })) {
+                                Text("Spectral").tag("spectral")
+                                ForEach(ModulaMeshPalette.allCases) { palette in Text(palette.title).tag("mesh.\(palette.rawValue)") }
+                                ForEach(NatureWallpaperView.Kind.allCases, id: \.rawValue) { kind in
+                                    Text(MessagesWallpaperTheme(rawValue: kind.rawValue)?.title ?? kind.rawValue.capitalized).tag(kind.rawValue)
+                                }
+                                Text("None").tag("none")
+                            }
+                            Divider()
+                            BoardEffectsMenuPicker()
+                        }
+                        Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
+                        Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
+                            let before = store.layout
+                            let previousPage = page
+                            dragID = nil
+                            page = 0
+                            withAnimation(reduceMotion ? nil : .spring) { store.reset() }
+                            offerLayoutUndo("Board reset", symbol: "arrow.counterclockwise", snapshot: before, page: previousPage)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
                     }
-                    Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
-                    Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
-                        let before = store.layout
-                        let previousPage = page
-                        dragID = nil
-                        page = 0
-                        withAnimation(reduceMotion ? nil : .spring) { store.reset() }
-                        offerLayoutUndo("Board reset", symbol: "arrow.counterclockwise", snapshot: before, page: previousPage)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle").font(.body.weight(.semibold))
+                    .accessibilityLabel("Board options")
+                    .accessibilityIdentifier("board.menu")
+                    addWidgetButton
                 }
-                .accessibilityLabel("Board options")
-                .accessibilityIdentifier("board.menu")
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { showsGallery = true } label: { Image(systemName: "plus") }
-                .accessibilityLabel("Add widget")
-                .accessibilityIdentifier("board.add")
+        if editing {
+            ToolbarItem(placement: .topBarTrailing) { addWidgetButton }
         }
+    }
+
+    /// The "+" action, shared between the action group (at rest) and its own
+    /// trailing item while editing (when Done takes the group's place).
+    private var addWidgetButton: some View {
+        Button { showsGallery = true } label: { Image(systemName: "plus") }
+            .accessibilityLabel("Add widget")
+            .accessibilityIdentifier("board.add")
     }
 
     /// Toast with Undo that restores `snapshot` and returns to `page`.

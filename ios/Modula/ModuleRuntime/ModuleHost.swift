@@ -125,38 +125,38 @@ struct ModuleHost: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showsModuleInfo = true
-                } label: {
-                    Label("Info", systemImage: "info.circle")
+                ModulaHeaderActionGroup {
+                    Button { showsModuleInfo = true } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .accessibilityLabel("Info")
+                    .accessibilityIdentifier("module.host.info")
+                    Menu {
+                        Button("Module info", systemImage: "info.circle") { showsModuleInfo = true }
+                        Button("Close module", systemImage: "xmark") { app.navigation.close() }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                    }
+                    .accessibilityLabel("More")
+                    .accessibilityIdentifier("module.host.more")
+                    #if DEBUG
+                    if moduleDebugEnabled {
+                        Menu {
+                            Button("Lifecycle lab") { showLifecycleLab = true }
+                            Button("Use Light Appearance") { app.appearance.appearance = .light }
+                            Button("Use Dark Appearance") { app.appearance.appearance = .dark }
+                            Button("Use OLED Appearance") { app.appearance.appearance = .oled }
+                        } label: {
+                            Image(systemName: "ladybug")
+                                .font(.body)
+                                .foregroundStyle(ModulaColor.accent)
+                        }
+                        .accessibilityLabel("Module debug")
+                        .accessibilityIdentifier("module.host.debug")
+                    }
+                    #endif
                 }
-                .accessibilityIdentifier("module.host.info")
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Module info", systemImage: "info.circle") { showsModuleInfo = true }
-                    Button("Close module", systemImage: "xmark") { app.navigation.close() }
-                } label: {
-                    Label("More", systemImage: "ellipsis.circle")
-                }
-                .accessibilityIdentifier("module.host.more")
-            }
-            #if DEBUG
-            if moduleDebugEnabled { ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Lifecycle lab") { showLifecycleLab = true }
-                    Button("Use Light Appearance") { app.appearance.appearance = .light }
-                    Button("Use Dark Appearance") { app.appearance.appearance = .dark }
-                    Button("Use OLED Appearance") { app.appearance.appearance = .oled }
-                } label: {
-                    Image(systemName: "ladybug")
-                        .font(.body)
-                        .foregroundStyle(ModulaColor.accent)
-                }
-                .accessibilityLabel("Module debug")
-                .accessibilityIdentifier("module.host.debug")
-            } }
-            #endif
         }
         .sheet(isPresented: $showsModuleInfo) {
             NavigationStack {

@@ -267,17 +267,24 @@ struct ModulaPDFImmersiveReader: View {
                 .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modulaGlass(in: Capsule(), interactive: false)
-                ModulaGlassIconButton(title: "Search in document", systemImage: "magnifyingglass", size: 40) {
-                    withAnimation(motion) { showsSearch.toggle() }
-                    searchFocused = showsSearch
-                    if !showsSearch { model.clearSearch() }
-                }
-                .accessibilityIdentifier("pdf.reader.search")
-                ModulaGlassIconButton(title: model.isBookmarked ? "Remove bookmark" : "Bookmark page",
-                                      systemImage: model.isBookmarked ? "bookmark.fill" : "bookmark",
-                                      size: 40, tint: model.isBookmarked ? app.appearance.liveAccent : nil) { model.toggleBookmark() }
+                ModulaHeaderActionGroup(standalone: true) {
+                    Button {
+                        withAnimation(motion) { showsSearch.toggle() }
+                        searchFocused = showsSearch
+                        if !showsSearch { model.clearSearch() }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel("Search in document")
+                    .accessibilityIdentifier("pdf.reader.search")
+                    Button { model.toggleBookmark() } label: {
+                        Image(systemName: model.isBookmarked ? "bookmark.fill" : "bookmark")
+                    }
+                    .accessibilityLabel(model.isBookmarked ? "Remove bookmark" : "Bookmark page")
+                    .foregroundStyle(model.isBookmarked ? app.appearance.liveAccent : Color.primary)
                     .accessibilityIdentifier("pdf.reader.bookmark")
-                moreMenu
+                    moreMenu
+                }
             }
         }
     }
@@ -298,11 +305,7 @@ struct ModulaPDFImmersiveReader: View {
             Button("Save or share PDF", systemImage: "square.and.arrow.up") { shareItems = [model.url] }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: 40, height: 40)
-                .contentShape(Circle())
         }
-        .modulaGlass(in: Circle(), specular: true)
         .accessibilityLabel("More actions")
         .accessibilityIdentifier("pdf.reader.more")
     }

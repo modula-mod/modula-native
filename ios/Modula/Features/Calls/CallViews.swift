@@ -2573,7 +2573,7 @@ struct CallsKeypad: View {
         .padding(.bottom, handleMode ? 0 : CallsHomeView.barClearance + 8)
         // ⋯ and Add-to-Favourites sit in the navigation bar, level with Back.
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) { topBarItems }
+            ToolbarItem(placement: .topBarTrailing) { topBarItems }
         }
         .sheet(item: $speedDialDigit) { CallsSpeedDialPicker(digit: $0.id) }
         .sheet(isPresented: $showsPreferences) { CallsPreferencesSheet() }
@@ -2583,27 +2583,31 @@ struct CallsKeypad: View {
     }
 
     // Add to favourites (once a known person is typed) · options.
+    // One shared capsule: the star (only once a known person is typed) and
+    // the options menu, with a separator between them when both are present.
     @ViewBuilder private var topBarItems: some View {
-        if let id = matchedContact?.conversationID {
-            let on = app.calls.isFavourite(id)
-            Button {
-                app.calls.toggleFavourite(id)
-                app.navigation.flash(on ? "Removed from Favourites" : "Added to Favourites", symbol: "star")
+        ModulaHeaderActionGroup {
+            if let id = matchedContact?.conversationID {
+                let on = app.calls.isFavourite(id)
+                Button {
+                    app.calls.toggleFavourite(id)
+                    app.navigation.flash(on ? "Removed from Favourites" : "Added to Favourites", symbol: "star")
+                } label: {
+                    Image(systemName: on ? "star.fill" : "star")
+                }
+                .accessibilityLabel(on ? "Remove from Favourites" : "Add to Favourites")
+            }
+            Menu {
+                Toggle(isOn: $tones) { Label("Key Tones", systemImage: "speaker.wave.2") }
+                Button("Speed Dial & Call Settings", systemImage: "slider.horizontal.3") { showsPreferences = true }
+                if !local.recentDials.isEmpty {
+                    Button("Clear Recent Dials", systemImage: "clock.arrow.circlepath") { local.clearDials() }
+                }
             } label: {
-                Image(systemName: on ? "star.fill" : "star")
+                Image(systemName: "ellipsis")
             }
-            .accessibilityLabel(on ? "Remove from Favourites" : "Add to Favourites")
+            .accessibilityLabel("Keypad options")
         }
-        Menu {
-            Toggle(isOn: $tones) { Label("Key Tones", systemImage: "speaker.wave.2") }
-            Button("Speed Dial & Call Settings", systemImage: "slider.horizontal.3") { showsPreferences = true }
-            if !local.recentDials.isEmpty {
-                Button("Clear Recent Dials", systemImage: "clock.arrow.circlepath") { local.clearDials() }
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .accessibilityLabel("Keypad options")
     }
 
     private var display: some View {
