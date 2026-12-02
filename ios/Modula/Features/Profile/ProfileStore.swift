@@ -108,7 +108,13 @@ final class ProfileStore {
             // Overview preview only — not full posts pagination.
             var postsPageApplied = false
             if state.overviewPreviewPosts.isEmpty || !background {
-                if let page = try? await repository.posts(identity, handle: profile.handle, cursor: nil) {
+                let postsStarted = Date()
+                do {
+                    let page = try await repository.posts(identity, handle: profile.handle, cursor: nil)
+                    let postsElapsedMs = Int(Date().timeIntervalSince(postsStarted) * 1_000)
+                    ModulaLog.network.notice(
+                        "profile posts \(profile.handle, privacy: .public) → \(page.items.count, privacy: .public) items \(postsElapsedMs, privacy: .public)ms"
+                    )
                     state.overviewPreviewPosts = Array(page.items.prefix(3))
                     // Apply the fetched first page to the posts list instead of
                     // discarding it when the list is non-empty: the Posts tab
@@ -123,6 +129,26 @@ final class ProfileStore {
                     state.posts = posts
                     postsPageApplied = true
                     sessions[key] = state
+                } catch {
+                    // This was a silent `try?`: a throw left `posts` at `.idle`
+                    // with no items, no error and no retry, so the shelf rendered
+                    // "No posts yet" under a header count that said otherwise.
+                    // Log the outcome (os_log-visible) and surface `.failed` so
+                    // the shelf shows retry; a cancelled fetch stays `.idle`
+                    // (the task owner re-runs it).
+                    let postsElapsedMs = Int(Date().timeIntervalSince(postsStarted) * 1_000)
+                    let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+                    let detail = postsFetchErrorDetail(error)
+                    ModulaLog.network.error(
+                        "profile posts \(profile.handle, privacy: .public) failed \(cancelled ? "cancelled" : "error", privacy: .public) \(postsElapsedMs, privacy: .public)ms \(detail, privacy: .public)"
+                    )
+                    if !cancelled, state.posts.items.isEmpty {
+                        var posts = state.posts
+                        posts.loadState = .failed("Unable to load posts.")
+                        posts.lastError = "Unable to load posts."
+                        state.posts = posts
+                        sessions[key] = state
+                    }
                 }
             }
             let modules = await modulesFetch
@@ -178,6 +204,15 @@ final class ProfileStore {
         return false
     }
 
+    /// Short, safe detail for the posts-fetch os_log lines: the URLError code
+    /// for transport failures, the API status/code for rejections, the error
+    /// type otherwise. Never the raw error description (it can echo the URL).
+    private func postsFetchErrorDetail(_ error: Error) -> String {
+        if let urlError = error as? URLError { return "URLError \(urlError.code.rawValue)" }
+        if let apiError = error as? APIError { return apiError.diagnosticDescription }
+        return String(describing: type(of: error))
+    }
+
     func loadPostsIfNeeded(_ identity: ProfileIdentity, handle: String) async {
         let key = sessionKey(identity, handleHint: handle)
         var state = sessions[key] ?? ProfileSessionState()
@@ -191,8 +226,13 @@ final class ProfileStore {
         let hasContent = !state.posts.items.isEmpty
         state.posts.loadState = hasContent ? .refreshing : .loading
         sessions[key] = state
+        let started = Date()
         do {
             let page = try await repository.posts(identity, handle: handle, cursor: nil)
+            let elapsedMs = Int(Date().timeIntervalSince(started) * 1_000)
+            ModulaLog.network.notice(
+                "profile posts retry \(handle, privacy: .public) → \(page.items.count, privacy: .public) items \(elapsedMs, privacy: .public)ms"
+            )
             posts?.upsert(contentsOf: page.items)
             state.posts.items = page.items.map { posts?.resolved($0) ?? $0 }
             state.posts.nextCursor = page.nextCursor
@@ -202,7 +242,14 @@ final class ProfileStore {
             state.overviewPreviewPosts = Array(page.items.prefix(3))
             sessions[key] = state
         } catch {
+            let elapsedMs = Int(Date().timeIntervalSince(started) * 1_000)
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            let detail = postsFetchErrorDetail(error)
+            ModulaLog.network.error(
+                "profile posts retry \(handle, privacy: .public) failed \(cancelled ? "cancelled" : "error", privacy: .public) \(elapsedMs, privacy: .public)ms \(detail, privacy: .public)"
+            )
             state.posts.loadState = hasContent ? .loaded : .failed("Unable to load posts.")
+            if !hasContent { state.posts.lastError = "Unable to load posts." }
             sessions[key] = state
             if hasContent { actionError = "Unable to refresh posts." }
         }

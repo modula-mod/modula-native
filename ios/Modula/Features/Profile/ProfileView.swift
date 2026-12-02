@@ -364,53 +364,52 @@ struct ProfileView: View {
                 .accessibilityHidden(t < 0.5)
                 .accessibilityLabel(compactTitle)
             }
-            // Own profile: QR (My Code) and Edit get their own glass circles beside "…".
-            if profile != nil, isOwnProfile {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("My Modula Code", systemImage: "qrcode") {
-                        showsModulaCode = true
-                        HapticEngine.shared.play(.selection)
-                    }
-                    .accessibilityIdentifier("profile.qr.toolbar")
-                }
-                if #available(iOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Edit Profile", systemImage: "pencil") {
-                        openSection(.edit)
-                        HapticEngine.shared.play(.navigation)
-                    }
-                    .accessibilityIdentifier("profile.edit.toolbar")
-                }
-                if #available(iOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
-            }
+            // Own profile: QR and Edit share one capsule with "…" (was three
+            // separate glass circles with fixed spacers between them).
             if let profile {
                 ToolbarItem(placement: .topBarTrailing) {
-                    // Notes-style: a row of three icon actions on top, then grouped lists.
-                    Menu {
-                        let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: isOwnProfile), isOwn: isOwnProfile)
-                        if !menu.row.isEmpty {
-                            ControlGroup {
-                                ForEach(menu.row) { action in
-                                    moreMenuButton(action, profile: profile, short: true)
+                    ModulaHeaderActionGroup {
+                        if isOwnProfile {
+                            Button {
+                                showsModulaCode = true
+                                HapticEngine.shared.play(.selection)
+                            } label: {
+                                Image(systemName: "qrcode")
+                            }
+                            .accessibilityLabel("My Modula Code")
+                            .accessibilityIdentifier("profile.qr.toolbar")
+                            Button {
+                                openSection(.edit)
+                                HapticEngine.shared.play(.navigation)
+                            } label: {
+                                Image(systemName: "pencil")
+                            }
+                            .accessibilityLabel("Edit Profile")
+                            .accessibilityIdentifier("profile.edit.toolbar")
+                        }
+                        // Notes-style: a row of three icon actions on top, then grouped lists.
+                        Menu {
+                            let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: isOwnProfile), isOwn: isOwnProfile)
+                            if !menu.row.isEmpty {
+                                ControlGroup {
+                                    ForEach(menu.row) { action in
+                                        moreMenuButton(action, profile: profile, short: true)
+                                    }
                                 }
                             }
-                        }
-                        ForEach(menu.sections.indices, id: \.self) { index in
-                            Section {
-                                ForEach(menu.sections[index]) { action in
-                                    moreMenuButton(action, profile: profile, short: false)
+                            ForEach(menu.sections.indices, id: \.self) { index in
+                                Section {
+                                    ForEach(menu.sections[index]) { action in
+                                        moreMenuButton(action, profile: profile, short: false)
+                                    }
                                 }
                             }
+                        } label: {
+                            Image(systemName: "ellipsis")
                         }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                        .accessibilityLabel("More")
+                        .accessibilityIdentifier("profile.more")
                     }
-                    .accessibilityLabel("More")
-                    .accessibilityIdentifier("profile.more")
                 }
             }
         }
@@ -959,14 +958,34 @@ struct ProfileView: View {
         ))
         // No swipe-to-switch: horizontal gestures belong to post carousels / media; tabs switch by tap.
         .task(id: selected) {
-            guard selected == .modules else { return }
-            await app.profile.loadModulesIfNeeded(
-                identity,
-                handle: profile.handle,
-                featuredIDs: profile.featuredModuleIds,
-                catalogue: app.catalogue.products
-            )
+            switch selected {
+            case .posts, .media, .reels:
+                // The overview route's only posts fetch lived in `refresh()` as a
+                // silent `try?` — a throw left the shelf on "No posts yet" with no
+                // error and no retry, because the pushed route's section is
+                // `.overview` and `bootstrap()` only loads posts for `.posts`.
+                // The shelf now retries through `loadPostsIfNeeded`, which is a
+                // no-op once the first page has landed.
+                await app.profile.loadPostsIfNeeded(identity, handle: profile.handle)
+            case .modules:
+                await app.profile.loadModulesIfNeeded(
+                    identity,
+                    handle: profile.handle,
+                    featuredIDs: profile.featuredModuleIds,
+                    catalogue: app.catalogue.products
+                )
+            case .replies, .saved, .liked:
+                break
+            }
         }
+    }
+
+    /// Grid ↔ list swap: crossfade + rise (opacity only under Reduce Motion).
+    private var gridListTransition: AnyTransition {
+        ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
+            insertion: .opacity.combined(with: .offset(y: 10)),
+            removal: .opacity
+        )
     }
 
     private func postsShelf(_ profile: ModulaProfile, mediaOnly: Bool, videoOnly: Bool = false) -> some View {
@@ -979,6 +998,13 @@ struct ProfileView: View {
             if items.isEmpty {
                 if case .loading = session.posts.loadState {
                     ProfilePostGridSkeleton()
+                } else if case .failed = session.posts.loadState {
+                    // Mirrors postsSection: a failed first page shows retry,
+                    // not "No posts yet" under a header count that says otherwise.
+                    ModulaErrorState(message: session.posts.lastError ?? "Unable to load posts.") {
+                        Task { await app.profile.refreshPosts(identity, handle: profile.handle) }
+                    }
+                    .padding(.vertical, 8)
                 } else if mediaOnly {
                     ModulaEmptyState(
                         title: videoOnly ? "No reels yet" : "No media yet",
@@ -1003,6 +1029,7 @@ struct ProfileView: View {
                         Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                     }
                 )
+                .transition(gridListTransition)
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items) { post in
@@ -1023,6 +1050,7 @@ struct ProfileView: View {
                         Divider().opacity(0.35)
                     }
                 }
+                .transition(gridListTransition)
             }
         }
         .accessibilityIdentifier(mediaOnly ? "profile.preview.media" : "profile.preview.posts")
@@ -1190,6 +1218,8 @@ struct ProfileView: View {
                     ProfilePostLayoutToggle(layout: postLayout, tint: heroTint)
                 }
             }
+            // The grid-size panel overlays the grid below; keep the header above it.
+            .zIndex(1)
             if items.isEmpty {
                 if case .loading = session.posts.loadState {
                     ProfilePostGridSkeleton()
@@ -1208,6 +1238,7 @@ struct ProfileView: View {
                         Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                     }
                 )
+                .transition(gridListTransition)
             } else {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(items) { post in
@@ -1228,6 +1259,7 @@ struct ProfileView: View {
                         Divider().opacity(0.35)
                     }
                 }
+                .transition(gridListTransition)
             }
         }
         .accessibilityIdentifier("profile.preview.posts")

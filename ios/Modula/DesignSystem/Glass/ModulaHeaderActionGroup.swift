@@ -16,6 +16,8 @@ import SwiftUI
 // target. Glyph styling comes from the group, so call sites only carry
 // actions, accessibility labels/identifiers and genuine deviations
 // (e.g. the Chats list `+` stays `.bold`).
+// Pass `standalone: true` where no toolbar draws the capsule (custom overlay
+// chrome such as the PDF reader top bar): the group then draws its own.
 
 /// Collects the actions of a `ModulaHeaderActionGroup` into an array, erasing
 /// each one so `if`/`else` branches and conditional items compose.
@@ -62,8 +64,12 @@ struct ModulaHeaderActionDivider: View {
 /// around the item; earlier systems get the same capsule from `modulaGlass`,
 /// so neither shows a bare glyph beside a separate circle.)
 private struct ModulaHeaderActionGroupGlass: ViewModifier {
+    var standalone = false
+
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if standalone {
+            content.modulaGlass(in: Capsule(), interactive: true)
+        } else if #available(iOS 26.0, *) {
             content
         } else {
             content.modulaGlass(in: Capsule(), interactive: true)
@@ -76,9 +82,14 @@ struct ModulaHeaderActionGroup: View {
     static let cell: CGFloat = 40
 
     private let items: [AnyView]
+    /// Draw the group's own capsule glass instead of relying on the toolbar
+    /// (for custom overlay chrome such as the PDF reader top bar, where no
+    /// toolbar draws the capsule). Defaults to `false` (toolbar use).
+    private let standalone: Bool
 
-    init(@ModulaHeaderActionGroupBuilder content: () -> [AnyView]) {
+    init(standalone: Bool = false, @ModulaHeaderActionGroupBuilder content: () -> [AnyView]) {
         self.items = content()
+        self.standalone = standalone
     }
 
     var body: some View {
@@ -98,7 +109,7 @@ struct ModulaHeaderActionGroup: View {
             .buttonStyle(.plain)
             .font(.body.weight(.semibold))
             .foregroundStyle(Color.primary)
-            .modifier(ModulaHeaderActionGroupGlass())
+            .modifier(ModulaHeaderActionGroupGlass(standalone: standalone))
         }
     }
 }
