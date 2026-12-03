@@ -248,6 +248,7 @@
 		3AD8D6231F5274974F54F780 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BECD2968D22B6943830857 /* SignInView.swift */; };
 		3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */; };
 		FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */; };
+		E8E46FF4A82174AA7E9581D5 /* FeedsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */; };
 		40C4F5F54E3A9902F8396AC2 /* GreenfieldClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */; };
 		F40D43B205FB87D7994CC055 /* GreenfieldClient+Intelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */; };
 		4154C7AA00AF7AB56F7031B3 /* ActivityRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3DC1AD1EDCCBBF93362A45C /* ActivityRepository.swift */; };
@@ -469,9 +470,15 @@
 		E20100000000000000000006 /* DiscoverDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000006 /* DiscoverDashboard.swift */; };
 		E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000007 /* DiscoverFilterSheet.swift */; };
 		E20100000000000000000008 /* DiscoverScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000008 /* DiscoverScreen.swift */; };
+		00FE6BF556E8A73369522336 /* FeedsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D078107B56C97A70B243CAB3 /* FeedsModels.swift */; };
+		3EBDD266EFC9027DF212AF7B /* FeedsRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */; };
+		EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */; };
+		3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C10C1790002279D7D437A3 /* FeedsScreen.swift */; };
+		F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */; };
 		E20100000000000000000009 /* SearchScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000009 /* SearchScreen.swift */; };
 		ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */; };
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
+		96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9C588C6426638EC06E1C7 /* FeedsTests.swift */; };
 		53680A38BB8EBF86D6D3B24A /* Round25Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3691CD8353680A38BB8EBF86 /* Round25Tests.swift */; };
 		E40100000000000000000001 /* PostModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000001 /* PostModels.swift */; };
 		B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */; };
@@ -992,6 +999,7 @@
 		9835AA81D7D5E62C87948FE5 /* IntelligenceExecutionKind.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceExecutionKind.swift; path = Core/Intelligence/Contracts/IntelligenceExecutionKind.swift; sourceTree = "<group>"; };
 		9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeLaunchTests.swift; sourceTree = "<group>"; };
 		D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedSheetUITests.swift; sourceTree = "<group>"; };
+		2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsUITests.swift; sourceTree = "<group>"; };
 		9BDB10B4EB59E29CECC0719A /* manifests.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = manifests.json; path = ../runtime/src/registry/manifests.json; sourceTree = "<group>"; };
 		9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GreenfieldClient.swift; path = Core/Networking/GreenfieldClient.swift; sourceTree = "<group>"; };
 		BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Intelligence.swift"; path = "Core/Networking/GreenfieldClient+Intelligence.swift"; sourceTree = "<group>"; };
@@ -1174,9 +1182,15 @@
 		E10100000000000000000006 /* DiscoverDashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverDashboard.swift; path = Features/Discover/DiscoverDashboard.swift; sourceTree = "<group>"; };
 		E10100000000000000000007 /* DiscoverFilterSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverFilterSheet.swift; path = Features/Discover/DiscoverFilterSheet.swift; sourceTree = "<group>"; };
 		E10100000000000000000008 /* DiscoverScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverScreen.swift; path = Features/Discover/DiscoverScreen.swift; sourceTree = "<group>"; };
+		D078107B56C97A70B243CAB3 /* FeedsModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsModels.swift; path = Features/Feeds/FeedsModels.swift; sourceTree = "<group>"; };
+		12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsRepository.swift; path = Features/Feeds/FeedsRepository.swift; sourceTree = "<group>"; };
+		B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsStore.swift; path = Features/Feeds/FeedsStore.swift; sourceTree = "<group>"; };
+		31C10C1790002279D7D437A3 /* FeedsScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsScreen.swift; path = Features/Feeds/FeedsScreen.swift; sourceTree = "<group>"; };
+		98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedDetailView.swift; path = Features/Feeds/FeedDetailView.swift; sourceTree = "<group>"; };
 		E10100000000000000000009 /* SearchScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchScreen.swift; path = Features/Search/SearchScreen.swift; sourceTree = "<group>"; };
 		B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchResultGroups.swift; path = Features/Search/SearchResultGroups.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
+		84F9C588C6426638EC06E1C7 /* FeedsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsTests.swift; sourceTree = "<group>"; };
 		3691CD8353680A38BB8EBF86 /* Round25Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round25Tests.swift; path = Round25Tests.swift; sourceTree = "<group>"; };
 		E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeFoundationTests.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A1 /* AppearanceExperienceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppearanceExperienceTests.swift; sourceTree = "<group>"; };
@@ -1606,6 +1620,7 @@
 				61D2937B9B9CC1B7AFB8EA18 /* ActivityAuthTests.swift */,
 				2C93B691F063193F45B27F87 /* Round27Tests.swift */,
 				E1010000000000000000000A /* DiscoverTests.swift */,
+				84F9C588C6426638EC06E1C7 /* FeedsTests.swift */,
 				3691CD8353680A38BB8EBF86 /* Round25Tests.swift */,
 				E30100000000000000000009 /* HomeFeedTests.swift */,
 				F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */,
@@ -1635,6 +1650,7 @@
 				BA0200000000000000000012 /* GameFixtures */,
 				9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */,
 				D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */,
+				2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */,
 				R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */,
 				D0CK000000000000000000001 /* CommunicationDockUITests.swift */,
 				FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */,
@@ -2159,6 +2175,11 @@
 				E10100000000000000000006 /* DiscoverDashboard.swift */,
 				E10100000000000000000007 /* DiscoverFilterSheet.swift */,
 				E10100000000000000000008 /* DiscoverScreen.swift */,
+				D078107B56C97A70B243CAB3 /* FeedsModels.swift */,
+				12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */,
+				B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */,
+				31C10C1790002279D7D437A3 /* FeedsScreen.swift */,
+				98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */,
 				E10100000000000000000009 /* SearchScreen.swift */,
 				B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */,
 				3907C2A83DF1A9C8AE1CAC40 /* IntelligenceAvailability.swift */,
@@ -2512,6 +2533,7 @@
 			files = (
 				3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */,
 				FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */,
+				E8E46FF4A82174AA7E9581D5 /* FeedsUITests.swift in Sources */,
 				R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */,
 				D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */,
 				0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */,
@@ -2640,6 +2662,7 @@
 				FF6331D9D3CC375EF0B825BF /* ActivityAuthTests.swift in Sources */,
 				F063193F45B27F8759AEDB07 /* Round27Tests.swift in Sources */,
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
+				96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */,
 				53680A38BB8EBF86D6D3B24A /* Round25Tests.swift in Sources */,
 				E40100000000000000000009 /* HomeFeedTests.swift in Sources */,
 				005F5B884E7B73108C9B5D2E /* Round23Tests.swift in Sources */,
@@ -3103,6 +3126,11 @@
 				E20100000000000000000006 /* DiscoverDashboard.swift in Sources */,
 				E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */,
 				E20100000000000000000008 /* DiscoverScreen.swift in Sources */,
+				00FE6BF556E8A73369522336 /* FeedsModels.swift in Sources */,
+				3EBDD266EFC9027DF212AF7B /* FeedsRepository.swift in Sources */,
+				EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */,
+				3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */,
+				F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */,
 				E20100000000000000000009 /* SearchScreen.swift in Sources */,
 				ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */,
 				D50100000000000000000001 /* PrivateFileStore.swift in Sources */,
