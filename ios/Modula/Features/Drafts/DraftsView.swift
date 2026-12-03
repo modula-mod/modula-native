@@ -179,6 +179,12 @@ struct DraftsView: View {
 
 
     /// Same shared segmented control as Activity: icon + label, counts as badges, edge-faded when it scrolls.
+    ///
+    /// Motion step 4: the bar is pinned to scrolling mode. With the default fixed row,
+    /// `ViewThatFits` flips between the fixed and scrolling layouts whenever badge counts
+    /// change the segments' intrinsic widths, and the whole bar shifts. A width gate would
+    /// not fix it: 402-440 pt phones (including the 440 pt iPhone 17 Pro Max) sit in the
+    /// flip zone, so the bar stays scrolling on every width and the thumb does the moving.
     private var draftsFilterBar: some View {
         let items = app.drafts.libraryItems
         let counts: [DraftLibraryFilter: Int] = [
@@ -195,6 +201,7 @@ struct DraftsView: View {
                              badgeCount: option == .all ? nil : (count > 0 ? count : nil))
             },
             selection: $filter,
+            forceScroll: true,
             accessibilityLabel: "Drafts filter",
             identifier: { "drafts.filter.\($0.rawValue)" }
         )
