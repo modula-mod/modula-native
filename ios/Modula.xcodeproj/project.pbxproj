@@ -248,6 +248,7 @@
 		3AD8D6231F5274974F54F780 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BECD2968D22B6943830857 /* SignInView.swift */; };
 		3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */; };
 		FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */; };
+		A7B3C1D2E4F50617A8B9C0D2F /* SheetHeightAssertions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B3C1D2E4F50617A8B9C0D1E /* SheetHeightAssertions.swift */; };
 		E8E46FF4A82174AA7E9581D5 /* FeedsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */; };
 		40C4F5F54E3A9902F8396AC2 /* GreenfieldClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */; };
 		F40D43B205FB87D7994CC055 /* GreenfieldClient+Intelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */; };
@@ -999,6 +1000,7 @@
 		9835AA81D7D5E62C87948FE5 /* IntelligenceExecutionKind.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceExecutionKind.swift; path = Core/Intelligence/Contracts/IntelligenceExecutionKind.swift; sourceTree = "<group>"; };
 		9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeLaunchTests.swift; sourceTree = "<group>"; };
 		D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedSheetUITests.swift; sourceTree = "<group>"; };
+		A7B3C1D2E4F50617A8B9C0D1E /* SheetHeightAssertions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SheetHeightAssertions.swift; sourceTree = "<group>"; };
 		2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsUITests.swift; sourceTree = "<group>"; };
 		9BDB10B4EB59E29CECC0719A /* manifests.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = manifests.json; path = ../runtime/src/registry/manifests.json; sourceTree = "<group>"; };
 		9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GreenfieldClient.swift; path = Core/Networking/GreenfieldClient.swift; sourceTree = "<group>"; };
@@ -1650,6 +1652,7 @@
 				BA0200000000000000000012 /* GameFixtures */,
 				9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */,
 				D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */,
+				A7B3C1D2E4F50617A8B9C0D1E /* SheetHeightAssertions.swift */,
 				2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */,
 				R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */,
 				D0CK000000000000000000001 /* CommunicationDockUITests.swift */,
@@ -2533,6 +2536,7 @@
 			files = (
 				3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */,
 				FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */,
+				A7B3C1D2E4F50617A8B9C0D2F /* SheetHeightAssertions.swift in Sources */,
 				E8E46FF4A82174AA7E9581D5 /* FeedsUITests.swift in Sources */,
 				R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */,
 				D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */,
