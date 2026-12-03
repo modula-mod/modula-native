@@ -250,17 +250,18 @@ final class ChatEmojiPickerUITests: XCTestCase {
         // Poll, Location and File have no chat path and must not appear as dead tiles.
         // (The panel is closed in setUp, so the field pill is showing.)
         app.buttons["Add attachment"].tap()
+        // Tiles carry the composer's own `composer.attach.<id>` identifier.
         XCTAssertTrue(
-            app.buttons["composer.attach.option.gif"].waitForExistence(timeout: 10),
+            app.buttons["composer.attach.gif"].waitForExistence(timeout: 10),
             "GIF tile missing from the chat attach tray"
         )
         XCTAssertTrue(
-            app.buttons["composer.attach.option.sticker"].exists,
+            app.buttons["composer.attach.sticker"].exists,
             "Sticker tile missing from the chat attach tray"
         )
         for dead in ["photos", "camera", "poll", "location", "file"] {
             XCTAssertFalse(
-                app.buttons["composer.attach.option.\(dead)"].exists,
+                app.buttons["composer.attach.\(dead)"].exists,
                 "Chat attach tray shows a dead tile: \(dead)"
             )
         }
