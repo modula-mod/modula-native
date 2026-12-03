@@ -387,7 +387,15 @@ private struct MessageLinkInspectorModifier: ViewModifier {
                 target = MessageLinkTarget(url: url, chat: context)
                 return .handled
             })
-            .sheet(item: $target) { MessageLinkInspectorSheet(url: $0.url, chat: $0.chat).modulaSheetStyle() }
+            .sheet(item: $target) { item in
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MessageLinkInspectorSheet(url: item.url, chat: item.chat)
+                    }
+                }
+                .modulaSheetStyle()
+            }
     }
 }
 
@@ -506,8 +514,6 @@ struct MessageLinkInspectorSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }
 
