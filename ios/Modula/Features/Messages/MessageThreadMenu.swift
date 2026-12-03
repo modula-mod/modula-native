@@ -80,3 +80,42 @@ enum MessageThreadMenu {
         items.first?.id == "reply" || !items.contains(where: { $0.id == "reply" })
     }
 }
+
+/// Groups the primary long-press rows into the three icon-button control
+/// groups the focus card shows above the More row.
+///
+/// - Respond: things that send something onward — Reply, Forward, Retry
+///   (a failed send is re-sent, so Retry sits with the send actions).
+/// - Keep: things that save the message — Copy, Pin, Star.
+/// - Manage: things that remove or flag it — Unsend, Report.
+///
+/// Order inside a group is display order, not `primaryOrder` (Retry reads
+/// better after Forward than between Reply and Copy). A group with nothing
+/// in it is omitted, so an other-message menu has no Manage group unless
+/// Report is offered. Anything primary that no group claims falls into
+/// Manage — grouping never drops an action.
+enum MessageFocusGroups {
+    static let respondIDs = ["reply", "forward", "retry"]
+    static let keepIDs = ["copy", "pinMessage", "star"]
+    static let manageIDs = ["delete", "report"]
+
+    static func groups(for primary: [ModulaContextAction]) -> [ModulaContextActionGroup] {
+        var byID: [String: ModulaContextAction] = [:]
+        for item in primary where byID[item.id] == nil { byID[item.id] = item }
+        func group(id: String, title: String, ids: [String]) -> ModulaContextActionGroup? {
+            let actions = ids.compactMap { byID[$0] }
+            guard !actions.isEmpty else { return nil }
+            return ModulaContextActionGroup(id: id, title: title, actions: actions)
+        }
+        var result: [ModulaContextActionGroup] = []
+        if let respond = group(id: "respond", title: "Respond", ids: respondIDs) { result.append(respond) }
+        if let keep = group(id: "keep", title: "Keep", ids: keepIDs) { result.append(keep) }
+        let claimed = Set(respondIDs + keepIDs + manageIDs)
+        let unclaimed = primary.filter { !claimed.contains($0.id) }
+        let manageActions = manageIDs.compactMap { byID[$0] } + unclaimed
+        if !manageActions.isEmpty {
+            result.append(ModulaContextActionGroup(id: "manage", title: "Manage", actions: manageActions))
+        }
+        return result
+    }
+}
