@@ -497,6 +497,10 @@ struct RouteView: View {
             DraftsView()
         case .board:
             BoardView()
+        case .feeds(.list):
+            FeedsScreen()
+        case .feeds(.feed(let id)):
+            FeedDetailView(feedID: id)
         case .community(let route):
             CommunityRootView(route: route)
         }
