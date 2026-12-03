@@ -158,7 +158,6 @@ struct HomeView: View {
         // scroll view's bottom edge (the blur "jumping up" over content). One anchor only.
         .navigationTitle("Modula")
         .navigationBarTitleDisplayMode(.inline)
-        .modulaSidebarTrigger()
         .toolbar {
             if storyTrayFolded, showsStoryTray, !foldedStoryGroups.isEmpty {
                 ToolbarItem(placement: .principal) {
