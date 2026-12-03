@@ -1613,9 +1613,10 @@ private func openMoreMenu(_ app: XCUIApplication) {
 
 @MainActor
 private func openSettingsFromShell(_ app: XCUIApplication) {
-    let sidebar = app.buttons["shell.sidebar.trigger"].firstMatch
-    XCTAssertTrue(sidebar.waitForExistence(timeout: 8), "Missing sidebar trigger")
-    sidebar.tap()
+    // The hamburger is gone: the left-edge swipe is the way into the sidebar.
+    let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+    let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+    start.press(forDuration: 0.01, thenDragTo: end)
     let settings = app.buttons["shell.sidebar.settings"].firstMatch
     XCTAssertTrue(settings.waitForExistence(timeout: 8), "Missing Settings in sidebar")
     settings.tap()
@@ -2507,15 +2508,16 @@ final class MotionGridMorphUITests: XCTestCase {
         let app = try launchAndNormalizeToHome()
         // Fresh installs show a first-run celebration and the "What's new in
         // Modula" sheet (Lab30WhatsNewSheet, no identifier — tap by label) over
-        // Home; dismiss either so the sidebar trigger is hittable.
+        // Home; dismiss either so the edge swipe lands on Home.
         let celebration = app.buttons["celebration.dismiss"].firstMatch
         if celebration.waitForExistence(timeout: 3) { celebration.tap() }
         let whatsNew = app.buttons["Not now"].firstMatch
         if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
-        // Open the own profile sheet from the sidebar chip (Profile left the tab bar).
-        XCTAssertTrue(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 8),
-                      "Sidebar trigger missing on Home")
-        app.buttons["shell.sidebar.trigger"].tap()
+        // Open the own profile sheet from the sidebar chip (Profile left the tab bar),
+        // via the left-edge swipe — the hamburger is gone.
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        start.press(forDuration: 0.01, thenDragTo: end)
         XCTAssertTrue(app.buttons["shell.sidebar.profile"].waitForExistence(timeout: 8),
                       "Sidebar profile chip missing")
         app.buttons["shell.sidebar.profile"].tap()
@@ -2674,15 +2676,16 @@ final class MotionShelfWidthUITests: XCTestCase {
         let app = try launchAndNormalizeToHome()
         // Fresh installs show a first-run celebration and the "What's new in
         // Modula" sheet (Lab30WhatsNewSheet, no identifier — tap by label) over
-        // Home; dismiss either so the sidebar trigger is hittable.
+        // Home; dismiss either so the edge swipe lands on Home.
         let celebration = app.buttons["celebration.dismiss"].firstMatch
         if celebration.waitForExistence(timeout: 3) { celebration.tap() }
         let whatsNew = app.buttons["Not now"].firstMatch
         if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
-        // Open the own profile sheet from the sidebar chip (Profile left the tab bar).
-        XCTAssertTrue(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 8),
-                      "Sidebar trigger missing on Home")
-        app.buttons["shell.sidebar.trigger"].tap()
+        // Open the own profile sheet from the sidebar chip (Profile left the tab bar),
+        // via the left-edge swipe — the hamburger is gone.
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        start.press(forDuration: 0.01, thenDragTo: end)
         XCTAssertTrue(app.buttons["shell.sidebar.profile"].waitForExistence(timeout: 8),
                       "Sidebar profile chip missing")
         app.buttons["shell.sidebar.profile"].tap()
@@ -2759,10 +2762,11 @@ final class MotionSheetHeroUITests: XCTestCase {
     /// the flow it enables — tile → detail inside the sheet → back to the grid.
     func testProfileSheetGridTileOpensPostDetailAndBack() throws {
         let app = try launchAndNormalizeToHome()
-        // Profile left the tab bar, so open the own sheet from the sidebar chip.
-        XCTAssertTrue(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 8),
-                      "Sidebar trigger missing on Home")
-        app.buttons["shell.sidebar.trigger"].tap()
+        // Profile left the tab bar, so open the own sheet from the sidebar chip,
+        // via the left-edge swipe — the hamburger is gone.
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        start.press(forDuration: 0.01, thenDragTo: end)
         XCTAssertTrue(app.buttons["shell.sidebar.profile"].waitForExistence(timeout: 8),
                       "Sidebar profile chip missing")
         app.buttons["shell.sidebar.profile"].tap()
@@ -2816,5 +2820,81 @@ final class MotionSheetHeroUITests: XCTestCase {
         if !openedDetail {
             throw XCTSkip("N1 fixture: no followed profile has grid posts, so the sheet tile tap is unexercised here")
         }
+    }
+}
+
+/// Item 18: the hamburger is gone — no tab root shows `shell.sidebar.trigger`.
+/// The left-edge swipe is the way into the sidebar on every tab root, and the
+/// spatial profile sheet keeps its Close button (renamed modifier).
+@MainActor
+final class NoSidebarButtonUITests: XCTestCase {
+    func testNoHamburgerOnTabRootsAndEdgeSwipeOpensSidebar() throws {
+        let app = try launchAndNormalizeToHome()
+        dismissOverlays(app)
+        for tab in ["Home", "Discover", "Modules", "Activity"] {
+            selectTab(app, tab)
+            XCTAssertFalse(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 2),
+                           "Hamburger still present on \(tab)")
+            if tab == "Home" {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            // Sheets hide the edge strip (presented != nil), so clear any
+            // overlay — e.g. the push soft pre-prompt — before swiping.
+            dismissOverlays(app)
+            openSidebarByEdgeSwipe(app)
+            XCTAssertTrue(app.buttons["shell.sidebar.settings"].waitForExistence(timeout: 8),
+                          "Left-edge swipe did not open the sidebar on \(tab)")
+            if tab == "Home" {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            closeSidebarByScrimTap(app)
+            let gone = NSPredicate(format: "exists == false")
+            expectation(for: gone, evaluatedWith: app.buttons["shell.sidebar.settings"].firstMatch)
+            waitForExpectations(timeout: 5)
+        }
+        // Profile sheet: Close button survives the modifier rename, no hamburger.
+        openSidebarByEdgeSwipe(app)
+        XCTAssertTrue(app.buttons["shell.sidebar.profile"].waitForExistence(timeout: 8),
+                      "Sidebar profile chip missing")
+        app.buttons["shell.sidebar.profile"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["spatial.profile.sheet"].waitForExistence(timeout: 8),
+                      "Profile sheet did not open")
+        XCTAssertTrue(app.buttons["spatial.profile.close"].waitForExistence(timeout: 5),
+                      "Profile sheet lost its Close button")
+        XCTAssertFalse(app.buttons["shell.sidebar.trigger"].exists,
+                       "Hamburger inside the profile sheet")
+        app.buttons["spatial.profile.close"].tap()
+        let sheetGone = NSPredicate(format: "exists == false")
+        expectation(for: sheetGone,
+                    evaluatedWith: app.descendants(matching: .any)["spatial.profile.sheet"].firstMatch)
+        waitForExpectations(timeout: 5)
+    }
+
+    private func openSidebarByEdgeSwipe(_ app: XCUIApplication) {
+        // Same proven pattern as SidebarSwipeFreezeUITests: start inside the
+        // 22pt leading strip (openDrag requires start x < 30) and drag right.
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        start.press(forDuration: 0.01, thenDragTo: end)
+    }
+
+    private func closeSidebarByScrimTap(_ app: XCUIApplication) {
+        // Tap the exposed scrim on the right (the card covers the centre).
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+    }
+
+    private func dismissOverlays(_ app: XCUIApplication) {
+        let celebration = app.buttons["celebration.dismiss"].firstMatch
+        if celebration.waitForExistence(timeout: 3) { celebration.tap() }
+        let whatsNew = app.buttons["Not now"].firstMatch
+        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
+        // Push soft pre-prompt ("Turn On Notifications" / "Not Now"): a sheet,
+        // so while it is up the edge strip is hidden and the swipe is a no-op.
+        let pushNotNow = app.buttons["Not Now"].firstMatch
+        if pushNotNow.waitForExistence(timeout: 2) { pushNotNow.tap() }
     }
 }

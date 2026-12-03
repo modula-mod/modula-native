@@ -342,7 +342,7 @@ struct ProfileView: View {
         .modulaCanvas()
         .environment(\.profileAccentColor, profile?.presentation.accent?.color)
         .modulaImmersiveSystemNavigation()
-        .modulaSidebarTrigger()
+        .modulaSpatialSheetClose()
         .toolbar {
             ToolbarItem(placement: .principal) {
                 let t = navBarProgress
