@@ -196,6 +196,10 @@ struct ModulaGlassSearchField: View {
     let prompt: String
     @Binding var text: String
     var onSubmit: () -> Void = {}
+    /// Reports TextField focus changes (the emoji panel uses it to morph into search mode).
+    var onFocusChange: ((Bool) -> Void)? = nil
+    /// Accessibility identifier for the field itself (defaults to a generic one).
+    var identifier: String = "modula.search"
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -204,6 +208,8 @@ struct ModulaGlassSearchField: View {
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .focused($focused)
+                .onChange(of: focused) { _, new in onFocusChange?(new) }
+                .accessibilityIdentifier(identifier)
                 .submitLabel(.search)
                 .onSubmit(onSubmit)
                 .autocorrectionDisabled()
