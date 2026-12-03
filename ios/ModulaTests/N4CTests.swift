@@ -2364,6 +2364,22 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.visibleThreads.map(\.id), ["t-ext"])
     }
 
+    // MARK: - A14 list density
+
+    /// A14: the raw values are what `@AppStorage("inmail.listDensity")`
+    /// stores — they must round-trip, and a stored unknown value must read
+    /// as nil (so the view's default applies) rather than crash or coerce.
+    func testListDensityRawValuesRoundTrip() {
+        XCTAssertEqual(InMailListDensity.comfortable.rawValue, "comfortable")
+        XCTAssertEqual(InMailListDensity.compact.rawValue, "compact")
+        XCTAssertEqual(InMailListDensity(rawValue: "comfortable"), .comfortable)
+        XCTAssertEqual(InMailListDensity(rawValue: "compact"), .compact)
+        XCTAssertNil(InMailListDensity(rawValue: "cozy"))
+        XCTAssertEqual(InMailListDensity.comfortable.title, "Comfortable")
+        XCTAssertEqual(InMailListDensity.compact.title, "Compact")
+        XCTAssertEqual(InMailListDensity.allCases, [.comfortable, .compact])
+    }
+
     // MARK: - A3 quote parser
 
     func testQuoteParserSplitsGmailQuote() {
