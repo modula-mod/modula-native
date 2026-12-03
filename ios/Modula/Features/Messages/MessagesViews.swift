@@ -2158,6 +2158,10 @@ struct ConversationView: View {
                 if app.messaging.messages(for: conversationID).isEmpty {
                     app.messaging.installDebugThread(conversationID, messages: MessagingDebugFixture.thread(conversationID))
                 }
+                // Item 13 test seams (see MessagingStore): seed the saved read
+                // position, and schedule one incoming fixture message.
+                app.messaging.applyDebugMarkReadArgument()
+                app.messaging.scheduleDebugIncomingMessage(to: conversationID)
                 // `--debug-autoscroll-chat`: bounce between the oldest and newest message for the
                 // 12 s hitch window (MODULA_PERF hitch), so chat scrolling can be compared in the simulator.
                 if ProcessInfo.processInfo.arguments.contains("--debug-autoscroll-chat") {
@@ -2497,18 +2501,16 @@ struct ConversationView: View {
                 } action: { _, nearTop in
                     if nearTop { prefetchOlderIfNeeded(y: 0, items: items, proxy: proxy) }
                 }
-                // Roadmap #03: open at the first message that arrived since this device last
-                // reached the end of the chat, marked "New messages". Otherwise the newest.
+                // First open always lands on the newest message (2026-12-03, item 13).
+                // The first unread is still computed — it renders the "New messages"
+                // divider and powers the "First unread" jump button — but it no longer
+                // scrolls on appear. (Roadmap #03's open-at-first-unread is superseded
+                // by this decision.)
                 .onAppear {
                     guard !resolvedUnread else { return }
                     resolvedUnread = true
                     firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
-                    if let target = firstUnreadID {
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(60))
-                            proxy.scrollTo(target, anchor: .top)
-                        }
-                    } else if let last = items.last?.id {
+                    if firstUnreadID == nil, let last = items.last?.id {
                         app.messaging.markReadLocally(last, in: conversationID)
                     }
                 }
@@ -2576,7 +2578,7 @@ struct ConversationView: View {
                     }
                 }
                 .overlay(alignment: .bottomLeading) { unreadJump(proxy: proxy) }
-                .overlay(alignment: .bottomTrailing) { jumpControl(items: items, proxy: proxy) }
+                .overlay(alignment: .bottom) { jumpControl(items: items, proxy: proxy) }
                 .sheet(item: Binding(
                     get: { replyStackFor.map { IdentifiedMessageID(id: $0) } },
                     set: { replyStackFor = $0?.id }
@@ -2654,11 +2656,10 @@ struct ConversationView: View {
         if !isAtBottom && !composerBusy {
             // Round 22: the shared `ModulaFloatingPill` (glass circle, black/white pill with a count).
             ModulaFloatingPill(title: unseenCount > 0 ? (unseenCount == 1 ? "1 new message" : "\(unseenCount) new messages") : nil,
-                               symbol: "arrow.down", prominent: unseenCount > 0, identifier: "messages.jumpToLatest") {
+                               symbol: "arrow.down", prominent: unseenCount > 0, compact: true, identifier: "messages.jumpToLatest") {
                 unseenCount = 0
                 scrollToLatest(items, proxy: proxy)
             }
-            .padding(.trailing, ModulaLayout.contentInset)
             .padding(.bottom, 6)
             .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
             .accessibilityLabel(unseenCount > 0 ? "\(unseenCount) new messages. Jump to latest" : "Jump to latest message")
