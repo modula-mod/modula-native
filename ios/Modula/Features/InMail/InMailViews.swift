@@ -28,6 +28,9 @@ struct InMailInboxView: View {
 
     @State private var activeFilter: InMailListFilter
     @State private var moveRequest: InMailMoveRequest?
+    /// A11: the search field owns focus so submit dismisses the keyboard;
+    /// the clear button (in `ModulaSearchField`) clears without dismissing.
+    @FocusState private var searchFocused: Bool
 
     init(
         lockedFilter: InMailListFilter? = nil,
@@ -97,9 +100,14 @@ struct InMailInboxView: View {
 
     private var search: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail")
+            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true) {
+                searchFocused = false
+            }
             if !app.inMail.query.isEmpty, !app.inMail.capabilities.serverSearch {
-                Text("Searches loaded threads only.")
+                // A11: local search now covers loaded message bodies too —
+                // but only for threads already opened, so the copy names
+                // that limit instead of claiming the whole mailbox.
+                Text("Searches loaded threads and opened messages.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
