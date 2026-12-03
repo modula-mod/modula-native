@@ -263,6 +263,18 @@ struct HomeFeedsSheet: View {
                     HapticEngine.shared.play(.navigation)
                 }
                 .accessibilityIdentifier("home.feeds.muted-words")
+                ModulaGlassRowDivider()
+                ModulaListRow(
+                    title: "All feeds",
+                    subtitle: "Your saved timelines",
+                    symbol: "rectangle.stack",
+                    insets: true
+                ) {
+                    dismiss()
+                    app.navigation.open(.feeds(.list))
+                    HapticEngine.shared.play(.navigation)
+                }
+                .accessibilityIdentifier("home.feeds.all-feeds")
             }
         }
     }

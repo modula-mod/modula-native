@@ -1,0 +1,358 @@
+import XCTest
+@testable import Modula
+
+// Canned payloads use the exact shapes the live API returns (verified
+// against production GET /v1/feeds and GET /v1/feeds/:feedId/items).
+final class FeedsPayloadDecoderTests: XCTestCase {
+    private func myFeedsValue() -> JSONValue {
+        .object([
+            "items": .array([
+                .object([
+                    "id": .string("discover"), "title": .string("Discover"),
+                    "description": .string("Trending topics, featured modules, people and media from across Modula."),
+                    "kind": .string("curated"), "author": .string("Modula"),
+                    "likeCount": .number(0), "liked": .bool(false),
+                    "pinned": .bool(false), "installed": .bool(true)
+                ]),
+                .object([
+                    "id": .string("following"), "title": .string("Following"),
+                    "description": .string("Posts from accounts you follow, newest first."),
+                    "kind": .string("following"), "author": .string("Modula"),
+                    "likeCount": .number(0), "liked": .bool(false),
+                    "pinned": .bool(false), "installed": .bool(true)
+                ]),
+                .object([
+                    "id": .string("for-you"), "title": .string("For You"),
+                    "description": .string("Public posts ranked by engagement and recency (ranking-v1)."),
+                    "kind": .string("algorithmic"), "author": .string("Modula"),
+                    "likeCount": .number(3), "liked": .bool(true),
+                    "pinned": .bool(true), "installed": .bool(true)
+                ]),
+                .object([
+                    "id": .string("video"), "title": .string("Video"),
+                    "description": .string("Latest public Reels, newest first."),
+                    "kind": .string("video"), "author": .string("Modula"),
+                    "likeCount": .number(0), "liked": .bool(false),
+                    "pinned": .bool(false), "installed": .bool(true)
+                ]),
+                .object([
+                    "id": .string("modules"), "title": .string("Modules"),
+                    "description": .string("Module updates and announcements, newest first."),
+                    "kind": .string("topic"), "author": .string("Modula"),
+                    "likeCount": .number(0), "liked": .bool(false),
+                    "pinned": .bool(false), "installed": .bool(true)
+                ])
+            ])
+        ])
+    }
+
+    func testDecodesMyFeedsListInServerOrder() {
+        let feeds = FeedsPayloadDecoder.myFeeds(from: myFeedsValue())
+        XCTAssertEqual(feeds.count, 5)
+        XCTAssertEqual(feeds.map(\.id), ["discover", "following", "for-you", "video", "modules"])
+        XCTAssertEqual(feeds[2].title, "For You")
+        XCTAssertEqual(feeds[2].kind, .algorithmic)
+        XCTAssertTrue(feeds[2].liked)
+        XCTAssertTrue(feeds[2].pinned)
+        XCTAssertEqual(feeds[2].likeCount, 3)
+        XCTAssertEqual(feeds[2].likeCountLabel, "Liked by 3 users")
+        // Built-ins carry no install count and are always installed.
+        XCTAssertNil(feeds[0].installCount)
+        XCTAssertTrue(feeds.allSatisfy(\.installed))
+        XCTAssertEqual(feeds[0].author, "Modula")
+    }
+
+    func testFeedSymbolsComeFromIdThenKind() {
+        let feeds = FeedsPayloadDecoder.myFeeds(from: myFeedsValue())
+        XCTAssertEqual(feeds.first(where: { $0.id == "discover" })?.symbol, "safari")
+        XCTAssertEqual(feeds.first(where: { $0.id == "following" })?.symbol, "person.2")
+        XCTAssertEqual(feeds.first(where: { $0.id == "for-you" })?.symbol, "sparkles")
+        XCTAssertEqual(feeds.first(where: { $0.id == "video" })?.symbol, "play.rectangle")
+        XCTAssertEqual(feeds.first(where: { $0.id == "modules" })?.symbol, "shippingbox")
+    }
+
+    func testDecodesFeedPageWithPostAndTopicItems() {
+        let value: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("post"), "id": .string("post-1"),
+                    "rankScore": .number(124),
+                    "rankedAt": .string("2026-07-16T11:46:00.000Z"),
+                    "payload": .object([
+                        "id": .string("post-1"),
+                        "author": .object([
+                            "id": .string("profile-andrei"), "handle": .string("andrei.modula"),
+                            "displayName": .string("Andrei")
+                        ]),
+                        "createdAt": .string("2026-07-16T11:46:00.000Z"),
+                        "text": .string("Hello Modula"),
+                        "kind": .string("text"),
+                        "likeCount": .number(4), "replyCount": .number(1)
+                    ])
+                ]),
+                .object([
+                    "kind": .string("trending-topic"), "id": .string("topic-profile-os"),
+                    "rankedAt": .string("2026-12-02T20:50:16.180Z"),
+                    "payload": .object([
+                        "id": .string("topic-profile-os"), "label": .string("Profile OS"),
+                        "postCount": .number(1840)
+                    ])
+                ])
+            ]),
+            "nextCursor": .string("cursor-2"),
+            "hasMore": .bool(true),
+            "feedId": .string("for-you"),
+            "ranking": .string("ranking-v1")
+        ])
+        let page = FeedsPayloadDecoder.feedPage(from: value)
+        XCTAssertEqual(page.items.count, 2)
+        XCTAssertEqual(page.nextCursor, "cursor-2")
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(page.feedId, "for-you")
+        XCTAssertEqual(page.ranking, "ranking-v1")
+        guard case .post(let post) = page.items[0].payload else {
+            return XCTFail("First item should decode as a post")
+        }
+        XCTAssertEqual(post.id, "post-1")
+        XCTAssertEqual(post.text, "Hello Modula")
+        XCTAssertEqual(post.author?.handle, "andrei.modula")
+        XCTAssertEqual(page.items[0].rankScore, 124)
+        guard case .topic(let topic) = page.items[1].payload else {
+            return XCTFail("Second item should decode as a topic")
+        }
+        XCTAssertEqual(topic.label, "Profile OS")
+        XCTAssertEqual(topic.postCount, 1840)
+        XCTAssertNil(page.items[1].rankScore)
+    }
+
+    func testFeedItemDropsUnknownKindAndBadPayload() {
+        let value: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("teleport"), "id": .string("x-1"),
+                    "payload": .object(["id": .string("x-1")])
+                ]),
+                .object([
+                    "kind": .string("post"), "id": .string("post-bad"),
+                    "payload": .object(["text": .string("no id here")])
+                ]),
+                .object([
+                    "kind": .string("post"), "id": .string("post-ok"),
+                    "payload": .object(["id": .string("post-ok"), "text": .string("fine")])
+                ])
+            ]),
+            "feedId": .string("following")
+        ])
+        let page = FeedsPayloadDecoder.feedPage(from: value)
+        XCTAssertEqual(page.items.count, 1)
+        XCTAssertEqual(page.items[0].id, "post-ok")
+    }
+
+    func testLikeStateAndPinDecode() {
+        let like: JSONValue = .object([
+            "feedId": .string("for-you"), "liked": .bool(true), "likeCount": .number(4)
+        ])
+        let state = FeedsPayloadDecoder.likeState(from: like)
+        XCTAssertEqual(state?.feedId, "for-you")
+        XCTAssertEqual(state?.liked, true)
+        XCTAssertEqual(state?.likeCount, 4)
+        XCTAssertNil(FeedsPayloadDecoder.likeState(from: .object(["liked": .bool(true)])))
+
+        let pin: JSONValue = .object([
+            "feedId": .string("video"), "position": .number(0),
+            "pinnedAt": .string("2026-12-02T20:00:00.000Z")
+        ])
+        let decoded = FeedsPayloadDecoder.pin(from: pin)
+        XCTAssertEqual(decoded?.feedId, "video")
+        XCTAssertEqual(decoded?.position, 0)
+        XCTAssertNil(decoded?.moduleId)
+        XCTAssertNotNil(decoded?.pinnedAt)
+    }
+}
+
+@MainActor
+final class FeedsStoreTests: XCTestCase {
+    struct StubError: Error {}
+
+    actor StubFeedsRepository: FeedsRepository {
+        var feeds: [ModulaFeed] = []
+        var myFeedsError: (any Error)?
+        var firstPages: [String: FeedPage] = [:]
+        var morePages: [String: FeedPage] = [:]
+        var itemsError: (any Error)?
+        var pinError: (any Error)?
+        var likeError: (any Error)?
+        var likeStates: [String: FeedLikeState] = [:]
+        var pinnedIDs: [String] = []
+        var unpinnedIDs: [String] = []
+        var likedIDs: [String] = []
+        var unlikedIDs: [String] = []
+
+        func myFeeds() async throws -> [ModulaFeed] {
+            if let error = myFeedsError { throw error }
+            return feeds
+        }
+
+        func items(feedID: String, cursor: String?) async throws -> FeedPage {
+            if let error = itemsError { throw error }
+            if let cursor, !cursor.isEmpty {
+                return morePages[feedID] ?? FeedPage(items: [], nextCursor: nil, hasMore: false, feedId: feedID, ranking: nil)
+            }
+            return firstPages[feedID] ?? FeedPage(items: [], nextCursor: nil, hasMore: false, feedId: feedID, ranking: nil)
+        }
+
+        func pin(feedID: String) async throws -> FeedPin {
+            if let error = pinError { throw error }
+            pinnedIDs.append(feedID)
+            return FeedPin(feedId: feedID, moduleId: nil, position: 0, pinnedAt: nil)
+        }
+
+        func unpin(feedID: String) async throws -> Bool {
+            if let error = pinError { throw error }
+            unpinnedIDs.append(feedID)
+            return true
+        }
+
+        func like(feedID: String) async throws -> FeedLikeState {
+            if let error = likeError { throw error }
+            likedIDs.append(feedID)
+            return likeStates[feedID] ?? FeedLikeState(feedId: feedID, liked: true, likeCount: 1)
+        }
+
+        func unlike(feedID: String) async throws -> FeedLikeState {
+            if let error = likeError { throw error }
+            unlikedIDs.append(feedID)
+            return likeStates[feedID] ?? FeedLikeState(feedId: feedID, liked: false, likeCount: 0)
+        }
+
+        func resolveModule(_ featured: DiscoverFeaturedModule) async throws -> CatalogueProduct? {
+            nil
+        }
+    }
+
+    private func sampleFeeds() -> [ModulaFeed] {
+        [
+            ModulaFeed(id: "discover", title: "Discover", description: "", icon: nil, kind: .curated, author: "Modula", likeCount: 0, liked: false, installCount: nil, pinned: false, installed: true),
+            ModulaFeed(id: "for-you", title: "For You", description: "", icon: nil, kind: .algorithmic, author: "Modula", likeCount: 2, liked: false, installCount: nil, pinned: false, installed: true),
+            ModulaFeed(id: "video", title: "Video", description: "", icon: nil, kind: .video, author: "Modula", likeCount: 0, liked: false, installCount: nil, pinned: false, installed: true)
+        ]
+    }
+
+    private func postItem(id: String) -> FeedItem {
+        let post = SocialPost(
+            id: id, author: nil, createdAt: Date(), editedAt: nil, feed: nil, text: "post " + id,
+            kind: .text, visibility: .public, audience: "public", media: [], link: nil, module: nil,
+            glowColour: nil, engagement: PostEngagement(liked: false, saved: false, reposted: false, viewerReaction: nil, likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0)
+        )
+        return FeedItem(kind: .post, id: id, rankScore: nil, rankedAt: Date(), payload: .post(post))
+    }
+
+    func testLoadMyFeedsSuccess() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        XCTAssertEqual(store.myFeedsState, .loaded)
+        XCTAssertEqual(store.myFeeds.map(\.id), ["discover", "for-you", "video"])
+    }
+
+    func testLoadMyFeedsFailureKeepsErrorState() async {
+        let repo = StubFeedsRepository()
+        await repo.setMyFeedsError(StubError())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        XCTAssertTrue(store.myFeeds.isEmpty)
+        if case .failed = store.myFeedsState { } else {
+            XCTFail("Expected failed state, got \(store.myFeedsState)")
+        }
+        XCTAssertNotNil(store.myFeedsError)
+    }
+
+    func testTogglePinMovesFeedIntoPinnedBlock() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        let video = store.feed(id: "video")!
+        await store.togglePin(video)
+        XCTAssertTrue(store.feed(id: "video")!.pinned)
+        XCTAssertEqual(store.myFeeds.map(\.id), ["video", "discover", "for-you"])
+        let pinned = await repo.pinnedIDs
+        XCTAssertEqual(pinned, ["video"])
+    }
+
+    func testTogglePinRevertsOnFailure() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        await repo.setPinError(StubError())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        let video = store.feed(id: "video")!
+        await store.togglePin(video)
+        XCTAssertFalse(store.feed(id: "video")!.pinned)
+        XCTAssertNotNil(store.actionError)
+    }
+
+    func testToggleLikeAppliesServerState() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        await repo.setLikeState("for-you", FeedLikeState(feedId: "for-you", liked: true, likeCount: 7))
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        let feed = store.feed(id: "for-you")!
+        await store.toggleLike(feed)
+        XCTAssertTrue(store.feed(id: "for-you")!.liked)
+        XCTAssertEqual(store.feed(id: "for-you")!.likeCount, 7)
+        let liked = await repo.likedIDs
+        XCTAssertEqual(liked, ["for-you"])
+    }
+
+    func testToggleLikeRevertsOnFailure() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        await repo.setLikeError(StubError())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        let feed = store.feed(id: "for-you")!
+        await store.toggleLike(feed)
+        XCTAssertFalse(store.feed(id: "for-you")!.liked)
+        XCTAssertEqual(store.feed(id: "for-you")!.likeCount, 2)
+        XCTAssertNotNil(store.actionError)
+    }
+
+    func testLoadMoreAppendsWithoutDuplicates() async {
+        let repo = StubFeedsRepository()
+        let first = FeedPage(items: [postItem(id: "p1"), postItem(id: "p2")], nextCursor: "c2", hasMore: true, feedId: "following", ranking: "chrono")
+        let more = FeedPage(items: [postItem(id: "p2"), postItem(id: "p3")], nextCursor: nil, hasMore: false, feedId: "following", ranking: "chrono")
+        await repo.setFirstPage("following", first)
+        await repo.setMorePage("following", more)
+        let store = FeedsStore(repository: repo)
+        await store.refreshFeed("following")
+        XCTAssertEqual(store.detailState(for: "following").items.map(\.id), ["p1", "p2"])
+        await store.loadMoreFeed("following")
+        XCTAssertEqual(store.detailState(for: "following").items.map(\.id), ["p1", "p2", "p3"])
+        XCTAssertNil(store.detailState(for: "following").nextCursor)
+    }
+
+    func testResetClearsState() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        await store.refreshFeed("following")
+        store.resetForAccountChange()
+        XCTAssertTrue(store.myFeeds.isEmpty)
+        XCTAssertEqual(store.myFeedsState, .idle)
+        XCTAssertTrue(store.details.isEmpty)
+    }
+}
+
+private extension FeedsStoreTests.StubFeedsRepository {
+    func setFeeds(_ feeds: [ModulaFeed]) { self.feeds = feeds }
+    func setMyFeedsError(_ error: any Error) { self.myFeedsError = error }
+    func setPinError(_ error: any Error) { self.pinError = error }
+    func setLikeError(_ error: any Error) { self.likeError = error }
+    func setLikeState(_ feedID: String, _ state: FeedLikeState) { self.likeStates[feedID] = state }
+    func setFirstPage(_ feedID: String, _ page: FeedPage) { self.firstPages[feedID] = page }
+    func setMorePage(_ feedID: String, _ page: FeedPage) { self.morePages[feedID] = page }
+}
