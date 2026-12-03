@@ -2027,6 +2027,14 @@ struct ProfileAvatarFrame: Identifiable, Hashable, Sendable {
         case seasonal(String) // spring/summer/autumn/winter
     }
 
+    /// Animated rings (driven by `animatedFrameLayer`).
+    var isAnimated: Bool {
+        switch self {
+        case .shimmer, .auroraPulse, .flame, .orbit, .neonPulse, .seasonal: true
+        default: false
+        }
+    }
+
     enum Rarity: String, Hashable, Sendable {
         case common, uncommon, rare, epic, legendary
         var title: String { rawValue.capitalized }
@@ -2246,32 +2254,11 @@ struct ModulaDecoratedAvatar<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            content()
-                // The content may itself be a ModulaAvatar of the signed-in user; the arc
-                // is drawn here, so don't let it draw a second one.
-                .environment(\.modulaSuppressOwnFrame, true)
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-                // "Open to" frame: curved banner ON the avatar edge (lower-left), under the
-                // decorative ring so animated frames stack on top of it.
-                .overlay {
-                    if showsBadgeChip, let badge {
-                        ProfileArcBanner(
-                            size: size,
-                            label: badge.arcLabel(custom: customBadgeLabel),
-                            color: badge == .custom ? customBadgeColor : badge.defaultColor
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    }
-                }
-                .padding(ringPad)
-                .background { frameBackground }
-                .overlay { frameOverlay }
-                .overlay { animatedFrameLayer }
+            avatarAndFrame
 
             if presence != .offline {
-                // Sit the pip on the circle's 45° edge (inside the frame) so the cover
-                // notch / parent clip can never cut it in half.
+                // The pip sits in a hole punched out of the picture at the 45° edge
+                // (Discord-style cutout) instead of pasted over the ring.
                 presencePip
                     // Centre the pip exactly on the outer ring at 45°: (D/2)(1 - cos45°) from the corner.
                     .offset(x: -((size + ringPad * 2) * 0.1464 - pipSize / 2), y: -((size + ringPad * 2) * 0.1464 - pipSize / 2))
@@ -2279,6 +2266,41 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         }
         .frame(width: size + ringPad * 2, height: size + ringPad * 2)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Avatar + frame with a presence cutout punched out of it. The mask is a
+    /// no-op (zero-radius hole) while presence is offline, so the plain avatar
+    /// renders exactly as before.
+    private var avatarAndFrame: some View {
+        content()
+            // The content may itself be a ModulaAvatar of the signed-in user; the arc
+            // is drawn here, so don't let it draw a second one.
+            .environment(\.modulaSuppressOwnFrame, true)
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            // "Open to" frame: curved banner ON the avatar edge (lower-left), under the
+            // decorative ring so animated frames stack on top of it.
+            .overlay {
+                if showsBadgeChip, let badge {
+                    ProfileArcBanner(
+                        size: size,
+                        label: badge.arcLabel(custom: customBadgeLabel),
+                        color: badge == .custom ? customBadgeColor : badge.defaultColor
+                    )
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                }
+            }
+            .padding(ringPad)
+            .background { frameBackground }
+            .overlay { frameOverlay }
+            .overlay { animatedFrameLayer }
+            .mask {
+                PresenceCutoutMask(
+                    pipCenter: Self.pipCenter(size: size, ringPad: ringPad),
+                    holeRadius: presence == .offline ? 0 : Self.cutoutRadius(size: size)
+                )
+                .fill(style: FillStyle(eoFill: true))
+            }
     }
 
     @ViewBuilder
@@ -2293,16 +2315,16 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                 AngularGradient(colors: [a, b, a], center: .center, angle: .degrees(-90)),
                 lineWidth: 3.5
             )
-            .blur(radius: 3)
-            .opacity(0.6)
+            .blur(radius: 2)
+            .opacity(0.55)
         case .gradient(let colors):
             // Soft glow under the crisp gradient ring.
             Circle().strokeBorder(
                 AngularGradient(colors: Self.seamless(colors), center: .center, angle: .degrees(-90)),
                 lineWidth: 4
             )
-            .blur(radius: 4)
-            .opacity(0.7)
+            .blur(radius: 2.5)
+            .opacity(0.6)
         case .shimmer(let color), .neonPulse(let color), .orbit(let color):
             Circle().strokeBorder(color.opacity(0.3), lineWidth: 3)
         case .auroraPulse:
@@ -2320,7 +2342,7 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         case .none:
             EmptyView()
         case .softRing(let color):
-            Circle().strokeBorder(color.opacity(0.85), lineWidth: 2.5)
+            Circle().strokeBorder(color, lineWidth: 3)
         case .dualRing(let a, let b):
             Circle()
                 .strokeBorder(AngularGradient(colors: [a, b, a], center: .center, angle: .degrees(-90)), lineWidth: 3)
@@ -2363,7 +2385,7 @@ struct ModulaDecoratedAvatar<Content: View>: View {
             Circle().strokeBorder(color.opacity(0.8), lineWidth: 2)
             ForEach(0..<5, id: \.self) { i in
                 Image(systemName: "sparkle")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: max(7, size * 0.1), weight: .bold))
                     .foregroundStyle(color)
                     .offset(y: -(size / 2 + ringPad))
                     .rotationEffect(.degrees(Double(i) * 72))
@@ -2394,7 +2416,7 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                 let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
                 Circle()
                     .strokeBorder(
-                        AngularGradient(colors: [color.opacity(0.15), color, color.opacity(0.15)], center: .center, angle: .degrees(t * 80)),
+                        AngularGradient(colors: [color.opacity(0.15), color, color.opacity(0.15)], center: .center, angle: .degrees(t * 115)),
                         lineWidth: 3
                     )
             }
@@ -2403,10 +2425,10 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                 let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
                 Circle()
                     .strokeBorder(
-                        AngularGradient(colors: [.purple, .pink, .cyan, .mint, .purple], center: .center, angle: .degrees(t * 45)),
+                        AngularGradient(colors: [.purple, .pink, .cyan, .mint, .purple], center: .center, angle: .degrees(t * 70)),
                         lineWidth: 4
                     )
-                    .shadow(color: .purple.opacity(still ? 0 : 0.35 + 0.25 * sin(t * 2)), radius: 10)
+                    .shadow(color: .purple.opacity(still ? 0 : 0.3 + 0.3 * sin(t * 2.5)), radius: 10)
             }
         case .flame:
             TimelineView(.animation(minimumInterval: 1/24, paused: still)) { context in
@@ -2416,9 +2438,9 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                     ForEach(0..<6, id: \.self) { i in
                         Capsule()
                             .fill(LinearGradient(colors: [.yellow, .orange, .red.opacity(0.01)], startPoint: .bottom, endPoint: .top))
-                            .frame(width: 5, height: 12 + CGFloat(sin(t * 6 + Double(i))) * 4)
+                            .frame(width: 5, height: 12 + CGFloat(sin(t * 6 + Double(i))) * 6)
                             .offset(y: -(size / 2 + ringPad + 2))
-                            .rotationEffect(.degrees(Double(i) * 60 + (still ? 0 : sin(t * 3 + Double(i)) * 8)))
+                            .rotationEffect(.degrees(Double(i) * 60 + (still ? 0 : sin(t * 3 + Double(i)) * 12)))
                     }
                 }
             }
@@ -2431,8 +2453,8 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                         Circle()
                             .fill(color)
                             .frame(width: 6, height: 6)
-                            .offset(x: (size / 2 + ringPad - 2) * cos(t * (1.2 + Double(i) * 0.25) + Double(i) * 2))
-                            .offset(y: (size / 2 + ringPad - 2) * sin(t * (1.2 + Double(i) * 0.25) + Double(i) * 2))
+                            .offset(x: (size / 2 + ringPad - 2) * cos(t * (1.7 + Double(i) * 0.25) + Double(i) * 2))
+                            .offset(y: (size / 2 + ringPad - 2) * sin(t * (1.7 + Double(i) * 0.25) + Double(i) * 2))
                             .shadow(color: color.opacity(0.8), radius: 4)
                     }
                 }
@@ -2440,7 +2462,7 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         case .neonPulse(let color):
             TimelineView(.animation(minimumInterval: 1/24, paused: still)) { context in
                 let t = still ? 0 : context.date.timeIntervalSinceReferenceDate
-                let pulse = still ? 0.6 : 0.45 + 0.45 * (0.5 + 0.5 * sin(t * 3))
+                let pulse = still ? 0.6 : 0.45 + 0.45 * (0.5 + 0.5 * sin(t * 4))
                 Circle()
                     .strokeBorder(color, lineWidth: 2.5)
                     .shadow(color: color.opacity(pulse), radius: 8 + pulse * 10)
@@ -2455,10 +2477,10 @@ struct ModulaDecoratedAvatar<Content: View>: View {
                     Circle().strokeBorder(tint.opacity(0.55), lineWidth: 2)
                     ForEach(0..<5, id: \.self) { i in
                         Image(systemName: symbol)
-                            .font(.system(size: 8, weight: .bold))
+                            .font(.system(size: max(7, size * 0.09), weight: .bold))
                             .foregroundStyle(tint)
                             .offset(y: -(size / 2 + ringPad))
-                            .rotationEffect(.degrees(Double(i) * 72 + (still ? 0 : t * 20)))
+                            .rotationEffect(.degrees(Double(i) * 72 + (still ? 0 : t * 30)))
                     }
                 }
             }
@@ -2467,7 +2489,24 @@ struct ModulaDecoratedAvatar<Content: View>: View {
         }
     }
 
-    private var pipSize: CGFloat { max(12, min(size * 0.2, 26)) }
+    private var pipSize: CGFloat { Self.pipDiameter(size: size) }
+
+    /// Diameter of the presence pip, clamped so it reads at every avatar size.
+    static func pipDiameter(size: CGFloat) -> CGFloat { max(12, min(size * 0.2, 26)) }
+
+    /// Centre of the pip: on the outer ring at the 45° bottom-trailing edge.
+    /// (1 + cos45°) / 2 ≈ 0.8536 of the total diameter from the top-left corner.
+    static func pipCenter(size: CGFloat, ringPad: CGFloat) -> CGPoint {
+        let total = size + ringPad * 2
+        let c = total * 0.8536
+        return CGPoint(x: c, y: c)
+    }
+
+    /// Radius of the hole punched out of the picture: the pip plus a 2.5 pt
+    /// gap ring, so the dot reads as a cutout rather than a sticker.
+    static func cutoutRadius(size: CGFloat) -> CGFloat {
+        pipDiameter(size: size) / 2 + 2.5
+    }
 
     /// Closes an angular gradient so it has no hard seam at the start angle.
     static func seamless(_ colors: [Color]) -> [Color] {
@@ -2476,13 +2515,34 @@ struct ModulaDecoratedAvatar<Content: View>: View {
     }
 
     private var presencePip: some View {
+        // No painted border: the cutout gap around the pip is the separation
+        // (a real hole shows the background behind, like Discord).
         Circle()
             .fill(presence.color)
             .frame(width: pipSize, height: pipSize)
-            .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 2.5))
             .accessibilityLabel(presence.title)
     }
 
+}
+
+/// Mask for the Discord-style presence cutout: everything except a circle at
+/// the pip position. Used with an even-odd fill so the circle becomes a hole.
+private struct PresenceCutoutMask: Shape {
+    var pipCenter: CGPoint
+    var holeRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        if holeRadius > 0 {
+            path.addEllipse(in: CGRect(
+                x: pipCenter.x - holeRadius,
+                y: pipCenter.y - holeRadius,
+                width: holeRadius * 2,
+                height: holeRadius * 2
+            ))
+        }
+        return path
+    }
 }
 
 // MARK: - Editor sheet
@@ -2578,6 +2638,7 @@ struct ProfileAvatarOverlayEditor: View {
             }
             .animation(selectionSpring, value: badge)
             .animation(selectionSpring, value: frameID)
+            .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
 
             VStack(spacing: 4) {
                 Text(previewTitle)
@@ -2756,12 +2817,12 @@ struct ProfileAvatarOverlayEditor: View {
                     } label: {
                         VStack(spacing: 6) {
                             ModulaDecoratedAvatar(
-                                size: 46,
+                                size: 52,
                                 frame: item,
                                 presence: .offline,
                                 showsBadgeChip: false
                             ) {
-                                avatarContent(size: 46)
+                                avatarContent(size: 52)
                             }
                             Text(item.title)
                                 .font(.caption2.weight(.semibold))
@@ -2772,10 +2833,20 @@ struct ProfileAvatarOverlayEditor: View {
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(item.rarity.tint)
                                 .lineLimit(1)
+                            if item.kind.isAnimated {
+                                HStack(spacing: 3) {
+                                    Circle().fill(.green).frame(width: 6, height: 6)
+                                    Text("Live")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .accessibilityLabel("Animated frame")
+                            }
                         }
                         .padding(8)
                         .frame(maxWidth: .infinity)
                         .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false)
+                        .shadow(color: selected ? item.rarity.tint.opacity(0.35) : .clear, radius: 8, y: 2)
                         .overlay {
                             if selected {
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
