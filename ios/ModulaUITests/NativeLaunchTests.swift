@@ -2898,3 +2898,98 @@ final class NoSidebarButtonUITests: XCTestCase {
         if pushNotNow.waitForExistence(timeout: 2) { pushNotNow.tap() }
     }
 }
+
+// MARK: - Home feed switcher (shell): taps + edge-loop swipe
+
+/// The pinned Home feed switcher, exercised through the real shell
+/// (signed-in, N1 fixture). The --debug-route harness renders Home outside
+/// the tab roots, so taps and the accessory swipe cannot change the visible
+/// route there; see HomeFeedSwitcherUITests for the harness-side render /
+/// reflect coverage.
+@MainActor
+final class HomeFeedSwitcherShellUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
+    private func attachScreenshot(_ app: XCUIApplication, name: String) {
+        add(XCTAttachment(screenshot: app.screenshot()))
+    }
+
+    private func homeElement(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["native.home"].firstMatch
+    }
+
+    private func homeRoute(_ app: XCUIApplication) -> String? {
+        homeElement(app).value as? String
+    }
+
+    /// Polls until `native.home` reports the expected serialised route.
+    private func waitForRoute(_ app: XCUIApplication, _ route: String, timeout: TimeInterval = 10) -> Bool {
+        let home = homeElement(app)
+        let predicate = NSPredicate { _, _ in (home.value as? String) == route }
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: home)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    private func segment(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.buttons["home.feed.\(id)"].firstMatch
+    }
+
+    /// Home, with the celebration / What's-new sheets out of the way, on Following.
+    private func launchOnFollowing() throws -> XCUIApplication {
+        let app = try launchAndNormalizeToHome()
+        let celebration = app.buttons["celebration.dismiss"].firstMatch
+        if celebration.waitForExistence(timeout: 3) { celebration.tap() }
+        let whatsNew = app.buttons["Not now"].firstMatch
+        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
+        XCTAssertTrue(homeElement(app).waitForExistence(timeout: 25), "Home loads")
+        XCTAssertTrue(app.descendants(matching: .any)["home.feed.switcher"].waitForExistence(timeout: 10),
+                      "Feed switcher is pinned on Home")
+        if homeRoute(app) != "/home/following" {
+            segment(app, "following").tap()
+            XCTAssertTrue(waitForRoute(app, "/home/following"), "Switcher returns Home to Following")
+        }
+        return app
+    }
+
+    func testSwitcherTapsNavigateBetweenFeeds() throws {
+        let app = try launchOnFollowing()
+        XCTAssertTrue(segment(app, "following").isSelected, "Switcher starts on Following")
+        segment(app, "modules").tap()
+        XCTAssertTrue(waitForRoute(app, "/home/modules"), "Tapping Modules navigates to .home(.modules)")
+        XCTAssertTrue(segment(app, "modules").isSelected, "Control follows the tap to Modules")
+        segment(app, "for-you").tap()
+        XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Tapping For You navigates to .home(.forYou)")
+        XCTAssertTrue(segment(app, "for-you").isSelected, "Control follows the tap to For You")
+        segment(app, "following").tap()
+        XCTAssertTrue(waitForRoute(app, "/home/following"), "Tapping Following navigates back")
+        XCTAssertTrue(segment(app, "following").isSelected, "Control follows the tap back to Following")
+        attachScreenshot(app, name: "home-feed-switcher-shell")
+    }
+
+    func testAccessorySwipeStillSwitchesFeeds() throws {
+        let app = try launchOnFollowing()
+        // The minimised pill never appears on Home by design
+        // (`tabBarMinimizes(.home) == false`), so no scroll compacts the
+        // accessory there: the expanded host is always showing, and its
+        // swipe pages contexts instead of switching feeds. The
+        // feed-switching swipe lives on the pill (other tabs, bar
+        // minimised); its step function is pinned by the ShellQuickTab
+        // unit tests. What Home can prove: the edge-loop swipe still
+        // pages, and the strip and the switcher stay in sync.
+        let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
+        XCTAssertTrue(accessory.waitForExistence(timeout: 10), "Shell accessory is present")
+        XCTAssertTrue(app.buttons["accessory.quick.following"].waitForExistence(timeout: 10),
+                      "Accessory opens on its quick-tabs page on Home")
+        accessory.swipeLeft()
+        let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
+        XCTAssertTrue(feeds.waitForExistence(timeout: 5), "Edge-loop swipe still pages to Tools")
+        XCTAssertEqual(homeRoute(app), "/home/following", "Paging the accessory does not change the feed")
+        accessory.swipeRight()
+        XCTAssertTrue(app.buttons["accessory.quick.following"].waitForExistence(timeout: 5),
+                      "Edge-loop swipe back returns to the quick tabs")
+        app.buttons["accessory.quick.forYou"].firstMatch.tap()
+        XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Existing strip still switches to For You")
+        XCTAssertTrue(segment(app, "for-you").isSelected, "Switcher follows the strip to For You")
+        attachScreenshot(app, name: "home-feed-switcher-swipe")
+    }
+}

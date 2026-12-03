@@ -94,6 +94,7 @@ struct HomeView: View {
             }
             .modulaSoftScrollEdge()
             .modulaFreezesScrollDuringReactions()
+            .modulaPinnedTopBar { homeFeedSwitcher }
             .environment(\.modulaTopChromeBottom, topChromeBottom)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 (proxy.frame(in: .global).minY + proxy.safeAreaInsets.top).rounded()
@@ -128,11 +129,11 @@ struct HomeView: View {
 
             if state.newerAvailable {
                 newerPill(state.newer)
-                    .padding(.top, 8)
+                    .padding(.top, 56)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             } else if showsBackToTop {
                 backToTopPill
-                    .padding(.top, 8)
+                    .padding(.top, 56)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
@@ -591,6 +592,33 @@ struct HomeView: View {
         .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
         .accessibilityLabel(title)
         .accessibilityIdentifier(identifier)
+    }
+
+    /// Which feed, pinned under the Home header (same pinned-bar pattern as
+    /// Drafts/Activity). The binding reads the current route's mode, so the
+    /// control also follows the edge-loop swipe and the Feeds sheet; tapping
+    /// a segment navigates to `.home(mode)`, like the Feeds sheet does.
+    /// Segments come from `HomeFeedSegment.all`, never hardcoded here.
+    private var homeFeedSwitcher: some View {
+        ModulaSegmentedControl(
+            "Home feed",
+            selection: Binding(
+                get: { HomeFeedSegment(mode: mode) },
+                set: { segment in
+                    guard segment.mode != mode else { return }
+                    app.navigation.replaceContext(with: .home(segment.mode))
+                    HapticEngine.shared.play(.navigation)
+                }
+            ),
+            options: HomeFeedSegment.all,
+            symbol: { $0.symbol },
+            identifier: { "home.feed.\($0.id)" }
+        ) { $0.title }
+        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
+        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .accessibilityIdentifier("home.feed.switcher")
     }
 
     /// Reference filter chips; each filters the loaded feed by real post fields.
@@ -2940,5 +2968,23 @@ enum MolibooSaysNote {
     private static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+}
+
+private extension View {
+    /// Pins the shared segmented control under the navigation bar, matching
+    /// Drafts/Activity. The Newer/Back-to-top pills sit below it (see the
+    /// 56pt top padding on their overlay) instead of over it.
+    @ViewBuilder
+    func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        if #available(iOS 26.0, *) {
+            let content = bar()
+            self.safeAreaBar(edge: .top, spacing: 0) { content }
+        } else {
+            let content = bar()
+            self.safeAreaInset(edge: .top, spacing: 0) {
+                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+            }
+        }
     }
 }
