@@ -42,7 +42,10 @@ final class ChatEmojiPickerUITests: XCTestCase {
         // from it trips Swift 6 region isolation.
         app.buttons["Emoji and GIFs"].tap()
         XCTAssertTrue(app.buttons["Stickers"].waitForExistence(timeout: 10))
-        app.buttons["Emoji"].tap()
+        // Tap the tab by identifier, not label: when the panel reopens on the
+        // persisted GIFs tab, the GIFs empty state shows a label-only "Emoji"
+        // alternative button, so the label query matches two buttons.
+        app.buttons["composer.panel.emoji"].tap()
         app.buttons["Show keyboard"].tap()
         XCTAssertTrue(app.buttons["Emoji and GIFs"].waitForExistence(timeout: 10))
     }
