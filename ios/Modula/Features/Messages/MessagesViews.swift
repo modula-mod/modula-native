@@ -4773,10 +4773,12 @@ struct MessagePersonRow: View {
 // MARK: - Messages v2 chrome
 
 /// Shimmering skeleton rows used while a list loads.
+/// A10: the placeholder rows sweep with the shared `modulaShimmer`
+/// instead of pulsing as a block — the same shimmer the skeleton kit
+/// uses. Static under Reduce Motion (the shimmer gates itself via
+/// `ModulaEffectGate`).
 struct MessagesSkeletonList: View {
     var label: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -4797,11 +4799,7 @@ struct MessagesSkeletonList: View {
             Spacer()
         }
         .padding(.top, 14)
-        .opacity(pulse ? 0.55 : 1)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
-        }
+        .modulaShimmer()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
