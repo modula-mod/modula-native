@@ -3566,6 +3566,8 @@ struct ConversationComposerDock: View {
                 Task { await app.messaging.sendVoice(note, conversation: conversationID, viewer: dockViewer) }
             } : nil,
             onSchedule: f4.scheduled ? { schedulingText = combinedDraft } : nil,
+            attachmentOptions: chatAttachmentOptions,
+            onAttachmentOption: handleAttachmentOption,
             showsMascot: app.messaging.messages(for: conversationID).isEmpty,
             onBusyChange: { value in
                 withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.2)) { busy.wrappedValue = value }
@@ -3574,8 +3576,6 @@ struct ConversationComposerDock: View {
             onPickSticker: { addSticker($0) },
             onPickGif: { pickGif($0) },
             requestedPanelTab: $panelTabRequest,
-            attachmentOptions: chatAttachmentOptions,
-            onAttachmentOption: handleAttachmentOption,
             onSend: flushAndSend
         )
     }
@@ -4309,13 +4309,13 @@ struct MessageComposer: View {
                 prompt: "Message",
                 enabled: canSend,
                 showsAttachmentButton: showsAttachments,
-                attachmentOptions: attachmentOptions,
-                onAttachmentOption: onAttachmentOption,
                 externalFocus: focus,
                 returnSends: enterToSend,
                 spellCheck: spellCheck,
                 reply: reply,
                 onCancelReply: onCancelReply,
+                attachmentOptions: attachmentOptions,
+                onAttachmentOption: onAttachmentOption,
                 mentionSuggestions: mentionSuggestions,
                 onMentionQuery: onMentionQuery,
                 mediaPanelActive: $showStickers,
