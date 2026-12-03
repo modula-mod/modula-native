@@ -1199,6 +1199,9 @@ struct InstalledModulesPanel: View {
     /// Set when hosted by the spatial Modules Dock instead of a system sheet.
     var dockState: SpatialDockState? = nil
     var onClose: (() -> Void)? = nil
+    /// Reports the half-mode content height (header + grid + banner + padding)
+    /// to the dock host, which sizes the half detent to it. Only called in half mode.
+    var onHalfContentHeight: ((CGFloat) -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1375,11 +1378,21 @@ struct InstalledModulesPanel: View {
                             app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
                         }
                     }
-                    if !isHalfDock { exploreBanner }
+                    // Shared-sheet step 2: the explore banner is the labelled add
+                    // path at EVERY detent — it was hidden at half, leaving the
+                    // unexplained white "+" as the only discovery path.
+                    exploreBanner
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, ModulaSpacing.xxs)
                 .padding(.bottom, ModulaSpacing.lg)
+                // Half-mode content height, measured live: the dock host sizes
+                // the half detent to it, so a few modules leave no void. A
+                // ScrollView's content measures its own height here, not the
+                // frame the dock gives it.
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    if isHalfDock { onHalfContentHeight?(height) }
+                }
             }
             .scrollDismissesKeyboard(.immediately)
             .toolbar {
@@ -1409,9 +1422,10 @@ struct InstalledModulesPanel: View {
                 if !chips.contains(filter) { filter = .all }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
-        .modulaGlassPresentation()
+        // No detents / sheet chrome here: the host owns them — the dock layer
+        // sizes the dock, the central path's ModulaSheet sizes the sheet.
+        // The toolbar below stays: it is the central path's close + sort
+        // (the dock hides the nav bar, so it never shows there).
         .alert("New Folder", isPresented: Binding(get: { newFolderFor != nil }, set: { if !$0 { newFolderFor = nil } })) {
             TextField("Name", text: $newFolderName)
             Button("Create", action: createFolder)
@@ -1420,26 +1434,34 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.panel")
     }
 
-    /// Round 23: the shared `ModulaPageTitle`, shared close button, and a black/white "+" (was coral).
+    /// Shared-sheet step 2: one close button, no bare "+" circle — the explore
+    /// banner below is the labelled add path at every detent. Sort is restored
+    /// in the expanded dock header (the toolbar sort is hidden while dock-hosted).
     private var header: some View {
         ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
             if dockState != nil {
                 ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
                                   identifier: "spatial.dock.close") { closePanel() }
             }
-            Button {
-                openHub()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Color.modulaOnPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Color.modulaPrimaryFill))
+            if dockState == .expanded {
+                sortMenu
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .selection))
-            .accessibilityLabel("Get more modules")
-            .accessibilityIdentifier("accessory.modules.hub")
         }
+    }
+
+    /// Sort, restored in the expanded dock: the toolbar sort is hidden whenever
+    /// the panel is dock-hosted, so without this the full launcher had no sort.
+    /// Same picker as the toolbar one (central path); only one renders at a time.
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort", selection: $sortRaw) {
+                ForEach(ModulesDockSort.allCases, id: \.rawValue) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }
+        } label: { Image(systemName: "arrow.up.arrow.down") }
+        .accessibilityLabel("Sort modules")
+        .accessibilityIdentifier("accessory.modules.sort")
     }
 
     private var subtitle: String {

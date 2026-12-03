@@ -219,6 +219,7 @@
 		0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */; };
 		C59ACC5DE2A344EC8ED062D2 /* ChatOpenBugsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */; };
 		C0FFEE100000000000000001 /* CommentsMediaPanelUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000001 /* CommentsMediaPanelUITests.swift */; };
+		5D28A275B5D9F35715061C4A /* ModulesDockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2ADDB8022DCC4E15D855BDD /* ModulesDockUITests.swift */; };
 		9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1B00000000000000000001 /* InMailInboxUITests.swift */; };
 		0139D48F433333A6C105C394 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9539623085AAA12077638F /* SettingsView.swift */; };
 		AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */; };
@@ -228,9 +229,9 @@
 		5B083A4720CF4F634590613D /* SettingsSurfaceCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F58083A4720CF4F63459061 /* SettingsSurfaceCards.swift */; };
 		02ED22D448BC35987DA41C41 /* RuntimeDiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 007CD230CBDABCF2514B4866 /* RuntimeDiagnosticsView.swift */; };
 		045022BFF07BCC1674A60821 /* NavigationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E3E6DEE1CD1A1469C273634 /* NavigationCoordinator.swift */; };
-		A89B6A52EB1E9CCC2F94B6C3 /* SpatialModulesDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A79B6A52EB1E9CCC2F94B6C3 /* SpatialModulesDock.swift */; };
 		A8B5A89A79BFCEC3EE28ECF1 /* SpatialRecents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B5A89A79BFCEC3EE28ECF1 /* SpatialRecents.swift */; };
 		A8DE40B421667C89E1926F20 /* SpatialSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7DE40B421667C89E1926F20 /* SpatialSurfaces.swift */; };
+		881B13B966FE3034E6264272 /* SpatialDockModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882ADBDBA77B01ADD64A66D1 /* SpatialDockModels.swift */; };
 		A8DEBEDD2392AF100A02335F /* SpatialNavigationCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7DEBEDD2392AF100A02335F /* SpatialNavigationCoordinator.swift */; };
 		083850E345065E6A6AB4731F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 586EC2A3D1894A46296513D8 /* PrivacyInfo.xcprivacy */; };
 		0D772D4E34456894E5A2A5FD /* libPods-ModulaTests.a in Frameworks */ = {isa = PBXBuildFile; fileRef = DE7A82A7615F703ED7EFABC2 /* libPods-ModulaTests.a */; };
@@ -954,9 +955,9 @@
 		1A05D1CCD30E918E9BEC8E68 /* NodusContextBudget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusContextBudget.swift; path = Core/Intelligence/Nodus/Reasoning/NodusContextBudget.swift; sourceTree = "<group>"; };
 		206E73E88F38E0B83B3CDED7 /* NodusKnowledgeRetriever.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusKnowledgeRetriever.swift; path = Core/Intelligence/Nodus/Knowledge/NodusKnowledgeRetriever.swift; sourceTree = "<group>"; };
 		2E3E6DEE1CD1A1469C273634 /* NavigationCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NavigationCoordinator.swift; path = Navigation/NavigationCoordinator.swift; sourceTree = "<group>"; };
-		A79B6A52EB1E9CCC2F94B6C3 /* SpatialModulesDock.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SpatialModulesDock.swift; path = Navigation/SpatialModulesDock.swift; sourceTree = "<group>"; };
 		A7B5A89A79BFCEC3EE28ECF1 /* SpatialRecents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SpatialRecents.swift; path = Navigation/SpatialRecents.swift; sourceTree = "<group>"; };
 		A7DE40B421667C89E1926F20 /* SpatialSurfaces.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SpatialSurfaces.swift; path = Navigation/SpatialSurfaces.swift; sourceTree = "<group>"; };
+		882ADBDBA77B01ADD64A66D1 /* SpatialDockModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SpatialDockModels.swift; path = Navigation/SpatialDockModels.swift; sourceTree = "<group>"; };
 		A7DEBEDD2392AF100A02335F /* SpatialNavigationCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SpatialNavigationCoordinator.swift; path = Navigation/SpatialNavigationCoordinator.swift; sourceTree = "<group>"; };
 		35DD2D0F98FBF95AC2D68618 /* ModulaBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaBridge.swift; path = ModuleRuntime/Bridge/ModulaBridge.swift; sourceTree = "<group>"; };
 		370553C58FD3D96B35F6C6AF /* IntelligenceRouter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceRouter.swift; path = Core/Intelligence/Routing/IntelligenceRouter.swift; sourceTree = "<group>"; };
@@ -1285,6 +1286,7 @@
 		FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatEmojiPickerUITests.swift; sourceTree = "<group>"; };
 		686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatOpenBugsUITests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000001 /* CommentsMediaPanelUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommentsMediaPanelUITests.swift; sourceTree = "<group>"; };
+		B2ADDB8022DCC4E15D855BDD /* ModulesDockUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulesDockUITests.swift; sourceTree = "<group>"; };
 		9A1B00000000000000000001 /* InMailInboxUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InMailInboxUITests.swift; sourceTree = "<group>"; };
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
@@ -1676,6 +1678,7 @@
 				FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */,
 				686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */,
 				C0FFEE000000000000000001 /* CommentsMediaPanelUITests.swift */,
+				B2ADDB8022DCC4E15D855BDD /* ModulesDockUITests.swift */,
 				9A1B00000000000000000001 /* InMailInboxUITests.swift */,
 				A0MOL01ACC0000000000000F /* MOL01AcceptanceUITests.swift */,
 				A1B2C3D4E5F6A7B8C9D0E106 /* MOL02PipAcceptanceUITests.swift */,
@@ -2104,9 +2107,9 @@
 				5F58083A4720CF4F63459061 /* SettingsSurfaceCards.swift */,
 				B1CE650B6C652A42BE2E3FE4 /* AppRoute.swift */,
 				2E3E6DEE1CD1A1469C273634 /* NavigationCoordinator.swift */,
-				A79B6A52EB1E9CCC2F94B6C3 /* SpatialModulesDock.swift */,
 				A7B5A89A79BFCEC3EE28ECF1 /* SpatialRecents.swift */,
 				A7DE40B421667C89E1926F20 /* SpatialSurfaces.swift */,
+				882ADBDBA77B01ADD64A66D1 /* SpatialDockModels.swift */,
 				A7DEBEDD2392AF100A02335F /* SpatialNavigationCoordinator.swift */,
 				586EC2A3D1894A46296513D8 /* PrivacyInfo.xcprivacy */,
 				D4010000000000000000001A /* Assets.xcassets */,
@@ -2564,6 +2567,7 @@
 				0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */,
 				C59ACC5DE2A344EC8ED062D2 /* ChatOpenBugsUITests.swift in Sources */,
 				C0FFEE100000000000000001 /* CommentsMediaPanelUITests.swift in Sources */,
+				5D28A275B5D9F35715061C4A /* ModulesDockUITests.swift in Sources */,
 				9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */,
 				A0MOL01ACC0000000000000B /* MOL01AcceptanceUITests.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E105 /* MOL02PipAcceptanceUITests.swift in Sources */,
@@ -3086,9 +3090,9 @@
 				5B083A4720CF4F634590613D /* SettingsSurfaceCards.swift in Sources */,
 				90EC78DC1C87A9562EC08717 /* AppRoute.swift in Sources */,
 				045022BFF07BCC1674A60821 /* NavigationCoordinator.swift in Sources */,
-				A89B6A52EB1E9CCC2F94B6C3 /* SpatialModulesDock.swift in Sources */,
 				A8B5A89A79BFCEC3EE28ECF1 /* SpatialRecents.swift in Sources */,
 				A8DE40B421667C89E1926F20 /* SpatialSurfaces.swift in Sources */,
+				881B13B966FE3034E6264272 /* SpatialDockModels.swift in Sources */,
 				A8DEBEDD2392AF100A02335F /* SpatialNavigationCoordinator.swift in Sources */,
 				490B3AA11BC41A7FD192FAA4 /* ModulaBridge.swift in Sources */,
 				2EB8E6563046CB7FD4D651AD /* ModulaHostBridge.mm in Sources */,

@@ -254,11 +254,22 @@ final class SpatialNavigationCoordinator {
     }
 
     /// Dock heights for a container height: half ≈ 46 %, expanded ≈ 88 %.
-    nonisolated static func dockHeight(for state: SpatialDockState, container: CGFloat) -> CGFloat {
+    /// When the half dock's measured height is known (`contentHeight`: handle +
+    /// panel content + bottom inset), half is that height, capped at 46 % — a
+    /// half dock with two modules is as tall as its content, not half the
+    /// screen. Unknown content (`nil`) keeps the old 46 % fallback, which is
+    /// also what the bottom-bar swipe-up settle uses before the dock renders.
+    nonisolated static func dockHeight(
+        for state: SpatialDockState,
+        container: CGFloat,
+        contentHeight: CGFloat? = nil
+    ) -> CGFloat {
         switch state {
-        case .collapsed: 0
-        case .half: (container * 0.46).rounded()
-        case .expanded: (container * 0.88).rounded()
+        case .collapsed: return 0
+        case .half:
+            guard let contentHeight else { return (container * 0.46).rounded() }
+            return min(contentHeight, (container * 0.46).rounded())
+        case .expanded: return (container * 0.88).rounded()
         }
     }
 
@@ -268,14 +279,16 @@ final class SpatialNavigationCoordinator {
         from state: SpatialDockState,
         translation: CGFloat,
         predicted: CGFloat,
-        container: CGFloat
+        container: CGFloat,
+        contentHeight: CGFloat? = nil
     ) -> SpatialDockState {
-        let start = dockHeight(for: state, container: container)
+        let start = dockHeight(for: state, container: container, contentHeight: contentHeight)
         let current = start - translation
         let projected = start - predicted
         let target = abs(projected - current) > container * 0.18 ? projected : current
         return SpatialDockState.allCases.min {
-            abs(dockHeight(for: $0, container: container) - target) < abs(dockHeight(for: $1, container: container) - target)
+            abs(dockHeight(for: $0, container: container, contentHeight: contentHeight) - target)
+                < abs(dockHeight(for: $1, container: container, contentHeight: contentHeight) - target)
         } ?? state
     }
 }
