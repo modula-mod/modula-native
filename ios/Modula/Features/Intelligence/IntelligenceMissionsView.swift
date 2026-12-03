@@ -62,11 +62,15 @@ struct IntelligenceMissionsView: View {
                 }
             }
             .sheet(isPresented: $showCreate) {
-                IntelligenceMissionCreateSheet { mission in
-                    showCreate = false
-                    path.append(mission.id)
-                }
-                .environment(app)
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                    IntelligenceMissionCreateSheet { mission in
+                        showCreate = false
+                        path.append(mission.id)
+                    }
+                    .environment(app)
+                    }
+                .modulaSheetStyle()
             }
             .navigationDestination(for: String.self) { missionId in
                 IntelligenceMissionDetailView(missionId: missionId)
@@ -477,8 +481,6 @@ struct IntelligenceMissionCreateSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 
     private func create() async {
