@@ -98,9 +98,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 }
 
                 // Modules Dock is rendered exactly once, below, by SpatialDockLayer.
-                // (A second rendering lived here — SpatialModulesDock — and stacked a
-                // second Modules sheet on top of the full InstalledModulesPanel every
-                // time the dock opened. Do not re-add it: one dock, one coordinator.)
+                // (A second dock — SpatialModulesDock — used to render here too and
+                // stacked a second Modules sheet on top of the panel every time the
+                // dock opened. It was deleted in the shared-sheet build; do not
+                // re-add it: one dock, one coordinator.)
 
                 if visible, let target = shownTarget ?? spatial.profileTarget ?? (openDrag != 0 ? .me : nil) {
                     scrim(progress: progress, width: width)
@@ -325,20 +326,40 @@ private struct SpatialDockLayer: View {
     private var drag: CGFloat = 0
     /// Last open detent, kept while the dock animates closed.
     @State private var shownState: SpatialDockState = .half
+    /// Last measured height of the panel's half-mode content (header + grid +
+    /// explore banner + padding), reported by `InstalledModulesPanel`. Nil
+    /// until the first measurement lands; the half detent then falls back to
+    /// 46 % of the container.
+    @State private var halfContentHeight: CGFloat?
+
+    /// Measured full height of the half dock (handle zone + panel content +
+    /// bottom inset), once the panel has reported its content height.
+    private var measuredHalfHeight: CGFloat? {
+        halfContentHeight.map { $0 + 28 + bottomInset }
+    }
+
+    /// Adopts the panel's half-mode content height; the dock's half detent
+    /// follows it (capped at 46 % by `dockHeight`). Deduped so a steady
+    /// measurement does not re-render the dock every layout pass.
+    private func adoptHalfContentHeight(_ height: CGFloat) {
+        guard height > 0, abs((halfContentHeight ?? -1) - height) > 0.5 else { return }
+        halfContentHeight = height
+    }
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
 
     var body: some View {
         let state = spatial.dockState
         let open = state != .collapsed
-        let base = SpatialNavigationCoordinator.dockHeight(for: open ? state : .collapsed, container: containerHeight)
+        let base = SpatialNavigationCoordinator.dockHeight(for: open ? state : .collapsed, container: containerHeight,
+                                                               contentHeight: measuredHalfHeight)
         let maxHeight = SpatialNavigationCoordinator.dockHeight(for: .expanded, container: containerHeight)
-        // Follow the finger while swiping up from the bottom bar: the removed
-        // SpatialModulesDock owned this; without it the dock would only appear
-        // on release. liveDockDrag is negative while dragging up (0 otherwise).
+        // Follow the finger while swiping up from the bottom bar: without this
+        // the dock would only appear on release. liveDockDrag is negative while
+        // dragging up (0 otherwise).
         let live = state == .collapsed ? -spatial.liveDockDrag : 0
         let height = min(max(base + live - drag, 0), maxHeight)
-        let progress = maxHeight > 0 ? min(height / SpatialNavigationCoordinator.dockHeight(for: .half, container: containerHeight), 1) : 0
+        let progress = maxHeight > 0 ? min(height / SpatialNavigationCoordinator.dockHeight(for: .half, container: containerHeight, contentHeight: measuredHalfHeight), 1) : 0
         let shape = UnevenRoundedRectangle(topLeadingRadius: SpatialSheetMetrics.cornerRadius,
                                            bottomLeadingRadius: 0, bottomTrailingRadius: 0,
                                            topTrailingRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
@@ -356,7 +377,8 @@ private struct SpatialDockLayer: View {
 
                 VStack(spacing: 0) {
                     handle
-                    InstalledModulesPanel(dockState: open ? state : shownState, onClose: collapse)
+                    InstalledModulesPanel(dockState: open ? state : shownState, onClose: collapse,
+                                          onHalfContentHeight: adoptHalfContentHeight)
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
                 }
                 .frame(height: max(height, 1), alignment: .top)
@@ -382,10 +404,10 @@ private struct SpatialDockLayer: View {
     }
 
     /// Grabber strip: the drag zone (the grid below keeps its own scroll and taps).
+    /// The shared `ModulaSheetHandle` (with the one-time stretch cue) replaces the
+    /// hand-drawn 40×5 capsule; the zone, gestures and identifiers are unchanged.
     private var handle: some View {
-        Capsule()
-            .fill(Color.primary.opacity(0.22))
-            .frame(width: 40, height: 5)
+        ModulaSheetHandle()
             .frame(maxWidth: .infinity, minHeight: 28)
             .contentShape(Rectangle())
             // Tap the grabber to toggle half ↔ full height.
@@ -399,11 +421,11 @@ private struct SpatialDockLayer: View {
                     .onEnded { value in
                         let target = SpatialNavigationCoordinator.settledDock(
                             from: spatial.dockState, translation: value.translation.height,
-                            predicted: value.predictedEndTranslation.height, container: containerHeight)
+                            predicted: value.predictedEndTranslation.height, container: containerHeight,
+                            contentHeight: measuredHalfHeight)
                         set(target)
                     }
             )
-            .onTapGesture { set(spatial.dockState == .expanded ? .half : .expanded) }
             .accessibilityLabel(spatial.dockState == .expanded ? "Shrink Modules Dock" : "Expand Modules Dock")
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("spatial.dock.handle")
