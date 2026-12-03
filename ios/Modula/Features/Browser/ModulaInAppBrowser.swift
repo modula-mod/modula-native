@@ -834,30 +834,56 @@ struct ModulaInAppBrowserView: View {
         }
 
         .sheet(isPresented: $showExtensions, onDismiss: { page.applyContentPolicies(for: page.url, force: true) }) {
-            ModulaBrowserExtensionsView(currentHost: page.url.host)
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 4a: the Extensions list is scrollable,
+                // so .form ([.medium, .large]) is the honest sizing — the
+                // same detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    ModulaBrowserExtensionsView(currentHost: page.url.host)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showQR) {
-            ModulaBrowserQRSheet(url: page.url, title: page.title)
-                .presentationDetents([.medium])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 4a: the QR code + title + URL + Share
+                // button measure ~470 pt — over half height — so .card
+                // (capped at .medium) would clip the Share button.
+                // .content() hugs the measured height instead.
+                ModulaSheet(sizing: .content()) {
+                    ModulaBrowserQRSheet(url: page.url, title: page.title)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showAddress) {
-            ModulaBrowserAddressSheet(url: page.url, title: page.title) { url in
-                reader = nil
-                page.webView.load(URLRequest(url: url))
+            Group {
+                // Shared-sheet step 4a: the address field + history matches
+                // hug their content. The sheet's own NavigationStack made it
+                // greedy (measured height == given height), so the stack is
+                // gone: ModulaSheet owns the header + close button now.
+                ModulaSheet(sizing: .content(), title: "Address") {
+                    ModulaBrowserAddressSheet(url: page.url, title: page.title) { url in
+                        reader = nil
+                        page.webView.load(URLRequest(url: url))
+                    }
+                }
             }
-            .presentationDetents([.medium])
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showHistory) {
-            ModulaBrowserHistoryView { url in
-                showHistory = false
-                reader = nil
-                page.webView.load(URLRequest(url: url))
+            Group {
+                // Shared-sheet step 4a: the History list is scrollable, so
+                // .form ([.medium, .large]) is the honest sizing — the same
+                // detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    ModulaBrowserHistoryView { url in
+                        showHistory = false
+                        reader = nil
+                        page.webView.load(URLRequest(url: url))
+                    }
+                }
             }
-            .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showModulaShare) {
@@ -2462,9 +2488,11 @@ private struct ModulaBrowserAddressSheet: View {
         _text = State(initialValue: url.absoluteString)
     }
 
+    // Shared-sheet step 4a: no NavigationStack here — the stack is greedy,
+    // so ModulaSheet could never measure this sheet. The "Address" title and
+    // the close button now come from ModulaSheet at the host site.
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
                 if let title, !title.isEmpty {
                     Text(title).font(.headline).lineLimit(2)
                 }
@@ -2512,14 +2540,9 @@ private struct ModulaBrowserAddressSheet: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
             }
             .padding(16)
-            .navigationTitle("Address")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
-        .tint(.primary)
+            .tint(.primary)
     }
 
     private func go() {
