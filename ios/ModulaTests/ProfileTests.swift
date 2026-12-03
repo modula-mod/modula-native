@@ -345,6 +345,19 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(Set(config.actions.map(\.id)), Set(["edit", "share", "more-profile"]))
         XCTAssertFalse(config.showsMore)
     }
+
+    /// Motion polish step 3: icon-only mode needs a distinct symbol for every
+    /// shelf tab — including the capability-gated Replies/Likes, which the
+    /// fixture cannot produce, so the seven-tab set is pinned here.
+    func testShelfTabsHaveDistinctSymbolsForIconOnlyMode() {
+        let seven = ProfileShelfTab.visible(isOwnProfile: true, repliesAvailable: true, publicLikesAvailable: true)
+        XCTAssertEqual(seven.count, 7)
+        XCTAssertEqual(seven, [.posts, .replies, .media, .reels, .modules, .liked, .saved])
+        let symbols = seven.map(\.symbol)
+        XCTAssertTrue(symbols.allSatisfy { !$0.isEmpty }, "Every shelf tab needs a symbol for icon-only mode")
+        XCTAssertEqual(Set(symbols).count, symbols.count, "Shelf tab symbols must be distinct")
+        XCTAssertEqual(ProfileShelfTab.visible(isOwnProfile: true).count, 5)
+    }
 }
 
 // MARK: - Modula Code (branded QR)

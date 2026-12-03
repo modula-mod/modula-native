@@ -890,6 +890,12 @@ struct ProfileView: View {
 
     @State private var shelfPinned = false
 
+    /// Width of the shelf segmented control, measured live: under 388 pt the
+    /// tabs go icon-only (Reels precedent). Measured on the control itself,
+    /// after the layout toggle takes its ~100 pt, so icon-only applies exactly
+    /// when space is tight and titles return on wider devices.
+    @State private var shelfControlWidth: CGFloat = .infinity
+
     private func shelfBar(_ profile: ModulaProfile, floating: Bool = false) -> some View {
         let tabs = shelfTabs
         let selected = tabs.contains(shelf) ? shelf : .posts
@@ -899,11 +905,12 @@ struct ProfileView: View {
             // Shared segmented control: 6–7 shelves scroll and the selection auto-centres.
             ModulaSegmentedControl("Profile shelves", selection: Binding(get: { selected }, set: { tab in
                 withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
-            }), options: tabs, compact: true, identifier: { "profile.tab.\($0.rawValue)" }) { $0.title }
+            }), options: tabs, compact: shelfControlWidth < 388, symbol: { $0.symbol }, identifier: { "profile.tab.\($0.rawValue)" }) { $0.title }
                 .spatialGesturePriority()
                 // The shelves scroll inside their own slot; they no longer slide under the layout toggle.
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .clipShape(Capsule())
+                .modulaMeasureWidth($shelfControlWidth)
 
             if selected == .posts {
                 ProfilePostLayoutToggle(layout: postLayout, tint: heroTint)

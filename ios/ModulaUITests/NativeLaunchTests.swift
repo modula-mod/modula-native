@@ -1473,8 +1473,12 @@ private func awaitShellReady(
             return
         }
 
+        // A simulator that never had a signed-in session boots to the
+        // onboarding landing instead of the app gate — the sign-in helper
+        // already walks through it (landing → skip → fixture sign-in).
         if app.descendants(matching: .any)["auth.login"].exists
-            || app.descendants(matching: .any)["appgate.signed-out"].exists {
+            || app.descendants(matching: .any)["appgate.signed-out"].exists
+            || app.descendants(matching: .any)["onboarding.landing"].exists {
             if didAttemptSignIn {
                 // Avoid hammering Greenfield while waiting for a slow session restore.
                 RunLoop.current.run(until: Date().addingTimeInterval(0.5))
@@ -2473,8 +2477,12 @@ private func launchAndNormalizeToHome() throws -> XCUIApplication {
             XCTFail("AppGate failed to boot")
             return app
         }
+        // A simulator that never had a signed-in session boots to the
+        // onboarding landing instead of the app gate — the sign-in helper
+        // already walks through it (landing → skip → fixture sign-in).
         if app.descendants(matching: .any)["auth.login"].exists
-            || app.descendants(matching: .any)["appgate.signed-out"].exists {
+            || app.descendants(matching: .any)["appgate.signed-out"].exists
+            || app.descendants(matching: .any)["onboarding.landing"].exists {
             if !didAttemptSignIn {
                 didAttemptSignIn = true
                 signInThroughAppGate(app, credentials: fixture)
@@ -2649,6 +2657,95 @@ final class MotionGridMorphUITests: XCTestCase {
         hittableButton("profile.posts.layout.Grid").tap()
         swipeSheetUpIfPossible()
         XCTAssertTrue(firstTile().waitForExistence(timeout: 10), "Grid did not return after list")
+    }
+}
+
+/// Motion polish step 3: the shelf tabs are the shared segmented control in
+/// scrolling mode, and on a narrow phone the layout toggle eats ~100 pt of the
+/// row — so the control measures its own width and goes icon-only under
+/// 388 pt. Pins that all five own-profile tabs stay reachable (hittable and
+/// inside the screen, Saved no longer cut off) on Posts (toggle visible) and
+/// on Media (toggle hidden), and that the toggle stays beside the tabs.
+/// Seven tabs cannot be produced in the fixture (Replies/Likes are
+/// capability-gated); ProfileTests pins their symbols at unit level.
+@MainActor
+final class MotionShelfWidthUITests: XCTestCase {
+    func testShelfTabsStayIconOnlyAndReachableOnNarrowPhones() throws {
+        let app = try launchAndNormalizeToHome()
+        // Fresh installs show a first-run celebration and the "What's new in
+        // Modula" sheet (Lab30WhatsNewSheet, no identifier — tap by label) over
+        // Home; dismiss either so the sidebar trigger is hittable.
+        let celebration = app.buttons["celebration.dismiss"].firstMatch
+        if celebration.waitForExistence(timeout: 3) { celebration.tap() }
+        let whatsNew = app.buttons["Not now"].firstMatch
+        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
+        // Open the own profile sheet from the sidebar chip (Profile left the tab bar).
+        XCTAssertTrue(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 8),
+                      "Sidebar trigger missing on Home")
+        app.buttons["shell.sidebar.trigger"].tap()
+        XCTAssertTrue(app.buttons["shell.sidebar.profile"].waitForExistence(timeout: 8),
+                      "Sidebar profile chip missing")
+        app.buttons["shell.sidebar.profile"].tap()
+        let sheet = app.descendants(matching: .any)["spatial.profile.sheet"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 8), "Profile sheet did not open")
+        // The shelf renders twice (in-scroll + floating copies); take the hittable one.
+        func hittableButton(_ id: String) -> XCUIElement {
+            let q = sheet.descendants(matching: .button)
+                .matching(NSPredicate(format: "identifier == %@", id))
+            for i in 0..<q.count where q.element(boundBy: i).isHittable {
+                return q.element(boundBy: i)
+            }
+            return q.firstMatch
+        }
+        func layoutToggle() -> XCUIElement { hittableButton("profile.posts.layout.Grid") }
+        let tabIDs = ["posts", "media", "reels", "modules", "saved"]
+        /// Every own-profile tab is hittable and its frame sits inside the
+        /// screen — with titles on this width the row scrolls and Saved ends
+        /// up cut off at the right edge; icon-only fits all five.
+        func assertAllTabsFitAndReachable(_ context: String) {
+            let screenWidth = app.frame.width
+            for id in tabIDs {
+                XCTAssertTrue(hittableButton("profile.tab.\(id)").waitForExistence(timeout: 10), "\(id) tab missing (\(context))")
+                // The shelf may still be scrolling into view (sheet entrance,
+                // or the control centring the selection) — wait for a hittable
+                // copy to settle instead of asserting on the first snapshot.
+                var tab = hittableButton("profile.tab.\(id)")
+                let deadline = Date().addingTimeInterval(10)
+                while !tab.isHittable && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.5)
+                    tab = hittableButton("profile.tab.\(id)")
+                }
+                XCTAssertTrue(tab.isHittable, "\(id) tab not hittable (\(context)) — row still scrolling")
+                XCTAssertGreaterThanOrEqual(tab.frame.minX, 0, "\(id) tab starts off-screen (\(context))")
+                XCTAssertLessThanOrEqual(tab.frame.maxX, screenWidth + 1, "\(id) tab runs off-screen (\(context))")
+            }
+        }
+        // Posts: the layout toggle sits beside the tabs and eats ~100 pt.
+        // The sheet opens at the top of the profile, so the shelf sits below
+        // the fold until it is scrolled into view; tapping Posts (already
+        // selected) scrolls the row in without changing the selection.
+        XCTAssertTrue(hittableButton("profile.tab.posts").waitForExistence(timeout: 10),
+                      "Posts tab missing")
+        hittableButton("profile.tab.posts").tap()
+        assertAllTabsFitAndReachable("Posts, toggle visible")
+        XCTAssertTrue(layoutToggle().waitForExistence(timeout: 5),
+                      "Layout toggle missing beside the tabs on Posts")
+        XCTAssertGreaterThanOrEqual(layoutToggle().frame.minX,
+                                    hittableButton("profile.tab.saved").frame.maxX - 1,
+                                    "Layout toggle is not beside (after) the tabs")
+        add(XCTAttachment(screenshot: app.screenshot()))
+
+        // Media: the toggle hides and the control widens, still under 388 pt.
+        hittableButton("profile.tab.media").tap()
+        XCTAssertFalse(layoutToggle().waitForExistence(timeout: 2),
+                       "Layout toggle still present off Posts")
+        assertAllTabsFitAndReachable("Media, toggle hidden")
+
+        // Back to Posts: the toggle returns beside the tabs.
+        hittableButton("profile.tab.posts").tap()
+        XCTAssertTrue(layoutToggle().waitForExistence(timeout: 5),
+                      "Layout toggle did not return on Posts")
+        assertAllTabsFitAndReachable("Posts again")
     }
 }
 
