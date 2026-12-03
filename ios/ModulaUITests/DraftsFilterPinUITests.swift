@@ -12,6 +12,8 @@ final class DraftsFilterPinUITests: XCTestCase {
         app.launchArguments = [
             "--uitest-skip-first-run",
             "--modula-disable-hang-watchdog",
+            // Drafts is not in the default tab bar, so navigate directly.
+            "--debug-route", "/drafts",
         ]
         app.launch()
         return app
@@ -20,15 +22,13 @@ final class DraftsFilterPinUITests: XCTestCase {
     private func shot(_ name: String, app: XCUIApplication) {
         let shot = app.screenshot()
         add(XCTAttachment(screenshot: shot))
-        let dir = "/tmp/motion47-shots"
+        let dir = "/tmp/motion-step4-shots"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         try? shot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
     }
 
     private func openDrafts(_ app: XCUIApplication) -> XCUIElement {
-        let draftsTab = app.tabBars.buttons["Drafts"]
-        XCTAssertTrue(draftsTab.waitForExistence(timeout: 15), "Drafts tab is in the tab bar")
-        draftsTab.tap()
+        // Launched straight onto /drafts via --debug-route (see launch()).
         let bar = app.descendants(matching: .any)["drafts.filters"]
         XCTAssertTrue(bar.waitForExistence(timeout: 15), "Drafts filter bar loads")
         return bar
@@ -46,10 +46,13 @@ final class DraftsFilterPinUITests: XCTestCase {
         for id in ["posts", "stories", "inMail", "reels", "all"] {
             let segment = app.descendants(matching: .any)["drafts.filter.\(id)"]
             XCTAssertTrue(segment.waitForExistence(timeout: 10), "Filter segment missing: \(id)")
-            if !segment.isHittable {
+            var attempts = 0
+            while !segment.isHittable, attempts < 3 {
                 bar.swipeLeft()
                 sleep(1)
+                attempts += 1
             }
+            XCTAssertTrue(segment.isHittable, "Filter segment not reachable: \(id)")
             segment.tap()
             sleep(1)
             let after = bar.frame
