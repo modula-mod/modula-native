@@ -101,14 +101,24 @@ final class ChatOpenBugsUITests: XCTestCase {
         XCTAssertTrue(pill.waitForExistence(timeout: 15),
                       "Incoming message while scrolled up shows the count pill")
         XCTAssertTrue(pill.label.contains("1 new message"), "Pill shows the unread count, got \(pill.label)")
+        // The pill lifts above "First unread" with a 0.25 s animation when
+        // the count appears (the plain circle morphs into the titled pill),
+        // so the frame right after existence can be mid-flight. Poll until
+        // the settled geometry holds instead of asserting a transient frame.
+        let firstUnread = app.buttons["Jump to first unread message"]
+        XCTAssertTrue(firstUnread.exists, "First-unread button shows alongside the pill")
+        var settled = false
+        for _ in 0..<50 {
+            if pill.frame.maxY <= firstUnread.frame.minY { settled = true; break }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTAssertTrue(settled, "Count pill settles above the First-unread button")
         let frame = pill.frame
         let midX = app.windows.firstMatch.frame.midX
         XCTAssertLessThanOrEqual(frame.height, 40, "Count pill is compact")
         XCTAssertEqual(frame.midX, midX, accuracy: 8, "Count pill is centred")
         // The centred pill is wide; with "First unread" also showing, the
         // pill must sit above it, not overlap it.
-        let firstUnread = app.buttons["Jump to first unread message"]
-        XCTAssertTrue(firstUnread.exists, "First-unread button shows alongside the pill")
         XCTAssertLessThanOrEqual(frame.maxY, firstUnread.frame.minY,
                                  "Count pill sits above the First-unread button")
         shot("chat-open-jump-pill", app: app)
