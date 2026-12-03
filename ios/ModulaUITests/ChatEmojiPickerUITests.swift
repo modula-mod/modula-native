@@ -139,4 +139,72 @@ final class ChatEmojiPickerUITests: XCTestCase {
         )
         XCTAssertFalse(app.buttons["grinning face"].exists, "Panel reopened on Emoji, not the persisted tab")
     }
+
+    func testFarCategoryJumpScrollsGrid() {
+        openPanel()
+        // "Symbols" is the last section: before the fix the tap moved the highlight
+        // but the grid never scrolled (ScrollViewReader no-ops on unmaterialised rows).
+        app.buttons["Symbols"].tap()
+        XCTAssertTrue(app.buttons["Symbols"].isSelected, "Symbols category did not become selected")
+        XCTAssertTrue(
+            app.staticTexts["Symbols"].waitForExistence(timeout: 10),
+            "Grid did not jump to the Symbols section"
+        )
+    }
+
+    func testHighlightFollowsScroll() {
+        openPanel()
+        // Drag the grid up from just below the search field, three times: the Smileys
+        // section alone is ~750 pt tall, so one drag leaves the highlight correctly
+        // on Smileys — only a genuinely deep scroll moves it past that section.
+        let field = app.textFields["Search emoji or words like “love”"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Emoji search field missing")
+        let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 5.0))
+        for _ in 0..<3 {
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -500)))
+        }
+        sleep(1)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-highlight-after-scroll"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertFalse(
+            app.buttons["Smileys & people"].isSelected,
+            "Highlight stayed on Smileys & people after a deep scroll"
+        )
+    }
+
+    func testSearchMorphShowsSuggestedAndCancels() {
+        openPanel()
+        let field = app.textFields["Search emoji or words like “love”"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Emoji search field missing")
+        field.tap()
+        field.typeText("love")
+        // The search itself proves the field took focus; Cancel proves the morph.
+        XCTAssertTrue(
+            app.staticTexts["Suggested"].waitForExistence(timeout: 5),
+            "Search results did not appear"
+        )
+        XCTAssertTrue(
+            app.buttons["Cancel"].waitForExistence(timeout: 5),
+            "Cancel did not morph in on search focus"
+        )
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.staticTexts["Suggested"].exists, "Suggested results still present after Cancel")
+        XCTAssertFalse(app.buttons["Cancel"].exists, "Cancel still present after Cancel")
+    }
+
+    func testPlusOpensExtensionsEmptyState() {
+        openPanel()
+        app.buttons["Panel extensions"].tap()
+        XCTAssertTrue(
+            app.staticTexts["No extensions yet — modules can add tabs to this panel."].waitForExistence(timeout: 5),
+            "Extensions empty state did not appear"
+        )
+        app.buttons["composer.panel.extensions.done"].tap()
+        XCTAssertTrue(
+            app.buttons["Emoji"].waitForExistence(timeout: 5),
+            "Panel tabs missing after closing extensions"
+        )
+    }
 }

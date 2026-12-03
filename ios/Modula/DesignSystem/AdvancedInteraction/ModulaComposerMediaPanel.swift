@@ -16,6 +16,43 @@ struct ModulaComposerMediaPanel: View {
         }
     }
 
+    /// A selectable tab: a built-in tab, or a tab contributed by a registered panel extension.
+    /// Equality and hashing are by id only, so an extension tab survives a re-registration
+    /// of its extension (e.g. after a module update) without losing selection.
+    enum PanelTab: Hashable, Identifiable {
+        case builtIn(Tab)
+        case extensionTab(ModulaMediaPanelExtension)
+
+        var id: String {
+            switch self {
+            case .builtIn(let tab): tab.rawValue
+            case .extensionTab(let ext): "ext.\(ext.id)"
+            }
+        }
+        var title: String {
+            switch self {
+            case .builtIn(let tab): tab.rawValue
+            case .extensionTab(let ext): ext.title
+            }
+        }
+        var systemImage: String {
+            switch self {
+            case .builtIn(let tab): tab.systemImage
+            case .extensionTab(let ext): ext.systemImage
+            }
+        }
+        /// Persisted value for `persistTabKey`: the built-in raw value (so the composer's
+        /// one-shot tab request, which writes the raw value, keeps working), or `ext.<id>`.
+        var persistedValue: String { id }
+
+        static func fromPersisted(_ value: String, available: [PanelTab]) -> PanelTab? {
+            available.first { $0.persistedValue == value }
+        }
+
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+        static func == (lhs: PanelTab, rhs: PanelTab) -> Bool { lhs.id == rhs.id }
+    }
+
     var client: GreenfieldClient
     var initialTab: Tab = .emoji
     var initialStickerSection: String? = nil
@@ -27,28 +64,35 @@ struct ModulaComposerMediaPanel: View {
     var onGif: (ModulaGif) -> Void
     var onSticker: ((ModulaSticker) -> Void)? = nil
 
-    @State private var tab: Tab = .emoji
+    @State private var tab: PanelTab = .builtIn(.emoji)
+    /// True while the emoji search field is focused (or holds a query): the tab row fades out
+    /// and the search field morphs into the search state.
+    @State private var searchActive = false
+    @State private var showingExtensions = false
     /// Extra bottom padding when a parent ignores the safe area and the panel would run under the home indicator.
     @State private var homeIndicatorPadding: CGFloat = 0
-    @Namespace private var tabGlass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private var tabs: [Tab] {
-        Tab.allCases.filter { ($0 != .gifs || allowsGifs) && ($0 != .stickers || onSticker != nil) }
+    /// Selectable tabs: the built-ins (filtered as before) plus any tabs contributed by
+    /// registered panel extensions. The segmented control scrolls once there are more than five.
+    private var tabs: [PanelTab] {
+        Tab.allCases.filter { ($0 != .gifs || allowsGifs) && ($0 != .stickers || onSticker != nil) }.map(PanelTab.builtIn)
+            + ModulaMediaPanelExtensionRegistry.extensions.map(PanelTab.extensionTab)
     }
 
     /// Last-used tab for this surface wins over the initial tab; the initial
     /// tab applies only on the first open, before anything is persisted.
-    private func restoredTab() -> Tab {
+    private func restoredTab() -> PanelTab {
         if let key = persistTabKey,
            let saved = UserDefaults.standard.string(forKey: key),
-           let restored = Tab(rawValue: saved), tabs.contains(restored) {
+           let restored = PanelTab.fromPersisted(saved, available: tabs) {
             return restored
         }
-        return tabs.contains(initialTab) ? initialTab : .emoji
+        let initial = PanelTab.builtIn(initialTab)
+        return tabs.contains(initial) ? initial : .builtIn(.emoji)
     }
 
     private var shape: RoundedRectangle {
@@ -59,43 +103,44 @@ struct ModulaComposerMediaPanel: View {
         let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         VStack(spacing: 0) {
             // No handle: the drawer is keyboard-height with the composer above it.
+            // One shared segmented control for the tabs (the bespoke pill row is gone:
+            // ModulaComponentUnificationTests requires every tab row to render through
+            // ModulaSegmentedControl), plus the + that opens the panel extensions.
             if tabs.count > 1 {
-                ModulaGlassGroup(spacing: 6) {
-                    HStack(spacing: 6) {
-                        ForEach(tabs) { item in
-                            Button {
-                                tab = item
-                                HapticEngine.shared.play(.selection)
-                            } label: {
-                                Label(item.rawValue, systemImage: item.systemImage)
-                                    .labelStyle(.titleAndIcon)
-                                    .font(.footnote.weight(.semibold))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 11)
-                                    .frame(minHeight: 34)
-                                    .foregroundStyle(tab == item ? Color.primary : Color.secondary)
-                                    .symbolEffect(.bounce, value: tab == item)
-                            }
-                            .buttonStyle(.plain)
-                            .modulaGlass(in: Capsule(), tint: tab == item ? .accentColor : nil)
-                            .modulaGlassID("panel.tab.\(item.rawValue)", in: tabGlass)
-                            .accessibilityAddTraits(tab == item ? .isSelected : [])
-                            .accessibilityIdentifier("composer.panel.\(item.rawValue.lowercased())")
-                        }
+                HStack(spacing: 8) {
+                    ModulaSegmentedControl("Panel tabs", selection: $tab, options: tabs, symbol: { $0.systemImage }, identifier: { "composer.panel.\($0.id.lowercased())" }) { $0.title }
+                    Button {
+                        showingExtensions = true
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .contentShape(Circle())
                     }
-                    .padding(.horizontal, ModulaSpacing.sm)
+                    .buttonStyle(.plain)
+                    .modulaGlass(in: Circle(), interactive: true)
+                    .accessibilityLabel("Panel extensions")
+                    .accessibilityIdentifier("composer.panel.addExtension")
                 }
+                .padding(.horizontal, ModulaSpacing.sm)
                 .padding(.bottom, 10)
+                // Search morph: the row fades out while the emoji search is active (its space
+                // is kept, so the grid below never jumps).
+                .opacity(searchActive ? 0 : 1)
+                .disabled(searchActive)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: searchActive)
             }
             Group {
                 switch tab {
-                case .emoji: ModulaEmojiGrid(onPick: onEmoji)
-                case .kaomoji: ModulaKaomojiGrid(onPick: onEmoji)
-                case .stickers: ModulaStickerPicker(client: client, initialSection: initialStickerSection) { onSticker?($0) }
-                case .gifs:
+                case .builtIn(.emoji): ModulaEmojiGrid(onPick: onEmoji, searchActive: $searchActive)
+                case .builtIn(.kaomoji): ModulaKaomojiGrid(onPick: onEmoji)
+                case .builtIn(.stickers): ModulaStickerPicker(client: client, initialSection: initialStickerSection) { onSticker?($0) }
+                case .builtIn(.gifs):
                     ModulaGifPicker(repository: GreenfieldGifRepository(client: client), onPick: onGif) { alt in
                         withAnimation(.snappy) { tab = alt }
                     }
+                case .extensionTab(let ext): ext.content()
                 }
             }
             .frame(height: contentHeight)
@@ -137,7 +182,17 @@ struct ModulaComposerMediaPanel: View {
         .transition(reduceMotion ? .opacity : .offset(y: 40).combined(with: .opacity))
         .onAppear { tab = restoredTab() }
         .onChange(of: tab) { _, new in
-            if let key = persistTabKey { UserDefaults.standard.set(new.rawValue, forKey: key) }
+            if let key = persistTabKey { UserDefaults.standard.set(new.persistedValue, forKey: key) }
+            // Leaving the emoji tab ends the search morph (the grid rebuilds on tab change,
+            // so its query goes with it).
+            if new != .builtIn(.emoji) { searchActive = false }
+        }
+        .sheet(isPresented: $showingExtensions) {
+            ModulaMediaPanelExtensionsSheet { selected in
+                tab = selected
+                showingExtensions = false
+            }
+            .modulaSheetStyle()
         }
         .accessibilityIdentifier("composer.panel")
     }
@@ -147,15 +202,34 @@ struct ModulaComposerMediaPanel: View {
 
 struct ModulaEmojiGrid: View {
     var onPick: (String) -> Void
+    /// Driven by the panel: true while the search field is focused (or holds a query), so the
+    /// panel can fade the tab row and the field can morph into the search state.
+    /// Defaults to a constant false binding: the post-reaction sheet embeds the grid on its
+    /// own (no tab row to morph), so it uses the trailing-closure call with no binding.
+    @Binding var searchActive: Bool
+
+    /// The binding defaults to constant false so the post-reaction sheet can embed the
+    /// grid with just its pick closure; the panel passes its own binding.
+    init(onPick: @escaping (String) -> Void, searchActive: Binding<Bool> = .constant(false)) {
+        self.onPick = onPick
+        self._searchActive = searchActive
+    }
     @AppStorage("composer.recentEmoji") private var recentRaw = ""
     @AppStorage("composer.emojiCounts") private var countsRaw = ""
     @AppStorage("composer.emojiSkinTone") private var skinTone = 0
     @State private var query = ""
     @State private var visibleSection = "Frequently used"
-    @State private var sectionOffsets: [String: CGFloat] = [:]
+    /// The section at the top of the scroll view, tracked by the framework (scrollPosition).
+    /// The old per-block `onGeometryChange` writes fired on every scroll frame and re-laid
+    /// out the lazy grid underneath the scroll, which is what made the recents row jump
+    /// and the headers flicker.
+    @State private var scrollPosition: String? = nil
     @State private var jumping = false
+    @State private var jumpResetTask: Task<Void, Never>? = nil
+    @State private var searchFocused = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let tones: [String] = ["", "\u{1F3FB}", "\u{1F3FC}", "\u{1F3FD}", "\u{1F3FE}", "\u{1F3FF}"]
     private static let columns = Array(repeating: GridItem(.flexible(minimum: 34), spacing: 0), count: 8)
@@ -216,94 +290,130 @@ struct ModulaEmojiGrid: View {
     var body: some View {
         VStack(spacing: ModulaSpacing.xs) {
             HStack(spacing: ModulaSpacing.xs) {
-                ModulaGlassSearchField(prompt: "Search emoji or words like “love”", text: $query)
-                Menu {
-                    Picker("Skin tone", selection: $skinTone) {
-                        ForEach(0..<Self.tones.count, id: \.self) { index in
-                            Text("👋" + Self.tones[index]).tag(index)
-                        }
-                    }
-                } label: {
-                    Text("👋" + Self.tones[skinTone])
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1.2).padding(ModulaSpacing.hairline))
-                        .contentShape(Circle())
-                }
-                .modulaGlass(in: Circle(), interactive: true)
-                .onChange(of: skinTone) { _, _ in HapticEngine.shared.play(.selection) }
-                .accessibilityLabel("Skin tone")
-                .accessibilityIdentifier("composer.emoji.skintone")
-            }
-            .padding(.horizontal, ModulaSpacing.sm)
-
-            // Explicit VStack so the category strip sits under the scroll view (never overlays labels).
-            // Per-section LazyVGrid (not Section-in-LazyVGrid) keeps a dense, even keyboard layout.
-            ScrollViewReader { proxy in
-                VStack(spacing: 0) {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                            let trimmed = query.trimmingCharacters(in: .whitespaces).lowercased()
-                            if trimmed.isEmpty {
-                                if !frequent.isEmpty {
-                                    emojiBlock(title: "Frequently used", cells: frequent.map { EmojiCell(id: "freq.\($0)", glyph: $0, item: nil) })
-                                }
-                                ForEach(Self.emoji, id: \.0) { title, _, items in
-                                    emojiBlock(
-                                        title: title,
-                                        cells: items.enumerated().map { index, item in
-                                            EmojiCell(id: "\(title).\(index)", glyph: render(item), item: item)
-                                        }
-                                    )
-                                }
-                            } else {
-                                let aliasGlyphs = Self.aliases.filter { $0.key.hasPrefix(trimmed) }.flatMap(\.value)
-                                let matches = Self.emoji.flatMap(\.2).filter { $0.name.contains(trimmed) }
-                                if !aliasGlyphs.isEmpty {
-                                    emojiBlock(title: "Suggested", cells: Array(NSOrderedSet(array: aliasGlyphs)).compactMap { $0 as? String }.map { EmojiCell(id: "alias.\($0)", glyph: $0, item: nil) })
-                                }
-                                if matches.isEmpty && aliasGlyphs.isEmpty {
-                                    Text("No emoji for “\(query)”")
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, ModulaSpacing.lg)
-                                } else if !matches.isEmpty {
-                                    emojiBlock(
-                                        title: "Results",
-                                        cells: matches.prefix(120).enumerated().map { index, item in
-                                            EmojiCell(id: "result.\(index)", glyph: render(item), item: item)
-                                        }
-                                    )
-                                }
+                ModulaGlassSearchField(prompt: "Search emoji or words like “love”", text: $query, onFocusChange: { focused in
+                    searchFocused = focused
+                    updateSearchActive()
+                }, identifier: "composer.emoji.search")
+                // The skin-tone menu collapses as the field morphs into search mode.
+                if !searchActive {
+                    Menu {
+                        Picker("Skin tone", selection: $skinTone) {
+                            ForEach(0..<Self.tones.count, id: \.self) { index in
+                                Text("👋" + Self.tones[index]).tag(index)
                             }
                         }
-                        .padding(.horizontal, ModulaSpacing.xs)
-                        // Last row scrolls fully clear of the category bar.
-                        .padding(.bottom, ModulaLayout.contentInset)
+                    } label: {
+                        Text("👋" + Self.tones[skinTone])
+                            .font(.title3)
+                            .frame(width: 44, height: 44)
+                            .overlay(Circle().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1.2).padding(ModulaSpacing.hairline))
+                            .contentShape(Circle())
                     }
-                    .coordinateSpace(name: "emoji.scroll")
-                    .scrollIndicators(.hidden)
-                    .onChange(of: sectionOffsets) { _, offsets in
-                        guard !jumping else { return }
-                        // The section whose header has most recently crossed the top wins.
-                        let current = offsets.filter { $0.value <= 40 }.max { $0.value < $1.value }?.key
-                            ?? offsets.min { $0.value < $1.value }?.key
-                        if let current, current != visibleSection { visibleSection = current }
+                    .modulaGlass(in: Circle(), interactive: true)
+                    .onChange(of: skinTone) { _, _ in HapticEngine.shared.play(.selection) }
+                    .accessibilityLabel("Skin tone")
+                    .accessibilityIdentifier("composer.emoji.skintone")
+                    .transition(.scale.combined(with: .opacity))
+                }
+                if searchActive {
+                    Button("Cancel") {
+                        query = ""
+                        searchFocused = false
+                        updateSearchActive()
+                        // Resign the keyboard focus the field still holds.
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     }
+                    .buttonStyle(.plain)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.accent)
+                    .accessibilityIdentifier("composer.emoji.search.cancel")
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, ModulaSpacing.sm)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: searchActive)
+            .onChange(of: query) { _, _ in updateSearchActive() }
 
-                    if query.isEmpty {
-                        categoryBar(proxy)
-                            .padding(.top, 6)
-                            .padding(.bottom, ModulaSpacing.hairline)
-                            // Translucent like the panel itself; the old opaque canvas
-                            // read as a solid strip inside it.
-                            .background(.ultraThinMaterial)
+            // Explicit VStack so the category strip sits under the scroll view (never overlays labels).
+            VStack(spacing: 0) {
+                ScrollView {
+                    // Pinned headers (Telegram behaviour): a header sticks to the top while its
+                    // section scrolls under it, instead of clipping half-way and flickering.
+                    // Each section keeps its own LazyVGrid, so the dense keyboard layout is unchanged.
+                    LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm, pinnedViews: [.sectionHeaders]) {
+                        let trimmed = query.trimmingCharacters(in: .whitespaces).lowercased()
+                        if trimmed.isEmpty {
+                            if !frequent.isEmpty {
+                                emojiSection(title: "Frequently used", cells: frequent.map { EmojiCell(id: "freq.\($0)", glyph: $0, item: nil) })
+                            }
+                            ForEach(Self.emoji, id: \.0) { title, _, items in
+                                emojiSection(
+                                    title: title,
+                                    cells: items.enumerated().map { index, item in
+                                        EmojiCell(id: "\(title).\(index)", glyph: render(item), item: item)
+                                    }
+                                )
+                            }
+                        } else {
+                            let aliasGlyphs = Self.aliases.filter { $0.key.hasPrefix(trimmed) }.flatMap(\.value)
+                            let matches = Self.emoji.flatMap(\.2).filter { $0.name.contains(trimmed) }
+                            if !aliasGlyphs.isEmpty {
+                                emojiSection(title: "Suggested", cells: Array(NSOrderedSet(array: aliasGlyphs)).compactMap { $0 as? String }.map { EmojiCell(id: "alias.\($0)", glyph: $0, item: nil) })
+                            }
+                            if matches.isEmpty && aliasGlyphs.isEmpty {
+                                Text("No emoji for “\(query)”")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, ModulaSpacing.lg)
+                            } else if !matches.isEmpty {
+                                emojiSection(
+                                    title: "Results",
+                                    cells: matches.prefix(120).enumerated().map { index, item in
+                                        EmojiCell(id: "result.\(index)", glyph: render(item), item: item)
+                                    }
+                                )
+                            }
+                        }
                     }
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    // Last row scrolls fully clear of the category bar.
+                    .padding(.bottom, ModulaLayout.contentInset)
+                    .scrollTargetLayout()
+                }
+                .scrollIndicators(.hidden)
+                // Framework-driven position: no per-frame state writes while scrolling, so the
+                // lazy grid is never re-laid-out underneath the scroll.
+                .scrollPosition(id: $scrollPosition, anchor: .top)
+                .onChange(of: scrollPosition) { _, new in
+                    if jumping { return }
+                    guard let new, new.hasPrefix("section.") else { return }
+                    let title = String(new.dropFirst("section.".count))
+                    if title != "Suggested", title != "Results", title != visibleSection {
+                        visibleSection = title
+                    }
+                }
+                .onScrollPhaseChange { _, new in
+                    if jumping, new == .idle {
+                        jumpResetTask?.cancel()
+                        jumping = false
+                    }
+                }
+
+                if query.isEmpty {
+                    categoryBar
+                        .padding(.top, 6)
+                        .padding(.bottom, ModulaSpacing.hairline)
+                        // Translucent like the panel itself; the old opaque canvas
+                        // read as a solid strip inside it.
+                        .background(.ultraThinMaterial)
                 }
             }
         }
         .accessibilityIdentifier("composer.panel.emoji.grid")
+        .onAppear {
+            if frequent.isEmpty { visibleSection = "Smileys & people" }
+        }
     }
 
     private struct EmojiCell: Identifiable {
@@ -313,13 +423,8 @@ struct ModulaEmojiGrid: View {
     }
 
     @ViewBuilder
-    private func emojiBlock(title: String, cells: [EmojiCell]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, ModulaSpacing.xxs)
+    private func emojiSection(title: String, cells: [EmojiCell]) -> some View {
+        Section {
             LazyVGrid(columns: Self.columns, spacing: 2) {
                 ForEach(cells) { cell in
                     Button { pick(cell.glyph) } label: {
@@ -351,22 +456,27 @@ struct ModulaEmojiGrid: View {
                     }
                 }
             }
+        } header: {
+            // The header pins to the top while its section scrolls, so it never clips
+            // half-way; the material keeps the rows scrolling under it legible.
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, ModulaSpacing.xxs)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .background(.ultraThinMaterial)
         }
         .id("section.\(title)")
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("emoji.scroll")).minY } action: { y in
-            sectionOffsets[title] = y
-        }
     }
 
-    private func categoryBar(_ proxy: ScrollViewProxy) -> some View {
+    private var categoryBar: some View {
         HStack(spacing: 0) {
             let items: [(String, String)] = (frequent.isEmpty ? [] : [("Frequently used", "clock")]) + Self.emoji.map { ($0.0, $0.1) }
             ForEach(items, id: \.0) { title, icon in
                 Button {
-                    visibleSection = title
-                    jumping = true
-                    withAnimation(.snappy) { proxy.scrollTo("section.\(title)", anchor: .top) }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { jumping = false }
+                    jumpToSection(title)
                     HapticEngine.shared.play(.selection)
                 } label: {
                     Image(systemName: icon)
@@ -389,6 +499,30 @@ struct ModulaEmojiGrid: View {
         .padding(.vertical, ModulaSpacing.xxs)
         .modulaGlass(in: Capsule(), interactive: false)
         .padding(.horizontal, ModulaSpacing.sm)
+    }
+
+    /// Jumps the grid to a section via `scrollPosition` — the framework scrolls to the
+    /// section id even when its rows are not yet materialised, which the old
+    /// `ScrollViewReader.scrollTo` silently failed to do for far sections (the highlight
+    /// moved, the grid did not). The guard clears when the scroll settles
+    /// (onScrollPhaseChange) or after a 1 s timeout, so a missed target can never
+    /// leave the highlight stuck.
+    private func jumpToSection(_ name: String) {
+        jumping = true
+        visibleSection = name
+        scrollPosition = "section.\(name)"
+        jumpResetTask?.cancel()
+        jumpResetTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { jumping = false }
+        }
+    }
+
+    /// The search morph is active while the field is focused or holds a query.
+    private func updateSearchActive() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+            searchActive = searchFocused || !query.trimmingCharacters(in: .whitespaces).isEmpty
+        }
     }
 
     private func pick(_ emoji: String) {
@@ -842,7 +976,7 @@ struct ModulaStickerView: View {
 struct ModulaGifPicker: View {
     var repository: GreenfieldGifRepository
     var onPick: (ModulaGif) -> Void
-    var onAlternative: ((ModulaComposerMediaPanel.Tab) -> Void)? = nil
+    var onAlternative: ((ModulaComposerMediaPanel.PanelTab) -> Void)? = nil
 
     @State private var query = ""
     @State private var items: [ModulaGif] = []
@@ -1006,15 +1140,15 @@ struct ModulaGifPicker: View {
                     }
                     .padding(.top, ModulaSpacing.hairline)
                     HStack(spacing: ModulaSpacing.xs) {
-                        Button { onAlternative(.stickers) } label: {
+                        Button { onAlternative(.builtIn(.stickers)) } label: {
                             Label("Stickers", systemImage: "seal").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(height: 36)
                         }
                         .buttonStyle(.plain).modulaGlass(in: Capsule(), tint: .accentColor)
-                        Button { onAlternative(.emoji) } label: {
+                        Button { onAlternative(.builtIn(.emoji)) } label: {
                             Label("Emoji", systemImage: "face.smiling").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(height: 36)
                         }
                         .buttonStyle(.plain).modulaGlass(in: Capsule())
-                        Button { onAlternative(.kaomoji) } label: {
+                        Button { onAlternative(.builtIn(.kaomoji)) } label: {
                             Text("(◕‿◕)").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(height: 36)
                         }
                         .buttonStyle(.plain).modulaGlass(in: Capsule())
