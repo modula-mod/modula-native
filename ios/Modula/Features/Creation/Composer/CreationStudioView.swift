@@ -124,39 +124,46 @@ struct CreationStudioView: View {
             Text("Some photos have no description. Alt text helps people who use VoiceOver.")
         }
         .sheet(item: altTextBinding(store)) { media in
-            NavigationStack {
-                AltTextEditor(text: media.altText) { value in
-                    store.setAltText(media.id, text: value)
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        AltTextEditor(text: media.altText) { value in
+                            store.setAltText(media.id, text: value)
+                        }
+                    }
                 }
             }
-            .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showMoreOptions) {
             Group {
-                CreationMoreOptionsSheet(
-                    capabilities: store.capabilities,
-                    accent: app.appearance.liveAccent,
-                    onFiles: { showFileImporter = true },
-                    onLink: {
-                        localLinkURL = "https://"
-                        store.showsLocalLinkEditor = true
-                        store.showsLocalPollEditor = false
-                    },
-                    onPoll: {
-                        store.showsLocalPollEditor = true
-                        store.showsLocalLinkEditor = false
-                    },
-                    onMentionsTip: {
-                        store.composerTip = "Type @ followed by a name."
-                        editorFocused = true
-                    },
-                    onHashtagsTip: {
-                        store.composerTip = "Type # to add a topic."
-                        editorFocused = true
-                    }
-                )
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CreationMoreOptionsSheet(
+                        capabilities: store.capabilities,
+                        accent: app.appearance.liveAccent,
+                        onFiles: { showFileImporter = true },
+                        onLink: {
+                            localLinkURL = "https://"
+                            store.showsLocalLinkEditor = true
+                            store.showsLocalPollEditor = false
+                        },
+                        onPoll: {
+                            store.showsLocalPollEditor = true
+                            store.showsLocalLinkEditor = false
+                        },
+                        onMentionsTip: {
+                            store.composerTip = "Type @ followed by a name."
+                            editorFocused = true
+                        },
+                        onHashtagsTip: {
+                            store.composerTip = "Type # to add a topic."
+                            editorFocused = true
+                        }
+                    )
+                }
+                }
             .modulaSheetStyle()
         }
         .onChange(of: videoPickerItems) { _, items in

@@ -117,16 +117,24 @@ struct CommunityDetailRedesignView: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $eventDetail) { event in
-            NavigationStack {
-                CommunityEventDetailView(event: event)
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        CommunityEventDetailView(event: event)
+                    }
+                }
             }
-            .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsCreatePost) {
-            CommunityCreatePostSheet()
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CommunityCreatePostSheet()
+                }
+            }
+            .modulaSheetStyle()
         }
         .accessibilityIdentifier("community.detail.screen")
     }
