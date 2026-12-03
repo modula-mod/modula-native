@@ -384,6 +384,75 @@ enum InMailQuoteParser {
     }
 }
 
+// MARK: - Thread header participants (A4)
+//
+// A thread can name nobody on the DTO: `participants` empty and no
+// `externalSender` (the B1/S0 server derivation notwithstanding). The header
+// then falls back to the loaded messages - the most recent external sender
+// first, else the most frequent other (non-own) sender - and only shows
+// nothing when genuinely nothing is known. The literal
+// "Participants unavailable" string never appears.
+
+/// One person (or correspondent) the header can name: display name, initials
+/// for the avatar stack, and the real photo URL when one exists.
+struct InMailThreadHeaderParticipant: Hashable, Sendable {
+    let name: String
+    let initials: String
+    let avatarURL: URL?
+
+    static func participant(_ participant: ConversationParticipant) -> Self {
+        Self(name: participant.displayName, initials: participant.initials, avatarURL: participant.avatarURL)
+    }
+
+    static func external(_ sender: InMailExternalSender) -> Self {
+        Self(name: sender.display, initials: sender.initials, avatarURL: nil)
+    }
+}
+
+enum InMailThreadHeader {
+    /// Ordered header participants: DTO participants first, else the DTO
+    /// external sender, else derived from the loaded messages.
+    static func resolve(
+        participants: [ConversationParticipant],
+        externalSender: InMailExternalSender?,
+        messages: [InMailMessage]
+    ) -> [InMailThreadHeaderParticipant] {
+        if !participants.isEmpty { return participants.map(InMailThreadHeaderParticipant.participant) }
+        if let externalSender { return [.external(externalSender)] }
+        // Most recent external sender first - the correspondent on the latest
+        // inbound mail is who the thread is with.
+        if let external = messages.sorted(by: { $0.createdAt > $1.createdAt }).compactMap(\.externalSender).first {
+            return [.external(external)]
+        }
+        // Else the most frequent other sender; ties break to the most recent.
+        // Own messages never nominate anyone: a thread of only own sends has
+        // no other party to name.
+        var counts: [String: (count: Int, latest: Date, sender: ConversationParticipant)] = [:]
+        for message in messages where !message.isOwn {
+            let key = message.sender.id
+            if var entry = counts[key] {
+                entry.count += 1
+                entry.latest = max(entry.latest, message.createdAt)
+                counts[key] = entry
+            } else {
+                counts[key] = (1, message.createdAt, message.sender)
+            }
+        }
+        if let best = counts.values.max(by: {
+            $0.count < $1.count || ($0.count == $1.count && $0.latest < $1.latest)
+        }) {
+            return [.participant(best.sender)]
+        }
+        return []
+    }
+
+    /// Header line: names joined, or "" when nothing is known - never the
+    /// literal "Participants unavailable".
+    static func displayLine(for participants: [InMailThreadHeaderParticipant]) -> String {
+        participants.map(\.name).joined(separator: ", ")
+    }
+}
+
 struct InMailDraft: Equatable, Sendable {
     var toHandle: String = ""
     var subject: String = ""

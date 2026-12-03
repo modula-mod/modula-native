@@ -547,6 +547,28 @@ final class InMailStore {
         // "did it register?" re-tap.
         replyDrafts[id] = ""
         HapticEngine.shared.play(.lightImpact)
+#if DEBUG
+        if Self.fixtureEnabled {
+            // Fixture inbox has no network session: the reply lands locally
+            // so the send -> append -> scroll path is testable on the
+            // simulator (A5). Same DEBUG-gated fixture pattern as loadThread.
+            let message = InMailMessage(
+                id: "fx-im-reply-\(UUID().uuidString.prefix(8))",
+                subject: nil,
+                body: text,
+                sender: MessagingFixtures.me,
+                createdAt: Date(),
+                isOwn: true,
+                hasFullBody: true,
+                sendStatus: .sent
+            )
+            var items = messages[id] ?? []
+            items.append(message)
+            messages[id] = items
+            HapticEngine.shared.play(.success)
+            return
+        }
+#endif
         do {
             let message = try await repository.reply(thread: id, body: text)
             var items = messages[id] ?? []
