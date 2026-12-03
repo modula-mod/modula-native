@@ -169,6 +169,9 @@ struct ImmersivePostCard: View {
         get { fingerBox.frame.width == 1 ? fingerBox.frame.origin : nil }
         nonmutating set { fingerBox.frame = newValue.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) } ?? .zero }
     }
+    /// The card's frame + last tap point for the browser link morph. Separate
+    /// from `fingerBox`, which the reaction picker owns.
+    @State private var linkBox = ModulaFrameBox()
     @State private var barSize: CGSize = .zero
     @State private var bursts: [ReactionBurst] = []
 
@@ -196,6 +199,16 @@ struct ImmersivePostCard: View {
         }
         .zIndex(showsReactions || !bursts.isEmpty ? 5 : 0)
         .padding(.vertical, ModulaSpacing.xxs)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { linkBox.frame = $0 }
+        // Tap tracker (see PostCard): the touch-down point lets a link tap morph
+        // out of the actual link. Simultaneous so scrolling is unaffected.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { value in
+                    linkBox.tapPoint = value.location
+                    linkBox.tapDate = Date()
+                }
+        )
         // Gate post share/save pans while the dock or full emoji grid is up.
         .postReactionPickerPresented(showsReactions || showsReactionGrid)
         .accessibilityElement(children: .contain)
@@ -236,7 +249,11 @@ struct ImmersivePostCard: View {
     }
 
     private var linkSource: ModulaBrowserSource {
-        ModulaBrowserSource(post: post, onLike: onLike, onComment: onComment, onRepost: onRepost, onSave: onSave, onShare: onShare, originFrame: .zero)
+        // Read at tap time by the openURL handler, so the tap point is fresh;
+        // the card's real frame replaces the old `.zero` (centre fallback).
+        var source = ModulaBrowserSource(post: post, onLike: onLike, onComment: onComment, onRepost: onRepost, onSave: onSave, onShare: onShare, originFrame: linkBox.frame, frameBox: linkBox)
+        source.linkFrame = linkBox.linkRect()
+        return source
     }
 
     // MARK: Media pages
