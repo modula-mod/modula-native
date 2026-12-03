@@ -92,7 +92,9 @@ final class ChatOpenBugsUITests: XCTestCase {
         // 14 s: the first render is slow (~10 s), so the incoming message
         // must arrive after the test has scrolled up, not while still at
         // the bottom (where it would just scroll to latest with no pill).
-        let app = launch(extraArgs: ["--debug-incoming-after-ms=14000"])
+        // The mark-read seed also puts the "First unread" button on screen,
+        // so this test proves the centred pill does not collide with it.
+        let app = launch(extraArgs: ["--debug-mark-read=fx-sophia:h3-0", "--debug-incoming-after-ms=14000"])
         XCTAssertTrue(app.staticTexts["This one didn't go through."].waitForExistence(timeout: 10))
         app.swipeDown()
         let pill = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "new messages")).firstMatch
@@ -103,6 +105,12 @@ final class ChatOpenBugsUITests: XCTestCase {
         let midX = app.windows.firstMatch.frame.midX
         XCTAssertLessThanOrEqual(frame.height, 40, "Count pill is compact")
         XCTAssertEqual(frame.midX, midX, accuracy: 8, "Count pill is centred")
+        // The centred pill is wide; with "First unread" also showing, the
+        // pill must sit above it, not overlap it.
+        let firstUnread = app.buttons["Jump to first unread message"]
+        XCTAssertTrue(firstUnread.exists, "First-unread button shows alongside the pill")
+        XCTAssertLessThanOrEqual(frame.maxY, firstUnread.frame.minY,
+                                 "Count pill sits above the First-unread button")
         shot("chat-open-jump-pill", app: app)
     }
 }

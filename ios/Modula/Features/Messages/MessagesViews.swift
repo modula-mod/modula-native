@@ -2654,13 +2654,18 @@ struct ConversationView: View {
     @ViewBuilder
     private func jumpControl(items: [Message], proxy: ScrollViewProxy) -> some View {
         if !isAtBottom && !composerBusy {
+            // The centred titled pill is wide enough to overlap the
+            // bottom-leading "First unread" button when both show, so lift
+            // it above that button (44 pt tall + 6 pt gap). The plain 36 pt
+            // circle never overlaps, so it stays at the bottom.
+            let liftsAboveFirstUnread = firstUnreadID != nil && unseenCount > 0
             // Round 22: the shared `ModulaFloatingPill` (glass circle, black/white pill with a count).
             ModulaFloatingPill(title: unseenCount > 0 ? (unseenCount == 1 ? "1 new message" : "\(unseenCount) new messages") : nil,
                                symbol: "arrow.down", prominent: unseenCount > 0, compact: true, identifier: "messages.jumpToLatest") {
                 unseenCount = 0
                 scrollToLatest(items, proxy: proxy)
             }
-            .padding(.bottom, 6)
+            .padding(.bottom, liftsAboveFirstUnread ? 56 : 6)
             .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
             .accessibilityLabel(unseenCount > 0 ? "\(unseenCount) new messages. Jump to latest" : "Jump to latest message")
         }
