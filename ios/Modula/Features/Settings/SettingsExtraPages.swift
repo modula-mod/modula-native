@@ -487,24 +487,30 @@ private struct MigrationOverviewPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsWhat) {
             Group {
-                MigrationInfoSheet(
-                    title: "What is Migration?",
-                    paragraphs: ["Migration would change your account’s authoritative home node: the operator responsible for its account records. Only supported records included in your plan would move. Moving your account is different from setting up a new phone, importing a file or transferring a wallet."]
-                ) { app.navigation.open(.settings(.migration(.help))) }
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MigrationInfoSheet(
+                        title: "What is Migration?",
+                        paragraphs: ["Migration would change your account’s authoritative home node: the operator responsible for its account records. Only supported records included in your plan would move. Moving your account is different from setting up a new phone, importing a file or transferring a wallet."]
+                    ) { app.navigation.open(.settings(.migration(.help))) }
+                }
+                }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsWhyNot) {
             Group {
-                MigrationInfoSheet(
-                    title: "Migration isn’t available yet",
-                    paragraphs: [
-                        "Stage: MX-00 — Explain.",
-                        "Account moves require verified portable identity, signed node discovery, destination acceptance and a secure handoff with recovery. These requirements must be confirmed for your account and destination before a transfer can be offered.",
-                        "If capability checks are unavailable, that is not evidence that your account is ready to move."
-                    ]
-                ) { app.navigation.open(.settings(.migration(.help))) }
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MigrationInfoSheet(
+                        title: "Migration isn’t available yet",
+                        paragraphs: [
+                            "Stage: MX-00 — Explain.",
+                            "Account moves require verified portable identity, signed node discovery, destination acceptance and a secure handoff with recovery. These requirements must be confirmed for your account and destination before a transfer can be offered.",
+                            "If capability checks are unavailable, that is not evidence that your account is ready to move."
+                        ]
+                    ) { app.navigation.open(.settings(.migration(.help))) }
+                }
+                }
             .modulaSheetStyle()
         }
     }
@@ -740,7 +746,5 @@ private struct MigrationInfoSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }

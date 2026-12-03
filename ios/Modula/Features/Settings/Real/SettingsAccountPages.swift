@@ -272,8 +272,6 @@ struct PasswordStepUpSheet: View {
             }
             .onAppear { focused = true }
         }
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
     }
 
     private func confirm() async {
@@ -332,10 +330,13 @@ struct DeleteAccountView: View {
         .task { await load() }
         .sheet(isPresented: $showStepUp) {
             Group {
-                PasswordStepUpSheet(reason: "We ask for your password before scheduling deletion. It’s valid for 10 minutes.") {
-                    Task { await requestDeletion() }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    PasswordStepUpSheet(reason: "We ask for your password before scheduling deletion. It’s valid for 10 minutes.") {
+                        Task { await requestDeletion() }
+                    }
                 }
-            }
+                }
             .modulaSheetStyle()
         }
     }

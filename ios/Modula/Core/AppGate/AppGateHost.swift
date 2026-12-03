@@ -43,9 +43,12 @@ struct AppGateHost: View {
             set: { presented in if !presented, app.push.prePromptPresented { app.push.dismissPrePrompt() } }
         )) {
             Group {
-                PushPrePromptSheet()
-                    .environment(app)
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .card) {
+                    PushPrePromptSheet()
+                        .environment(app)
+                }
+                }
             .modulaSheetStyle()
         }
     }
