@@ -252,6 +252,7 @@
 		3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */; };
 		FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */; };
 		E8E46FF4A82174AA7E9581D5 /* FeedsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */; };
+		946EF173CA894A3C6D61FE0A /* HomeFeedSwitcherUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A396B671CFD2DAFD3C50134D /* HomeFeedSwitcherUITests.swift */; };
 		40C4F5F54E3A9902F8396AC2 /* GreenfieldClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */; };
 		F40D43B205FB87D7994CC055 /* GreenfieldClient+Intelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */; };
 		4154C7AA00AF7AB56F7031B3 /* ActivityRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3DC1AD1EDCCBBF93362A45C /* ActivityRepository.swift */; };
@@ -1007,6 +1008,7 @@
 		9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeLaunchTests.swift; sourceTree = "<group>"; };
 		D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SharedSheetUITests.swift; sourceTree = "<group>"; };
 		2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsUITests.swift; sourceTree = "<group>"; };
+		A396B671CFD2DAFD3C50134D /* HomeFeedSwitcherUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeFeedSwitcherUITests.swift; sourceTree = "<group>"; };
 		9BDB10B4EB59E29CECC0719A /* manifests.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; name = manifests.json; path = ../runtime/src/registry/manifests.json; sourceTree = "<group>"; };
 		9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GreenfieldClient.swift; path = Core/Networking/GreenfieldClient.swift; sourceTree = "<group>"; };
 		BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Intelligence.swift"; path = "Core/Networking/GreenfieldClient+Intelligence.swift"; sourceTree = "<group>"; };
@@ -1663,6 +1665,7 @@
 				9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */,
 				D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */,
 				2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */,
+				A396B671CFD2DAFD3C50134D /* HomeFeedSwitcherUITests.swift */,
 				R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */,
 				D0CK000000000000000000001 /* CommunicationDockUITests.swift */,
 				FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */,
@@ -2549,6 +2552,7 @@
 				3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */,
 				FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */,
 				E8E46FF4A82174AA7E9581D5 /* FeedsUITests.swift in Sources */,
+				946EF173CA894A3C6D61FE0A /* HomeFeedSwitcherUITests.swift in Sources */,
 				R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */,
 				D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */,
 				0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */,
