@@ -41,40 +41,62 @@ enum ModulaMediaPanelExtensionRegistry {
 }
 
 /// The sheet behind the panel's + button: the registered extension tabs, or the honest
-/// empty state while none are registered.
+/// empty state while none are registered. The empty state speaks the panel's own
+/// language — glass disc icon, headline, supporting copy, capsule Done — centred in a
+/// medium detent, instead of a bare list lost in a tall white sheet.
 struct ModulaMediaPanelExtensionsSheet: View {
     var onSelect: (ModulaComposerMediaPanel.PanelTab) -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Text("Panel extensions")
-                .font(.headline)
+        VStack(spacing: ModulaSpacing.md) {
             if ModulaMediaPanelExtensionRegistry.extensions.isEmpty {
-                Text("No extensions yet — modules can add tabs to this panel.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                VStack(spacing: 10) {
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 60, height: 60)
+                        .modulaGlass(in: Circle(), interactive: false, specular: true)
+                    Text("Panel extensions")
+                        .font(.headline)
+                    Text("No extensions yet — modules can add tabs to this panel.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 280)
+                }
+                Spacer(minLength: 0)
             } else {
-                ForEach(ModulaMediaPanelExtensionRegistry.extensions, id: \.id) { ext in
-                    Button {
-                        onSelect(.extensionTab(ext))
-                    } label: {
-                        Label(ext.title, systemImage: ext.systemImage)
-                            .font(.callout.weight(.semibold))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 10)
+                Text("Panel extensions")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(ModulaMediaPanelExtensionRegistry.extensions, id: \.id) { ext in
+                            Button {
+                                onSelect(.extensionTab(ext))
+                            } label: {
+                                Label(ext.title, systemImage: ext.systemImage)
+                                    .font(.callout.weight(.semibold))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 10)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("composer.panel.extension.\(ext.id)")
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("composer.panel.extension.\(ext.id)")
                 }
             }
             Button("Done") { dismiss() }
                 .buttonStyle(.plain)
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.accent)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(height: 36)
+                .modulaGlass(in: Capsule())
                 .accessibilityIdentifier("composer.panel.extensions.done")
         }
-        .padding()
+        .padding(ModulaSpacing.md)
+        .presentationDetents([.medium])
     }
 }

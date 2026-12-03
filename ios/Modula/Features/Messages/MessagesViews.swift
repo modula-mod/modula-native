@@ -3522,13 +3522,39 @@ struct ConversationComposerDock: View {
         }
     }
 
+    /// The chat attach tray: only options with a working chat path. Photos and
+    /// Camera have no photo-send pipeline in chat (no picker, no upload+send);
+    /// Poll, Location and File have no chat capability at all — they are left out
+    /// deliberately, so the tray never shows a dead tile.
+    private var chatAttachmentOptions: [ModulaComposerAttachmentOption] {
+        typealias O = ModulaComposerAttachmentOption
+        var options = [
+            O(id: "gif", title: "GIF", systemImage: "play.square.stack.fill", tint: .purple),
+            O(id: "sticker", title: "Sticker", systemImage: "seal.fill", tint: .orange),
+        ]
+        if app.messaging.capabilities.voiceNotes {
+            options.append(O(id: "voice", title: "Voice note", systemImage: "waveform", tint: .red))
+        }
+        return options
+    }
+
+    /// GIF/Sticker open the shared panel on the right tab; Voice note is handled
+    /// inside the composer (recorder via onVoiceNote) and never reaches here.
+    private func handleAttachmentOption(_ option: ModulaComposerAttachmentOption) {
+        switch option.id {
+        case "gif": panelTabRequest = .gifs
+        case "sticker": panelTabRequest = .stickers
+        default: break
+        }
+    }
+
     /// The composer itself, split out of the dock body so the type checker
     /// sees two smaller expressions instead of one giant one.
     private var composerField: some View {
         MessageComposer(
             text: $text,
             canSend: app.messaging.capabilities.send,
-            showsAttachments: false,
+            showsAttachments: true,
             showsFormatting: true,
             largeText: dynamicTypeSize.isAccessibilitySize,
             reply: reply,
@@ -3540,6 +3566,8 @@ struct ConversationComposerDock: View {
                 Task { await app.messaging.sendVoice(note, conversation: conversationID, viewer: dockViewer) }
             } : nil,
             onSchedule: f4.scheduled ? { schedulingText = combinedDraft } : nil,
+            attachmentOptions: chatAttachmentOptions,
+            onAttachmentOption: handleAttachmentOption,
             showsMascot: app.messaging.messages(for: conversationID).isEmpty,
             onBusyChange: { value in
                 withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.2)) { busy.wrappedValue = value }
@@ -4227,6 +4255,13 @@ struct MessageComposer: View {
     var onMentionQuery: ((String?) -> Void)? = nil
     var onVoiceNote: ((ModulaVoiceNote) -> Void)? = nil
     var onSchedule: (() -> Void)? = nil
+    /// Attach tray options (the + in the field pill). Empty means no tray: the +
+    /// falls back to `onAttachment`, if any. Chats pass only options with a working
+    /// chat path (GIF, Sticker, Voice note in an existing conversation; GIF, Sticker
+    /// in a new chat — a voice note has nowhere to send yet); see
+    /// ConversationComposerDock and DirectMessageView.
+    var attachmentOptions: [ModulaComposerAttachmentOption] = []
+    var onAttachmentOption: ((ModulaComposerAttachmentOption) -> Void)? = nil
     /// Chats: the mascot only perches on an empty thread so it never covers message bubbles.
     var showsMascot = true
     /// Sticker drawer open or recording (host hides suggestion rows and floating buttons).
@@ -4281,6 +4316,8 @@ struct MessageComposer: View {
                 spellCheck: spellCheck,
                 reply: reply,
                 onCancelReply: onCancelReply,
+                attachmentOptions: attachmentOptions,
+                onAttachmentOption: onAttachmentOption,
                 mentionSuggestions: mentionSuggestions,
                 onMentionQuery: onMentionQuery,
                 mediaPanelActive: $showStickers,
@@ -5016,6 +5053,7 @@ struct DirectMessageView: View {
     @State private var resolving = true
     @State private var composerFocused = false
     @State private var pendingStickers: [PendingChatSticker] = []
+    @State private var panelTabRequest: ModulaComposerMediaPanel.Tab? = nil
 
     private var handle: String { person.trimmingCharacters(in: CharacterSet(charactersIn: "@")) }
     private var key: ConversationID { MessagingStore.pendingDirectKey(handle) }
@@ -5087,11 +5125,14 @@ struct DirectMessageView: View {
                     set: { app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: $0, stickers: pendingStickers) }
                 ),
                 canSend: app.messaging.capabilities.startConversation,
-                showsAttachments: false,
+                showsAttachments: true,
                 showsFormatting: true,
                 largeText: dynamicTypeSize.isAccessibilitySize,
                 focus: $composerFocused,
-                onPickSticker: { addSticker($0) }
+                attachmentOptions: newChatAttachmentOptions,
+                onAttachmentOption: handleNewChatAttachmentOption,
+                onPickSticker: { addSticker($0) },
+                requestedPanelTab: $panelTabRequest,
             ) {
                 let typed = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
                 app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: typed, stickers: pendingStickers)
@@ -5120,6 +5161,27 @@ struct DirectMessageView: View {
             let current = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
             let next = current.isEmpty ? sticker.emoji : current + (current.hasSuffix(" ") ? "" : " ") + sticker.emoji
             app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: next, stickers: pendingStickers)
+        }
+    }
+
+    /// New-chat attach tray: only options with a working path before the
+    /// conversation exists. GIF and Sticker open the shared panel on the right
+    /// tab (a GIF pick lands as URL text in the draft, same as an existing
+    /// chat); Voice note has no send path until startDirect creates the
+    /// conversation, so it stays out rather than shipping a dead tile.
+    private var newChatAttachmentOptions: [ModulaComposerAttachmentOption] {
+        typealias O = ModulaComposerAttachmentOption
+        return [
+            O(id: "gif", title: "GIF", systemImage: "play.square.stack.fill", tint: .purple),
+            O(id: "sticker", title: "Sticker", systemImage: "seal.fill", tint: .orange),
+        ]
+    }
+
+    private func handleNewChatAttachmentOption(_ option: ModulaComposerAttachmentOption) {
+        switch option.id {
+        case "gif": panelTabRequest = .gifs
+        case "sticker": panelTabRequest = .stickers
+        default: break
         }
     }
 
