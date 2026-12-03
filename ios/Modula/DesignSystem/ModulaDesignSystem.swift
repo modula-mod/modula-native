@@ -1139,7 +1139,53 @@ struct ModulaListRow: View {
     }
 }
 struct ModulaSection<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.sm) { ModulaText(text: title, role: .headline).accessibilityAddTraits(.isHeader); content }.frame(maxWidth: .infinity, alignment: .leading) } }
-struct ModulaSearchField: View { @Binding var text: String; var prompt = "Search"; var body: some View { TextField(prompt, text: $text).textFieldStyle(.plain).padding(.horizontal, ModulaLayout.fieldHorizontalPadding).frame(minHeight: ModulaLayout.minimumTouch).modulaGlass(in: Capsule(), interactive: true).accessibilityLabel(prompt) } }
+/// The shared search field. A bare `TextField` by default; callers opt into
+/// focus + clear + submit (A11, In-Mail): pass a `FocusState` binding to
+/// drive focus from outside, `showsClearButton` for the × that clears
+/// without dismissing, and `onSubmit` for the Search return key, which
+/// dismisses the keyboard. Other call sites are unchanged.
+struct ModulaSearchField: View {
+    @Binding var text: String
+    var prompt = "Search"
+    var focus: FocusState<Bool>.Binding?
+    var showsClearButton = false
+    var onSubmit: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let focus {
+                TextField(prompt, text: $text)
+                    .focused(focus)
+                    .submitLabel(.search)
+                    .onSubmit {
+                        focus.wrappedValue = false
+                        onSubmit?()
+                    }
+                    .accessibilityLabel(prompt)
+            } else {
+                TextField(prompt, text: $text)
+                    .submitLabel(.search)
+                    .onSubmit { onSubmit?() }
+                    .accessibilityLabel(prompt)
+            }
+            if showsClearButton, !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("modula.search.clear")
+            }
+        }
+        .textFieldStyle(.plain)
+        .padding(.horizontal, ModulaLayout.fieldHorizontalPadding)
+        .frame(minHeight: ModulaLayout.minimumTouch)
+        .modulaGlass(in: Capsule(), interactive: true)
+    }
+}
 struct ModulaMetric: View { var value: String; var label: String; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { ModulaText(text: value, role: .metric); ModulaText(text: label, role: .caption, color: .secondary) }.accessibilityElement(children: .combine) } }
 /// THE chip (Round 23 folded ModulaAccentChip, OnboardingChip and ActivityPillButton into it).
 /// - Selected / prominent: the black/white primary fill. Unselected: Liquid Glass (solid under
