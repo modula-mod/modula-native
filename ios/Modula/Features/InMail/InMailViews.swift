@@ -230,12 +230,7 @@ struct InMailInboxView: View {
     /// change the user makes, so the copy always matches the list. The plain
     /// inbox returns nil and keeps the global "Your In-Mail is clear".
     private var emptyCopy: (title: String, message: String)? {
-        let filter = activeFilter
-        let customName: String? = {
-            guard case .custom(let id) = filter.folder else { return nil }
-            return app.inMail.folder(id: id)?.name
-        }()
-        return InMailListFilter.emptyCopy(for: filter, query: app.inMail.query, customFolderName: customName)
+        InMailListFilter.emptyCopy(for: activeFilter, query: app.inMail.query, folders: app.inMail.folders)
     }
 
     /// A7: arm the hero morph so the thread zooms out of its row, then push.
