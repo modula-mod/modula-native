@@ -17,6 +17,7 @@ struct InMailRouteView: View {
 
 struct InMailInboxView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.modulaHeroScope) private var heroScope
     @AppStorage("inmail.showCategoryTabs") private var showCategoryTabs = true
 
     /// When set, this list is locked to one filter (Sent tab, a folder route).
@@ -237,6 +238,17 @@ struct InMailInboxView: View {
         return InMailListFilter.emptyCopy(for: filter, query: app.inMail.query, customFolderName: customName)
     }
 
+    /// A7: arm the hero morph so the thread zooms out of its row, then push.
+    /// The swipe "Open" action arms the same way, so both entries morph.
+    private func openThread(_ thread: InMailThread) {
+        ModulaHeroMorph.arm(
+            ModulaHeroMorph.sourceID(scope: heroScope, kind: "inmail.thread", key: thread.id),
+            for: .messages(.inMail(.thread(thread.id)))
+        )
+        app.navigation.push(.messages(.inMail(.thread(thread.id))))
+        HapticEngine.shared.play(.navigation)
+    }
+
     @ViewBuilder
     private var content: some View {
         let items = app.inMail.visibleThreads
@@ -250,13 +262,13 @@ struct InMailInboxView: View {
         default:
             List(items) { thread in
                 Button {
-                    app.navigation.push(.messages(.inMail(.thread(thread.id))))
-                    HapticEngine.shared.play(.navigation)
+                    openThread(thread)
                 } label: {
                     InMailRow(thread: thread)
                 }
                 .buttonStyle(.plain)
                 .listRowBackground(Color.clear)
+                .modulaHeroSource("inmail.thread", key: thread.id)
                 .onAppear {
                     if thread.id == items.last?.id {
                         Task { await app.inMail.loadMore() }
@@ -264,19 +276,21 @@ struct InMailInboxView: View {
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button {
-                        app.navigation.push(.messages(.inMail(.thread(thread.id))))
+                        openThread(thread)
                     } label: { Label("Open", systemImage: "envelope.open") }
-                    .tint(.accentColor)
+                    .tint(.primary)
                     Button {
+                        HapticEngine.shared.play(.selection)
                         moveRequest = InMailMoveRequest(threadID: thread.id)
                     } label: { Label("Move", systemImage: "folder") }
-                    .tint(.orange)
+                    .tint(Color(uiColor: .systemGray))
                 }
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     Button {
+                        HapticEngine.shared.play(.selection)
                         Task { await app.inMail.setImportant(thread.id, important: !thread.important) }
                     } label: { Label(thread.important ? "Unmark" : "Important", systemImage: thread.important ? "star.slash" : "star") }
-                    .tint(.yellow)
+                    .tint(Color(uiColor: .darkGray))
                 }
             }
             .listStyle(.plain)
@@ -446,24 +460,37 @@ struct InMailThreadView: View {
     let threadID: InMailThreadID
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingMove = false
     @State private var viewingAttachment: InMailViewableAttachment?
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                 header
-                ForEach(app.inMail.messages[threadID] ?? []) { message in
-                    article(message)
-                    Divider().opacity(0.35)
+                ForEach(threadMessages) { message in
+                    InMailMessageCard(
+                        message: message,
+                        showSendStatus: message.id == latestOwnMessageID || message.sendStatus == .failed
+                    ) { attachment in
+                        viewingAttachment = InMailViewableAttachment(attachment: attachment)
+                    }
+                    .id(message.id)
                 }
-                reply
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, ModulaSpacing.md)
             .modulaReadableWidth()
         }
         .modulaSoftScrollEdge()
+        // A5: the reply composer is pinned under the thread instead of
+        // sitting at the end of the scroll content, so it stays reachable
+        // on a long thread (PostCommentsView pattern). The canvas backing
+        // keeps messages from showing through as they scroll under it; the
+        // dock hides while the keyboard is up.
+        .safeAreaInset(edge: .bottom, spacing: 0) { reply(proxy: proxy) }
         .navigationTitle(thread?.subject ?? "In-Mail")
         .navigationBarTitleDisplayMode(.inline)
         .task { await app.inMail.loadThread(threadID) }
@@ -498,82 +525,201 @@ struct InMailThreadView: View {
                 viewingAttachment = nil
             }
         }
+        }
     }
 
     private var thread: InMailThread? { app.inMail.thread(id: threadID) }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(thread?.subject ?? "In-Mail")
-                .font(.title3.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Text(participantLine)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let external = thread?.externalSender {
-                Label("External mail · \(external.address)", systemImage: "envelope.badge")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if let thread, thread.important {
-                Label("Important", systemImage: "star.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.yellow)
-            }
-        }
-        .accessibilityElement(children: .combine)
+    private var threadMessages: [InMailMessage] { app.inMail.messages[threadID] ?? [] }
+
+    /// The latest own message is the only one that shows its send status —
+    /// five "✓ Sent" rows in a row are noise (A3). A failed send keeps its
+    /// red error line wherever it sits (that is load-bearing, not noise).
+    private var latestOwnMessageID: InMailMessageID? { threadMessages.last(where: \.isOwn)?.id }
+
+    /// A4: who the thread is with - DTO participants, else the DTO external
+    /// sender, else derived from the loaded messages (most recent external
+    /// sender, else the most frequent other sender). Never "Participants
+    /// unavailable": when nothing is known the line is simply absent and
+    /// the header shows the subject alone.
+    private var headerParticipants: [InMailThreadHeaderParticipant] {
+        InMailThreadHeader.resolve(
+            participants: thread?.participants ?? [],
+            externalSender: thread?.externalSender,
+            messages: threadMessages
+        )
     }
 
     private var participantLine: String {
-        if let thread, thread.participants.isEmpty, let external = thread.externalSender {
-            return external.display
-        }
-        let names = (thread?.participants ?? []).map(\.displayName)
-        if names.isEmpty { return "Participants unavailable" }
-        return names.joined(separator: ", ")
+        InMailThreadHeader.displayLine(for: headerParticipants)
     }
 
-    private func article(_ message: InMailMessage) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(message.senderDisplayName)
-                        .font(.subheadline.weight(.semibold))
-                    if let external = message.externalSender {
-                        Text(external.address)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+    private var header: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if !headerParticipants.isEmpty {
+                avatarStack
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(thread?.subject ?? "In-Mail")
+                    .font(.title3.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if !participantLine.isEmpty {
+                    Text(participantLine)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                if message.isExternal {
-                    Text("External")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.08), in: Capsule())
+                if let external = thread?.externalSender {
+                    Label("External mail · \(external.address)", systemImage: "envelope.badge")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(ConversationRow.relative(message.createdAt))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let thread, thread.important {
+                    Label("Important", systemImage: "star.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.yellow)
+                }
             }
-            // Plain text only in v1 — no HTML rendering, no remote images.
-            Text(message.body)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-            if let status = message.sendStatus {
-                sendStatusRow(status: status, error: message.sendError)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// Overlapping initials circles for the header participants (up to 3):
+    /// the correspondent reads as a person, not a missing row. The stack is
+    /// its own VoiceOver element; the avatars inside carry no label of their
+    /// own (the combined text block next to it names everyone).
+    private var avatarStack: some View {
+        HStack(spacing: -8) {
+            ForEach(Array(headerParticipants.prefix(3).enumerated()), id: \.offset) { _, participant in
+                ModulaAvatar(initials: participant.initials, url: participant.avatarURL, size: 28, name: participant.name)
+                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+                    .accessibilityHidden(true)
             }
-            if message.totalAttachmentCount > 0 {
-                InMailAttachmentList(message: message) { attachment in
-                    viewingAttachment = InMailViewableAttachment(attachment: attachment)
+        }
+        .accessibilityIdentifier("inmail.thread.participants")
+        .accessibilityLabel("Participants: \(participantLine)")
+    }
+
+    /// A5: the pinned reply bar (see `body`'s safeAreaInset). After a send
+    /// lands, scroll to the new message; a failed send appends nothing, so
+    /// the count check keeps the view where it was.
+    private func reply(proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Text("Reply")
+                .font(.headline)
+            ModulaComposer(
+                text: replyBinding,
+                prompt: "Write a reply",
+                enabled: app.inMail.capabilities.reply,
+                sending: app.inMail.isReplying(to: threadID),
+                showsAttachmentButton: false,
+                onSend: {
+                    Task {
+                        let before = threadMessages.count
+                        await app.inMail.reply(to: threadID)
+                        if threadMessages.count > before, let latest = threadMessages.last {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                                proxy.scrollTo(latest.id, anchor: .bottom)
+                            }
+                        }
+                    }
+                }
+            )
+            .accessibilityIdentifier("inmail.reply.composer")
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, ModulaSpacing.sm)
+        .background(ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+        }
+    }
+
+    private var replyBinding: Binding<String> {
+        Binding(
+            get: { app.inMail.replyDrafts[threadID] ?? "" },
+            set: { app.inMail.replyDrafts[threadID] = $0 }
+        )
+    }
+}
+
+/// One message as a full-width card (D1: mail is not chat — cards, not
+/// bubbles). Sender row with avatar/initials, body, collapsed quote,
+/// attachments, send status. Own messages carry a faint accent tint over
+/// the shared card surface; incoming ones are the plain surface.
+/// The sender + body read as one VoiceOver element (as before); the quote
+/// toggle, attachments and send status stay separately reachable.
+private struct InMailMessageCard: View {
+    let message: InMailMessage
+    let showSendStatus: Bool
+    let onOpenAttachment: (ModulaAttachment) -> Void
+
+    private var parsed: InMailParsedBody { InMailQuoteParser.parse(message.body) }
+
+    var body: some View {
+        ModulaCard(tint: message.isOwn ? Color.accentColor : nil) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    senderRow
+                    // Plain text only in v1 — no HTML rendering, no remote images.
+                    if !parsed.main.isEmpty {
+                        Text(parsed.main)
+                            .font(.body)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(message.senderDisplayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
+                if let quote = parsed.quote {
+                    InMailQuoteBlock(quote: quote)
+                }
+                if showSendStatus, let status = message.sendStatus {
+                    sendStatusRow(status: status, error: message.sendError)
+                }
+                if message.totalAttachmentCount > 0 {
+                    InMailAttachmentList(message: message, onOpen: onOpenAttachment)
                 }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(message.senderDisplayName), \(ConversationRow.relative(message.createdAt)), \(message.body)")
+    }
+
+    private var senderRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            avatar
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message.senderDisplayName)
+                    .font(.subheadline.weight(.semibold))
+                if let external = message.externalSender {
+                    Text(external.address)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if message.isExternal {
+                Text("External")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.08), in: Capsule())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("External mail")
+            }
+            Text(ConversationRow.relative(message.createdAt))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Leading avatar: the real photo for internal participants, an initials
+    /// circle for external senders (never a profile lookup), per D2/A1.
+    @ViewBuilder
+    private var avatar: some View {
+        if let external = message.externalSender {
+            ModulaAvatar(initials: external.initials, size: 32, name: external.display)
+        } else {
+            ModulaAvatar(initials: message.sender.initials, url: message.sender.avatarURL, size: 32, name: message.sender.displayName)
+        }
     }
 
     /// Delivery state of an outbound send-as message (DESIGN.md §3).
@@ -594,28 +740,54 @@ struct InMailThreadView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(status == .failed && error != nil ? "\(status.label): \(error!)" : status.label)
     }
+}
 
-    private var reply: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text("Reply")
-                .font(.headline)
-            ModulaComposer(
-                text: replyBinding,
-                prompt: "Write a reply",
-                enabled: app.inMail.capabilities.reply,
-                sending: app.inMail.isReplying(to: threadID),
-                showsAttachmentButton: false,
-                onSend: { Task { await app.inMail.reply(to: threadID) } }
-            )
-            .accessibilityIdentifier("inmail.reply.composer")
+/// A Gmail-style quote, collapsed by default (D3): muted text behind a
+/// left rule, one tap to expand. The plain-text body is untouched — only
+/// the rendering changes. Reduce Motion expands without animation.
+private struct InMailQuoteBlock: View {
+    let quote: InMailQuote
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
+                HapticEngine.shared.play(.selection)
+            } label: {
+                Label(expanded ? "Hide quoted text" : "Show quoted text", systemImage: expanded ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("inmail.thread.quote.toggle")
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(quote.header)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    ForEach(Array(quote.lines.enumerated()), id: \.offset) { _, line in
+                        if line.hasPrefix(">") {
+                            // Nested one level: the extra rule is an indent.
+                            Text(String(line.dropFirst()).trimmingCharacters(in: .whitespaces))
+                                .padding(.leading, 8)
+                        } else {
+                            Text(line)
+                        }
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.4))
+                        .frame(width: 2)
+                }
+                .accessibilityIdentifier("inmail.thread.quote.body")
+            }
         }
-    }
-
-    private var replyBinding: Binding<String> {
-        Binding(
-            get: { app.inMail.replyDrafts[threadID] ?? "" },
-            set: { app.inMail.replyDrafts[threadID] = $0 }
-        )
     }
 }
 
@@ -983,44 +1155,35 @@ struct InMailPreferencesView: View {
     @AppStorage("inmail.showCategoryTabs") private var showCategoryTabs = true
 
     var body: some View {
+        // A6a: the Settings visual system - grouped sections with footers,
+        // chevron navigation rows - instead of the flat plain list. Every
+        // destination and identifier is unchanged. The toggle needs no tint
+        // here: every Toggle app-wide already uses the Modula accent through
+        // SettingsHapticToggleStyle (root `.tint(.primary)` + the style).
         List {
             Section("Mail") {
-                Button {
+                prefsRow("Folders", systemImage: "folder", id: "inmail.prefs.folders") {
                     app.navigation.push(.messages(.inMail(.folders)))
-                } label: {
-                    Label("Folders", systemImage: "folder")
                 }
-                .accessibilityIdentifier("inmail.prefs.folders")
-                Button {
+                prefsRow("Digests", systemImage: "envelope.open", id: "inmail.prefs.digests") {
                     app.navigation.push(.settings(.digests(.root)))
-                } label: {
-                    Label("Digests", systemImage: "envelope.open")
                 }
-                .accessibilityIdentifier("inmail.prefs.digests")
-                Button {
+                prefsRow("Notifications", systemImage: "bell", id: "inmail.prefs.notifications") {
                     app.navigation.push(.settings(.notifications(.root)))
-                } label: {
-                    Label("Notifications", systemImage: "bell")
                 }
-                .accessibilityIdentifier("inmail.prefs.notifications")
-                Button {
+                prefsRow("Push notifications", systemImage: "app.badge", id: "inmail.prefs.push") {
                     app.navigation.push(.settings(.notifications(.push)))
-                } label: {
-                    Label("Push notifications", systemImage: "app.badge")
                 }
-                .accessibilityIdentifier("inmail.prefs.push")
-                Button {
+                prefsRow("Quiet hours", systemImage: "moon.zzz", id: "inmail.prefs.quiet-hours") {
                     app.navigation.push(.settings(.notifications(.quietHours)))
-                } label: {
-                    Label("Quiet hours", systemImage: "moon.zzz")
                 }
-                .accessibilityIdentifier("inmail.prefs.quiet-hours")
             }
             Section("Display") {
                 Toggle("Show category tabs", isOn: $showCategoryTabs)
                     .accessibilityIdentifier("inmail.prefs.category-tabs")
             }
             Section {
+            } footer: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Trash is emptied automatically after 30 days.")
                     Text("Drafts are stored on this device.")
@@ -1030,12 +1193,25 @@ struct InMailPreferencesView: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .modulaSoftScrollEdge()
         .navigationTitle("Mail Preferences")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("inmail.preferences")
+    }
+
+    /// A navigation row in the Settings language: label on the left, chevron
+    /// on the right. Destinations and identifiers are unchanged.
+    private func prefsRow(_ title: String, systemImage: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Label(title, systemImage: systemImage)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .accessibilityIdentifier(id)
     }
 }
 

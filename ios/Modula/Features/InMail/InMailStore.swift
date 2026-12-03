@@ -153,6 +153,61 @@ final class InMailStore {
             ),
         ]
     }
+
+    /// Thread chains for the fixture inbox (A3): the "Testing again" thread
+    /// carries the Gmail quote, two own sends (only the latest shows "Sent")
+    /// and a failed send (keeps its error line); other threads get one
+    /// message built from the thread row itself.
+    static func fixtureMessages(for id: InMailThreadID) -> [InMailMessage] {
+        let now = Date()
+        func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
+        let stranger = ConversationParticipant(id: "unknown", handle: "", displayName: "Member", avatarURL: nil)
+        let msjoy = InMailExternalSender(address: "msjoy.andre@gmail.com", displayName: "Ms Joy")
+        if id == "fx-inmail-1" {
+            return [
+                InMailMessage(
+                    id: "fx-im-1", subject: "Testing again",
+                    body: "Hi — just checking the reply lands in the same thread.",
+                    sender: stranger, createdAt: ago(60 * 60 * 3),
+                    isOwn: false, externalSender: msjoy, hasFullBody: true
+                ),
+                InMailMessage(
+                    id: "fx-im-2", subject: "Re: Testing again",
+                    body: "Hi",
+                    sender: MessagingFixtures.me, createdAt: ago(60 * 60 * 2 + 60 * 50),
+                    isOwn: true, hasFullBody: true, sendStatus: .sent
+                ),
+                InMailMessage(
+                    id: "fx-im-3", subject: "Re: Testing again",
+                    body: "Sounds good — see you then.\n\nOn Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:\n> Hi\n>\n> — Ms Joy",
+                    sender: stranger, createdAt: ago(60 * 60 * 2 + 60 * 40),
+                    isOwn: false, externalSender: msjoy, hasFullBody: true
+                ),
+                InMailMessage(
+                    id: "fx-im-4", subject: "Re: Testing again",
+                    body: "Hi again — resending, the first one didn't go through.",
+                    sender: MessagingFixtures.me, createdAt: ago(60 * 30),
+                    isOwn: true, hasFullBody: true, sendStatus: .failed, sendError: "Couldn't send message."
+                ),
+                InMailMessage(
+                    id: "fx-im-5", subject: "Re: Testing again",
+                    body: "Looks good on my end — the reply came through.",
+                    sender: MessagingFixtures.me, createdAt: ago(60 * 12),
+                    isOwn: true, hasFullBody: true, sendStatus: .sent
+                ),
+            ]
+        }
+        let thread = fixtureThreads.first { $0.id == id }
+        return [
+            InMailMessage(
+                id: "fx-im-\(id)", subject: thread?.subject,
+                body: thread?.preview ?? "",
+                sender: thread?.participants.first ?? stranger,
+                createdAt: thread?.updatedAt ?? now,
+                isOwn: false, externalSender: thread?.externalSender, hasFullBody: true
+            )
+        ]
+    }
 #endif
 
     func loadIfNeeded() async {
@@ -413,6 +468,13 @@ final class InMailStore {
     func loadThread(_ id: InMailThreadID) async {
         if messages[id] != nil { return }
         threadState[id] = .loading
+#if DEBUG
+        if Self.fixtureEnabled {
+            messages[id] = Self.fixtureMessages(for: id)
+            threadState[id] = .loaded
+            return
+        }
+#endif
         do {
             let result = try await repository.thread(id)
             upsert(result.0)
@@ -485,6 +547,28 @@ final class InMailStore {
         // "did it register?" re-tap.
         replyDrafts[id] = ""
         HapticEngine.shared.play(.lightImpact)
+#if DEBUG
+        if Self.fixtureEnabled {
+            // Fixture inbox has no network session: the reply lands locally
+            // so the send -> append -> scroll path is testable on the
+            // simulator (A5). Same DEBUG-gated fixture pattern as loadThread.
+            let message = InMailMessage(
+                id: "fx-im-reply-\(UUID().uuidString.prefix(8))",
+                subject: nil,
+                body: text,
+                sender: MessagingFixtures.me,
+                createdAt: Date(),
+                isOwn: true,
+                hasFullBody: true,
+                sendStatus: .sent
+            )
+            var items = messages[id] ?? []
+            items.append(message)
+            messages[id] = items
+            HapticEngine.shared.play(.success)
+            return
+        }
+#endif
         do {
             let message = try await repository.reply(thread: id, body: text)
             var items = messages[id] ?? []

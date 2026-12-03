@@ -2306,6 +2306,152 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertNil(InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("f-1"), category: nil), query: ""))
     }
 
+    // MARK: - A3 quote parser
+
+    func testQuoteParserSplitsGmailQuote() {
+        let body = "Sounds good — see you then.\n\nOn Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:\n> Hi\n>\n> — Ms Joy"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "Sounds good — see you then.")
+        XCTAssertEqual(parsed.quote?.header, "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:")
+        XCTAssertEqual(parsed.quote?.lines, ["Hi", "", "— Ms Joy"])
+    }
+
+    func testQuoteParserLeavesBodyWithoutQuoteUntouched() {
+        let body = "Hi — just checking the reply lands in the same thread."
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, body)
+        XCTAssertNil(parsed.quote)
+    }
+
+    func testQuoteParserIgnoresQuotedLinesWithoutHeader() {
+        // Code-ish bodies carry `> ` lines with no "On … wrote:" header:
+        // they are not a quote and must not collapse.
+        let body = "Here's the diff:\n> - old line\n> + new line\nLooks right to me."
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, body)
+        XCTAssertNil(parsed.quote)
+    }
+
+    func testQuoteParserIgnoresHeaderWithoutQuotedLines() {
+        let body = "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:\nHi there"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, body)
+        XCTAssertNil(parsed.quote)
+    }
+
+    func testQuoteParserNestsOneLevel() {
+        let body = "See below.\n\nOn Mon, 30 Nov 2026 at 09:00, Ms Joy <msjoy.andre@gmail.com> wrote:\n> Original note\n>> Nested reply\n> Back to the first level"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "See below.")
+        XCTAssertEqual(parsed.quote?.lines, ["Original note", "> Nested reply", "Back to the first level"])
+    }
+
+    func testQuoteParserHandlesQuoteOnlyBody() {
+        let body = "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:\n> Hi"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "")
+        XCTAssertEqual(parsed.quote?.lines, ["Hi"])
+    }
+
+    func testQuoteParserHandlesAppleMailHeader() {
+        let body = "Agreed.\n\nOn Dec 1, 2026, at 2:56 PM, Andrei milea wrote:\n> Hi"
+        let parsed = InMailQuoteParser.parse(body)
+        XCTAssertEqual(parsed.main, "Agreed.")
+        XCTAssertNotNil(parsed.quote)
+    }
+
+    // MARK: - A4 thread header participants
+
+    private func headerMessage(
+        id: String, sender: ConversationParticipant, at seconds: TimeInterval,
+        isOwn: Bool = false, external: InMailExternalSender? = nil
+    ) -> InMailMessage {
+        InMailMessage(
+            id: id, subject: nil, body: "Body \(id)",
+            sender: sender, createdAt: Date(timeIntervalSince1970: seconds),
+            isOwn: isOwn, externalSender: external, hasFullBody: true
+        )
+    }
+
+    func testHeaderPrefersDTOParticipants() {
+        let sophia = ConversationParticipant(id: "u-sophia", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil)
+        let marcus = ConversationParticipant(id: "u-marcus", handle: "marcus", displayName: "Marcus Lee", avatarURL: nil)
+        let resolved = InMailThreadHeader.resolve(
+            participants: [sophia, marcus], externalSender: nil, messages: []
+        )
+        XCTAssertEqual(resolved.map(\.name), ["Sophia Chen", "Marcus Lee"])
+        XCTAssertEqual(InMailThreadHeader.displayLine(for: resolved), "Sophia Chen, Marcus Lee")
+    }
+
+    func testHeaderFallsBackToDTOExternal() {
+        let msjoy = InMailExternalSender(address: "msjoy.andre@gmail.com", displayName: "Ms Joy")
+        let resolved = InMailThreadHeader.resolve(participants: [], externalSender: msjoy, messages: [])
+        XCTAssertEqual(resolved.map(\.name), ["Ms Joy"])
+        XCTAssertEqual(resolved.first?.initials, "MJ")
+    }
+
+    func testHeaderDerivesMostRecentExternalFromMessages() {
+        let stranger = ConversationParticipant(id: "unknown", handle: "", displayName: "Member", avatarURL: nil)
+        let newsletter = InMailExternalSender(address: "newsletter@example.com", displayName: nil)
+        let msjoy = InMailExternalSender(address: "msjoy.andre@gmail.com", displayName: "Ms Joy")
+        let resolved = InMailThreadHeader.resolve(
+            participants: [], externalSender: nil,
+            messages: [
+                headerMessage(id: "m1", sender: stranger, at: 1000, external: newsletter),
+                headerMessage(id: "m2", sender: stranger, at: 2000, external: msjoy),
+            ]
+        )
+        XCTAssertEqual(resolved.map(\.name), ["Ms Joy"])
+    }
+
+    func testHeaderDerivesMostFrequentOtherSenderFromMessages() {
+        let sophia = ConversationParticipant(id: "u-sophia", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil)
+        let marcus = ConversationParticipant(id: "u-marcus", handle: "marcus", displayName: "Marcus Lee", avatarURL: nil)
+        let resolved = InMailThreadHeader.resolve(
+            participants: [], externalSender: nil,
+            messages: [
+                headerMessage(id: "m1", sender: sophia, at: 1000),
+                headerMessage(id: "m2", sender: marcus, at: 3000),
+                headerMessage(id: "m3", sender: sophia, at: 2000),
+            ]
+        )
+        XCTAssertEqual(resolved.map(\.name), ["Sophia Chen"])
+    }
+
+    func testHeaderFrequentSenderTieBreaksToMostRecent() {
+        let sophia = ConversationParticipant(id: "u-sophia", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil)
+        let marcus = ConversationParticipant(id: "u-marcus", handle: "marcus", displayName: "Marcus Lee", avatarURL: nil)
+        let resolved = InMailThreadHeader.resolve(
+            participants: [], externalSender: nil,
+            messages: [
+                headerMessage(id: "m1", sender: sophia, at: 1000),
+                headerMessage(id: "m2", sender: marcus, at: 2000),
+            ]
+        )
+        XCTAssertEqual(resolved.map(\.name), ["Marcus Lee"])
+    }
+
+    func testHeaderIgnoresOwnMessages() {
+        let me = MessagingFixtures.me
+        let resolved = InMailThreadHeader.resolve(
+            participants: [], externalSender: nil,
+            messages: [
+                headerMessage(id: "m1", sender: me, at: 1000, isOwn: true),
+                headerMessage(id: "m2", sender: me, at: 2000, isOwn: true),
+            ]
+        )
+        XCTAssertTrue(resolved.isEmpty)
+        XCTAssertEqual(InMailThreadHeader.displayLine(for: resolved), "")
+    }
+
+    func testHeaderEmptyWhenNothingKnown() {
+        let resolved = InMailThreadHeader.resolve(participants: [], externalSender: nil, messages: [])
+        XCTAssertTrue(resolved.isEmpty)
+        // The line is empty, never the literal fallback string.
+        XCTAssertEqual(InMailThreadHeader.displayLine(for: resolved), "")
+        XCTAssertNotEqual(InMailThreadHeader.displayLine(for: resolved), "Participants unavailable")
+    }
+
     func testFolderNameValidationAndColourParsing() {
         XCTAssertNotNil(InMailFolderValidation.name("  "))
         XCTAssertNotNil(InMailFolderValidation.name(String(repeating: "a", count: 41)))

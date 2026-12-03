@@ -86,6 +86,139 @@ final class InMailInboxUITests: XCTestCase {
         XCTAssertTrue(firstRow.label.contains("Has attachments"), "First fixture thread carries an attachment, got: \(firstRow.label)")
     }
 
+    /// A3: the "Testing again" thread renders as message cards with the
+    /// Gmail quote collapsed by default; expanding shows the quoted text.
+    /// Only the latest own message shows "Sent" (the older own send does
+    /// not); the failed send keeps its error line.
+    func testThreadQuoteCollapsesAndExpands() throws {
+        let (_, firstRow) = try openInbox()
+        firstRow.tap()
+        let quoteToggle = app.buttons["inmail.thread.quote.toggle"]
+        XCTAssertTrue(quoteToggle.waitForExistence(timeout: 30), "Thread did not load the quoted message")
+        XCTAssertEqual(quoteToggle.label, "Show quoted text", "Quote must start collapsed")
+        let quoteHeader = "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:"
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", quoteHeader)).count, 0, "Quoted text must be hidden while collapsed")
+        // Exactly one "Sent" row: the latest own message only. Count distinct
+        // frames, not raw matches: the combined status row and its inner label
+        // share a frame and label, so XCUI matches that one row twice.
+        let sent = app.staticTexts.matching(NSPredicate(format: "label == %@", "Sent"))
+        let sentFrames = Set(sent.allElementsBoundByIndex.map(\.frame))
+        print("PROBE Sent matches: \(sent.count) distinct frames: \(sentFrames.count) — \(sentFrames)")
+        XCTAssertEqual(sentFrames.count, 1, "Only the latest own message shows its send status")
+        // The failed send keeps its error line.
+        let failedFrames = Set(app.staticTexts.matching(NSPredicate(format: "label == %@", "Couldn't send message.")).allElementsBoundByIndex.map(\.frame))
+        XCTAssertEqual(failedFrames.count, 1, "Failed send must keep its error line")
+        quoteToggle.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", quoteHeader)).firstMatch.waitForExistence(timeout: 10), "Quoted text did not expand")
+        XCTAssertEqual(quoteToggle.label, "Hide quoted text")
+    }
+
+    /// Screenshots must survive a passing run: XCTAttachment defaults to
+    /// .deleteOnSuccess, which is how the #374 proof run captured nothing.
+    private func captureScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// A4: the "Testing again" thread names nobody on the DTO (empty
+    /// participants), so the header falls back to the DTO external sender:
+    /// an avatar stack for Ms Joy plus her name in the header line. The
+    /// literal "Participants unavailable" must never appear.
+    func testThreadHeaderShowsAvatarStackAndNames() throws {
+        let (_, firstRow) = try openInbox()
+        firstRow.tap()
+        let thread = app.descendants(matching: .any)["inmail.thread.fx-inmail-1"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 30), "Thread did not open")
+        let stack = app.descendants(matching: .any).matching(identifier: "inmail.thread.participants").firstMatch
+        XCTAssertTrue(stack.waitForExistence(timeout: 10), "Header avatar stack is missing")
+        XCTAssertTrue(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Ms Joy")).firstMatch.waitForExistence(timeout: 10),
+            "Header does not name Ms Joy"
+        )
+        XCTAssertEqual(
+            app.staticTexts.matching(NSPredicate(format: "label == %@", "Participants unavailable")).count, 0,
+            "The fallback string must never render"
+        )
+        captureScreenshot("inmail-a4-thread-header")
+    }
+
+    /// A5: the reply composer is pinned under the thread - hittable the
+    /// moment the thread opens, without scrolling - and sending appends the
+    /// message, clears the field and scrolls the new message into view.
+    func testReplyComposerPinnedAndScrollsToNewMessage() throws {
+        let (_, firstRow) = try openInbox()
+        firstRow.tap()
+        let thread = app.descendants(matching: .any)["inmail.thread.fx-inmail-1"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 30), "Thread did not open")
+        let composerField = app.textFields["Write a reply"]
+        XCTAssertTrue(composerField.waitForExistence(timeout: 10), "Reply composer is missing")
+        XCTAssertTrue(composerField.isHittable, "Reply composer must be pinned and hittable without scrolling")
+        composerField.tap()
+        composerField.typeText("UI test reply here")
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "Send button is missing")
+        send.tap()
+        let sent = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "UI test reply here")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 10), "Sent reply did not appear in the thread")
+        XCTAssertTrue(sent.isHittable, "New message must be scrolled into view after sending")
+        XCTAssertEqual(composerField.value as? String, "", "Composer must clear after sending")
+        XCTAssertTrue(composerField.isHittable, "Composer must stay pinned after sending")
+        captureScreenshot("inmail-a5-pinned-composer")
+    }
+
+    /// A6a + A6b: the More list is grouped (Drafts / Mailboxes / Manage),
+    /// every row still navigates, and Mail Preferences renders the grouped
+    /// rows plus the category-tabs toggle.
+    func testMailMoreSectionsAndPreferencesNavigate() throws {
+        _ = try openInbox()
+        let more = app.buttons["communication.dock.more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "More dock item is missing")
+        more.tap()
+        XCTAssertTrue(
+            app.buttons["communication.mail.more.drafts"].waitForExistence(timeout: 10),
+            "More destination did not open"
+        )
+        for id in ["communication.mail.more.drafts", "communication.mail.more.spam",
+                   "communication.mail.more.archive", "communication.mail.more.trash",
+                   "communication.mail.more.all", "communication.mail.more.folders",
+                   "communication.mail.more.preferences"] {
+            XCTAssertTrue(app.buttons[id].exists, "More row missing: \(id)")
+        }
+        captureScreenshot("inmail-a6-more-list")
+        app.buttons["communication.mail.more.preferences"].tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["inmail.preferences"].waitForExistence(timeout: 10),
+            "Mail Preferences did not open"
+        )
+        for id in ["inmail.prefs.folders", "inmail.prefs.digests", "inmail.prefs.notifications",
+                   "inmail.prefs.push", "inmail.prefs.quiet-hours"] {
+            XCTAssertTrue(app.buttons[id].exists, "Preferences row missing: \(id)")
+        }
+        let toggle = app.switches["inmail.prefs.category-tabs"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "Category-tabs toggle is missing")
+        let before = toggle.value as? String
+        toggle.tap()
+        XCTAssertNotEqual(toggle.value as? String, before, "Category-tabs toggle must flip")
+        toggle.tap()
+        captureScreenshot("inmail-a6-preferences")
+    }
+
+    /// A8: the trailing swipe "Open" action still opens the thread (with the
+    /// A7 hero source attached). The swipe tints/haptics themselves are
+    /// verified by eye on the simulator, not assertable here.
+    func testSwipeOpenOpensThread() throws {
+        let (_, firstRow) = try openInbox()
+        firstRow.swipeLeft()
+        let open = app.buttons["Open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "Swipe Open action did not appear")
+        open.tap()
+        let thread = app.descendants(matching: .any)["inmail.thread.fx-inmail-1"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 30), "Thread did not open from swipe Open")
+    }
+
     /// A2: the category row is the shared segmented control in scrolling
     /// mode — every category reachable by tap (the control auto-scrolls the
     /// selection into view), and the selection follows the tap. Fixture mode
