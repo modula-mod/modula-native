@@ -2025,15 +2025,15 @@ struct ProfileAvatarFrame: Identifiable, Hashable, Sendable {
         case orbit(Color)
         case neonPulse(Color)
         case seasonal(String) // spring/summer/autumn/winter
-    }
 
-    /// Animated rings (driven by `animatedFrameLayer`). Exhaustive on
-    /// purpose: a new kind must declare itself animated or not here, so it
-    /// cannot silently miss (or gain) a Live badge in the picker.
-    var isAnimated: Bool {
-        switch self {
-        case .shimmer, .auroraPulse, .flame, .orbit, .neonPulse, .seasonal: true
-        case .none, .softRing, .dualRing, .dashed, .gradient, .pixels, .laurels, .hex, .sparkle, .neon, .mascotPaw: false
+        /// Animated rings (driven by `animatedFrameLayer`). Exhaustive on
+        /// purpose: a new kind must declare itself animated or not here, so it
+        /// cannot silently miss (or gain) a Live badge in the picker.
+        var isAnimated: Bool {
+            switch self {
+            case .shimmer, .auroraPulse, .flame, .orbit, .neonPulse, .seasonal: true
+            case .none, .softRing, .dualRing, .dashed, .gradient, .pixels, .laurels, .hex, .sparkle, .neon, .mascotPaw: false
+            }
         }
     }
 
