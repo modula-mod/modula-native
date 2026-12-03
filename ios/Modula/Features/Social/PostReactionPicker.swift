@@ -52,12 +52,16 @@ struct PostReactionPicker: View {
         )
         .overlay { PickerReactionBurst(glyph: burst, trigger: burstTrigger).allowsHitTesting(false) }
         .sheet(isPresented: $showsEmojiPanel) {
-            ModulaEmojiGrid { emoji in
-                showsEmojiPanel = false
-                pick(emoji)
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ModulaEmojiGrid { emoji in
+                        showsEmojiPanel = false
+                        pick(emoji)
+                    }
+                    .padding(.top, ModulaSpacing.sm)
+                }
             }
-            .padding(.top, ModulaSpacing.sm)
-            .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }
         .accessibilityAction(.escape) { onCancel() }

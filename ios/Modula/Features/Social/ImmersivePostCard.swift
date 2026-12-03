@@ -212,11 +212,15 @@ struct ImmersivePostCard: View {
         }
         .accessibilityAction(named: "Who reacted") { openReactors() }
         .sheet(isPresented: $showsReactionGrid) {
-            ReactionGridSheet { emoji in
-                showsReactionGrid = false
-                apply(.custom(emoji))
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ReactionGridSheet { emoji in
+                        showsReactionGrid = false
+                        apply(.custom(emoji))
+                    }
+                }
             }
-            .presentationDetents([.medium])
             .modulaSheetStyle()
             .modulaGlassPresentation()
         }

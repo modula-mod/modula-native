@@ -230,10 +230,32 @@ struct ModulaPDFImmersiveReader: View {
         .sensoryFeedback(.impact(weight: .light), trigger: model.zoomTick)
         .sensoryFeedback(.success, trigger: model.bookmarkTick)
         .sensoryFeedback(.success, trigger: copiedTick)
-        .sheet(isPresented: $showsGrid) { PDFPageGridSheet(model: model) { showsGrid = false }.modulaSheetStyle() }
-        .sheet(isPresented: $showsOutline) { PDFOutlineSheet(model: model) { showsOutline = false }.modulaSheetStyle() }
+        .sheet(isPresented: $showsGrid) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    PDFPageGridSheet(model: model) { showsGrid = false }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsOutline) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    PDFOutlineSheet(model: model) { showsOutline = false }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) {
-            ActivitySheet(items: shareItems ?? []).presentationDetents([.medium, .large]).modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ActivitySheet(items: shareItems ?? [])
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 

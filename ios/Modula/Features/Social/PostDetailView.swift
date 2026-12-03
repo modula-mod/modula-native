@@ -46,12 +46,15 @@ struct PostDetailView: View {
         .task(id: postID) { await load() }
         .sheet(isPresented: $showsShareSheet) {
             Group {
-                if let post {
-                    PostShareSheet(post: post) {
-                        showsShareSheet = false
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    if let post {
+                        PostShareSheet(post: post) {
+                            showsShareSheet = false
+                        }
                     }
                 }
-            }
+                }
             .modulaSheetStyle()
         }
         .fullScreenCover(item: $attachmentViewerItem) { item in
@@ -419,8 +422,6 @@ struct PostShareSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
         .accessibilityIdentifier("post.share.sheet")
     }
 }
