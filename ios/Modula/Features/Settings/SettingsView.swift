@@ -975,44 +975,6 @@ struct SettingsCompactIdentity: View {
     }
 }
 
-enum SettingsQuickPane: String, Identifiable {
-    case gestures, keyboard, sharing, digests
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .gestures: "Gestures"
-        case .keyboard: "Keyboard"
-        case .sharing: "Sharing"
-        case .digests: "Digests"
-        }
-    }
-}
-
-private struct SettingsQuickSheet: View {
-    let pane: SettingsQuickPane
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                switch pane {
-                case .gestures: GesturesSettingsHost(route: .root)
-                case .keyboard: KeyboardSettingsHost(route: .root)
-                case .sharing: SharingSettingsHost(route: .root)
-                case .digests: DigestsSettingsHost(route: .root)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
-    }
-}
-
 private struct SettingsSearchItem: Identifiable {
     let id: String
     let title: String
