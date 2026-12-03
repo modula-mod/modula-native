@@ -2027,11 +2027,13 @@ struct ProfileAvatarFrame: Identifiable, Hashable, Sendable {
         case seasonal(String) // spring/summer/autumn/winter
     }
 
-    /// Animated rings (driven by `animatedFrameLayer`).
+    /// Animated rings (driven by `animatedFrameLayer`). Exhaustive on
+    /// purpose: a new kind must declare itself animated or not here, so it
+    /// cannot silently miss (or gain) a Live badge in the picker.
     var isAnimated: Bool {
         switch self {
         case .shimmer, .auroraPulse, .flame, .orbit, .neonPulse, .seasonal: true
-        default: false
+        case .none, .softRing, .dualRing, .dashed, .gradient, .pixels, .laurels, .hex, .sparkle, .neon, .mascotPaw: false
         }
     }
 
@@ -2495,10 +2497,10 @@ struct ModulaDecoratedAvatar<Content: View>: View {
     static func pipDiameter(size: CGFloat) -> CGFloat { max(12, min(size * 0.2, 26)) }
 
     /// Centre of the pip: on the outer ring at the 45° bottom-trailing edge.
-    /// (1 + cos45°) / 2 ≈ 0.8536 of the total diameter from the top-left corner.
+    /// (1 + cos45°) / 2 of the total diameter from the top-left corner.
     static func pipCenter(size: CGFloat, ringPad: CGFloat) -> CGPoint {
         let total = size + ringPad * 2
-        let c = total * 0.8536
+        let c = total * (1 + cos(.pi / 4)) / 2
         return CGPoint(x: c, y: c)
     }
 
@@ -2527,12 +2529,15 @@ struct ModulaDecoratedAvatar<Content: View>: View {
 
 /// Mask for the Discord-style presence cutout: everything except a circle at
 /// the pip position. Used with an even-odd fill so the circle becomes a hole.
+/// The rect carries 12 pt of slack: flame tips, sparkles and glow
+/// intentionally overflow the ring, and a mask clips to its own bounds —
+/// without the slack the decorations would be cut flat at the square edge.
 private struct PresenceCutoutMask: Shape {
     var pipCenter: CGPoint
     var holeRadius: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        var path = Path(rect)
+        var path = Path(rect.insetBy(dx: -12, dy: -12))
         if holeRadius > 0 {
             path.addEllipse(in: CGRect(
                 x: pipCenter.x - holeRadius,

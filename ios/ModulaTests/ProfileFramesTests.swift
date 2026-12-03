@@ -29,8 +29,11 @@ final class ProfileFramesTests: XCTestCase {
         }
     }
 
-    /// The hole fits inside the view, is bigger than the pip (visible gap
-    /// ring), and bites into the avatar edge (a real notch, not just the ring).
+    /// The hole is bigger than the pip (visible gap ring) and bites into the
+    /// avatar edge (a real notch, not just the ring). The hole may extend past
+    /// the view bounds at small sizes: the pip centre sits on the ring, so pip
+    /// radius + gap necessarily spills past the square — the view edge
+    /// truncates it, which is harmless.
     func testCutoutHoleGeometry() {
         for size in [24, 46, 64, 96, 104, 168] as [CGFloat] {
             for ringPad in [0, 6] as [CGFloat] {
@@ -39,8 +42,6 @@ final class ProfileFramesTests: XCTestCase {
                 let hole = ModulaDecoratedAvatar<Color>.cutoutRadius(size: size)
                 let pipRadius = ModulaDecoratedAvatar<Color>.pipDiameter(size: size) / 2
                 XCTAssertLessThan(pipRadius, hole, "Hole must clear the pip with a gap ring")
-                XCTAssertLessThanOrEqual(c.x + hole, total, "Hole must stay inside the view")
-                XCTAssertLessThanOrEqual(c.y + hole, total, "Hole must stay inside the view")
                 let dist = hypot(c.x - total / 2, c.y - total / 2)
                 XCTAssertLessThan(dist - hole, size / 2,
                                   "Hole must cut into the avatar edge (size \(size), pad \(ringPad))")
