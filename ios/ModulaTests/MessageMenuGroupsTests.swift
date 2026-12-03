@@ -87,8 +87,8 @@ final class MessageMenuGroupsTests: XCTestCase {
     }
 
     func testSubmenuHeightIsBackRowPlusChildren() {
-        // 8 vertical padding + 44 Back row + 5 children × 46.
-        XCTAssertEqual(MessageFocusLayout.submenuHeight(childCount: 5), 282, accuracy: 0.001)
+        // 8 vertical padding + 44 Back row + 1 Back divider + 5 children × 46 + 4 dividers between children.
+        XCTAssertEqual(MessageFocusLayout.submenuHeight(childCount: 5), 287, accuracy: 0.001)
     }
 
     func testResolveWithMenuHeightMatchesRowCountResolve() {

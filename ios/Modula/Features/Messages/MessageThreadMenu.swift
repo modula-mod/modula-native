@@ -111,7 +111,8 @@ enum MessageFocusGroups {
         if let respond = group(id: "respond", title: "Respond", ids: respondIDs) { result.append(respond) }
         if let keep = group(id: "keep", title: "Keep", ids: keepIDs) { result.append(keep) }
         let claimed = Set(respondIDs + keepIDs + manageIDs)
-        let unclaimed = primary.filter { !claimed.contains($0.id) }
+        var seenUnclaimed = Set<String>()
+        let unclaimed = primary.filter { !claimed.contains($0.id) && seenUnclaimed.insert($0.id).inserted }
         let manageActions = manageIDs.compactMap { byID[$0] } + unclaimed
         if !manageActions.isEmpty {
             result.append(ModulaContextActionGroup(id: "manage", title: "Manage", actions: manageActions))

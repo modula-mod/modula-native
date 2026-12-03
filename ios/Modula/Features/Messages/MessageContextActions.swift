@@ -294,9 +294,12 @@ enum MessageFocusLayout {
         return groups + dividers + more + menuVerticalPadding
     }
 
-    /// Height of the More submenu: Back row + one plain row per child.
+    /// Height of the More submenu: Back row + one plain row per child,
+    /// plus one divider after Back and one between each pair of children
+    /// (a divider is 1 pt, as in groupedMenuHeight).
     static func submenuHeight(childCount: Int) -> CGFloat {
         menuVerticalPadding + submenuBackRowHeight + CGFloat(childCount) * rowHeight
+            + CGFloat(max(1, childCount))
     }
 
     static func resolve(bubble: CGRect, menuCount: Int, hasBar: Bool, container: CGRect, safeTop: CGFloat, safeBottom: CGFloat) -> Result {
@@ -532,6 +535,7 @@ struct MessageFocusOverlay: View {
     /// every row of the More submenu.
     private func menuRowButton(_ action: ModulaContextAction) -> some View {
         Button {
+            guard action.isInteractive else { return }
             if action.id == MessageThreadMenu.Result.moreID, !action.children.isEmpty {
                 showingMore = true
             } else {
@@ -551,6 +555,8 @@ struct MessageFocusOverlay: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!action.isInteractive)
+        .opacity(action.isInteractive ? 1 : 0.4)
         .accessibilityIdentifier("messages.focus.action.\(action.id)")
     }
 
