@@ -35,6 +35,7 @@
 		5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2C02 /* ReelsTapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */; };
 		16EB51CD8E07734617B59AD1 /* BrowserFirstPaintUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1BFACBBC834D4858D54F5EA /* BrowserFirstPaintUITests.swift */; };
+		B7A58A553C011E8E6742D862 /* BrowserLinkMorphUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0287CBCA2DABC026079B34 /* BrowserLinkMorphUITests.swift */; };
 		647C9C0055154B72875252C7 /* PDFInlineCarouselTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA7F7ED971B64DE79A592E1E /* PDFInlineCarouselTests.swift */; };
 		4725F6109BFA4B45A3FAB4FD /* PDFInlineLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E1CFA0E65045DBBB9D7870 /* PDFInlineLab.swift */; };
 		498A2A6A47D9466587CF839C /* PDFInlineCarousel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60B54CD0D8A4495985F84DD /* PDFInlineCarousel.swift */; };
@@ -761,6 +762,7 @@
 		5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarSwipeFreezeUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReelsTapUITests.swift; sourceTree = "<group>"; };
 		C1BFACBBC834D4858D54F5EA /* BrowserFirstPaintUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserFirstPaintUITests.swift; sourceTree = "<group>"; };
+		CA0287CBCA2DABC026079B34 /* BrowserLinkMorphUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserLinkMorphUITests.swift; sourceTree = "<group>"; };
 		AA7F7ED971B64DE79A592E1E /* PDFInlineCarouselTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFInlineCarouselTests.swift; sourceTree = "<group>"; };
 		F7E1CFA0E65045DBBB9D7870 /* PDFInlineLab.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFInlineLab.swift; path = Features/Social/PDFInlineLab.swift; sourceTree = "<group>"; };
 		C60B54CD0D8A4495985F84DD /* PDFInlineCarousel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFInlineCarousel.swift; path = Features/Social/PDFInlineCarousel.swift; sourceTree = "<group>"; };
@@ -1665,6 +1667,7 @@
 				B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */,
 				5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */,
 				C1BFACBBC834D4858D54F5EA /* BrowserFirstPaintUITests.swift */,
+				CA0287CBCA2DABC026079B34 /* BrowserLinkMorphUITests.swift */,
 				5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */,
 				5E18744FE79D44EEB5422B45 /* MOL04CardsUITests.swift */,
 				471F7AF99CDC198799763F9B /* MOL03WorldUITests.swift */,
@@ -2548,6 +2551,7 @@
 				838D878E1CDE4F0798B71159 /* PDFInlinePostUITests.swift in Sources */,
 				5EE15A11C0DE4A7E8B1A2C02 /* ReelsTapUITests.swift in Sources */,
 				16EB51CD8E07734617B59AD1 /* BrowserFirstPaintUITests.swift in Sources */,
+				B7A58A553C011E8E6742D862 /* BrowserLinkMorphUITests.swift in Sources */,
 				5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */,
 				8597201344E341F88520A56D /* MOL04CardsUITests.swift in Sources */,
 				78F1133071E4CE06BFD5A6E8 /* MOL03WorldUITests.swift in Sources */,
