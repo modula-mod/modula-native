@@ -86,40 +86,47 @@ struct ModuleDetailV2View: View {
         }
         .sheet(isPresented: $confirmInstall) {
             Group {
-                ModulePermissionReviewSheet(
-                    moduleID: moduleID,
-                    localDevelopment: product?.betaClassification == "local-development",
-                    moduleName: product?.name ?? "Module",
-                    operation: isInstalled ? .update : .install,
-                    fromVersion: installedVersion,
-                    toVersion: app.catalogue.product(moduleID)?.latestVersion ?? installedVersion,
-                    permissions: reviewedPermissions,
-                    previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
-                    onConfirm: { plan in
-                        confirmInstall = false
-                        Task { await runInstall(approvedPlan: plan) }
-                    },
-                    onCancel: { confirmInstall = false }
-                )
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ModulePermissionReviewSheet(
+                        moduleID: moduleID,
+                        localDevelopment: product?.betaClassification == "local-development",
+                        moduleName: product?.name ?? "Module",
+                        operation: isInstalled ? .update : .install,
+                        fromVersion: installedVersion,
+                        toVersion: app.catalogue.product(moduleID)?.latestVersion ?? installedVersion,
+                        permissions: reviewedPermissions,
+                        previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
+                        onConfirm: { plan in
+                            confirmInstall = false
+                            Task { await runInstall(approvedPlan: plan) }
+                        },
+                        onCancel: { confirmInstall = false }
+                    )
+                }
+                }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $confirmRedownload) {
-            ModulePermissionReviewSheet(
-                moduleID: moduleID,
-                localDevelopment: false,
-                moduleName: product?.name ?? "Module",
-                operation: .download,
-                fromVersion: installedVersion,
-                toVersion: installedVersion,
-                permissions: reviewedPermissions,
-                previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
-                onConfirm: { plan in
-                    confirmRedownload = false
-                    Task { await runRedownload(approvedPlan: plan) }
-                },
-                onCancel: { confirmRedownload = false }
-            )
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                ModulePermissionReviewSheet(
+                    moduleID: moduleID,
+                    localDevelopment: false,
+                    moduleName: product?.name ?? "Module",
+                    operation: .download,
+                    fromVersion: installedVersion,
+                    toVersion: installedVersion,
+                    permissions: reviewedPermissions,
+                    previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
+                    onConfirm: { plan in
+                        confirmRedownload = false
+                        Task { await runRedownload(approvedPlan: plan) }
+                    },
+                    onCancel: { confirmRedownload = false }
+                )
+                }
+            .modulaSheetStyle()
         }
         .confirmationDialog("Uninstall \(product?.name ?? "module")?", isPresented: $confirmUninstall, titleVisibility: .visible) {
             Button("Uninstall", role: .destructive) { Task { await runUninstall(choice: .keepData) } }
@@ -1277,8 +1284,6 @@ private struct ModulePermissionReviewSheet: View {
                 planError = error.localizedDescription
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("module.permission-review")
     }
 
