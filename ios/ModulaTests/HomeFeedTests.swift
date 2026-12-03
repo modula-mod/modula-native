@@ -58,6 +58,27 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertNil(ShellQuickTab.current(.home(.modules)))
     }
 
+    func testHomeFeedSegmentNeighbourSteps() {
+        // The collapsed feed pill's swipe: Following -> For You -> Modules, no wrap-around.
+        XCTAssertEqual(HomeFeedSegment(mode: .following).neighbour(1)?.mode, .forYou)
+        XCTAssertEqual(HomeFeedSegment(mode: .forYou).neighbour(1)?.mode, .modules)
+        XCTAssertNil(HomeFeedSegment(mode: .modules).neighbour(1))
+        XCTAssertNil(HomeFeedSegment(mode: .following).neighbour(-1))
+        XCTAssertEqual(HomeFeedSegment(mode: .modules).neighbour(-1)?.mode, .forYou)
+        XCTAssertEqual(HomeFeedSegment(mode: .forYou).neighbour(-1)?.mode, .following)
+    }
+
+    func testAccessoryHasNoQuickTabsPage() {
+        // The tab-bar accessory no longer duplicates the feed switch: three
+        // pages (Tools / Modules / Quick), and every route opens on Tools.
+        XCTAssertEqual(ShellAccessoryHost.pageTitles, ["Tools", "Modules", "Quick"])
+        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .home(.following)), 0)
+        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .home(.forYou)), 0)
+        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .discover(.trending)), 0)
+        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .productHub(.featured)), 0)
+        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .search(.root(nil))), 0)
+    }
+
     func testHomeModeApiQueryValues() {
         XCTAssertEqual(HomeMode.following.apiQueryValue, "following")
         XCTAssertEqual(HomeMode.forYou.apiQueryValue, "forYou")
