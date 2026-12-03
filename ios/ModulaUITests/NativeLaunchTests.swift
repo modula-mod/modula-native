@@ -2836,7 +2836,9 @@ final class NoSidebarButtonUITests: XCTestCase {
             XCTAssertFalse(app.buttons["shell.sidebar.trigger"].waitForExistence(timeout: 2),
                            "Hamburger still present on \(tab)")
             if tab == "Home" {
-                add(XCTAttachment(screenshot: app.screenshot()))
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.lifetime = .keepAlways
+                add(shot)
             }
             // Sheets hide the edge strip (presented != nil), so clear any
             // overlay — e.g. the push soft pre-prompt — before swiping.
@@ -2845,7 +2847,9 @@ final class NoSidebarButtonUITests: XCTestCase {
             XCTAssertTrue(app.buttons["shell.sidebar.settings"].waitForExistence(timeout: 8),
                           "Left-edge swipe did not open the sidebar on \(tab)")
             if tab == "Home" {
-                add(XCTAttachment(screenshot: app.screenshot()))
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.lifetime = .keepAlways
+                add(shot)
             }
             closeSidebarByScrimTap(app)
             let gone = NSPredicate(format: "exists == false")
