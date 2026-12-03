@@ -635,18 +635,37 @@ struct PostActions: View {
         .postReactionPickerPresented(showsReactionPicker)
         .overlay(alignment: .topLeading) {
             if showsReactionPicker {
-                PostReactionPicker(
-                    current: post.viewerReaction ?? (post.liked ? .like : nil),
-                    multiEnabled: app.postActions.capabilities.multiReactions,
-                    postID: post.id,
-                    onSelect: { reaction in
-                        showsReactionPicker = false
-                        Task { await app.postActions.setReaction(post, reaction: reaction) }
-                    },
-                    onCancel: { showsReactionPicker = false }
-                )
-                .offset(y: -56)
-                .zIndex(2)
+                // The picker used to latch the whole feed's scroll lock with
+                // no way out: the overlay had no tap-outside dismiss, and
+                // with scrolling disabled the row could never scroll
+                // off-screen to unmount and reset. A transparent full-screen
+                // scrim behind the picker closes it on any tap outside (same
+                // pattern as ReelViewer's reactionLayer). The picker itself
+                // stays above the scrim, so picks still land on it.
+                GeometryReader { geo in
+                    let origin = geo.frame(in: .global).origin
+                    let screenSize = UIScreen.main.bounds.size
+                    ZStack(alignment: .topLeading) {
+                        Color.black.opacity(0.001)
+                            .contentShape(Rectangle())
+                            .onTapGesture { showsReactionPicker = false }
+                            .accessibilityHidden(true)
+                            .frame(width: screenSize.width, height: screenSize.height)
+                            .offset(x: -origin.x, y: -origin.y)
+                        PostReactionPicker(
+                            current: post.viewerReaction ?? (post.liked ? .like : nil),
+                            multiEnabled: app.postActions.capabilities.multiReactions,
+                            postID: post.id,
+                            onSelect: { reaction in
+                                showsReactionPicker = false
+                                Task { await app.postActions.setReaction(post, reaction: reaction) }
+                            },
+                            onCancel: { showsReactionPicker = false }
+                        )
+                        .offset(y: -56)
+                        .zIndex(2)
+                    }
+                }
             }
         }
     }
