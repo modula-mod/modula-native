@@ -771,21 +771,27 @@ struct PostCommentsView: View {
         }
         .accessibilityIdentifier(isSheet ? "post.comments.sheet" : "post.comments")
         .sheet(item: $assistantDraft) { draft in
-            MascotAssistantDraftSheet(
-                draft: draft,
-                onSend: { text in
-                    guard let store else { return }
-                    store.draft = text
-                    store.replyingTo = store.items.first { $0.id == draft.commentID }
-                    Task {
-                        _ = await store.send()
-                        assistantBrain.react(.celebrate)
-                    }
-                },
-                onDiscard: {
-                    assistantBrain.react(.shy)
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MascotAssistantDraftSheet(
+                        draft: draft,
+                        onSend: { text in
+                            guard let store else { return }
+                            store.draft = text
+                            store.replyingTo = store.items.first { $0.id == draft.commentID }
+                            Task {
+                                _ = await store.send()
+                                assistantBrain.react(.celebrate)
+                            }
+                        },
+                        onDiscard: {
+                            assistantBrain.react(.shy)
+                        }
+                    )
                 }
-            )
+            }
+            .modulaSheetStyle()
         }
         .onChange(of: store?.items.map(\.id) ?? []) { _, _ in
             guard let store else { return }
