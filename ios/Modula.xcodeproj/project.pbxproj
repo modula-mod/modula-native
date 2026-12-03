@@ -214,6 +214,7 @@
 		R3B100000000000000000005 /* Ecosystem01R3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R3A100000000000000000005 /* Ecosystem01R3Tests.swift */; };
 		R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */; };
 		D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CK000000000000000000001 /* CommunicationDockUITests.swift */; };
+		0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */; };
 		9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1B00000000000000000001 /* InMailInboxUITests.swift */; };
 		0139D48F433333A6C105C394 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9539623085AAA12077638F /* SettingsView.swift */; };
 		AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */; };
@@ -584,6 +585,7 @@
 		N50100000000000000000005 /* MessagingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000005 /* MessagingStore.swift */; };
 		N50100000000000000000006 /* MessageContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000006 /* MessageContextActions.swift */; };
 		N50100000000000000000007 /* MessagesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000007 /* MessagesViews.swift */; };
+		89690A9149D0B10B7F464F3C /* ChatComposerStickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */; };
 		07378936D8E649ADA30D764F /* CommunicationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6A90A3F5C58423E9576AD00 /* CommunicationShell.swift */; };
 		A2F51E4CA49CCEE7F78AA39E /* CommunicationHub.swift in Sources */ = {isa = PBXBuildFile; fileRef = 308F75A2A2F51E4CA49CCEE7 /* CommunicationHub.swift */; };
 		585B2E4D926047CFA431287C /* CommunicationModeSwitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCD778D375C2486593BB6522 /* CommunicationModeSwitcher.swift */; };
@@ -1266,6 +1268,7 @@
 		R3A100000000000000000005 /* Ecosystem01R3Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Ecosystem01R3Tests.swift; sourceTree = "<group>"; };
 		R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EcosystemBasicLifecycleUITests.swift; sourceTree = "<group>"; };
 		D0CK000000000000000000001 /* CommunicationDockUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommunicationDockUITests.swift; sourceTree = "<group>"; };
+		FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatEmojiPickerUITests.swift; sourceTree = "<group>"; };
 		9A1B00000000000000000001 /* InMailInboxUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InMailInboxUITests.swift; sourceTree = "<group>"; };
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
@@ -1313,6 +1316,7 @@
 		N40100000000000000000005 /* MessagingStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagingStore.swift; path = Features/Messages/MessagingStore.swift; sourceTree = "<group>"; };
 		N40100000000000000000006 /* MessageContextActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessageContextActions.swift; path = Features/Messages/MessageContextActions.swift; sourceTree = "<group>"; };
 		N40100000000000000000007 /* MessagesViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MessagesViews.swift; path = Features/Messages/MessagesViews.swift; sourceTree = "<group>"; };
+		C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChatComposerStickers.swift; path = Features/Messages/ChatComposerStickers.swift; sourceTree = "<group>"; };
 		B6A90A3F5C58423E9576AD00 /* CommunicationShell.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunicationShell.swift; path = Features/Communication/CommunicationShell.swift; sourceTree = "<group>"; };
 		308F75A2A2F51E4CA49CCEE7 /* CommunicationHub.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunicationHub.swift; path = Features/Communication/CommunicationHub.swift; sourceTree = "<group>"; };
 		FCD778D375C2486593BB6522 /* CommunicationModeSwitcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunicationModeSwitcher.swift; path = Features/Communication/CommunicationModeSwitcher.swift; sourceTree = "<group>"; };
@@ -1649,6 +1653,7 @@
 				2F990FA8BCDED1CF34A2D004 /* FeedsUITests.swift */,
 				R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */,
 				D0CK000000000000000000001 /* CommunicationDockUITests.swift */,
+				FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */,
 				9A1B00000000000000000001 /* InMailInboxUITests.swift */,
 				A0MOL01ACC0000000000000F /* MOL01AcceptanceUITests.swift */,
 				A1B2C3D4E5F6A7B8C9D0E106 /* MOL02PipAcceptanceUITests.swift */,
@@ -1766,6 +1771,7 @@
 				N40100000000000000000005 /* MessagingStore.swift */,
 				N40100000000000000000006 /* MessageContextActions.swift */,
 				N40100000000000000000007 /* MessagesViews.swift */,
+				C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */,
 				B6A90A3F5C58423E9576AD00 /* CommunicationShell.swift */,
 				308F75A2A2F51E4CA49CCEE7 /* CommunicationHub.swift */,
 				FCD778D375C2486593BB6522 /* CommunicationModeSwitcher.swift */,
@@ -2530,6 +2536,7 @@
 				E8E46FF4A82174AA7E9581D5 /* FeedsUITests.swift in Sources */,
 				R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */,
 				D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */,
+				0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */,
 				9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */,
 				A0MOL01ACC0000000000000B /* MOL01AcceptanceUITests.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E105 /* MOL02PipAcceptanceUITests.swift in Sources */,
@@ -2795,6 +2802,7 @@
 				N50100000000000000000005 /* MessagingStore.swift in Sources */,
 				N50100000000000000000006 /* MessageContextActions.swift in Sources */,
 				N50100000000000000000007 /* MessagesViews.swift in Sources */,
+				89690A9149D0B10B7F464F3C /* ChatComposerStickers.swift in Sources */,
 				07378936D8E649ADA30D764F /* CommunicationShell.swift in Sources */,
 				A2F51E4CA49CCEE7F78AA39E /* CommunicationHub.swift in Sources */,
 				585B2E4D926047CFA431287C /* CommunicationModeSwitcher.swift in Sources */,

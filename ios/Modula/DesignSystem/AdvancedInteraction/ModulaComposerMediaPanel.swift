@@ -20,7 +20,9 @@ struct ModulaComposerMediaPanel: View {
     var initialTab: Tab = .emoji
     var initialStickerSection: String? = nil
     var allowsGifs = true
-    var contentHeight: CGFloat = 292
+    var contentHeight: CGFloat = 300
+    /// When set, the selected tab persists per surface under this UserDefaults key.
+    var persistTabKey: String? = nil
     var onEmoji: (String) -> Void
     var onGif: (ModulaGif) -> Void
     var onSticker: ((ModulaSticker) -> Void)? = nil
@@ -38,20 +40,25 @@ struct ModulaComposerMediaPanel: View {
         Tab.allCases.filter { ($0 != .gifs || allowsGifs) && ($0 != .stickers || onSticker != nil) }
     }
 
-    private var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+    /// Last-used tab for this surface wins over the initial tab; the initial
+    /// tab applies only on the first open, before anything is persisted.
+    private func restoredTab() -> Tab {
+        if let key = persistTabKey,
+           let saved = UserDefaults.standard.string(forKey: key),
+           let restored = Tab(rawValue: saved), tabs.contains(restored) {
+            return restored
+        }
+        return tabs.contains(initialTab) ? initialTab : .emoji
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 28, style: .continuous)
     }
 
     var body: some View {
         let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         VStack(spacing: 0) {
-            // Handle + tabs sit above the content with comfortable breathing room.
-            Capsule()
-                .fill(Color.primary.opacity(0.22))
-                .frame(width: 36, height: 5)
-                .padding(.top, 10)
-                .padding(.bottom, 10)
-                .accessibilityHidden(true)
+            // No handle: the drawer is keyboard-height with the composer above it.
             if tabs.count > 1 {
                 ModulaGlassGroup(spacing: 6) {
                     HStack(spacing: 6) {
@@ -97,6 +104,7 @@ struct ModulaComposerMediaPanel: View {
             Color.clear.frame(height: 6)
                 .padding(.bottom, ModulaSpacing.xxs)
         }
+        .padding(.top, 10)
         .padding(.bottom, homeIndicatorPadding)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { maxY in
@@ -107,36 +115,30 @@ struct ModulaComposerMediaPanel: View {
             let needed = min(inset, max(0, maxY - limit))
             if abs(needed - homeIndicatorPadding) > 1 { homeIndicatorPadding = needed }
         }
-        // Keyboard-replacement surface: translucent material so the thread shows through
-        // blurred, instead of a solid slab. The opaque canvas stays only for Reduce
-        // Transparency, where material would go solid anyway. (A full-bleed glassEffect
-        // is still avoided — it composited above the composer and chopped the mascot;
-        // system material does not.)
+        // Keyboard-replacement surface in the chat drawer language: the thread shows
+        // through blurred at 0.55 system background under glass. The opaque canvas
+        // stays only for Reduce Transparency, where glass would go solid anyway.
+        // (A full-bleed glassEffect is still avoided — it composited above the
+        // composer and chopped the mascot.)
         .background {
-            ZStack {
+            Group {
                 if reduceTransparency {
                     shape.fill(canvas)
                 } else {
-                    shape.fill(Color.clear)
-                        .background(.ultraThickMaterial, in: shape)
+                    shape.fill(Color(uiColor: .systemBackground).opacity(0.55))
                 }
-            }
-            .overlay {
-                shape.stroke(
-                    LinearGradient(
-                        colors: [.white.opacity(0.55), Color.primary.opacity(0.06), .white.opacity(0.18)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.8
-                )
-                .allowsHitTesting(false)
             }
             // Extend the fill under the home indicator without clipping it away.
             .ignoresSafeArea(edges: .bottom)
         }
+        .clipShape(shape)
+        .modulaGlass(in: shape, interactive: false)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: tab)
-        .onAppear { tab = tabs.contains(initialTab) ? initialTab : .emoji }
+        .transition(reduceMotion ? .opacity : .offset(y: 40).combined(with: .opacity))
+        .onAppear { tab = restoredTab() }
+        .onChange(of: tab) { _, new in
+            if let key = persistTabKey { UserDefaults.standard.set(new.rawValue, forKey: key) }
+        }
         .accessibilityIdentifier("composer.panel")
     }
 }

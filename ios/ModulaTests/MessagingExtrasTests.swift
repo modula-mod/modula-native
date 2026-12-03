@@ -213,3 +213,49 @@ final class MessagingExtrasTests: XCTestCase {
         XCTAssertFalse(localIDs.contains("remind"))
     }
 }
+
+
+
+/// Chat pending-sticker strip helpers (shared emoji picker, Phase 0).
+/// Emoji values use unicode escapes: literal emoji bytes do not survive the
+/// transport to this machine intact.
+final class ChatPendingStickersTests: XCTestCase {
+    private let unicorn = "\u{1F984}"
+    private let party = "\u{1F389}"
+    func testCombinedTextJoinsTokensThenTyped() {
+        let sticker = PendingChatSticker(sticker: ModulaLocalSticker(kind: .emoji, value: unicorn).asSticker)
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: "hello", stickers: [sticker]),
+                       "{{sticker:emoji:" + unicorn + "}}\nhello")
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: "", stickers: [sticker]),
+                       "{{sticker:emoji:" + unicorn + "}}")
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: "hello", stickers: []), "hello")
+    }
+
+    func testExtractDraftRoundTrips() {
+        let first = PendingChatSticker(sticker: ModulaLocalSticker(kind: .emoji, value: unicorn).asSticker)
+        let second = PendingChatSticker(sticker: ModulaLocalSticker(kind: .emoji, value: party).asSticker)
+        let stored = ChatPendingStickers.combinedText(typed: "hi there", stickers: [first, second])
+        let (stickers, text) = ChatPendingStickers.extractDraft(stored)
+        XCTAssertEqual(text, "hi there")
+        XCTAssertEqual(stickers.count, 2)
+        XCTAssertEqual(stickers[0].sticker.emoji, first.sticker.emoji)
+        XCTAssertEqual(stickers[1].sticker.emoji, second.sticker.emoji)
+        // The round trip is stable: re-combining gives the same stored shape.
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: text, stickers: stickers), stored)
+    }
+
+    func testExtractDraftWithNoTokensKeepsText() {
+        let (stickers, text) = ChatPendingStickers.extractDraft("just words")
+        XCTAssertTrue(stickers.isEmpty)
+        XCTAssertEqual(text, "just words")
+    }
+
+    func testStickerTokenAcceptsOnlyExactTokens() {
+        let local = ChatPendingStickers.stickerToken("{{sticker:emoji:" + unicorn + "}}")
+        XCTAssertNotNil(local)
+        XCTAssertEqual(local?.kind, .emoji)
+        XCTAssertNil(ChatPendingStickers.stickerToken("hi {{sticker:emoji:" + unicorn + "}}"))
+        XCTAssertNil(ChatPendingStickers.stickerToken("{{sticker:unknown:x}}"))
+        XCTAssertNil(ChatPendingStickers.stickerToken("hello"))
+    }
+}
