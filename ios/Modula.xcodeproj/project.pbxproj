@@ -217,6 +217,7 @@
 		R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */; };
 		D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CK000000000000000000001 /* CommunicationDockUITests.swift */; };
 		0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */; };
+		C59ACC5DE2A344EC8ED062D2 /* ChatOpenBugsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */; };
 		9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1B00000000000000000001 /* InMailInboxUITests.swift */; };
 		0139D48F433333A6C105C394 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E9539623085AAA12077638F /* SettingsView.swift */; };
 		AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */; };
@@ -482,6 +483,7 @@
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
 		96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9C588C6426638EC06E1C7 /* FeedsTests.swift */; };
 		703FAB9AF59340ADA494A53A /* ModulaMediaPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */; };
+		5753CE4E207B4135A631006E /* ChatOpenBugsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3805C05B69DE47C4B395618C /* ChatOpenBugsTests.swift */; };
 		53680A38BB8EBF86D6D3B24A /* Round25Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3691CD8353680A38BB8EBF86 /* Round25Tests.swift */; };
 		E40100000000000000000001 /* PostModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000001 /* PostModels.swift */; };
 		B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */; };
@@ -1197,6 +1199,7 @@
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
 		84F9C588C6426638EC06E1C7 /* FeedsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsTests.swift; sourceTree = "<group>"; };
 		F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaMediaPanelTests.swift; sourceTree = "<group>"; };
+		3805C05B69DE47C4B395618C /* ChatOpenBugsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatOpenBugsTests.swift; sourceTree = "<group>"; };
 		3691CD8353680A38BB8EBF86 /* Round25Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round25Tests.swift; path = Round25Tests.swift; sourceTree = "<group>"; };
 		E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeFoundationTests.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A1 /* AppearanceExperienceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppearanceExperienceTests.swift; sourceTree = "<group>"; };
@@ -1275,6 +1278,7 @@
 		R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EcosystemBasicLifecycleUITests.swift; sourceTree = "<group>"; };
 		D0CK000000000000000000001 /* CommunicationDockUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommunicationDockUITests.swift; sourceTree = "<group>"; };
 		FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatEmojiPickerUITests.swift; sourceTree = "<group>"; };
+		686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatOpenBugsUITests.swift; sourceTree = "<group>"; };
 		9A1B00000000000000000001 /* InMailInboxUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InMailInboxUITests.swift; sourceTree = "<group>"; };
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
@@ -1628,6 +1632,7 @@
 				E1010000000000000000000A /* DiscoverTests.swift */,
 				84F9C588C6426638EC06E1C7 /* FeedsTests.swift */,
 				F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */,
+				3805C05B69DE47C4B395618C /* ChatOpenBugsTests.swift */,
 				3691CD8353680A38BB8EBF86 /* Round25Tests.swift */,
 				E30100000000000000000009 /* HomeFeedTests.swift */,
 				F7CD44E7005F5B884E7B7310 /* Round23Tests.swift */,
@@ -1661,6 +1666,7 @@
 				R3A100000000000000000006 /* EcosystemBasicLifecycleUITests.swift */,
 				D0CK000000000000000000001 /* CommunicationDockUITests.swift */,
 				FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */,
+				686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */,
 				9A1B00000000000000000001 /* InMailInboxUITests.swift */,
 				A0MOL01ACC0000000000000F /* MOL01AcceptanceUITests.swift */,
 				A1B2C3D4E5F6A7B8C9D0E106 /* MOL02PipAcceptanceUITests.swift */,
@@ -2546,6 +2552,7 @@
 				R3B100000000000000000006 /* EcosystemBasicLifecycleUITests.swift in Sources */,
 				D0CK100000000000000000001 /* CommunicationDockUITests.swift in Sources */,
 				0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */,
+				C59ACC5DE2A344EC8ED062D2 /* ChatOpenBugsUITests.swift in Sources */,
 				9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */,
 				A0MOL01ACC0000000000000B /* MOL01AcceptanceUITests.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E105 /* MOL02PipAcceptanceUITests.swift in Sources */,
@@ -2674,6 +2681,7 @@
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
 				96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */,
 				703FAB9AF59340ADA494A53A /* ModulaMediaPanelTests.swift in Sources */,
+				5753CE4E207B4135A631006E /* ChatOpenBugsTests.swift in Sources */,
 				53680A38BB8EBF86D6D3B24A /* Round25Tests.swift in Sources */,
 				E40100000000000000000009 /* HomeFeedTests.swift in Sources */,
 				005F5B884E7B73108C9B5D2E /* Round23Tests.swift in Sources */,
