@@ -565,8 +565,7 @@ struct CreateActionPicker: View {
                 }
             }
         }
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
+        // Detents/chrome come from the central ModulaSheet (shared-sheet step 3).
         .accessibilityIdentifier("create.picker")
         .onAppear { HapticEngine.shared.play(.contextOpen) }
     }
