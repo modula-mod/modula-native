@@ -1000,6 +1000,7 @@ struct ModulaComposer: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressScaleStyle())
+        .accessibilityIdentifier("composer.attach.option.\(option.id)")
         // Round 26: long-press a tile to pin it to the front of the tray.
         .contextMenu {
             let pinned = ComposerAttachUsage.shared.isPinned(option.id)

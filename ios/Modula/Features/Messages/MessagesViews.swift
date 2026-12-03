@@ -3522,13 +3522,39 @@ struct ConversationComposerDock: View {
         }
     }
 
+    /// The chat attach tray: only options with a working chat path. Photos and
+    /// Camera have no photo-send pipeline in chat (no picker, no upload+send);
+    /// Poll, Location and File have no chat capability at all — they are left out
+    /// deliberately, so the tray never shows a dead tile.
+    private var chatAttachmentOptions: [ModulaComposerAttachmentOption] {
+        typealias O = ModulaComposerAttachmentOption
+        var options = [
+            O(id: "gif", title: "GIF", systemImage: "play.square.stack.fill", tint: .purple),
+            O(id: "sticker", title: "Sticker", systemImage: "seal.fill", tint: .orange),
+        ]
+        if app.messaging.capabilities.voiceNotes {
+            options.append(O(id: "voice", title: "Voice note", systemImage: "waveform", tint: .red))
+        }
+        return options
+    }
+
+    /// GIF/Sticker open the shared panel on the right tab; Voice note is handled
+    /// inside the composer (recorder via onVoiceNote) and never reaches here.
+    private func handleAttachmentOption(_ option: ModulaComposerAttachmentOption) {
+        switch option.id {
+        case "gif": panelTabRequest = .gifs
+        case "sticker": panelTabRequest = .stickers
+        default: break
+        }
+    }
+
     /// The composer itself, split out of the dock body so the type checker
     /// sees two smaller expressions instead of one giant one.
     private var composerField: some View {
         MessageComposer(
             text: $text,
             canSend: app.messaging.capabilities.send,
-            showsAttachments: false,
+            showsAttachments: true,
             showsFormatting: true,
             largeText: dynamicTypeSize.isAccessibilitySize,
             reply: reply,
@@ -3548,6 +3574,8 @@ struct ConversationComposerDock: View {
             onPickSticker: { addSticker($0) },
             onPickGif: { pickGif($0) },
             requestedPanelTab: $panelTabRequest,
+            attachmentOptions: chatAttachmentOptions,
+            onAttachmentOption: handleAttachmentOption,
             onSend: flushAndSend
         )
     }
@@ -4227,6 +4255,11 @@ struct MessageComposer: View {
     var onMentionQuery: ((String?) -> Void)? = nil
     var onVoiceNote: ((ModulaVoiceNote) -> Void)? = nil
     var onSchedule: (() -> Void)? = nil
+    /// Attach tray options (the + in the field pill). Empty means no tray: the +
+    /// falls back to `onAttachment`, if any. Chats pass only options with a working
+    /// chat path (GIF, Sticker, Voice note); see ConversationComposerDock.
+    var attachmentOptions: [ModulaComposerAttachmentOption] = []
+    var onAttachmentOption: ((ModulaComposerAttachmentOption) -> Void)? = nil
     /// Chats: the mascot only perches on an empty thread so it never covers message bubbles.
     var showsMascot = true
     /// Sticker drawer open or recording (host hides suggestion rows and floating buttons).
@@ -4276,6 +4309,8 @@ struct MessageComposer: View {
                 prompt: "Message",
                 enabled: canSend,
                 showsAttachmentButton: showsAttachments,
+                attachmentOptions: attachmentOptions,
+                onAttachmentOption: onAttachmentOption,
                 externalFocus: focus,
                 returnSends: enterToSend,
                 spellCheck: spellCheck,

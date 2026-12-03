@@ -109,6 +109,7 @@ struct ModulaComposerMediaPanel: View {
             if tabs.count > 1 {
                 HStack(spacing: 8) {
                     ModulaSegmentedControl("Panel tabs", selection: $tab, options: tabs, symbol: { $0.systemImage }, identifier: { "composer.panel.\($0.id.lowercased())" }) { $0.title }
+                        .symmetricEdgeFade()
                     Button {
                         showingExtensions = true
                         HapticEngine.shared.play(.selection)
@@ -401,12 +402,11 @@ struct ModulaEmojiGrid: View {
                 }
 
                 if query.isEmpty {
+                    // No background of its own: the icons float on the panel, with
+                    // only the selected icon's tint behind it.
                     categoryBar
                         .padding(.top, 6)
                         .padding(.bottom, ModulaSpacing.hairline)
-                        // Translucent like the panel itself; the old opaque canvas
-                        // read as a solid strip inside it.
-                        .background(.ultraThinMaterial)
                 }
             }
         }
@@ -497,7 +497,8 @@ struct ModulaEmojiGrid: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, ModulaSpacing.xxs)
-        .modulaGlass(in: Capsule(), interactive: false)
+        // No pill: the icons float on the panel; only the selected icon's tint
+        // behind it (see the per-button Capsule above).
         .padding(.horizontal, ModulaSpacing.sm)
     }
 
@@ -785,8 +786,9 @@ struct ModulaStickerPicker: View {
                             .frame(width: 44, height: 38)
                         }
                         .buttonStyle(.plain)
+                        // No pill: the icons float on the panel; the selected
+                        // section keeps its filled capsule.
                         .background { if selected == section.id { Capsule().fill(Color.modulaPrimaryFill) } }
-                        .modulaGlass(in: Capsule(), interactive: true)
                         .accessibilityLabel(section.title)
                         .accessibilityAddTraits(selected == section.id ? .isSelected : [])
                     }
@@ -1029,7 +1031,10 @@ struct ModulaGifPicker: View {
                 .foregroundStyle(active ? Color.primary : Color.secondary)
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: Capsule(), tint: active ? .accentColor : nil)
+        .background {
+            // Selection only: the chips float on the panel with no pill behind them.
+            if active { Capsule().fill(Color.accentColor.opacity(0.18)) }
+        }
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -1192,5 +1197,17 @@ private struct EmojiKeyStyle: ButtonStyle {
             )
             .scaleEffect(configuration.isPressed ? 1.18 : 1)
             .animation(.spring(response: 0.18, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// The shared floating keyboard-replacement presentation for the composer media panel:
+    /// chat's geometry — 8pt gap above the composer, 18pt side margins, the panel's own
+    /// 28pt corners. Every surface that embeds the panel below its composer uses this,
+    /// so chat and comments float identically.
+    func modulaFloatingMediaPanel() -> some View {
+        self
+            .padding(.top, 8)
+            .padding(.horizontal, ModulaLayout.contentInset)
     }
 }

@@ -76,6 +76,13 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// Lets a scrolling row run edge to edge with `inset` of leading/trailing content margin.
     func scrollInset(_ inset: CGFloat) -> Self { var copy = self; copy.scrollContentInset = inset; return copy }
 
+    /// Shows the edge fade on both sides even at rest, instead of only where more
+    /// content is hidden. The media panel's tab row: at offset 0 the leading tab is
+    /// fully visible, so only the trailing edge faded and the row read as cut off
+    /// on the right only. Opt-in — every other tab row keeps the directional fade.
+    var showsSymmetricEdgeFade = false
+    func symmetricEdgeFade() -> Self { var copy = self; copy.showsSymmetricEdgeFade = true; return copy }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Namespace private var thumb
@@ -154,10 +161,10 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                     .mask {
                         HStack(spacing: 0) {
                             LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: fade.leading ? ModulaRailFade.width : 0)
+                                .frame(width: (fade.leading || showsSymmetricEdgeFade) ? ModulaRailFade.width : 0)
                             Color.black
                             LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: fade.trailing ? ModulaRailFade.width : 0)
+                                .frame(width: (fade.trailing || showsSymmetricEdgeFade) ? ModulaRailFade.width : 0)
                         }
                         // Room for the glass edge/shadow above and below the track.
                         .padding(.vertical, -12)

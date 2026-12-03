@@ -198,13 +198,77 @@ final class ChatEmojiPickerUITests: XCTestCase {
         openPanel()
         app.buttons["Panel extensions"].tap()
         XCTAssertTrue(
+            app.staticTexts["Panel extensions"].waitForExistence(timeout: 5),
+            "Extensions sheet title missing"
+        )
+        XCTAssertTrue(
             app.staticTexts["No extensions yet — modules can add tabs to this panel."].waitForExistence(timeout: 5),
             "Extensions empty state did not appear"
         )
+        let sheetShot = XCTAttachment(screenshot: app.screenshot())
+        sheetShot.name = "chat-panel-extensions-sheet"
+        sheetShot.lifetime = .keepAlways
+        add(sheetShot)
         app.buttons["composer.panel.extensions.done"].tap()
         XCTAssertTrue(
             app.buttons["Emoji"].waitForExistence(timeout: 5),
             "Panel tabs missing after closing extensions"
+        )
+    }
+
+    func testCategoryBarsTransparentScreenshotProof() {
+        // The bars carry no pill background on any tab: the icons float on the panel.
+        // Transparency itself is proven by the screenshots (reviewed by eye); the test
+        // pins that every tab's category controls still exist and are hittable.
+        openPanel()
+        XCTAssertTrue(app.buttons["Symbols"].waitForExistence(timeout: 10), "Emoji category bar missing")
+        var shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-category-emoji"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Stickers"].tap()
+        XCTAssertTrue(app.buttons["Sprout"].waitForExistence(timeout: 10), "Sticker section row missing")
+        shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-category-stickers"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["GIFs"].tap()
+        XCTAssertTrue(app.buttons["Trending"].waitForExistence(timeout: 10), "GIF category chips missing")
+        shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-category-gifs"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testChatAttachTrayShowsWorkingOptionsOnly() {
+        // The + in the field pill opens the shared attach tray. Only options with a
+        // working chat path are offered: GIF and Sticker open the panel; Voice note is
+        // handled inside the composer when voice notes are enabled. Photos, Camera,
+        // Poll, Location and File have no chat path and must not appear as dead tiles.
+        // (The panel is closed in setUp, so the field pill is showing.)
+        app.buttons["Add attachment"].tap()
+        XCTAssertTrue(
+            app.buttons["composer.attach.option.gif"].waitForExistence(timeout: 10),
+            "GIF tile missing from the chat attach tray"
+        )
+        XCTAssertTrue(
+            app.buttons["composer.attach.option.sticker"].exists,
+            "Sticker tile missing from the chat attach tray"
+        )
+        for dead in ["photos", "camera", "poll", "location", "file"] {
+            XCTAssertFalse(
+                app.buttons["composer.attach.option.\(dead)"].exists,
+                "Chat attach tray shows a dead tile: \(dead)"
+            )
+        }
+        let trayShot = XCTAttachment(screenshot: app.screenshot())
+        trayShot.name = "chat-attach-tray"
+        trayShot.lifetime = .keepAlways
+        add(trayShot)
+        app.buttons["Close attachments"].tap()
+        XCTAssertTrue(
+            app.buttons["Add attachment"].waitForExistence(timeout: 5),
+            "Attach tray did not close"
         )
     }
 }
