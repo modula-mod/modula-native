@@ -621,7 +621,9 @@ extension AppPresentation {
              .activitySummary, .activityFilter,
              .installedModules, .commandCenter, .collectionPicker, .createPicker: .form
         // Destinations: full editors, chat, and long settings pages.
-        default: .full
+        // Exhaustive on purpose (no `default:`): a future case must get an
+        // explicit sizing instead of silently falling back to `.full`.
+        case .composer, .appearancePicker, .intelligenceChat, .intelligenceMissions: .full
         }
     }
 }

@@ -888,7 +888,12 @@ struct ModulaInAppBrowserView: View {
         }
         .sheet(isPresented: $showModulaShare) {
             Group {
-                ModulaShareSheet(payload: .link(url: page.url, title: page.title))
+                // Shared-sheet step 3 (F1): ModulaShareSheet no longer sets its
+                // own detents, so this non-central host owns the sizing —
+                // .form opens the share sheet at half, like the central path.
+                ModulaSheet(sizing: .form) {
+                    ModulaShareSheet(payload: .link(url: page.url, title: page.title))
+                }
             }
             .modulaSheetStyle()
         }

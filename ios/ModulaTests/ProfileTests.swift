@@ -418,8 +418,8 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(AppPresentation.commandCenter.sheetSizing, .form)
     }
 
-    /// Shared-sheet step 3: the audited sizing table for every central
-    /// presentation — measured where content fits, half + pull-up for
+    /// Shared-sheet step 3: the audited sizing table for all 19 central
+    /// presentations — measured where content fits, half + pull-up for
     /// scrollable lists, full only for destinations.
     func testCentralPresentationSizing() {
         XCTAssertEqual(AppPresentation.draftRestore.sheetSizing, .card)

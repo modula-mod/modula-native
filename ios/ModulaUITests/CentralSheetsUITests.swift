@@ -38,6 +38,27 @@ final class CentralSheetsUITests: XCTestCase {
         app = nil
     }
 
+    /// Opens a Discover person's profile. The fixture's own profile never
+    /// loads (the local "modules" handle has no server record, so the own
+    /// profile renders the not-found state with no Share button), so the
+    /// guard drives another person's profile instead. The share sheet is
+    /// the same site either way: `ProfileView` -> `ProfileShareSheet` ->
+    /// `ModulaShareSheet`, via the more menu's Share Profile item.
+    private func openDiscoverPersonProfile() {
+        let discoverTab = app.buttons["tab.discover"].firstMatch
+        XCTAssertTrue(discoverTab.waitForExistence(timeout: 10), "Discover tab missing")
+        discoverTab.tap()
+        let card = app.descendants(matching: .any)["discover.person-card.andrei.modula"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 15), "Discover person card missing")
+        // Element tap, not coordinate: the card sits below the fold (people
+        // carousel) and a coordinate tap lands off-screen. The identifier is
+        // on the avatar/name button itself, not the Follow button, so tapping
+        // the element opens the profile.
+        card.tap()
+        let more = app.buttons["profile.more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 15), "Profile did not open (profile.more missing)")
+    }
+
     private func shot(_ name: String) {
         let shot = app.screenshot()
         add(XCTAttachment(screenshot: shot))
@@ -73,9 +94,12 @@ final class CentralSheetsUITests: XCTestCase {
             sleep(1)
         }
         XCTAssertTrue(banner.isHittable, "Home Modules banner never became tappable")
-        sleep(1) // Let the feed's scroll momentum die before tapping.
+        sleep(2) // Let the feed's scroll momentum die before tapping.
         XCTAssertTrue(banner.isHittable, "Home Modules banner moved away")
-        banner.tap()
+        // Tap the banner's upper area, not its centre: a centre tap at
+        // tab-bar height selects a tab instead (seen: Discover opened and
+        // no sheet appeared).
+        banner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), "Central Modules sheet did not open")
         sleep(2) // Let the sheet settle on its detent.
         let screen = app.windows.firstMatch.frame
@@ -90,5 +114,35 @@ final class CentralSheetsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["accessory.modules.explore"].exists, "Explore banner missing in central sheet")
         XCTAssertTrue(app.buttons["Close"].exists, "Close button missing in central sheet")
         shot("central-installed-modules-half")
+    }
+
+    /// F1 guard (shared-sheet step 3): the profile share sheet is a
+    /// non-central `ModulaShareSheet` host — it must open at half via
+    /// `ModulaSheet(sizing: .form)`, not full-height. Without the wrap the
+    /// sheet has no detents of its own and defaults to [.large].
+    /// Drives another person's profile (see openDiscoverPersonProfile):
+    /// the fixture's own profile never loads.
+    func testProfileShareOpensAtHalf() throws {
+        // Opener: the profile more menu's Share Profile item.
+        openDiscoverPersonProfile()
+        let more = app.buttons["profile.more"].firstMatch
+        more.tap()
+        // The top-row menu button shows the short title ("Share"), not the
+        // full "Share Profile" — see ProfileMoreMenuLayout.shortTitle.
+        let shareItem = app.descendants(matching: .any)["Share"].firstMatch
+        XCTAssertTrue(shareItem.waitForExistence(timeout: 5), "Share menu item missing")
+        shareItem.tap()
+        XCTAssertTrue(app.buttons["share.close"].waitForExistence(timeout: 10), "Profile share sheet did not open")
+        sleep(2) // Let the sheet settle on its detent.
+        let screen = app.windows.firstMatch.frame
+        let sheet = app.descendants(matching: .other).matching(identifier: "modula.sheet").allElementsBoundByIndex.first {
+            $0.frame.height > 100 && $0.frame.height < screen.height
+        }
+        XCTAssertNotNil(sheet, "Share sheet container not found")
+        let height = sheet?.frame.height ?? 0
+        // Half, not full: an unwrapped share sheet defaults to [.large].
+        XCTAssertLessThan(height, screen.height * 0.65, "Profile share sheet opened full-height (\(height) pt of \(screen.height) pt)")
+        XCTAssertGreaterThan(height, screen.height * 0.35, "Profile share sheet collapsed (\(height) pt)")
+        shot("profile-share-half")
     }
 }
