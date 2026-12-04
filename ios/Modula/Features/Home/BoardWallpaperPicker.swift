@@ -68,8 +68,6 @@ struct BoardWallpaperPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
     }
 
     /// The real wallpaper with four mock glass widgets, so you see how faces read on it.

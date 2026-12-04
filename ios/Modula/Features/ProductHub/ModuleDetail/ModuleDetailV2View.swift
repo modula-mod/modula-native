@@ -138,7 +138,11 @@ struct ModuleDetailV2View: View {
             Text("Uninstall keeps this module’s data on your account, so reinstalling brings it back. Deleting data removes those records permanently and may ask you to confirm your password.")
         }
         .sheet(item: $stepUp) { context in
-            ModuleUninstallStepUpSheet(
+            Group {
+                // Shared-sheet step 4e: .content() (not .card) so the sheet
+                // grows to .large instead of clipping the Cancel/Confirm row;
+                ModulaSheet(sizing: .content(), title: "Confirm it’s you", background: .material) {
+                    ModuleUninstallStepUpSheet(
                 email: app.auth.account?.email ?? "",
                 moduleName: product?.name ?? "this module",
                 submit: { credential, isReprompt in
@@ -161,7 +165,9 @@ struct ModuleDetailV2View: View {
                 onFinished: { outcome in
                     handleUninstallOutcome(outcome, name: product?.name ?? "Module")
                 }
-            )
+                    )
+                }
+            }
         }
         .sheet(item: $versionTarget) { option in
             Group {

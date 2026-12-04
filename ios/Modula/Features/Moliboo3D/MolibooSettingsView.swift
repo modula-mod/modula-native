@@ -112,7 +112,15 @@ struct MolibooSettingsView: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(item: $premiumKind) { MascotPremiumSheet(kind: $0).modulaSheetStyle() }
+        .sheet(item: $premiumKind) { kind in
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .content()) {
+                    MascotPremiumSheet(kind: kind)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .onAppear {
             if !onboarded { showOnboarding = true }
             care.refresh(kindRaw)
