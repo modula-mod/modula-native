@@ -574,6 +574,19 @@ actor GreenfieldClient {
         }
     }
 
+    /// Contribution rows for this account (`GET /v1/modules/contributions`).
+    /// The envelope `data` is the row array; an `{items: [...]}` wrapper is
+    /// tolerated, like `installations(from:)` (server `contribution-service.ts`).
+    func moduleContributions() async throws -> [ModuleContribution] {
+        let value: JSONValue = try await authenticated("GET", path: "/v1/modules/contributions")
+        return Self.contributions(from: value)
+    }
+
+    nonisolated static func contributions(from value: JSONValue) -> [ModuleContribution] {
+        let items = value.array ?? value["items"]?.array ?? []
+        return items.compactMap { ModuleContribution(json: $0) }
+    }
+
     /// Public store listing for one module (`GET /v1/registry/modules/:id`).
     func moduleListing(_ moduleID: String) async throws -> ModuleListing {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
@@ -640,6 +653,11 @@ actor GreenfieldClient {
     func enableModule(_ moduleID: String, idempotencyKey: String) async throws {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/enable", body: .object(["idempotencyKey": .string(idempotencyKey)]))
+    }
+
+    func disableModule(_ moduleID: String, idempotencyKey: String) async throws {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/disable", body: .object(["idempotencyKey": .string(idempotencyKey)]))
     }
 
     /// Permissions the account has already approved for the installed release.

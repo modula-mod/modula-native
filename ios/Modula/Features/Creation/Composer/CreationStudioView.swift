@@ -603,19 +603,7 @@ struct CreationStudioView: View {
                 .accessibilitySortPriority(40)
                 .modulaComposerMascot(.other, busy: store.draft.isPublishing, text: store.draft.text, attachmentCount: store.draft.media.count, slotted: true)
             if mediaPanelActive {
-                ModulaComposerMediaPanel(
-                    client: app.client,
-                    onEmoji: { insertText($0, store) },
-                    onGif: { gif in
-                        mediaPanelActive = false
-                        Task { await attachGif(gif, store) }
-                    },
-                    onSticker: { sticker in
-                        insertText(sticker.emoji, store)
-                        mediaPanelActive = false
-                    }
-                )
-                .accessibilityIdentifier("compose.media-panel")
+                composerMediaPanel(store)
             }
         }
         .animation(stageMotion, value: editorFocused)
@@ -726,6 +714,36 @@ struct CreationStudioView: View {
         let edit = ModulaCaretText.insertion(of: value, in: store.draft.text, selection: nil, separated: separated)
         store.handlePaste((store.draft.text as NSString).replacingCharacters(in: edit.range, with: edit.replacement))
         return true
+    }
+    /// Composer media panel, extracted from `body`: the panel call (three
+    /// closures plus the surface argument) pushed the whole `body` expression
+    /// past the type-checker's time limit. Kept as a helper so `body` stays
+    /// checkable; `surface` is last, matching the panel's memberwise-init
+    /// declaration order.
+    private func composerMediaPanel(_ store: CreationStudioStore) -> some View {
+        ModulaComposerMediaPanel(
+            client: app.client,
+            onEmoji: { insertText($0, store) },
+            onGif: { gif in
+                mediaPanelActive = false
+                Task { await attachGif(gif, store) }
+            },
+            onSticker: { sticker in
+                insertText(sticker.emoji, store)
+                mediaPanelActive = false
+            },
+            surface: .creation,
+            onPanelPick: { pick in
+                switch pick {
+                case .text(let piece):
+                    insertText(piece, store)
+                case .media(let url):
+                    mediaPanelActive = false
+                    Task { await attachGif(ModulaGif(id: url.absoluteString, title: nil, url: url, previewURL: url, width: nil, height: nil), store) }
+                }
+            }
+        )
+        .accessibilityIdentifier("compose.media-panel")
     }
 
     private func insertText(_ value: String, _ store: CreationStudioStore) {

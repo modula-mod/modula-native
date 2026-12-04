@@ -283,7 +283,7 @@ enum TimeUnitsSettingsRoute: String, CaseIterable, Codable, Hashable { case root
 enum KeyboardSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about }
 enum ModuleSettingsRoute: Hashable {
-    case root, installed, updates, autoUpdates, permissions
+    case root, installed, updates, autoUpdates, permissions, extensions
     case module(String, ModuleSettingsSection)
 }
 enum SettingsRoute: Hashable {
@@ -639,6 +639,7 @@ enum RouteParser {
                 case "updates": return .settings(.modules(.updates))
                 case "auto-updates": return .settings(.modules(.autoUpdates))
                 case "permissions": return .settings(.modules(.permissions))
+                case "extensions": return .settings(.modules(.extensions))
                 default: return validID(p[2]) ? .settings(.modules(.module(p[2], .general))) : nil
                 }
             }
@@ -846,6 +847,7 @@ enum RouteSerializer {
             case .updates: "/settings/modules/updates"
             case .autoUpdates: "/settings/modules/auto-updates"
             case .permissions: "/settings/modules/permissions"
+            case .extensions: "/settings/modules/extensions"
             case .module(let id, let section): path("settings", "modules", id, section == .general ? nil : section.rawValue)
             }
         case .dataStorage(let r): setting("data-storage", r.rawValue)

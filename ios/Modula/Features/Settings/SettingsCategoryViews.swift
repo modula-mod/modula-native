@@ -456,6 +456,10 @@ struct ModuleSettingsHost: View {
                         SettingsNavigationRow(title: "Permissions", subtitle: "HostBridge grants", symbol: "switch.2") {
                             app.navigation.open(.settings(.modules(.permissions)))
                         }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Extensions", subtitle: "Composer panel tabs from modules", symbol: "puzzlepiece.extension") {
+                            app.navigation.open(.settings(.modules(.extensions)))
+                        }
                     }
                 }
             }
@@ -483,6 +487,8 @@ struct ModuleSettingsHost: View {
             SettingsCapabilityUnavailableView(title: dest?.title ?? "Auto Updates", reason: dest?.unavailableReason ?? "", symbol: "arrow.clockwise")
         case .permissions:
             ModulePermissionsOverview()
+        case .extensions:
+            ModuleExtensionsView()
         case .module(let id, let section):
             InstalledModuleSettings(moduleID: id, section: section)
         }
@@ -2166,5 +2172,131 @@ private struct DeviceSettingsRestorePreview: View {
             }
         }
         .accessibilityIdentifier("settings.deviceBackup.preview")
+    }
+}
+// MARK: - Module Extensions (composer panel tabs)
+
+/// Extensions section on the Modules screen (settings audit §11.1, panel
+/// survey §7.5): composer panel extensions from installed modules (browser
+/// extensions stay in Links, where main already homes them). Per-account state is the source of truth: the
+/// panel rows come from `GET /v1/modules/contributions` via
+/// `PanelExtensionFeedStore`, and the on/off switch is the module-level
+/// enable/disable — there is no per-contribution toggle endpoint yet (see
+/// NATIVE-PLAN.md §6), so a tab can only be turned off with its module.
+struct ModuleExtensionsView: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var feed = PanelExtensionFeedStore.shared
+    @State private var installations: [ModuleInstallation] = []
+    @State private var mutatingIDs: Set<String> = []
+    @State private var loadFailed = false
+    @State private var loading = true
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsGroup(title: "Panel extensions",
+                          subtitle: "A tab is turned off with its module — there is no separate switch for one tab yet. Browser extensions live in Links.") {
+                VStack(alignment: .leading, spacing: 12) {
+                    if loading, feed.panelContributions.isEmpty {
+                        ProgressView("Loading extensions…")
+                    } else if feed.panelContributions.isEmpty {
+                        if loadFailed {
+                            Text("Couldn’t load extensions. Nothing here is guessed — try again when you are back online.")
+                                .foregroundStyle(.secondary)
+                            Button("Retry") { Task { await refresh() } }
+                        } else {
+                            Text("No extensions yet — installed modules can add tabs to the composer panel.")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(feed.panelContributions, id: \.extensionID) { contribution in
+                            panelRow(contribution)
+                        }
+                        if loadFailed {
+                            Text("Showing the last list that loaded; the latest check didn’t reach the server.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("Retry") { Task { await refresh() } }
+                        }
+                    }
+                }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .navigationTitle("Extensions")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.modules.extensions")
+        .task { await refresh() }
+    }
+
+    @ViewBuilder
+    private func panelRow(_ contribution: ModuleContribution) -> some View {
+        let installation = installations.first { $0.moduleId == contribution.moduleId }
+        let isOn = installation?.isRunnable ?? false
+        let isBusy = mutatingIDs.contains(contribution.moduleId)
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(isOn: Binding(
+                get: { isOn },
+                set: { _ in
+                    HapticEngine.shared.play(.selection)
+                    Task { await setModuleEnabled(contribution.moduleId, enabled: !isOn) }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(contribution.manifest["title"]?.string ?? contribution.id)
+                        .font(.body.weight(.semibold))
+                    Text([contribution.moduleId, contribution.version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(isBusy || installation == nil)
+            Text(capabilitiesLine(contribution))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !isOn, installation != nil {
+                Text("Off — turn on the module to show this tab in the composer.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func capabilitiesLine(_ contribution: ModuleContribution) -> String {
+        let capabilities = contribution.manifest["capabilities"]?.array?.compactMap(\.string) ?? []
+        var parts: [String] = []
+        if capabilities.contains("composer.insertText") { parts.append("Can insert text into the composer") }
+        if capabilities.contains("composer.insertMedia") { parts.append("Can insert media into the composer") }
+        if parts.isEmpty { return "Cannot insert into the composer" }
+        return parts.joined(separator: " · ")
+    }
+
+    private func refresh() async {
+        loading = true
+        defer { loading = false }
+        do {
+            try await feed.refresh(client: app.client)
+            installations = try await app.client.installedModules()
+            loadFailed = false
+        } catch {
+            loadFailed = true
+        }
+    }
+
+    private func setModuleEnabled(_ moduleID: String, enabled: Bool) async {
+        guard !mutatingIDs.contains(moduleID) else { return }
+        mutatingIDs.insert(moduleID)
+        defer { mutatingIDs.remove(moduleID) }
+        do {
+            let key = "ios-\(enabled ? "enable" : "disable")-\(moduleID)-\(UUID().uuidString)"
+            if enabled {
+                try await app.client.enableModule(moduleID, idempotencyKey: key)
+            } else {
+                try await app.client.disableModule(moduleID, idempotencyKey: key)
+            }
+        } catch {
+            // The refresh below restores the toggle to server state.
+        }
+        await refresh()
     }
 }

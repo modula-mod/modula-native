@@ -186,7 +186,7 @@ enum SettingsRegistry {
         routes += MonetisationSettingsRoute.allCases.map(SettingsRoute.monetisation)
         routes += NotificationSettingsRoute.allCases.map(SettingsRoute.notifications)
         routes += PrivacySettingsRoute.allCases.map(SettingsRoute.privacy)
-        routes += [ModuleSettingsRoute.root, .installed, .updates, .autoUpdates, .permissions]
+        routes += [ModuleSettingsRoute.root, .installed, .updates, .autoUpdates, .permissions, .extensions]
             .map(SettingsRoute.modules)
         routes += DataSettingsRoute.allCases.map(SettingsRoute.dataStorage)
         routes += AccessibilitySettingsRoute.allCases.map(SettingsRoute.accessibility)
@@ -468,6 +468,7 @@ enum SettingsRegistry {
             item(.modules(.updates), "Module Updates", "Catalogue versions", "arrow.triangle.2.circlepath", .implemented, terms: ["updates"]),
             item(.modules(.autoUpdates), "Auto Updates", "Module auto-update policy", "arrow.clockwise", .capabilityUnavailable, terms: ["auto updates"], reason: "Automatic module updates aren’t available yet. App updates are managed by the App Store."),
             item(.modules(.permissions), "Module Permissions", "HostBridge grants", "switch.2", .implemented, terms: ["permissions"]),
+            item(.modules(.extensions), "Extensions", "Composer panel tabs from modules", "puzzlepiece.extension", .implemented, terms: ["extensions", "panel extensions"]),
             item(.dataStorage(.root), "Data & Storage", "Cache, downloads, backup and export", "internaldrive", .implemented, terms: ["storage", "cache", "data", "space", "free up"]),
             item(.dataStorage(.storage), "Storage", "Measured local usage", "externaldrive", .implemented, terms: ["storage", "mb"]),
             item(.dataStorage(.packages), "Storage & Downloads", "Downloaded packages and shared runtimes", "square.stack.3d.up", .implemented, terms: ["packages", "games", "runtimes", "models"]),

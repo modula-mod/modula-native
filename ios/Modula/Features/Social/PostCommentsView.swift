@@ -2252,6 +2252,16 @@ struct PostCommentsView: View {
                     onSticker: { sticker in
                         store?.addSticker(sticker)
                         mediaPanelActive = false
+                    },
+                    surface: .comments,
+                    onPanelPick: { pick in
+                        switch pick {
+                        case .text(let piece):
+                            if !editor.insert(piece), !editor.hasMarkedText { store?.draft.append(piece) }
+                        case .media(let url):
+                            store?.addGif(ModulaGif(id: url.absoluteString, title: nil, url: url, previewURL: url, width: nil, height: nil))
+                            mediaPanelActive = false
+                        }
                     }
                 )
                 .id("\(mediaPanelTab.rawValue)-\(stickerSection ?? "")")
