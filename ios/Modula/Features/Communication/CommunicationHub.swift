@@ -49,7 +49,9 @@ enum CommunicationHubPage: String, Hashable, Sendable, CaseIterable {
 /// pager — the active page at offset 0, its neighbours one page-width off-screen — instead
 /// of swapping a single page in place. That is what preserves a mode's list scroll
 /// position across mode switches: the page never leaves the hierarchy, so its list
-/// keeps its state; only its tab (page) is preserved today, and the scroll reset with it.
+/// keeps its state. (Within one mode, a tab switch still rebuilds that mode's page
+/// through its per-mode `.id(page)` — the same 0.16 s crossfade as before — so
+/// scroll resets on a tab switch, just not on a mode switch.)
 ///
 /// This deliberately does NOT go through `ModulaHubScaffold`: the scaffold keys its
 /// content with `.id(page)`, which rebuilds the whole content subtree — every mode's
