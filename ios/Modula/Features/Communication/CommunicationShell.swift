@@ -15,7 +15,10 @@ final class CommunicationDockState {
     static let modeKey = "communication.mode"
 
     var mode: CommunicationMode {
-        didSet { UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey) }
+        didSet {
+            UserDefaults.standard.set(mode.rawValue, forKey: Self.modeKey)
+            visitedModes.insert(mode)
+        }
     }
 
     /// Selected dock item per mode; absent = the mode's home page. Kept per mode, so going back to
@@ -35,6 +38,17 @@ final class CommunicationDockState {
     /// Round 61: bumps when Chats is tapped again while already showing; the inbox scrolls.
     private(set) var inboxReselectTick = 0
 
+    /// Round 62 (slidable tab bar): modes whose hub page is mounted. The hub keeps every
+    /// visited mode's page alive (only the active one visible), so a mode's list keeps
+    /// its scroll position across mode switches. Grows only: a mode mounts on first
+    /// visit and never unmounts.
+    private(set) var visitedModes: Set<CommunicationMode> = []
+
+    /// Round 62: live horizontal drag on the dock capsule, in points. Negative = the
+    /// finger moved left (toward the next mode), positive = right (previous mode).
+    /// Transient; never persisted. Zero unless a dock swipe is in progress.
+    var modeDragTranslation: CGFloat = 0
+
     /// Create-button sheets, owned here so the button only sets flags.
     var showNewChat = false
     var showNewGroup = false
@@ -45,6 +59,7 @@ final class CommunicationDockState {
     init() {
         let raw = UserDefaults.standard.string(forKey: Self.modeKey) ?? ""
         self.mode = CommunicationMode(rawValue: raw) ?? .chat
+        self.visitedModes = [mode]
     }
 
     /// The page the hub shows now.
@@ -143,6 +158,42 @@ final class CommunicationDockState {
         default: tab = .recents
         }
         UserDefaults.standard.set(tab.rawValue, forKey: CommunicationDock.callsTabKey)
+    }
+
+    // MARK: - Slidable tab bar (Round 62)
+
+    /// The mode order the dock swipe walks: Chat → In-Mail → Voice.
+    /// `CommunicationMode.allCases` is declared in this order, so the swipe order
+    /// is the enum order.
+    static var modeOrder: [CommunicationMode] { CommunicationMode.allCases }
+
+    /// The neighbour of a mode in the swipe order, or nil past the ends (the swipe
+    /// clamps: no wrap-around, so a swipe past Chat or past Voice goes nowhere).
+    static func neighbour(of mode: CommunicationMode, step: Int) -> CommunicationMode? {
+        let order = modeOrder
+        guard let index = order.firstIndex(of: mode) else { return nil }
+        let next = index + step
+        guard order.indices.contains(next) else { return nil }
+        return order[next]
+    }
+
+    /// The mode a dock swipe is currently dragging toward (the page peeking in), if
+    /// the finger is moving toward a mode that exists. Nil at rest, or when dragging
+    /// past an end (clamped). Negative translation = left = next mode; positive =
+    /// right = previous mode.
+    var modeDragTarget: CommunicationMode? {
+        guard modeDragTranslation != 0 else { return nil }
+        return Self.neighbour(of: mode, step: modeDragTranslation < 0 ? 1 : -1)
+    }
+
+    /// How far the finger must travel for a dock swipe to commit to the next mode.
+    static let modeDragCommitThreshold: CGFloat = 80
+
+    /// The mode a completed dock swipe commits to, or nil when the swipe was too
+    /// short (snap back) or ran past an end (clamped — stays on the current mode).
+    func mode(afterSwipe translation: CGFloat) -> CommunicationMode? {
+        guard abs(translation) >= Self.modeDragCommitThreshold else { return nil }
+        return Self.neighbour(of: mode, step: translation < 0 ? 1 : -1)
     }
 
     /// Which dock item is selected. Chat's home is the inbox, where the folder chips live, so it

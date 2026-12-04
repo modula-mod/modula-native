@@ -113,6 +113,62 @@ final class CommunicationDockUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Drafts"].exists, "Drafts is not under More")
     }
 
+    // MARK: - Slidable tab bar (Round 62)
+
+    func testDockSwipeSwitchesMode() throws {
+        app.open(URL(string: "modula://messages/inbox")!)
+        XCTAssertTrue(
+            app.buttons["messages.inbox.menu"].waitForExistence(timeout: 15),
+            "Messages inbox did not appear"
+        )
+        assertOneDock("chat")
+        let dock = app.otherElements["communication.dock"]
+        XCTAssertTrue(dock.waitForExistence(timeout: 5), "Dock did not appear")
+
+        // Swipe left on the dock: Chat -> In-Mail.
+        dock.swipeLeft()
+        XCTAssertTrue(
+            app.buttons["communication.dock.important"].waitForExistence(timeout: 5),
+            "Swipe left on the dock did not switch to In-Mail"
+        )
+        assertOneDock("in-mail")
+
+        // Swipe left again: In-Mail -> Voice.
+        dock.swipeLeft()
+        XCTAssertTrue(
+            app.buttons["communication.dock.keypad"].waitForExistence(timeout: 5),
+            "Second swipe left on the dock did not switch to Voice"
+        )
+        assertOneDock("voice")
+
+        // Swiping left past Voice clamps: still Voice, still one dock.
+        dock.swipeLeft()
+        XCTAssertTrue(app.buttons["communication.dock.keypad"].exists, "Swipe past Voice left Voice")
+        assertOneDock("voice")
+
+        // Swipe right: Voice -> In-Mail -> Chat.
+        dock.swipeRight()
+        XCTAssertTrue(
+            app.buttons["communication.dock.sent"].waitForExistence(timeout: 5),
+            "Swipe right on the dock did not switch back to In-Mail"
+        )
+        dock.swipeRight()
+        XCTAssertTrue(
+            app.buttons["communication.dock.requests"].waitForExistence(timeout: 5),
+            "Swipe right on the dock did not switch back to Chat"
+        )
+        assertOneDock("chat")
+
+        // Swiping right past Chat clamps: still Chat.
+        dock.swipeRight()
+        XCTAssertTrue(app.buttons["communication.dock.folders"].exists, "Swipe past Chat left Chat")
+
+        // The switcher menu still works after swiping.
+        switchMode(to: "communication.mode.voice")
+        assertOneDock("voice")
+        XCTAssertTrue(app.buttons["communication.dock.favourites"].exists, "Voice: Favourites missing after swipe")
+    }
+
     // MARK: - Helpers
 
     private func assertOneDock(_ mode: String) {
