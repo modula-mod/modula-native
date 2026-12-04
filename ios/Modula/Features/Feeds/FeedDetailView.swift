@@ -182,6 +182,7 @@ struct FeedDetailView: View {
 
 struct FeedItemRow: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.openURL) private var openURL
     let item: FeedItem
     let feedID: String
 
@@ -289,6 +290,26 @@ struct FeedItemRow: View {
         case .media(let media):
             DiscoverMediaPreview(media: media)
                 .accessibilityIdentifier("feeds.item.\(item.stableID)")
+        case .news(let news):
+            Button {
+                openURL(news.url)
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(news.title).font(.body.weight(.semibold)).lineLimit(2)
+                        if let source = news.sourceName, !source.isEmpty {
+                            Text(source).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .accessibilityIdentifier("feeds.item.\(item.stableID)")
         }
     }
 

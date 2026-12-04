@@ -359,6 +359,10 @@ enum AppRoute: Hashable {
     case community(CommunityRoute)
     /// Board: the widget console (t240u).
     case board
+    /// Creator Studio home (Addition 1): analytics, inspiration, LIVE, monetisation.
+    case creatorStudio
+    /// Creator Studio › Inspiration detail (trending topics + Week Summary news).
+    case creatorStudioInspiration
     case feeds(FeedsRoute)
 
     var tab: AppTab? {
@@ -368,7 +372,7 @@ enum AppRoute: Hashable {
         case .feeds: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
-        case .profile, .me, .saved, .collections, .drafts: .profile
+        case .profile, .me, .saved, .collections, .drafts, .creatorStudio, .creatorStudioInspiration: .profile
         default: nil
         }
     }
@@ -458,6 +462,10 @@ enum RouteParser {
             return .command
         case "board":
             return p.count == 1 ? .board : nil
+        case "creator-studio":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .creatorStudio }
+            return p[1] == "inspiration" ? .creatorStudioInspiration : nil
         case "feeds":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
@@ -719,6 +727,8 @@ enum RouteSerializer {
             case .collection(let id): "/collections/\(id)"
             }
         case .board: "/board"
+        case .creatorStudio: "/creator-studio"
+        case .creatorStudioInspiration: "/creator-studio/inspiration"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
         case .drafts(let route):
