@@ -623,8 +623,11 @@ struct ModulaComposerMascot: View {
             }
             .sheet(item: $premiumKind) { k in
                 Group {
-                    MascotPremiumSheet(kind: k)
-                }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .content()) {
+                        MascotPremiumSheet(kind: k)
+                    }
+                    }
                 .modulaSheetStyle()
             }
             .sheet(isPresented: $dressing) {
@@ -1067,8 +1070,6 @@ struct MascotPremiumSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 22)
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .modulaGlassPresentation()
     }
 }
@@ -1315,7 +1316,15 @@ struct ComposerMascotSettingsSection: View {
         } footer: {
             Text("Short, quiet sounds that follow your silent switch.")
         }
-        .sheet(item: $premiumKind) { MascotPremiumSheet(kind: $0).modulaSheetStyle() }
+        .sheet(item: $premiumKind) { item in 
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .content()) {
+                    MascotPremiumSheet(kind: item)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .onAppear {
             MascotProgressStore.shared.touchDay()
             _ = MascotWardrobeStore.shared.applyOutfitOfTheDayIfNeeded()

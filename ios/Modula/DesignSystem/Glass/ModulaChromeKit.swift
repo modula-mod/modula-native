@@ -125,11 +125,15 @@ struct ModulaClearFieldButton: View {
 
 /// THE floating pill over a scrolling list: "Back to top", "3 new posts", "2 new comments",
 /// "Jump to latest". Glass by default; `prominent` uses the black/white primary fill (never coral).
-/// With no title it collapses to a 44pt glass circle. The symbol bounces whenever the title changes.
+/// With no title it collapses to a 44pt glass circle (36pt when `compact`).
+/// The symbol bounces whenever the title changes.
 struct ModulaFloatingPill<Leading: View>: View {
     var title: String?
     var symbol: String?
     var prominent = false
+    /// Item 13: compact variant — 36pt circle / tighter pill. 36pt is below
+    /// Apple's 44pt minimum touch target; deliberate, per the design ask.
+    var compact = false
     var identifier: String
     var action: () -> Void
     @ViewBuilder var leading: () -> Leading
@@ -157,8 +161,8 @@ struct ModulaFloatingPill<Leading: View>: View {
                 }
             }
             .foregroundStyle(prominent ? Color.modulaOnPrimary : Color.primary)
-            .padding(.horizontal, title == nil ? 0 : 14)
-            .frame(minWidth: 44, minHeight: 44)
+            .padding(.horizontal, title == nil ? 0 : (compact ? 10 : 14))
+            .frame(minWidth: compact ? 36 : 44, minHeight: compact ? 36 : 44)
             .background {
                 if prominent {
                     Capsule().fill(Color.modulaPrimaryFill)
@@ -177,8 +181,8 @@ struct ModulaFloatingPill<Leading: View>: View {
 }
 
 extension ModulaFloatingPill where Leading == EmptyView {
-    init(title: String?, symbol: String?, prominent: Bool = false, identifier: String, action: @escaping () -> Void) {
-        self.init(title: title, symbol: symbol, prominent: prominent, identifier: identifier, action: action) { EmptyView() }
+    init(title: String?, symbol: String?, prominent: Bool = false, compact: Bool = false, identifier: String, action: @escaping () -> Void) {
+        self.init(title: title, symbol: symbol, prominent: prominent, compact: compact, identifier: identifier, action: action) { EmptyView() }
     }
 }
 

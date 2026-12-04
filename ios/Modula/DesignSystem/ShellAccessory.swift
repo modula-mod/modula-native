@@ -83,7 +83,9 @@ struct ShellAccessoryConfiguration: Equatable {
     }
 }
 
-/// Quick tabs hosted by the bottom accessory (replaces the old "Tools" title row).
+/// Quick tabs: the minimised accessory pill's location (which feed / destination
+/// you are on) and its edge-loop swipe. The expanded accessory no longer hosts
+/// a quick-tabs page — feeds switch from the Home segmented control.
 enum ShellQuickTab: String, CaseIterable, Identifiable {
     case following, forYou, discover, modules
 
@@ -586,17 +588,21 @@ struct ShellAccessoryHost: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var iconPulse: [String: Int] = [:]
-    /// Swipeable contexts: 0 = quick tabs (Following / For You / Discover / Modules),
-    /// 1 = this route's tools, 2 = Modules, 3 = Quick actions.
+    /// Swipeable contexts: 0 = this route's tools, 1 = Modules, 2 = Quick actions.
+    /// The quick-tabs page (Following / For You / Discover / Modules) was removed:
+    /// feeds switch from the Home segmented control now, so the accessory no
+    /// longer duplicates it. The minimised pill still names the current feed
+    /// and its swipe still switches feeds (edge loop, `ShellQuickTab`).
     @State private var page = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var quickTabSpace
-    private static let pageTitles = ["Tabs", "Tools", "Modules", "Quick"]
+    /// Internal (not private) so tests can pin the page list.
+    static let pageTitles = ["Tools", "Modules", "Quick"]
 
-    /// Feed-like routes open on the quick tabs; elsewhere (Activity, Profile…) the route's
-    /// own tools come first so e.g. Mark All Read stays one tap away.
+    /// Every route opens on its tools: the quick-tabs page is gone, so there is
+    /// no feed page to default to. Kept as a function (rather than a literal 0
+    /// at the call sites) so a future page can pick its own default again.
     static func defaultPage(for route: AppRoute) -> Int {
-        ShellQuickTab.current(route) == nil ? 1 : 0
+        0
     }
 
     var body: some View {
@@ -607,8 +613,7 @@ struct ShellAccessoryHost: View {
         )
         HStack(spacing: ModulaSpacing.xs) {
             switch page {
-            case 0: quickTabsRow
-            case 1: toolsRow(config)
+            case 0: toolsRow(config)
             default: contextRow(page)
             }
             pageDots
@@ -654,19 +659,6 @@ struct ShellAccessoryHost: View {
         .onAppear { page = Self.defaultPage(for: route) }
     }
 
-    /// Quick tabs: one tap between the main feeds without reaching for the tab bar.
-    private var quickTabsRow: some View {
-        let current = ShellQuickTab.current(route)
-        // Optional ID: off-feed routes show no thumb instead of a wrong one.
-        return ModulaSegmentedControl("Feeds", selection: Binding<ShellQuickTab?>(get: { current }, set: { $0?.open(in: app.navigation) }),
-                                      options: ShellQuickTab.allCases.map { Optional($0) }, compact: true,
-                                      identifier: { "accessory.quick.\($0?.rawValue ?? "none")" }) { $0?.title ?? "" }
-            // Keep the rail inside the accessory: it used to scroll out under the page dots
-            // and past the platter edge ("Modules" overlapping the dots).
-            .frame(maxWidth: .infinity)
-            .clipShape(Capsule())
-    }
-
     private var pageDots: some View {
         HStack(spacing: ModulaSpacing.xxs) {
             ForEach(0..<Self.pageTitles.count, id: \.self) { i in
@@ -684,7 +676,7 @@ struct ShellAccessoryHost: View {
     private struct ContextItem: Identifiable { let id: String; let title: String; let symbol: String; let run: () -> Void }
 
     private func contextItems(_ page: Int) -> [ContextItem] {
-        if page == 2 {
+        if page == 1 {
             return [
                 ContextItem(id: "hub", title: "Product Hub", symbol: "shippingbox") { app.navigation.open(.productHub(.featured)) },
                 ContextItem(id: "installed", title: app.navigation.spatialEnabled ? "Modules Dock" : "Installed",
@@ -1199,6 +1191,9 @@ struct InstalledModulesPanel: View {
     /// Set when hosted by the spatial Modules Dock instead of a system sheet.
     var dockState: SpatialDockState? = nil
     var onClose: (() -> Void)? = nil
+    /// Reports the half-mode content height (header + grid + banner + padding)
+    /// to the dock host, which sizes the half detent to it. Only called in half mode.
+    var onHalfContentHeight: ((CGFloat) -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1375,11 +1370,21 @@ struct InstalledModulesPanel: View {
                             app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
                         }
                     }
-                    if !isHalfDock { exploreBanner }
+                    // Shared-sheet step 2: the explore banner is the labelled add
+                    // path at EVERY detent — it was hidden at half, leaving the
+                    // unexplained white "+" as the only discovery path.
+                    exploreBanner
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, ModulaSpacing.xxs)
                 .padding(.bottom, ModulaSpacing.lg)
+                // Half-mode content height, measured live: the dock host sizes
+                // the half detent to it, so a few modules leave no void. A
+                // ScrollView's content measures its own height here, not the
+                // frame the dock gives it.
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    if isHalfDock { onHalfContentHeight?(height) }
+                }
             }
             .scrollDismissesKeyboard(.immediately)
             .toolbar {
@@ -1409,9 +1414,10 @@ struct InstalledModulesPanel: View {
                 if !chips.contains(filter) { filter = .all }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
-        .modulaGlassPresentation()
+        // No detents / sheet chrome here: the host owns them — the dock layer
+        // sizes the dock, the central path's ModulaSheet sizes the sheet.
+        // The toolbar below stays: it is the central path's close + sort
+        // (the dock hides the nav bar, so it never shows there).
         .alert("New Folder", isPresented: Binding(get: { newFolderFor != nil }, set: { if !$0 { newFolderFor = nil } })) {
             TextField("Name", text: $newFolderName)
             Button("Create", action: createFolder)
@@ -1420,26 +1426,34 @@ struct InstalledModulesPanel: View {
         .accessibilityIdentifier("accessory.modules.panel")
     }
 
-    /// Round 23: the shared `ModulaPageTitle`, shared close button, and a black/white "+" (was coral).
+    /// Shared-sheet step 2: one close button, no bare "+" circle — the explore
+    /// banner below is the labelled add path at every detent. Sort is restored
+    /// in the expanded dock header (the toolbar sort is hidden while dock-hosted).
     private var header: some View {
         ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
             if dockState != nil {
                 ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
                                   identifier: "spatial.dock.close") { closePanel() }
             }
-            Button {
-                openHub()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(Color.modulaOnPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(Color.modulaPrimaryFill))
+            if dockState == .expanded {
+                sortMenu
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .selection))
-            .accessibilityLabel("Get more modules")
-            .accessibilityIdentifier("accessory.modules.hub")
         }
+    }
+
+    /// Sort, restored in the expanded dock: the toolbar sort is hidden whenever
+    /// the panel is dock-hosted, so without this the full launcher had no sort.
+    /// Same picker as the toolbar one (central path); only one renders at a time.
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort", selection: $sortRaw) {
+                ForEach(ModulesDockSort.allCases, id: \.rawValue) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }
+        } label: { Image(systemName: "arrow.up.arrow.down") }
+        .accessibilityLabel("Sort modules")
+        .accessibilityIdentifier("accessory.modules.sort")
     }
 
     private var subtitle: String {

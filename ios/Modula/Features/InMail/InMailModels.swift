@@ -48,6 +48,17 @@ enum InMailCategory: String, CaseIterable, Hashable, Sendable {
     var title: String { rawValue.capitalized }
 }
 
+/// List density (A14): comfortable is the 3-line row as shipped in A1;
+/// compact tightens the row so more threads fit on screen. Persisted in
+/// Mail Preferences (Display) via `@AppStorage("inmail.listDensity")`,
+/// the same pattern as `showCategoryTabs`. The raw values are the stored
+/// values — never rename a case without a migration.
+enum InMailListDensity: String, CaseIterable, Sendable {
+    case comfortable, compact
+
+    var title: String { rawValue.capitalized }
+}
+
 enum InMailFolderFilter: Hashable, Sendable {
     case all
     case system(InMailSystemFolder)
@@ -98,14 +109,14 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
     /// "Your In-Mail is clear". A selected category, folder, flag or search
     /// gets its own copy, so an empty Social tab never claims the whole
     /// In-Mail is clear (list bug 2026-12-02: tapping Social showed the
-    /// global copy even though Primary still had threads).
-    static func emptyCopy(for filter: InMailListFilter, query: String, customFolderName: String? = nil) -> (title: String, message: String)? {
+    /// global copy even though Primary still had threads). Flags beat the
+    /// folder (Sent + Important says "No important mail"); a custom folder
+    /// names itself from `folders`, falling back to "Folder" when it no
+    /// longer resolves, instead of the global copy.
+    static func emptyCopy(for filter: InMailListFilter, query: String, folders: [InMailFolder] = []) -> (title: String, message: String)? {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty {
             return ("No matches", "Nothing in In-Mail matches that search.")
-        }
-        if case .system(.sent) = filter.folder {
-            return ("No sent mail yet", "Mail you send will show up here.")
         }
         if filter.importantOnly {
             return ("No important mail", "Mark a message as Important to find it here.")
@@ -116,11 +127,14 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
             }
             return ("All caught up", "No unread mail in this view.")
         }
+        if case .system(.sent) = filter.folder {
+            return ("No sent mail yet", "Mail you send will show up here.")
+        }
         if filter.folder.isInbox, let category = filter.category, category != .primary {
             return ("Nothing in \(category.title)", "No mail in this category yet.")
         }
-        if case .custom = filter.folder, let name = customFolderName {
-            return ("\(name) is empty", "Move mail here to find it later.")
+        if case .custom = filter.folder {
+            return ("\(filter.folder.title(folders: folders)) is empty", "Move mail here to find it later.")
         }
         return nil
     }
@@ -314,6 +328,143 @@ struct InMailMessage: Identifiable, Hashable, Sendable {
     /// Outbound send-as state (piece (c)). Nil for internal/inbound mail.
     var sendStatus: InMailSendStatus? = nil
     var sendError: String? = nil
+}
+
+/// A Gmail-shaped quoted block inside a plain-text body, split out by
+/// `InMailQuoteParser` so the thread view can render it collapsed.
+/// `lines` have one `>` level stripped; a line that still starts with `>`
+/// is a quote-within-a-quote (nested one level, then stops — no recursion).
+struct InMailQuote: Equatable, Sendable {
+    var header: String
+    var lines: [String]
+}
+
+/// A plain-text body split into its new text and its quoted history.
+/// `quote` is nil when the body carries no Gmail-shaped quote.
+struct InMailParsedBody: Equatable, Sendable {
+    var main: String
+    var quote: InMailQuote?
+}
+
+/// Splits a Gmail-shaped quote out of a plain-text body (A3).
+/// The shape is an "On <date>, <name> <address> wrote:" line followed by
+/// `> `-prefixed lines. Only the rendering changes — the stored body is
+/// untouched, and a body with no such shape parses to itself.
+/// Deliberately narrow: `> ` lines with no "On … wrote:" header (code,
+/// diffs, pasted text) are NOT a quote and stay in the main text.
+enum InMailQuoteParser {
+    static func parse(_ body: String) -> InMailParsedBody {
+        let lines = body.components(separatedBy: "\n")
+        for index in lines.indices {
+            guard isQuoteHeader(lines[index]) else { continue }
+            var end = index + 1
+            var quoted: [String] = []
+            while end < lines.count {
+                let line = lines[end]
+                if line.hasPrefix(">") {
+                    quoted.append(stripOneLevel(line))
+                    end += 1
+                } else if line.trimmingCharacters(in: .whitespaces).isEmpty,
+                          end + 1 < lines.count, lines[end + 1].hasPrefix(">") {
+                    // Blank line inside the quote (some clients emit a bare
+                    // empty line instead of `>`); keep it only when another
+                    // quoted line follows, so trailing blanks end the quote.
+                    quoted.append("")
+                    end += 1
+                } else {
+                    break
+                }
+            }
+            guard !quoted.isEmpty else { continue }
+            let main = (Array(lines[..<index]) + Array(lines[end...]))
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return InMailParsedBody(main: main, quote: InMailQuote(header: lines[index], lines: quoted))
+        }
+        return InMailParsedBody(main: body, quote: nil)
+    }
+
+    /// "On Tue, 1 Dec 2026 at 14:56, Andrei milea <modula.digital@modula.digital> wrote:"
+    /// (Gmail) or "On Dec 1, 2026, at 2:56 PM, Andrei milea wrote:" (Apple Mail).
+    private static func isQuoteHeader(_ line: String) -> Bool {
+        line.hasPrefix("On ") && line.hasSuffix("wrote:") && line.count > 12
+    }
+
+    /// Strips one `>` level: "> Hi" -> "Hi", ">> Hi" -> "> Hi", ">" -> "".
+    private static func stripOneLevel(_ line: String) -> String {
+        var rest = line.dropFirst()
+        if rest.hasPrefix(" ") { rest = rest.dropFirst() }
+        return String(rest)
+    }
+}
+
+// MARK: - Thread header participants (A4)
+//
+// A thread can name nobody on the DTO: `participants` empty and no
+// `externalSender` (the B1/S0 server derivation notwithstanding). The header
+// then falls back to the loaded messages - the most recent external sender
+// first, else the most frequent other (non-own) sender - and only shows
+// nothing when genuinely nothing is known. The literal
+// "Participants unavailable" string never appears.
+
+/// One person (or correspondent) the header can name: display name, initials
+/// for the avatar stack, and the real photo URL when one exists.
+struct InMailThreadHeaderParticipant: Hashable, Sendable {
+    let name: String
+    let initials: String
+    let avatarURL: URL?
+
+    static func participant(_ participant: ConversationParticipant) -> Self {
+        Self(name: participant.displayName, initials: participant.initials, avatarURL: participant.avatarURL)
+    }
+
+    static func external(_ sender: InMailExternalSender) -> Self {
+        Self(name: sender.display, initials: sender.initials, avatarURL: nil)
+    }
+}
+
+enum InMailThreadHeader {
+    /// Ordered header participants: DTO participants first, else the DTO
+    /// external sender, else derived from the loaded messages.
+    static func resolve(
+        participants: [ConversationParticipant],
+        externalSender: InMailExternalSender?,
+        messages: [InMailMessage]
+    ) -> [InMailThreadHeaderParticipant] {
+        if !participants.isEmpty { return participants.map(InMailThreadHeaderParticipant.participant) }
+        if let externalSender { return [.external(externalSender)] }
+        // Most recent external sender first - the correspondent on the latest
+        // inbound mail is who the thread is with.
+        if let external = messages.sorted(by: { $0.createdAt > $1.createdAt }).compactMap(\.externalSender).first {
+            return [.external(external)]
+        }
+        // Else the most frequent other sender; ties break to the most recent.
+        // Own messages never nominate anyone: a thread of only own sends has
+        // no other party to name.
+        var counts: [String: (count: Int, latest: Date, sender: ConversationParticipant)] = [:]
+        for message in messages where !message.isOwn {
+            let key = message.sender.id
+            if var entry = counts[key] {
+                entry.count += 1
+                entry.latest = max(entry.latest, message.createdAt)
+                counts[key] = entry
+            } else {
+                counts[key] = (1, message.createdAt, message.sender)
+            }
+        }
+        if let best = counts.values.max(by: {
+            $0.count < $1.count || ($0.count == $1.count && $0.latest < $1.latest)
+        }) {
+            return [.participant(best.sender)]
+        }
+        return []
+    }
+
+    /// Header line: names joined, or "" when nothing is known - never the
+    /// literal "Participants unavailable".
+    static func displayLine(for participants: [InMailThreadHeaderParticipant]) -> String {
+        participants.map(\.name).joined(separator: ", ")
+    }
 }
 
 struct InMailDraft: Equatable, Sendable {
