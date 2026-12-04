@@ -537,7 +537,7 @@ struct CallQualityBadge: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(quality.label)
         // C2 V5: animate the badge when the link quality changes.
-        .animation(reduceMotion ? nil : .snappy(0.25), value: quality)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: quality)
     }
 }
 
@@ -652,7 +652,7 @@ struct CallControlButton: View {
         }
         .buttonStyle(CallPressStyle())
         // C2 V4: the glass→white flip morphs instead of snapping.
-        .animation(reduceMotion ? nil : .snappy(0.25), value: style)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: style)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -1494,8 +1494,8 @@ struct CallsRecentsList: View {
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
                 // C2 V2: All↔Missed and voice/video filtering morph the list.
-                .animation(reduceMotion ? nil : .snappy(0.25), value: missedOnly)
-                .animation(reduceMotion ? nil : .snappy(0.25), value: kindFilterRaw)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: missedOnly)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: kindFilterRaw)
             }
         }
         .task { await app.calls.loadRecents() }
@@ -2560,7 +2560,7 @@ struct CallsGreenCallButton: View {
             .shadow(color: ready && !reduceMotion ? Color.modulaPrimaryFill.opacity(0.55) : .clear,
                     radius: ready && !reduceMotion ? 12 : 0)
         }
-        .animation(reduceMotion ? nil : .snappy(0.25), value: ready)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: ready)
         .buttonStyle(CallPressStyle())
         .contextMenu {
             Button("Voice Call", systemImage: "phone") { place(.audio) }

@@ -138,7 +138,7 @@ struct CallMinimisedPill: View {
                         .fill(reconnecting ? Color.orange : Color.green)
                         .frame(width: 8, height: 8)
                         // C2 S2: the dot colour animates on reconnect.
-                        .animation(reduceMotion ? nil : .snappy(0.25), value: reconnecting)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: reconnecting)
                         .scaleEffect(pulse && !reduceMotion ? 1.35 : 1)
                         .opacity(pulse && !reduceMotion ? 0.6 : 1)
                         .accessibilityHidden(true)
