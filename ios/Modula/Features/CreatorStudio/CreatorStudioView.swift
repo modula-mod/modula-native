@@ -19,6 +19,7 @@ struct CreatorStudioView: View {
         SettingsScrollCanvas {
             analyticsCard
             inspirationPreview
+            liveCard
         }
         .navigationTitle("Creator Studio")
         .navigationBarTitleDisplayMode(.inline)
@@ -119,6 +120,22 @@ struct CreatorStudioView: View {
         async let previewNews = CreatorStudioInspirationData.loadNews(client: app.client, limit: 3)
         topics = await previewTopics
         news = await previewNews
+    }
+
+    // MARK: - LIVE (Step 3)
+
+    private var liveCard: some View {
+        SettingsGroup(title: "LIVE", subtitle: "Go live with your audience") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                Text("There’s no live-streaming in Modula yet.")
+                    .font(.subheadline.weight(.medium))
+                Text("When it arrives, you’ll be able to stream to your followers from here. Until then, the closest thing is a voice call.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                SettingsNavigationRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone") {
+                    app.navigation.open(.messages(.calls))
+                }
+            }
+        }
     }
 
     // MARK: - Inspiration preview (Step 2)
