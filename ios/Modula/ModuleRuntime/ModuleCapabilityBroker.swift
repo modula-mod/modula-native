@@ -18,6 +18,8 @@ enum ModuleCapabilityBroker {
         "ui.recordBoard@1",
         "ui.commandMenu@1",
         "mediaPicker",
+        "composer.insertText",
+        "composer.insertMedia",
         "share",
         "biometrics",
         "secureStorage",

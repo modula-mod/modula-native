@@ -718,6 +718,8 @@ struct ModuleSettingsHost: View {
             SettingsCapabilityUnavailableView(title: dest?.title ?? "Auto Updates", reason: dest?.unavailableReason ?? "", symbol: "arrow.clockwise")
         case .permissions:
             ModulePermissionsOverview()
+        case .extensions:
+            ModuleExtensionsView()
         case .module(let id, let section):
             InstalledModuleSettings(moduleID: id, section: section)
         }
@@ -2063,5 +2065,139 @@ struct DeviceSettingsBackupGroup: View {
         } message: {
             Text("Matching preferences on this phone are replaced. Your account, messages and posts aren’t affected.")
         }
+    }
+}
+
+
+
+// MARK: - Module Extensions (panel tabs + browser extensions)
+
+/// Extensions section on the Modules screen (settings audit §11.1, panel
+/// survey §7.5): composer panel extensions from installed modules, and the
+/// browser extensions home. Per-account state is the source of truth: the
+/// panel rows come from `GET /v1/modules/contributions` via
+/// `PanelExtensionFeedStore`, and the on/off switch is the module-level
+/// enable/disable — there is no per-contribution toggle endpoint yet (see
+/// NATIVE-PLAN.md §6), so a tab can only be turned off with its module.
+struct ModuleExtensionsView: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var feed = PanelExtensionFeedStore.shared
+    @State private var browserExtensions = ModulaBrowserExtensions.shared
+    @State private var installations: [ModuleInstallation] = []
+    @State private var mutatingIDs: Set<String> = []
+    @State private var loadFailed = false
+    @State private var showingBrowserExtensions = false
+
+    var body: some View {
+        List {
+            Section("Panel extensions") {
+                if feed.panelContributions.isEmpty {
+                    Text("No extensions yet — modules can add tabs to this panel.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(feed.panelContributions, id: \.extensionID) { contribution in
+                        panelRow(contribution)
+                    }
+                }
+            }
+            Section("Browser extensions") {
+                if browserExtensions.enabled {
+                    Button("Browser extensions") { showingBrowserExtensions = true }
+                        .accessibilityIdentifier("settings.modules.extensions.browser")
+                } else {
+                    Text("Browser extensions aren’t available.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if loadFailed, feed.panelContributions.isEmpty {
+                Section {
+                    Text("Couldn’t load extensions.")
+                        .foregroundStyle(.secondary)
+                    Button("Retry") { Task { await refresh() } }
+                }
+            }
+        }
+        .modulaSoftScrollEdge()
+        .navigationTitle("Extensions")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.modules.extensions")
+        .sheet(isPresented: $showingBrowserExtensions) {
+            ModulaBrowserExtensionsView()
+                .presentationDetents([.medium, .large])
+                .modulaSheetStyle()
+        }
+        .task {
+            await ModulaBrowserExtensions.shared.probeIfNeeded(client: app.client)
+            await refresh()
+        }
+    }
+
+    @ViewBuilder
+    private func panelRow(_ contribution: ModuleContribution) -> some View {
+        let installation = installations.first { $0.moduleId == contribution.moduleId }
+        let isOn = installation?.isRunnable ?? false
+        let isBusy = mutatingIDs.contains(contribution.moduleId)
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(isOn: Binding(
+                get: { isOn },
+                set: { _ in
+                    HapticEngine.shared.play(.selection)
+                    Task { await setModuleEnabled(contribution.moduleId, enabled: !isOn) }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(contribution.manifest["title"]?.string ?? contribution.id)
+                        .font(.body.weight(.semibold))
+                    Text([contribution.moduleId, contribution.version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(isBusy || installation == nil)
+            Text(capabilitiesLine(contribution))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !isOn, installation != nil {
+                Text("Off — turn on the module to show this tab in the composer.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func capabilitiesLine(_ contribution: ModuleContribution) -> String {
+        let capabilities = contribution.manifest["capabilities"]?.array?.compactMap(\.string) ?? []
+        var parts: [String] = []
+        if capabilities.contains("composer.insertText") { parts.append("Can insert text into the composer") }
+        if capabilities.contains("composer.insertMedia") { parts.append("Can insert media into the composer") }
+        if parts.isEmpty { return "Cannot insert into the composer" }
+        return parts.joined(separator: " · ")
+    }
+
+    private func refresh() async {
+        do {
+            try await feed.refresh(client: app.client)
+            installations = try await app.client.installedModules()
+            loadFailed = false
+        } catch {
+            loadFailed = true
+        }
+    }
+
+    private func setModuleEnabled(_ moduleID: String, enabled: Bool) async {
+        guard !mutatingIDs.contains(moduleID) else { return }
+        mutatingIDs.insert(moduleID)
+        defer { mutatingIDs.remove(moduleID) }
+        do {
+            let key = "ios-\(enabled ? "enable" : "disable")-\(moduleID)-\(UUID().uuidString)"
+            if enabled {
+                try await app.client.enableModule(moduleID, idempotencyKey: key)
+            } else {
+                try await app.client.disableModule(moduleID, idempotencyKey: key)
+            }
+        } catch {
+            // The refresh below restores the toggle to server state.
+        }
+        await refresh()
     }
 }

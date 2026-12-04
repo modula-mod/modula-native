@@ -4388,7 +4388,21 @@ struct MessageComposer: View {
                             MessageRecentTokenStore.remember(gif.url.absoluteString)
                         }
                     },
-                    onSticker: onPickSticker
+                    onSticker: onPickSticker,
+                    surface: .chat,
+                    onPanelPick: { pick in
+                        switch pick {
+                        case .text(let piece):
+                            if let pickEmoji = onPickEmoji { pickEmoji(piece) } else { insertText(piece) }
+                        case .media(let url):
+                            if let pickGif = onPickGif {
+                                pickGif(ModulaGif(id: url.absoluteString, title: nil, url: url, previewURL: url, width: nil, height: nil))
+                            } else {
+                                insertText(url.absoluteString)
+                                MessageRecentTokenStore.remember(url.absoluteString)
+                            }
+                        }
+                    },
                 )
                 .padding(.top, 8)
                 .accessibilityIdentifier("messages.mediaPanel")
