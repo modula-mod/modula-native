@@ -256,8 +256,6 @@ struct MascotAssistantDraftSheet: View {
             brain.react(.curious)
             brain.burst(.sparkle)
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .modulaGlassPresentation()
     }
 

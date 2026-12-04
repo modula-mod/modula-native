@@ -280,8 +280,6 @@ struct CreationMoreOptionsSheet: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .modifier(MoreSheetBackground())
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("compose.more.sheet")
     }
 

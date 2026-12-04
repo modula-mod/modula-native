@@ -44,15 +44,6 @@ final class Round10Tests: XCTestCase {
         XCTAssertEqual(ModulaSkeletonKit.gridCellCount(columns: -1, rows: 2), 0)
     }
 
-    // MARK: Sheet presets
-
-    func testSheetPresetDetents() {
-        XCTAssertEqual(ModulaSheetPreset.form.detents, [.medium, .large])
-        XCTAssertEqual(ModulaSheetPreset.card.detents, [.medium])
-        XCTAssertEqual(ModulaSheetPreset.full.detents, [.large])
-        XCTAssertEqual(ModulaSheetPreset.allCases.count, 3)
-    }
-
     // MARK: Context menus
 
     func testContextMenuDedupesAndOrdersDestructivesLast() {

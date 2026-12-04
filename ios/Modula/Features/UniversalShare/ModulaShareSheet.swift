@@ -118,33 +118,45 @@ struct ModulaShareSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
+        // Detents/chrome come from the central ModulaSheet (shared-sheet step 3).
         .task { await loadPeople() }
         .task(id: query) { await search() }
         .onChange(of: audience.map(\.key)) { _, _ in remember(audience) }
         .sheet(isPresented: $showCode) {
-            ModulaCodeView(subject: codeSubject ?? ModulaCodeSubject(payload: payload)) { showCode = false }
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ModulaCodeView(subject: codeSubject ?? ModulaCodeSubject(payload: payload)) { showCode = false }
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showCollectionPicker) {
             Group {
-                if case .post(let id, _, _, _) = payload {
-                    CollectionPicker(postID: id)
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    if case .post(let id, _, _, _) = payload {
+                        CollectionPicker(postID: id)
+                    }
                 }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showPeoplePicker) {
-            PeoplePicker(mode: .inMail, selectionLimit: 1) { people in
-                guard let person = people.first else { return }
-                var draft = ShareCoordinator.inMailPrefill(for: payload)
-                draft.toHandle = person.handle ?? person.id
-                app.inMail.draft = draft
-                dismiss()
-                app.navigation.open(.messages(.inMail(.compose)))
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    PeoplePicker(mode: .inMail, selectionLimit: 1) { people in
+                        guard let person = people.first else { return }
+                        var draft = ShareCoordinator.inMailPrefill(for: payload)
+                        draft.toHandle = person.handle ?? person.id
+                        app.inMail.draft = draft
+                        dismiss()
+                        app.navigation.open(.messages(.inMail(.compose)))
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .accessibilityIdentifier("share.universal")
     }

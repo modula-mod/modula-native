@@ -27,6 +27,15 @@ enum DebugSettingsHarness {
     static var browserURL: URL? { value(after: "--debug-browser").flatMap(URL.init(string:)) }
     static var browserPostID: String? { value(after: "--debug-browser-post") }
 
+    /// `--debug-browser-link-frame x,y,w,h` presents the debug browser morphing
+    /// out of that rect (DEBUG-only override of the tapped link's frame).
+    static var browserLinkFrame: CGRect? {
+        guard let raw = value(after: "--debug-browser-link-frame") else { return nil }
+        let parts = raw.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 4 else { return nil }
+        return CGRect(x: parts[0], y: parts[1], width: parts[2], height: parts[3])
+    }
+
     private static func value(after flag: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
@@ -166,7 +175,7 @@ struct DebugSheetHarnessView: View {
         Color(uiColor: .systemBackground).ignoresSafeArea()
             .sheet(isPresented: $shown) {
                 Group {
-                    ModulaSheet(detents: presentation.sheetDetents) { PresentationView(presentation: presentation) }
+                    ModulaSheet(sizing: presentation.sheetSizing) { PresentationView(presentation: presentation) }
                 }
                 .modulaSheetStyle()
             }

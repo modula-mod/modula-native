@@ -425,9 +425,13 @@ struct CommunityBuildersView: View {
         }
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
         .sheet(isPresented: $showRules) {
-            CommunityRulesSheet(community: community, attachmentsAllowed: app.communities.settings?.allowAttachments)
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CommunityRulesSheet(community: community, attachmentsAllowed: app.communities.settings?.allowAttachments)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 

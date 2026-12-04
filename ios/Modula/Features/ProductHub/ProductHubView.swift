@@ -2101,7 +2101,6 @@ struct ProductHubView: View {
         .navigationTitle("Product Hub")
         .navigationBarTitleDisplayMode(.large)
         .searchable(text: $query, isPresented: $isSearchPresented, prompt: "Search Product Hub")
-        .modulaSidebarTrigger()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 // Search first, options last: the search entry is an explicit

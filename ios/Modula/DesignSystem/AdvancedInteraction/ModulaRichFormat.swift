@@ -841,7 +841,9 @@ struct ModulaLinkInsertSheet: View {
             .buttonStyle(.plain)
         }
         .padding(20)
-        .presentationDetents([.height(250)])
+        // Shared-sheet step 4b: the fixed .height(250) goes; the sizing
+        // lives at the two hosts now (.card). The clear background stays:
+        // this sheet floats clear over the composer by design.
         .modulaSheetStyle()
         .presentationBackground(.clear)
         .onAppear {

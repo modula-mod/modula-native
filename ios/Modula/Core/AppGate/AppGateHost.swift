@@ -43,9 +43,12 @@ struct AppGateHost: View {
             set: { presented in if !presented, app.push.prePromptPresented { app.push.dismissPrePrompt() } }
         )) {
             Group {
-                PushPrePromptSheet()
-                    .environment(app)
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .content()) {
+                    PushPrePromptSheet()
+                        .environment(app)
+                }
+                }
             .modulaSheetStyle()
         }
     }
@@ -81,7 +84,15 @@ struct AppGateHost: View {
         } else if let payload = DebugSettingsHarness.sharePayload {
             // `--debug-share profile|post|link`: the share sheet over a plain canvas, for screenshots.
             Color(uiColor: .systemBackground).ignoresSafeArea()
-                .sheet(isPresented: .constant(true)) { ModulaShareSheet(payload: payload).modulaSheetStyle() }
+                .sheet(isPresented: .constant(true)) {
+                    Group {
+                        // Shared-sheet step 3 (F1): same .form wrap as the
+                        // production share hosts, so the harness shows the
+                        // real half-height sheet.
+                        ModulaSheet(sizing: .form) { ModulaShareSheet(payload: payload) }
+                    }
+                    .modulaSheetStyle()
+                }
         } else if let (sheet, context) = DebugSettingsHarness.sheetPresentation {
             // `--debug-sheet …`: a shell option sheet over a plain canvas, for screenshots.
             DebugSheetHarnessView(presentation: sheet, context: context)
