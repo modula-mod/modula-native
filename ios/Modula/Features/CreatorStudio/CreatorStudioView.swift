@@ -6,8 +6,11 @@ import SwiftUI
 /// existing creator views (Insights, Payouts, Invoices), reused, not rebuilt.
 struct CreatorStudioView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.openURL) private var openURL
     @State private var insights: CreatorInsightsResponse?
     @State private var error: String?
+    @State private var topics: [DiscoverTopic] = []
+    @State private var news: [StudioNewsItem] = []
 
     /// Home window is fixed at 28 days; the detail screen offers 7 / 28 / 90.
     private let window = 28
@@ -15,6 +18,7 @@ struct CreatorStudioView: View {
     var body: some View {
         SettingsScrollCanvas {
             analyticsCard
+            inspirationPreview
         }
         .navigationTitle("Creator Studio")
         .navigationBarTitleDisplayMode(.inline)
@@ -110,6 +114,60 @@ struct CreatorStudioView: View {
             error = nil
         } catch {
             if insights == nil { self.error = "Couldn’t load insights. Pull to try again." }
+        }
+        async let previewTopics = CreatorStudioInspirationData.loadTopics(client: app.client)
+        async let previewNews = CreatorStudioInspirationData.loadNews(client: app.client, limit: 3)
+        topics = await previewTopics
+        news = await previewNews
+    }
+
+    // MARK: - Inspiration preview (Step 2)
+
+    @ViewBuilder
+    private var inspirationPreview: some View {
+        SettingsGroup(title: "Inspiration", subtitle: "Trending on Modula · Week Summary") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                if topics.isEmpty && news.isEmpty {
+                    Text("Inspiration isn’t available right now.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(topics.prefix(3).enumerated()), id: \.element.id) { index, topic in
+                        Button {
+                            app.navigation.open(.search(.section(.topics, topic.query)))
+                        } label: {
+                            HStack(spacing: ModulaSpacing.sm) {
+                                Text("\(index + 1)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).frame(width: 20)
+                                Text(topic.label).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                                Spacer(minLength: 0)
+                                if let count = topic.postCountLabel {
+                                    Text(count).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !topics.isEmpty && !news.isEmpty { Divider() }
+                    ForEach(news.prefix(3)) { item in
+                        Button {
+                            openURL(item.url)
+                        } label: {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(2).foregroundStyle(.primary)
+                                if let source = item.sourceName, !source.isEmpty {
+                                    Text(source).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                SettingsNavigationRow(title: "See all inspiration", subtitle: "Trending topics and the week’s news", symbol: "lightbulb") {
+                    app.navigation.open(.creatorStudioInspiration)
+                }
+            }
         }
     }
 }

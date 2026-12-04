@@ -713,6 +713,8 @@
 		R50100000000000000000010 /* SettingsCreatorPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000010 /* SettingsCreatorPages.swift */; };
 		CS0200000000000000000001 /* CreatorImpressionTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000001 /* CreatorImpressionTracker.swift */; };
 		CS0200000000000000000002 /* CreatorStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000002 /* CreatorStudioView.swift */; };
+		CS0200000000000000000003 /* CreatorStudioModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000003 /* CreatorStudioModels.swift */; };
+		CS0200000000000000000004 /* CreatorStudioInspirationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000004 /* CreatorStudioInspirationView.swift */; };
 		R50100000000000000000009 /* SettingsAccountPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000009 /* SettingsAccountPages.swift */; };
 		R50100000000000000000008 /* SettingsRemoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000008 /* SettingsRemoteModels.swift */; };
 		R50100000000000000000007 /* ModulaCameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000007 /* ModulaCameraCapture.swift */; };
@@ -1462,6 +1464,8 @@
 		R40100000000000000000010 /* SettingsCreatorPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsCreatorPages.swift; path = Features/Settings/Real/SettingsCreatorPages.swift; sourceTree = "<group>"; };
 		CS0100000000000000000001 /* CreatorImpressionTracker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorImpressionTracker.swift; path = Features/CreatorStudio/CreatorImpressionTracker.swift; sourceTree = "<group>"; };
 		CS0100000000000000000002 /* CreatorStudioView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioView.swift; path = Features/CreatorStudio/CreatorStudioView.swift; sourceTree = "<group>"; };
+		CS0100000000000000000003 /* CreatorStudioModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioModels.swift; path = Features/CreatorStudio/CreatorStudioModels.swift; sourceTree = "<group>"; };
+		CS0100000000000000000004 /* CreatorStudioInspirationView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioInspirationView.swift; path = Features/CreatorStudio/CreatorStudioInspirationView.swift; sourceTree = "<group>"; };
 		R40100000000000000000009 /* SettingsAccountPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsAccountPages.swift; path = Features/Settings/Real/SettingsAccountPages.swift; sourceTree = "<group>"; };
 		R40100000000000000000008 /* SettingsRemoteModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsRemoteModels.swift; path = Features/Settings/Real/SettingsRemoteModels.swift; sourceTree = "<group>"; };
 		R40100000000000000000007 /* ModulaCameraCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaCameraCapture.swift; path = Features/Creation/Media/ModulaCameraCapture.swift; sourceTree = "<group>"; };
@@ -2090,6 +2094,8 @@
 				R40100000000000000000010 /* SettingsCreatorPages.swift */,
 				CS0100000000000000000001 /* CreatorImpressionTracker.swift */,
 				CS0100000000000000000002 /* CreatorStudioView.swift */,
+				CS0100000000000000000003 /* CreatorStudioModels.swift */,
+				CS0100000000000000000004 /* CreatorStudioInspirationView.swift */,
 				R40100000000000000000009 /* SettingsAccountPages.swift */,
 				R40100000000000000000008 /* SettingsRemoteModels.swift */,
 				R40100000000000000000007 /* ModulaCameraCapture.swift */,
@@ -3066,6 +3072,8 @@
 				R50100000000000000000010 /* SettingsCreatorPages.swift in Sources */,
 				CS0200000000000000000001 /* CreatorImpressionTracker.swift in Sources */,
 				CS0200000000000000000002 /* CreatorStudioView.swift in Sources */,
+				CS0200000000000000000003 /* CreatorStudioModels.swift in Sources */,
+				CS0200000000000000000004 /* CreatorStudioInspirationView.swift in Sources */,
 				R50100000000000000000009 /* SettingsAccountPages.swift in Sources */,
 				R50100000000000000000008 /* SettingsRemoteModels.swift in Sources */,
 				R50100000000000000000007 /* ModulaCameraCapture.swift in Sources */,

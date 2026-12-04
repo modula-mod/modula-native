@@ -499,6 +499,8 @@ struct RouteView: View {
             BoardView()
         case .creatorStudio:
             CreatorStudioView()
+        case .creatorStudioInspiration:
+            CreatorStudioInspirationView()
         case .feeds(.list):
             FeedsScreen()
         case .feeds(.feed(let id)):
