@@ -175,7 +175,7 @@ struct DebugSheetHarnessView: View {
         Color(uiColor: .systemBackground).ignoresSafeArea()
             .sheet(isPresented: $shown) {
                 Group {
-                    ModulaSheet(detents: presentation.sheetDetents) { PresentationView(presentation: presentation) }
+                    ModulaSheet(sizing: presentation.sheetSizing) { PresentationView(presentation: presentation) }
                 }
                 .modulaSheetStyle()
             }

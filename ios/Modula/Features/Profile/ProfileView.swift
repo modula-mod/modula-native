@@ -155,20 +155,25 @@ struct ProfileView: View {
         }
         .sheet(isPresented: $showsShareSheet) {
             Group {
-                if let profile {
-                    ProfileShareSheet(
-                        profile: profile,
-                        onCopy: { copyProfileLink(profile) },
-                        onShare: {
-                            showsShareSheet = false
-                            activityShare = ActivityShareItem(url: profile.shareURL)
-                        },
-                        onShowCode: {
-                            showsShareSheet = false
-                            showsModulaCode = true
-                        },
-                        onDismiss: { showsShareSheet = false }
-                    )
+                // Shared-sheet step 3 (F1): ModulaShareSheet no longer sets its
+                // own detents, so this non-central host owns the sizing —
+                // .form opens the share sheet at half, like the central path.
+                ModulaSheet(sizing: .form) {
+                    if let profile {
+                        ProfileShareSheet(
+                            profile: profile,
+                            onCopy: { copyProfileLink(profile) },
+                            onShare: {
+                                showsShareSheet = false
+                                activityShare = ActivityShareItem(url: profile.shareURL)
+                            },
+                            onShowCode: {
+                                showsShareSheet = false
+                                showsModulaCode = true
+                            },
+                            onDismiss: { showsShareSheet = false }
+                        )
+                    }
                 }
             }
             .modulaSheetStyle()

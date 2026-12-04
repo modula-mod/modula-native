@@ -56,6 +56,12 @@ final class InMailStore {
     /// Threads for the inbox list: server-filtered normally; when the folders
     /// flag is off the server list is unfiltered, so the current filter is
     /// applied locally from the folder state each thread carries.
+    /// Search (A11) is local-only: subject, sender (participant name, or
+    /// external display name / address), preview, and — for threads whose
+    /// messages are already loaded (opened at least once) — the message
+    /// bodies. A thread never opened cannot match on body text; the inbox
+    /// copy says so. Server search (`?q=`) is a separate follow-up; the
+    /// endpoint does not exist in production yet.
     var visibleThreads: [InMailThread] {
         let base = foldersDisabled ? localThreads(matching: filter) : threads.sorted { $0.updatedAt > $1.updatedAt }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -63,7 +69,9 @@ final class InMailStore {
         return base.filter {
             $0.subject.lowercased().contains(q)
             || $0.participants.contains { $0.displayName.lowercased().contains(q) }
+            || $0.externalSender.map { $0.display.lowercased().contains(q) || $0.address.lowercased().contains(q) } ?? false
             || $0.preview.lowercased().contains(q)
+            || messages[$0.id]?.contains { $0.body.lowercased().contains(q) } ?? false
         }
     }
 
@@ -99,6 +107,14 @@ final class InMailStore {
     /// Never compiled into Release.
     static var fixtureEnabled: Bool {
         ProcessInfo.processInfo.arguments.contains("--uitest-inmail-fixture")
+    }
+
+    /// UITest-only: `--uitest-inmail-load-fails` makes the fixture load fail
+    /// instead of serving threads, so UI tests can pin the failed-load
+    /// empty state (scoped copy + retry banner) with no network.
+    /// Never compiled into Release.
+    static var fixtureLoadFails: Bool {
+        ProcessInfo.processInfo.arguments.contains("--uitest-inmail-load-fails")
     }
 
     /// Six realistic threads: internal + external senders, unread/important
@@ -222,6 +238,10 @@ final class InMailStore {
 
     func refresh() async {
 #if DEBUG
+        if Self.fixtureEnabled, Self.fixtureLoadFails {
+            loadState = .failed("Couldn't load messages.")
+            return
+        }
         if Self.fixtureEnabled {
             threads = Self.fixtureThreads
             nextCursor = nil
