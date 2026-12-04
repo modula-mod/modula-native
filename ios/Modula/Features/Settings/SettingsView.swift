@@ -433,10 +433,10 @@ struct SettingsView: View {
             // No toolbar search icon: the pinned search bar is the one search affordance.
         }
         .sheet(isPresented: $showsChanged, onDismiss: refreshChangedCount) {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
+            // Shared-sheet step 5.
+            ModulaSheet(sizing: .form) {
                 SettingsChangedDefaultsSheet()
-                }
+            }
             .modulaSheetStyle()
         }
         .onAppear(perform: refreshChangedCount)
@@ -2344,10 +2344,10 @@ struct CustomNavigationSettingsView: View {
         .navigationTitle("Custom navigation")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editingTab) { tab in
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                TabAppearanceSheet(tab: tab).modulaSheetStyle()
-                }
+            // Shared-sheet step 5.
+            ModulaSheet(sizing: .form) {
+                TabAppearanceSheet(tab: tab)
+            }
             .modulaSheetStyle()
         }
     }

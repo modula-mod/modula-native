@@ -44,7 +44,7 @@ struct AppGateHost: View {
         )) {
             Group {
                 // Shared-sheet step 5.
-                ModulaSheet(sizing: .card) {
+                ModulaSheet(sizing: .content()) {
                     PushPrePromptSheet()
                         .environment(app)
                 }
