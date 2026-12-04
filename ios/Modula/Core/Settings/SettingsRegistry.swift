@@ -286,6 +286,7 @@ enum SettingsRegistry {
             item(.modules(.updates), "Module Updates", "Catalogue versions", "arrow.triangle.2.circlepath", .implemented, terms: ["updates", "module updates"]),
             item(.modules(.autoUpdates), "Auto Updates", "Module auto-update policy", "arrow.clockwise", .capabilityUnavailable, terms: ["auto updates"], reason: "Automatic module updates aren’t available yet. App updates are managed by the App Store."),
             item(.modules(.permissions), "Module Permissions", "HostBridge grants", "switch.2", .implemented, terms: ["permissions"]),
+            item(.modules(.extensions), "Extensions", "Panel tabs and browser extensions", "puzzlepiece.extension", .implemented, terms: ["extensions", "browser extensions", "panel extensions"]),
             item(.dataStorage(.root), "Data & Storage", "Cache, downloads, backup and export", "internaldrive", .implemented, terms: ["storage", "cache", "data", "space", "free up", "performance"]),
             item(.dataStorage(.storage), "Storage", "Measured local usage — now a section of Data & Storage", "externaldrive", .implemented, terms: ["storage", "mb"], anchor: "dataStorage.storage"),
             item(.dataStorage(.packages), "Storage & Downloads", "Downloaded packages and shared runtimes — now a section of Data & Storage", "square.stack.3d.up", .implemented, terms: ["packages", "games", "runtimes", "models"], anchor: "dataStorage.packages"),

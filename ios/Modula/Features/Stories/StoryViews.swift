@@ -4142,7 +4142,8 @@ struct StoryCreateView: View {
                 },
                 onSticker: { sticker in
                     addLayer(Self.storyContent(for: sticker)); sheet = nil
-                }
+                },
+                surface: .stories
             )
         }
     }
