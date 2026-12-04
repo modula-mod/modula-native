@@ -2329,13 +2329,36 @@ struct BoardView: View {
         .navigationTitle(layout.pages.indices.contains(page) ? layout.pages[page].name : "Board")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
-        .sheet(isPresented: $showsGallery) { BoardWidgetGallery(page: min(page, max(0, store.layout.pages.count - 1))) }
-        .sheet(isPresented: $showsWallpaperPicker) {
-            BoardWallpaperPicker(current: store.layout.wallpaper) { name in
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = name } }
+        .sheet(isPresented: $showsGallery) {
+            Group {
+                // Shared-sheet step 4c: a searchable gallery, so .full.
+                ModulaSheet(sizing: .full, contentScrolls: true) {
+                    BoardWidgetGallery(page: min(page, max(0, store.layout.pages.count - 1)))
+                }
             }
+            .modulaSheetStyle()
         }
-        .sheet(item: $configuringID) { target in BoardWidgetSettingsSheet(widgetID: target.id) }
+        .sheet(isPresented: $showsWallpaperPicker) {
+            Group {
+                // Shared-sheet step 4c: a wallpaper gallery, so .full.
+                ModulaSheet(sizing: .full, contentScrolls: true) {
+                    BoardWallpaperPicker(current: store.layout.wallpaper) { name in
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = name } }
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(item: $configuringID) { target in
+            Group {
+                // Shared-sheet step 4c: settings length varies by widget,
+                // so .form (half at rest, pull to full).
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    BoardWidgetSettingsSheet(widgetID: target.id)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .alert("Rename Page", isPresented: $renaming) {
             TextField("Name", text: $pageName)
             Button("Save") {
@@ -2958,8 +2981,6 @@ struct BoardWidgetGallery: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
     }
 
     private func card(_ kind: BoardWidgetKind) -> some View {
@@ -3110,8 +3131,6 @@ struct BoardWidgetSettingsSheet: View {
                 ContentUnavailableView("Widget removed", systemImage: "square.dashed")
             }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
     }
 
     @ViewBuilder
