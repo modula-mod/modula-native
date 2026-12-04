@@ -189,4 +189,90 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app", hasEntitlement: false))
         XCTAssertTrue(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app", hasEntitlement: true))
     }
+
+    // MARK: Settings overhaul (Addition 1) — merged screens, aliases, search
+
+    func testNewSettingsRoutesRoundTrip() {
+        for path: String in ["/settings/calls", "/settings/about/performance", "/settings/privacy-security/security-detail", "/settings/network", "/settings/battery"] {
+            guard let parsed = RouteRegistry.parse(path) else { XCTFail("unparsable: \(path)"); continue }
+            XCTAssertEqual(RouteSerializer.serialize(parsed), path, path)
+        }
+        XCTAssertEqual(RouteRegistry.parse("/settings/calls"), .settings(.calls))
+        XCTAssertEqual(RouteRegistry.parse("/settings/about/performance"), .settings(.about(.performance)))
+        XCTAssertEqual(RouteRegistry.parse("/settings/privacy-security/security-detail"), .settings(.privacy(.securityDetail)))
+    }
+
+    func testEveryChangedSettingsEntryStillResolves() {
+        // §4/§12: every Changed entry's route must still resolve after the merges.
+        for entry in SettingsChangedDefaults.entries {
+            XCTAssertNotNil(SettingsRegistry.destination(for: entry.route), "no registry destination for \(entry.key) -> \(entry.route)")
+        }
+    }
+
+    func testMergedAwayRoutesKeepDestinationsAndAnchors() {
+        for (route, anchor): (SettingsRoute, String?) in [
+            (.network(.root), "network.autoplayCellular"),
+            (.focus(.root), "notifications.focus"),
+            (.finder(.root), "behaviour.search"),
+            (.sharing(.root), "behaviour.sharing"),
+            (.keyboard(.root), "behaviour.typing"),
+            (.photos(.root), "behaviour.photos"),
+            (.personalisation(.recommendations), "personalisation.recommendations"),
+            (.personalisation(.stories), "personalisation.stories"),
+            (.personalisation(.captions), "personalisation.captions"),
+            (.notifications(.push), "notifications.push"),
+            (.notifications(.social), "notifications.social"),
+            (.notifications(.modules), "notifications.modules"),
+            (.notifications(.quietHours), "notifications.quietHours"),
+            (.accessibility(.motion), "accessibility.motion"),
+            (.accessibility(.contrast), "accessibility.contrast"),
+            (.privacy(.security), "privacy.security"),
+            (.dataStorage(.storage), "dataStorage.storage"),
+            (.dataStorage(.packages), "dataStorage.packages"),
+            (.dataStorage(.cache), "dataStorage.cache"),
+        ] {
+            let dest = SettingsRegistry.destination(for: route)
+            XCTAssertNotNil(dest, "merged-away route lost its destination: \(route)")
+            XCTAssertEqual(dest?.anchor, anchor, "\(route)")
+        }
+        XCTAssertNotNil(SettingsRegistry.destination(for: .calls))
+        XCTAssertNotNil(SettingsRegistry.destination(for: .about(.performance)))
+        XCTAssertNotNil(SettingsRegistry.destination(for: .privacy(.securityDetail)))
+    }
+
+    func testMergedSettingsSearchVocabulary() {
+        for term in ["autoplay", "performance", "calls", "call id", "extensions", "browser extensions", "focus", "keyboard", "autocorrect", "quiet hours", "digest", "motion", "contrast", "passkey", "recovery code", "two-factor", "app lock", "sessions", "storage", "cache", "downloads", "battery", "network", "wifi", "preload", "migration", "data saver"] {
+            XCTAssertFalse(SettingsRegistry.search(query: term, includeDeveloper: false).isEmpty, "no search hit for \(term)")
+        }
+    }
+
+    func testPackageStorageKeepsCoreOutOfTheOptionalTotal() {
+        // §8: Modula Core is not optional — the optional total must never include it.
+        let snapshot = PackageStorageSnapshot(
+            coreBytes: 507_100_000, moduleBytes: 10_000, gameBytes: 20_000, runtimeBytes: 30_000,
+            modelBytes: 40_000, assetBytes: 50_000, temporaryBytes: 60_000,
+            packages: [], runtimeDigests: []
+        )
+        XCTAssertEqual(snapshot.optionalBytes, 210_000)
+        XCTAssertNotEqual(snapshot.optionalBytes, snapshot.optionalBytes + snapshot.coreBytes)
+    }
+
+    func testEveryRegistryRouteRoundTripsThroughDeepLinks() {
+        // Step L: every registry destination must survive serialize → parse,
+        // so old deep links and Changed Settings jumps keep working.
+        for destination in SettingsRegistry.destinations {
+            let path = RouteSerializer.serialize(.settings(destination.route))
+            guard let parsed = RouteRegistry.parse(path) else {
+                XCTFail("unparsable deep link for \(destination.route): \(path)")
+                continue
+            }
+            XCTAssertEqual(parsed, .settings(destination.route), path)
+        }
+    }
+
+    func testNewRoutesLandInTheRightSearchCategories() {
+        XCTAssertEqual(SettingsV5Category.title(for: .calls), "Notifications & Communication")
+        XCTAssertEqual(SettingsV5Category.title(for: .about(.performance)), "Devices, Storage & Sync")
+        XCTAssertEqual(SettingsV5Category.title(for: .privacy(.securityDetail)), "Privacy & Security")
+    }
 }

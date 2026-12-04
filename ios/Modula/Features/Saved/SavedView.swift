@@ -57,8 +57,6 @@ struct SavedView: View {
     }
 
     private var showsPosts: Bool { section == .root || section == .posts }
-    private var showsModules: Bool { section == .root || section == .modules }
-    private var showsLinks: Bool { section == .root || section == .links }
 
     private var savedList: some View {
         List {
@@ -69,8 +67,6 @@ struct SavedView: View {
             }
             if showsPosts, !app.saved.posts.isEmpty { folderRail }
             if showsPosts { postsSection }
-            if showsModules { unavailableSection("Modules", "Saved modules aren’t available. There’s no saved-modules route.") }
-            if showsLinks { unavailableSection("Links & Media", "Saved links aren’t available. There’s no saved-links route.") }
         }
         .listStyle(.insetGrouped)
         .modulaSoftScrollEdge()
@@ -256,14 +252,6 @@ struct SavedView: View {
                     }
                 }
             }
-        }
-    }
-
-    private func unavailableSection(_ title: String, _ message: String) -> some View {
-        Section {
-            Text(message).foregroundStyle(.secondary)
-        } header: {
-            Text(title)
         }
     }
 

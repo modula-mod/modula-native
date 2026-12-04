@@ -117,6 +117,94 @@ struct DigestsSettingsView: View {
     }
 }
 
+
+// MARK: - Digests section (compact, for the merged Notifications screen — M3)
+//
+// Same toggles, keys and endpoint as the full Digests page
+// (`/v1/accounts/me/app-preferences`); the full page with the recent-delivery
+// list stays reachable at Settings › Digests.
+
+struct DigestsSettingsSection: View {
+    @Environment(AppEnvironment.self) private var app
+    @AppStorage("settings.digests.weekly") private var weekly = false
+    @AppStorage("settings.digests.morning") private var morning = false
+    @State private var remote: AppPreferencesResponse?
+    @State private var error: String?
+    @State private var saving = false
+
+    var body: some View {
+        SettingsGroup(title: "Digests", subtitle: "A short email summary of what happened around you. Saved to your account. Quiet periods with nothing new are skipped, so you won’t get an empty email.") {
+            SettingsToggleCard {
+                Toggle("Weekly recap", isOn: binding($weekly, key: "digests.weekly"))
+                    .accessibilityHint("Emails a summary every Monday morning")
+                Toggle("Morning summary", isOn: binding($morning, key: "digests.morning"))
+                    .accessibilityHint("Emails a summary each morning when something happened")
+            }
+            .disabled(saving || !app.auth.isSignedIn)
+            if let digests = remote?.digests {
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent("Sent to", value: digests.deliveryEmail ?? "No email on this account")
+                    if digests.deliveryEmail != nil && !digests.emailVerified {
+                        Text("Verify your email to receive digests.").font(.caption).foregroundStyle(.orange)
+                    }
+                    LabeledContent("Time zone", value: digests.timeZone)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+            }
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 14)
+            }
+            SettingsNavigationRow(title: "Recent deliveries", subtitle: "Weekly and morning summaries", symbol: "envelope.open") {
+                app.navigation.open(.settings(.digests(.root)))
+            }
+        }
+        .task { await load() }
+    }
+
+    private func binding(_ value: Binding<Bool>, key: String) -> Binding<Bool> {
+        Binding(
+            get: { value.wrappedValue },
+            set: { newValue in
+                value.wrappedValue = newValue
+                Task { await save([key: .bool(newValue), "digests.timeZone": .string(TimeZone.current.identifier)]) }
+            }
+        )
+    }
+
+    private func load() async {
+        guard app.auth.isSignedIn else { return }
+        do {
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/accounts/me/app-preferences")
+            apply(try GreenfieldValueDecoder.decode(AppPreferencesResponse.self, from: value))
+            error = nil
+        } catch {
+            self.error = "Digest settings couldn’t load. Your last choice on this device is shown."
+        }
+    }
+
+    private func save(_ patch: [String: JSONValue]) async {
+        saving = true
+        defer { saving = false }
+        do {
+            let value = try await app.client.authenticatedJSON("PATCH", path: "/v1/accounts/me/app-preferences", body: .object(["preferences": .object(patch)]))
+            apply(try GreenfieldValueDecoder.decode(AppPreferencesResponse.self, from: value))
+            HapticEngine.shared.play(.confirmation)
+            error = nil
+        } catch {
+            self.error = SettingsRemoteError.message(error, fallback: "Couldn’t save. Check your connection and try again.")
+            await load()
+        }
+    }
+
+    private func apply(_ response: AppPreferencesResponse) {
+        remote = response
+        weekly = response.digests.weeklyEnabled
+        morning = response.digests.morningEnabled
+    }
+}
+
+
 private extension String {
     var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
