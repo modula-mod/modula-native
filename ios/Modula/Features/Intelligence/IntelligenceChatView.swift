@@ -69,8 +69,6 @@ struct IntelligenceChatView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("intelligence.chat")
             }
-            .presentationDetents([.large])
-            .modulaSheetStyle()
         case .some(.appleFallback):
             legacyAppleIntelligenceChat
         case .none:
@@ -80,8 +78,6 @@ struct IntelligenceChatView: View {
                     .modulaCanvas()
                     .accessibilityIdentifier("intelligence.chat.resolving")
             }
-            .presentationDetents([.large])
-            .modulaSheetStyle()
             .task { await resolveSurface() }
         }
     }
@@ -131,8 +127,6 @@ struct IntelligenceChatView: View {
             }
             .accessibilityIdentifier("intelligence.chat")
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
     }
 
     private var transcript: some View {

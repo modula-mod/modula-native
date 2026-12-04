@@ -84,6 +84,11 @@ struct CommunicationDock: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        // A10: the selected pill fades in with the dock's snappy timing
+        // instead of snapping — and stays instant under Reduce Motion.
+        // (This is the use for the `reduceMotion` this view already
+        // declared but never read.)
+        .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.22), value: on)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityLabel(item.accessibilityLabel(app: app))
         .accessibilityIdentifier("communication.dock.\(item.rawValue)")
@@ -225,37 +230,45 @@ struct CommunicationMailMoreView: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
+        // A6b: grouped sections in the Settings language instead of the flat
+        // plain list - Drafts, Mailboxes (with unread counts), Manage.
+        // Every destination and identifier is unchanged; the dock bar itself
+        // is untouched.
         List {
-            Button {
-                app.navigation.push(.drafts(.inMail))
-            } label: {
-                Label("Drafts", systemImage: "doc.badge.plus")
+            Section {
+                Button {
+                    app.navigation.push(.drafts(.inMail))
+                } label: {
+                    Label("Drafts", systemImage: "doc.badge.plus")
+                }
+                .accessibilityIdentifier("communication.mail.more.drafts")
             }
-            .accessibilityIdentifier("communication.mail.more.drafts")
-            folderRow(system: .spam)
-            folderRow(system: .archive)
-            folderRow(system: .trash)
-            Button {
-                app.navigation.push(.messages(.inMail(.folder(.all))))
-            } label: {
-                Label("All Mail", systemImage: "tray.2")
+            Section("Mailboxes") {
+                folderRow(system: .spam)
+                folderRow(system: .archive)
+                folderRow(system: .trash)
+                Button {
+                    app.navigation.push(.messages(.inMail(.folder(.all))))
+                } label: {
+                    Label("All Mail", systemImage: "tray.2")
+                }
+                .accessibilityIdentifier("communication.mail.more.all")
             }
-            .accessibilityIdentifier("communication.mail.more.all")
-            Button {
-                app.navigation.push(.messages(.inMail(.folders)))
-            } label: {
-                Label("Folders", systemImage: "folder")
+            Section("Manage") {
+                Button {
+                    app.navigation.push(.messages(.inMail(.folders)))
+                } label: {
+                    Label("Folders", systemImage: "folder")
+                }
+                .accessibilityIdentifier("communication.mail.more.folders")
+                Button {
+                    app.navigation.push(.messages(.inMail(.preferences)))
+                } label: {
+                    Label("Mail preferences", systemImage: "gearshape")
+                }
+                .accessibilityIdentifier("communication.mail.more.preferences")
             }
-            .accessibilityIdentifier("communication.mail.more.folders")
-            Button {
-                app.navigation.push(.messages(.inMail(.preferences)))
-            } label: {
-                Label("Mail preferences", systemImage: "gearshape")
-            }
-            .accessibilityIdentifier("communication.mail.more.preferences")
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .modulaSoftScrollEdge()
         // NOTE: a List exposes itself as a CollectionView under the
         // destination page identifier, so there is no otherElements entry
