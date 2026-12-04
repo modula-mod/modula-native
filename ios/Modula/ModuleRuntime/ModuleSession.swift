@@ -14,6 +14,14 @@ struct ModuleManifest: Codable, Sendable {
     /// Semver range (bare version = caret), see `SemverRange`.
     let minBridgeVersion: String
     let collections: [String]?
+    /// Draft settings schema (Settings Step M): module-declared settings
+    /// rendered generically by `ModuleSettingsForm`. The contract has not
+    /// landed (`module-manifest.schema.json` defines no `settings` yet), so
+    /// no bundled manifest declares any today. See `ModuleSettingsSchema`.
+    let settings: [ModuleSettingDeclaration]? = nil
+    /// Escape hatch: a local path into the module (e.g. its own Product UI
+    /// settings screen), shown as "More settings". Also draft.
+    let settingsEntry: String? = nil
 }
 
 @MainActor @Observable

@@ -77,6 +77,7 @@ enum FeedItemKind: String, Hashable, Sendable {
     case featuredModule = "featured-module"
     case suggestedProfile = "suggested-profile"
     case media
+    case news
     case unknown
 
     init(parsing raw: String?) {
@@ -87,6 +88,7 @@ enum FeedItemKind: String, Hashable, Sendable {
         case "featured-module": self = .featuredModule
         case "suggested-profile": self = .suggestedProfile
         case "media": self = .media
+        case "news": self = .news
         default: self = .unknown
         }
     }
@@ -102,6 +104,7 @@ enum FeedItemPayload: Hashable, Sendable {
     case featuredModule(DiscoverFeaturedModule)
     case profile(DiscoverPerson)
     case media(DiscoverPostMedia)
+    case news(StudioNewsItem)
 }
 
 /// One timeline entry of `GET /v1/feeds/:feedId/items` (design §1.3).
@@ -207,6 +210,9 @@ enum FeedsPayloadDecoder {
         case .media:
             guard let media = DiscoverPayloadDecoder.mediaItem(value) else { return nil }
             return .media(media)
+        case .news:
+            guard let news = StudioNewsItem.decode(from: value) else { return nil }
+            return .news(news)
         case .unknown:
             return nil
         }

@@ -286,9 +286,11 @@ struct SpatialSurfaceContainer<Content: View>: View {
     }
 }
 
-/// Sheet surface: Liquid Glass chrome under the profile's own canvas, or an opaque canvas
+/// Sheet surface: Liquid Glass tinted with the palette canvas, or an opaque canvas
 /// under Reduce Transparency. Warm white / soft coral in light, charcoal / muted glass in dark
-/// come from the palette the profile already uses.
+/// come from the palette the profile already uses. The canvas is a glass tint, never an
+/// opaque fill under the glass: a near-opaque fill reads as a solid white card because the
+/// glass samples the fill, not the dimmed home behind it.
 struct SpatialSheetBackground<S: Shape>: View {
     let shape: S
     var opaque: Bool
@@ -301,7 +303,14 @@ struct SpatialSheetBackground<S: Shape>: View {
             if opaque {
                 shape.fill(canvas)
             } else {
-                shape.fill(canvas.opacity(0.94)).modulaGlass(in: shape, interactive: false)
+                // Glass, not a painted card: a near-opaque canvas fill under the
+                // glass effect reads as solid white (the Modules sheet in the
+                // screenshot Andrei sent) because the glass samples the fill,
+                // not the dimmed home behind it. The palette canvas survives
+                // as the glass tint instead, so the sheet keeps its warm-white
+                // / charcoal cast while the backdrop bleeds through - the same
+                // tint path the other glass surfaces use (ModulaGlassModifier).
+                shape.fill(.clear).modulaGlass(in: shape, interactive: false, tint: canvas)
             }
         }
         .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))

@@ -109,6 +109,10 @@ struct CreatorSettingsHost: View {
                         SettingsNavigationRow(title: "Insights", subtitle: "Reach overview", symbol: "chart.line.uptrend.xyaxis") {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Analytics, inspiration, LIVE and earnings", symbol: "chart.line.uptrend.xyaxis") {
+                            app.navigation.open(.creatorStudio)
+                        }
                     }
                 }
                 SettingsAPIFootnote(text: "These are defaults for new posts. Insights appear only when real data is available.")
@@ -133,36 +137,6 @@ struct CreatorSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
         case .insights:
             CreatorInsightsView()
-        }
-    }
-}
-
-// MARK: - Focus
-
-struct FocusSettingsHost: View {
-    let route: FocusSettingsRoute
-    @AppStorage("settings.focus.hideBadges") private var hideBadges = false
-    @AppStorage("settings.focus.dimActivity") private var dimActivity = true
-    @AppStorage("settings.focus.allowMentions") private var allowMentions = true
-
-    var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Focus", subtitle: "How Modula behaves when iOS Focus is on.", symbol: "moon.stars")
-                FocusAdaptationGraphic(dimActivity: dimActivity, hideBadges: hideBadges, allowMentions: allowMentions)
-                SettingsToggleCard {
-                    Toggle("Hide tab badges during Focus", isOn: $hideBadges)
-                        .settingsAnchor("focus.hideBadges")
-                    Toggle("Dim Activity list", isOn: $dimActivity)
-                        .settingsAnchor("focus.dimActivity")
-                    Toggle("Still allow @mentions", isOn: $allowMentions)
-                        .settingsAnchor("focus.mentions")
-                }
-                SettingsAPIFootnote(text: "To use these, add the Modula filter to a Focus: iOS Settings → Focus → choose a Focus → Add Filter → Modula. While that Focus is on, the Activity badge and list follow these choices.")
-            }
-            .navigationTitle("Focus")
-            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

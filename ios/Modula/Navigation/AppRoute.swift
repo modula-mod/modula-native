@@ -179,7 +179,7 @@ enum AppearanceSettingsRoute: String, CaseIterable, Codable, Hashable {
     case preview
 }
 enum NotificationSettingsRoute: String, CaseIterable, Codable, Hashable { case root, push, social, modules, quietHours = "quiet-hours" }
-enum PrivacySettingsRoute: String, CaseIterable, Codable, Hashable { case root, privacy, security, glassPrivacy = "glass-privacy", blocked, appLock = "app-lock", biometrics }
+enum PrivacySettingsRoute: String, CaseIterable, Codable, Hashable { case root, privacy, security, securityDetail = "security-detail", glassPrivacy = "glass-privacy", blocked, appLock = "app-lock", biometrics }
 enum DataSettingsRoute: String, CaseIterable, Codable, Hashable { case root, storage, packages = "storage-downloads", cache, downloads, backup, export }
 enum AccessibilitySettingsRoute: String, CaseIterable, Codable, Hashable { case root, text, contrast, motion }
 enum FeatureSettingsRoute: String, CaseIterable, Codable, Hashable { case root, enabled, experimental }
@@ -190,7 +190,7 @@ enum DeveloperSettingsRoute: String, CaseIterable, Codable, Hashable {
     case nodusMemory = "nodus-memory", nodusLearning = "nodus-learning"
     case nodusModel = "nodus-model", nodusSearch = "nodus-search"
 }
-enum AboutSettingsRoute: String, CaseIterable, Codable, Hashable { case root, version, licenses, privacy, terms }
+enum AboutSettingsRoute: String, CaseIterable, Codable, Hashable { case root, version, licenses, privacy, terms, performance }
 enum IntelligenceSettingsRoute: String, CaseIterable, Codable, Hashable { case root, models, knowledge, privacy, tools, missions }
 enum PersonalisationSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, recommendations, stories, captions
@@ -238,9 +238,9 @@ enum QRCodeSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum TimeUnitsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum KeyboardSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
-enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about }
+enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about, settings }
 enum ModuleSettingsRoute: Hashable {
-    case root, installed, updates, autoUpdates, permissions
+    case root, installed, updates, autoUpdates, permissions, extensions
     case module(String, ModuleSettingsSection)
 }
 enum SettingsRoute: Hashable {
@@ -291,6 +291,9 @@ enum SettingsRoute: Hashable {
     case updates(UpdateSettingsRoute)
     case developer(DeveloperSettingsRoute)
     case about(AboutSettingsRoute)
+    /// Calls settings (moved out of Appearance — §11.3): call ID, preferences,
+    /// Modula Number and linked phone numbers, one screen.
+    case calls
 }
 enum MessagesRoute: Hashable {
     case inbox
@@ -356,6 +359,10 @@ enum AppRoute: Hashable {
     case community(CommunityRoute)
     /// Board: the widget console (t240u).
     case board
+    /// Creator Studio home (Addition 1): analytics, inspiration, LIVE, monetisation.
+    case creatorStudio
+    /// Creator Studio › Inspiration detail (trending topics + Week Summary news).
+    case creatorStudioInspiration
     case feeds(FeedsRoute)
 
     var tab: AppTab? {
@@ -365,7 +372,7 @@ enum AppRoute: Hashable {
         case .feeds: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
-        case .profile, .me, .saved, .collections, .drafts: .profile
+        case .profile, .me, .saved, .collections, .drafts, .creatorStudio, .creatorStudioInspiration: .profile
         default: nil
         }
     }
@@ -455,6 +462,10 @@ enum RouteParser {
             return .command
         case "board":
             return p.count == 1 ? .board : nil
+        case "creator-studio":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .creatorStudio }
+            return p[1] == "inspiration" ? .creatorStudioInspiration : nil
         case "feeds":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
@@ -558,6 +569,7 @@ enum RouteParser {
                 case "updates": return .settings(.modules(.updates))
                 case "auto-updates": return .settings(.modules(.autoUpdates))
                 case "permissions": return .settings(.modules(.permissions))
+                case "extensions": return .settings(.modules(.extensions))
                 default: return validID(p[2]) ? .settings(.modules(.module(p[2], .general))) : nil
                 }
             }
@@ -607,6 +619,7 @@ enum RouteParser {
         case "family": return FamilySettingsRoute(rawValue: tail).map { .settings(.family($0)) }
         case "time-units": return TimeUnitsSettingsRoute(rawValue: tail).map { .settings(.timeUnits($0)) }
         case "keyboard": return KeyboardSettingsRoute(rawValue: tail).map { .settings(.keyboard($0)) }
+        case "calls": return .settings(.calls)
         default: return nil
         }
     }
@@ -714,6 +727,8 @@ enum RouteSerializer {
             case .collection(let id): "/collections/\(id)"
             }
         case .board: "/board"
+        case .creatorStudio: "/creator-studio"
+        case .creatorStudioInspiration: "/creator-studio/inspiration"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
         case .drafts(let route):
@@ -753,6 +768,7 @@ enum RouteSerializer {
             case .updates: "/settings/modules/updates"
             case .autoUpdates: "/settings/modules/auto-updates"
             case .permissions: "/settings/modules/permissions"
+            case .extensions: "/settings/modules/extensions"
             case .module(let id, let section): path("settings", "modules", id, section == .general ? nil : section.rawValue)
             }
         case .dataStorage(let r): setting("data-storage", r.rawValue)
@@ -798,6 +814,7 @@ enum RouteSerializer {
         case .family(let r): setting("family", r.rawValue)
         case .timeUnits(let r): setting("time-units", r.rawValue)
         case .keyboard(let r): setting("keyboard", r.rawValue)
+        case .calls: "/settings/calls"
         }
     }
     private static func setting(_ root: String, _ raw: String) -> String { path("settings", root, raw == "root" ? nil : raw) }
