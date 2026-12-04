@@ -1134,7 +1134,10 @@ struct ModulaComposer: View {
     }
 
     private func send() {
-        guard state.canSend else { return }
+        // Explicit sending guard alongside canSend (which already folds
+        // !isSending in): a second tap must never re-fire onSend while a
+        // send is in flight, even if the state is rebuilt mid-flight.
+        guard !sending, state.canSend else { return }
         if dictation.isListening { dictation.stop() }
         onSend()
         HapticEngine.shared.play(.actionConfirmed)

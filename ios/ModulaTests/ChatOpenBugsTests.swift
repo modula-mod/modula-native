@@ -87,4 +87,24 @@ final class ChatOpenBugsTests: XCTestCase {
         XCTAssertEqual(pill.title, "1 new message")
         XCTAssertTrue(pill.prominent)
     }
+
+    // MARK: - C1: composer focus sequencing after the hold-to-react overlay
+
+    /// No overlay up (swipe-to-reply, keyboard): focus lands immediately.
+    func testComposerFocusDelayImmediateWithoutOverlay() {
+        XCTAssertEqual(ChatComposerFocusDelay.milliseconds(overlayUp: false, reduceMotion: false), 0)
+        XCTAssertEqual(ChatComposerFocusDelay.milliseconds(overlayUp: false, reduceMotion: true), 0)
+    }
+
+    /// Overlay up: focus waits out the dismissal (0.16 s fade, onDismiss at
+    /// 140 ms) so the keyboard + reply banner arrive after the overlay is gone.
+    func testComposerFocusDelayWaitsForOverlayDismissal() {
+        XCTAssertEqual(ChatComposerFocusDelay.milliseconds(overlayUp: true, reduceMotion: false), 320)
+        XCTAssertEqual(ChatComposerFocusDelay.milliseconds(overlayUp: true, reduceMotion: true), 80)
+    }
+
+    func testComposerFocusDelayClearsTheDismissalWindow() {
+        XCTAssertGreaterThan(ChatComposerFocusDelay.milliseconds(overlayUp: true, reduceMotion: false), 140)
+        XCTAssertGreaterThan(ChatComposerFocusDelay.milliseconds(overlayUp: true, reduceMotion: true), 0)
+    }
 }
