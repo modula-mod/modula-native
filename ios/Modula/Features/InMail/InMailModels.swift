@@ -48,6 +48,17 @@ enum InMailCategory: String, CaseIterable, Hashable, Sendable {
     var title: String { rawValue.capitalized }
 }
 
+/// List density (A14): comfortable is the 3-line row as shipped in A1;
+/// compact tightens the row so more threads fit on screen. Persisted in
+/// Mail Preferences (Display) via `@AppStorage("inmail.listDensity")`,
+/// the same pattern as `showCategoryTabs`. The raw values are the stored
+/// values — never rename a case without a migration.
+enum InMailListDensity: String, CaseIterable, Sendable {
+    case comfortable, compact
+
+    var title: String { rawValue.capitalized }
+}
+
 enum InMailFolderFilter: Hashable, Sendable {
     case all
     case system(InMailSystemFolder)

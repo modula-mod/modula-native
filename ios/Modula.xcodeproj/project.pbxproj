@@ -219,6 +219,7 @@
 		0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */; };
 		C59ACC5DE2A344EC8ED062D2 /* ChatOpenBugsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */; };
 		C0FFEE100000000000000001 /* CommentsMediaPanelUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE000000000000000001 /* CommentsMediaPanelUITests.swift */; };
+		561E7F18809622C5B0176E66 /* DraftsFilterPinUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA6A6AA2526FF79D00981802 /* DraftsFilterPinUITests.swift */; };
 		5D28A275B5D9F35715061C4A /* ModulesDockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2ADDB8022DCC4E15D855BDD /* ModulesDockUITests.swift */; };
 		9222267C65314514ADDA753F /* ReactionScrollLockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CFA02C3B44D4373A79B71C0 /* ReactionScrollLockUITests.swift */; };
 		9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A1B00000000000000000001 /* InMailInboxUITests.swift */; };
@@ -1287,6 +1288,7 @@
 		FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatEmojiPickerUITests.swift; sourceTree = "<group>"; };
 		686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatOpenBugsUITests.swift; sourceTree = "<group>"; };
 		C0FFEE000000000000000001 /* CommentsMediaPanelUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CommentsMediaPanelUITests.swift; sourceTree = "<group>"; };
+		BA6A6AA2526FF79D00981802 /* DraftsFilterPinUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DraftsFilterPinUITests.swift; sourceTree = "<group>"; };
 		B2ADDB8022DCC4E15D855BDD /* ModulesDockUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulesDockUITests.swift; sourceTree = "<group>"; };
 		3CFA02C3B44D4373A79B71C0 /* ReactionScrollLockUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReactionScrollLockUITests.swift; sourceTree = "<group>"; };
 		9A1B00000000000000000001 /* InMailInboxUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InMailInboxUITests.swift; sourceTree = "<group>"; };
@@ -1680,6 +1682,7 @@
 				FED90D8D21D5614A3687C377 /* ChatEmojiPickerUITests.swift */,
 				686B62A29878463D9FC57D11 /* ChatOpenBugsUITests.swift */,
 				C0FFEE000000000000000001 /* CommentsMediaPanelUITests.swift */,
+				BA6A6AA2526FF79D00981802 /* DraftsFilterPinUITests.swift */,
 				B2ADDB8022DCC4E15D855BDD /* ModulesDockUITests.swift */,
 				3CFA02C3B44D4373A79B71C0 /* ReactionScrollLockUITests.swift */,
 				9A1B00000000000000000001 /* InMailInboxUITests.swift */,
@@ -2570,6 +2573,7 @@
 				0B284CFDA1341C24146D793C /* ChatEmojiPickerUITests.swift in Sources */,
 				C59ACC5DE2A344EC8ED062D2 /* ChatOpenBugsUITests.swift in Sources */,
 				C0FFEE100000000000000001 /* CommentsMediaPanelUITests.swift in Sources */,
+				561E7F18809622C5B0176E66 /* DraftsFilterPinUITests.swift in Sources */,
 				5D28A275B5D9F35715061C4A /* ModulesDockUITests.swift in Sources */,
 				9222267C65314514ADDA753F /* ReactionScrollLockUITests.swift in Sources */,
 				9A1B10000000000000000001 /* InMailInboxUITests.swift in Sources */,

@@ -2326,6 +2326,80 @@ final class InMailDomainTests: XCTestCase {
         )
     }
 
+    // MARK: - A11 local search (subject/sender/preview + loaded bodies)
+
+    /// A11: a word that lives only in a loaded message body — not in the
+    /// subject, sender or preview — still finds its thread. A thread whose
+    /// messages were never loaded cannot match on body text.
+    func testSearchMatchesLoadedMessageBody() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t-body", subject: "Quarterly update", participants: [], preview: "See attached.",
+            unread: false, updatedAt: InMailFixtures.now
+        )
+        let other = InMailThread(
+            id: "t-other", subject: "Weekend plans", participants: [], preview: "Are we still on?",
+            unread: false, updatedAt: InMailFixtures.now.addingTimeInterval(-60)
+        )
+        fake.page = InMailPage(items: [thread, other], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        store.installDebugMessages("t-body", items: [
+            InMailMessage(
+                id: "m1", subject: nil, body: "The narwhal migration starts in March.",
+                sender: MessagingFixtures.sophia, createdAt: InMailFixtures.now, isOwn: false, hasFullBody: true
+            )
+        ])
+        store.query = "narwhal"
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t-body"])
+        // The other thread has no loaded messages: no body match for it.
+        store.query = "migration"
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t-body"])
+        // Subject / preview matching is unchanged.
+        store.query = "weekend"
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t-other"])
+        store.query = "zzzz-no-match"
+        XCTAssertTrue(store.visibleThreads.isEmpty)
+        store.query = ""
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t-body", "t-other"])
+    }
+
+    /// A11: search matches an external correspondent by display name and
+    /// by bare address, not just by the thread subject or preview.
+    func testSearchMatchesExternalSenderAddress() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t-ext", subject: "Invoice INV-2041", participants: [], preview: "Please find attached.",
+            unread: false, updatedAt: InMailFixtures.now,
+            externalSender: InMailExternalSender(address: "billing@acme.example", displayName: "Acme Billing")
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        store.query = "acme.example"
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t-ext"])
+        store.query = "Acme Billing"
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t-ext"])
+        store.query = "billing@"
+        XCTAssertEqual(store.visibleThreads.map(\.id), ["t-ext"])
+    }
+
+    // MARK: - A14 list density
+
+    /// A14: the raw values are what `@AppStorage("inmail.listDensity")`
+    /// stores — they must round-trip, and a stored unknown value must read
+    /// as nil (so the view's default applies) rather than crash or coerce.
+    func testListDensityRawValuesRoundTrip() {
+        XCTAssertEqual(InMailListDensity.comfortable.rawValue, "comfortable")
+        XCTAssertEqual(InMailListDensity.compact.rawValue, "compact")
+        XCTAssertEqual(InMailListDensity(rawValue: "comfortable"), .comfortable)
+        XCTAssertEqual(InMailListDensity(rawValue: "compact"), .compact)
+        XCTAssertNil(InMailListDensity(rawValue: "cozy"))
+        XCTAssertEqual(InMailListDensity.comfortable.title, "Comfortable")
+        XCTAssertEqual(InMailListDensity.compact.title, "Compact")
+        XCTAssertEqual(InMailListDensity.allCases, [.comfortable, .compact])
+    }
+
     // MARK: - A3 quote parser
 
     func testQuoteParserSplitsGmailQuote() {

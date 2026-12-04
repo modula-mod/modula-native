@@ -235,6 +235,12 @@ struct ModulaEmojiGrid: View {
     private static let tones: [String] = ["", "\u{1F3FB}", "\u{1F3FC}", "\u{1F3FD}", "\u{1F3FE}", "\u{1F3FF}"]
     private static let columns = Array(repeating: GridItem(.flexible(minimum: 34), spacing: 0), count: 8)
 
+    /// Section-header progressive blur: the header text row is ~30 pt, so a 50 pt
+    /// blur with a 0.6 solid hold keeps full strength behind the text and fades
+    /// over ~20 pt into the rows scrolling underneath.
+    static let sectionHeaderBlurHeight: CGFloat = 50
+    static let sectionHeaderBlurSolid: CGFloat = 0.6
+
     private static let sections: [(String, String, [ClosedRange<UInt32>])] = [
         ("Smileys & people", "face.smiling", [0x1F600...0x1F64F, 0x1F910...0x1F92F, 0x1F970...0x1F97F, 0x1F44A...0x1F450, 0x1F466...0x1F469, 0x1F590...0x1F596]),
         ("Animals & nature", "pawprint", [0x1F400...0x1F43F, 0x1F330...0x1F343]),
@@ -402,8 +408,8 @@ struct ModulaEmojiGrid: View {
                 }
 
                 if query.isEmpty {
-                    // No background of its own: the icons float on the panel, with
-                    // only the selected icon's tint behind it.
+                    // Trackless segmented control: no background of its own, the
+                    // sliding thumb marks the selected category.
                     categoryBar
                         .padding(.top, 6)
                         .padding(.bottom, ModulaSpacing.hairline)
@@ -458,7 +464,9 @@ struct ModulaEmojiGrid: View {
             }
         } header: {
             // The header pins to the top while its section scrolls, so it never clips
-            // half-way; the material keeps the rows scrolling under it legible.
+            // half-way. A progressive blur sits behind it instead of a flat material
+            // slab: full strength behind the ~30 pt text row, then a ~20 pt fade
+            // into the rows scrolling underneath.
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -466,40 +474,31 @@ struct ModulaEmojiGrid: View {
                 .padding(.horizontal, ModulaSpacing.xxs)
                 .padding(.top, 10)
                 .padding(.bottom, 4)
-                .background(.ultraThinMaterial)
+                .background(alignment: .top) {
+                    ModulaEdgeBlur(edge: .top, extendsIntoSafeArea: false, solid: Self.sectionHeaderBlurSolid)
+                        .frame(height: Self.sectionHeaderBlurHeight)
+                }
         }
         .id("section.\(title)")
     }
 
+    /// The category strip is a segmented control like the tab row above it, with no
+    /// background behind it: the sliding thumb alone marks the selected category.
+    /// Tap jumps the grid; scrolling the grid moves the selection the same way
+    /// the bespoke row did (scroll position drives `visibleSection`).
     private var categoryBar: some View {
-        HStack(spacing: 0) {
-            let items: [(String, String)] = (frequent.isEmpty ? [] : [("Frequently used", "clock")]) + Self.emoji.map { ($0.0, $0.1) }
-            ForEach(items, id: \.0) { title, icon in
-                Button {
-                    jumpToSection(title)
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(visibleSection == title ? Color.accentColor : Color.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 34)
-                        .background {
-                            if visibleSection == title {
-                                Capsule().fill(Color.accentColor.opacity(0.18)).padding(.horizontal, 3)
-                            }
-                        }
-                        .animation(.snappy(duration: 0.18), value: visibleSection)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(title)
-                .accessibilityAddTraits(visibleSection == title ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, ModulaSpacing.xxs)
-        // No pill: the icons float on the panel; only the selected icon's tint
-        // behind it (see the per-button Capsule above).
-        .padding(.horizontal, ModulaSpacing.sm)
+        let items: [(String, String)] = (frequent.isEmpty ? [] : [("Frequently used", "clock")]) + Self.emoji.map { ($0.0, $0.1) }
+        return ModulaSegmentedControl(
+            "Emoji categories",
+            selection: $visibleSection,
+            options: items.map(\.0),
+            compact: true,
+            symbol: { title in items.first { $0.0 == title }?.1 },
+            identifier: { "composer.emoji.category.\($0.lowercased())" },
+            onSelection: { jumpToSection($0) }
+        ) { $0 }
+        .trackless()
+        .scrollInset(ModulaSpacing.sm)
     }
 
     /// Jumps the grid to a section via `scrollPosition` — the framework scrolls to the
