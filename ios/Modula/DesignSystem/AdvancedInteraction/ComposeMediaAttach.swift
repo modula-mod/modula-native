@@ -183,18 +183,22 @@ struct ComposeMediaAttachStage: View {
         }
         .animation(motion, value: stage)
         .sheet(isPresented: $gridExpanded) {
-            if let photoLibrary {
-                NavigationStack {
-                    gridView(photoLibrary, expandable: false)
-                        .padding(.horizontal, ModulaSpacing.hairline)
-                        .navigationTitle("Library")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("Close") { gridExpanded = false } }
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    if let photoLibrary {
+                        NavigationStack {
+                            gridView(photoLibrary, expandable: false)
+                                .padding(.horizontal, ModulaSpacing.hairline)
+                                .navigationTitle("Library")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .cancellationAction) { Button("Close") { gridExpanded = false } }
+                                }
                         }
                 }
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            }
+            .modulaSheetStyle()
             }
         }
         .onChange(of: pickerItems) { _, items in

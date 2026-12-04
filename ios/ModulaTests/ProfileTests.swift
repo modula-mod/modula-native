@@ -413,9 +413,36 @@ final class ModulaCodeTests: XCTestCase {
 final class ShareSheetTests: XCTestCase {
     func testShareSheetsOpenAtHalfHeightAndPullUp() {
         let link = AppPresentation.universalShare(.link(url: URL(string: "https://modula.digital/docs")!, title: "Docs"))
-        XCTAssertEqual(link.sheetDetents, [.medium, .large])
-        XCTAssertEqual(AppPresentation.share(.me(.overview)).sheetDetents, [.medium, .large])
-        XCTAssertEqual(AppPresentation.commandCenter.sheetDetents, [.large])
+        XCTAssertEqual(link.sheetSizing, .form)
+        XCTAssertEqual(AppPresentation.share(.me(.overview)).sheetSizing, .form)
+        XCTAssertEqual(AppPresentation.commandCenter.sheetSizing, .form)
+    }
+
+    /// Shared-sheet step 3: the audited sizing table for all 19 central
+    /// presentations — measured where content fits, half + pull-up for
+    /// scrollable lists, full only for destinations.
+    func testCentralPresentationSizing() {
+        XCTAssertEqual(AppPresentation.draftRestore.sheetSizing, .card)
+        XCTAssertEqual(AppPresentation.filters.sheetSizing, .content())
+        XCTAssertEqual(AppPresentation.modulePermissions("vault-notes").sheetSizing, .content())
+        let halfSheets: [AppPresentation] = [
+            .share(.me(.overview)),
+            .universalShare(.link(url: URL(string: "https://modula.digital/docs")!, title: "Docs")),
+            .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
+            .activitySummary, .activityFilter,
+            .installedModules, .commandCenter, .collectionPicker(postID: "p1"), .createPicker,
+        ]
+        for presentation in halfSheets {
+            XCTAssertEqual(presentation.sheetSizing, .form, "\(presentation) should open at half")
+        }
+        let fullSheets: [AppPresentation] = [
+            .composer(.post),
+            .appearancePicker(.root),
+            .intelligenceChat, .intelligenceMissions,
+        ]
+        for presentation in fullSheets {
+            XCTAssertEqual(presentation.sheetSizing, .full, "\(presentation) should stay full height")
+        }
     }
 
     func testProfileShareUsesPublicHandleNotMe() {

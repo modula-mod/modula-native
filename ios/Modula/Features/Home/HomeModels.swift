@@ -80,6 +80,28 @@ extension HomeMode {
     var requiresAuth: Bool { self == .following }
 }
 
+/// Home feed switcher segments, derived from `HomeMode` (single source).
+/// v1 is the three Home modes, in Home order, keyed by their feed ids
+/// (`following` / `for-you` / `modules` — the `HomeMode` raw values).
+/// Pinned feeds from FeedsStore join this list later; the switcher renders
+/// whatever this list holds, so no call site hardcodes the three modes.
+struct HomeFeedSegment: Identifiable, Hashable, Sendable {
+    let mode: HomeMode
+    /// Feed id: `following`, `for-you` or `modules`.
+    var id: String { mode.rawValue }
+    var title: String { mode.heroSubtitle }
+    var symbol: String { mode.feedSymbol }
+    static let all: [HomeFeedSegment] = HomeMode.allCases.map { HomeFeedSegment(mode: $0) }
+
+    /// Next / previous segment in Home order (no wrap-around). The collapsed
+    /// feed pill's swipe uses this, mirroring `ShellQuickTab.neighbour`.
+    func neighbour(_ step: Int) -> HomeFeedSegment? {
+        guard let index = Self.all.firstIndex(of: self) else { return nil }
+        let target = index + step
+        return Self.all.indices.contains(target) ? Self.all[target] : nil
+    }
+}
+
 /// Time-of-day greeting for the Home hero. The name comes from the signed-in profile;
 /// the line and date are computed on device. Nothing here is a server metric.
 enum HomeGreeting {

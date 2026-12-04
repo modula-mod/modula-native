@@ -200,15 +200,35 @@ struct MolibooWorldView: View {
         .toolbar(.hidden, for: .tabBar)
         .onAppear { if !onboarded { showWelcome = true } }
         .navigationDestination(item: $route) { r in destination(r) }
-        .sheet(isPresented: $showSwitcher) { switcher.presentationDetents([.medium]).modulaSheetStyle() }
-        .sheet(item: $sheet) { s in sectionSheet(s).presentationDetents([.medium, .large]).modulaSheetStyle() }
-        .sheet(isPresented: $showCareSheet) {
-            MolibooCareSheet(characterID: characterID, name: displayName, care: care) { a in
-                if a == .photo { showCareSheet = false }
-                performAction(a)
+        .sheet(isPresented: $showSwitcher) { 
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    switcher
+                }
             }
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            .modulaSheetStyle()
+        }
+        .sheet(item: $sheet) { s in 
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    sectionSheet(s)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showCareSheet) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MolibooCareSheet(characterID: characterID, name: displayName, care: care) { a in
+                        if a == .photo { showCareSheet = false }
+                        performAction(a)
+                    }
+                }
+            }
+            .modulaSheetStyle()
         }
         .task {
             #if DEBUG
@@ -605,12 +625,16 @@ struct MolibooWorldView: View {
         }
         .sheet(item: $game) { g in
             Group {
-                switch g {
-                case .treats: MolibooTreatCatchGame { finishGame(g, score: $0) }
-                case .match: MolibooMemoryGame { finishGame(g, score: $0) }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    Group {
+                        switch g {
+                        case .treats: MolibooTreatCatchGame { finishGame(g, score: $0) }
+                        case .match: MolibooMemoryGame { finishGame(g, score: $0) }
+                        }
+                    }
                 }
             }
-            .presentationDetents([.large])
             .modulaSheetStyle()
         }
     }

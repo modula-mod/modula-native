@@ -152,7 +152,13 @@ struct MolibooOutfitsPanel: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(isPresented: $showInventory) {
-            NavigationStack { MolibooInventoryView(store: store) }.presentationDetents([.large]).modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { MolibooInventoryView(store: store) }
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
