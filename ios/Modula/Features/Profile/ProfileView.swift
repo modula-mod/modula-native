@@ -342,7 +342,13 @@ struct ProfileView: View {
                     .transition(.opacity)
             }
         }
-        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.15), value: shelfPinned)
+        // Motion step 5: one timing for the shelf crossfade and the blur growth (0.2 s),
+        // so the pin swap reads as a single settle. The floating copy is NOT driven off
+        // headerProgress: it saturates at offset 96, long before the shelf (a pinned
+        // section header after hero + details) reaches the pin line — a headerProgress
+        // fade would show two tab rows at once. The swap stays at the pin line, where
+        // the two copies coincide exactly (both tops at windowSafeAreaTop + 44).
+        .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.2), value: shelfPinned)
         .ignoresSafeArea(edges: .top)
         .modulaCanvas()
         .environment(\.profileAccentColor, profile?.presentation.accent?.color)

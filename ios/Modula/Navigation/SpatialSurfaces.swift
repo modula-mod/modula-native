@@ -106,7 +106,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 if visible, let target = shownTarget ?? spatial.profileTarget ?? (openDrag != 0 ? .me : nil) {
                     scrim(progress: progress, width: width)
                         .zIndex(2)
-                    sheet(target: target, width: width, insets: insets)
+                    sheet(target: target, width: width, insets: insets, progress: progress)
                         .offset(x: reduceMotion ? 0 : (1 - progress) * travel)
                         .opacity(reduceMotion ? progress : 1)
                         .zIndex(3)
@@ -118,7 +118,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
-        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: presented)
+        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.sheetEntranceSpring, value: presented)
         .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: spatial.dockState)
         .onChange(of: spatial.profileTarget) { _, target in
             if let target { shownTarget = target } else { scheduleClear() }
@@ -142,7 +142,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
             .accessibilityHidden(!spatial.isProfileOpen)
     }
 
-    private func sheet(target: SpatialProfileTarget, width: CGFloat, insets: EdgeInsets) -> some View {
+    private func sheet(target: SpatialProfileTarget, width: CGFloat, insets: EdgeInsets, progress: CGFloat) -> some View {
         @Bindable var spatial = self.spatial
         // Floating card: all four corners rounded, inset a little from the top and bottom safe areas.
         let shape = RoundedRectangle(cornerRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
@@ -154,6 +154,12 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: false))
                 }
         }
+        // Motion step 5: the sheet content arrives with the slide — faint and
+        // slightly small at the start, full as the sheet settles. Driven by the
+        // same progress as the slide offset, so edge drags stay consistent.
+        // Static under Reduce Motion (the outer sheet already fades with progress).
+        .opacity(reduceMotion ? 1 : 0.55 + 0.45 * progress)
+        .scaleEffect(reduceMotion ? 1 : 0.98 + 0.02 * progress)
         .environment(\.routeTransitionNamespace, sheetRouteTransitions)
         .id(target)
         .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: .policy(for: target.route, isTabRoot: true)))
@@ -215,8 +221,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
 
     private func scheduleClear() {
         // Leave the content in place until the slide-out has finished.
+        // 700 ms covers the step-5 entrance spring (response 0.45), which settles
+        // slower than the old 0.3 s settle spring.
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(700))
             if spatial.profileTarget == nil { shownTarget = nil }
         }
     }
