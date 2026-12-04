@@ -17,6 +17,14 @@ struct ModulaBrowserSource {
     var onShare: (() -> Void)?
     /// Global frame of the post that was tapped; the browser drawer starts exactly there.
     var originFrame: CGRect? = nil
+    /// The tapped link's rect, resolved at tap time from the finger's touch-down
+    /// point; the browser card grows out of it (and shrinks back into it on
+    /// close). Falls back to `originFrame` when absent.
+    var linkFrame: CGRect? = nil
+    /// Internal: the post card's frame holder, so the body can resolve the tapped
+    /// link's rect at tap time — the environment source is built at render, before
+    /// the tap, so the rect must be resolved when the link is actually tapped.
+    var frameBox: ModulaFrameBox? = nil
 }
 
 private struct ModulaLinkSourceKey: EnvironmentKey {
@@ -732,21 +740,29 @@ struct ModulaInAppBrowserView: View {
             let layout = layout(height: height)
             let clamped = min(max(progress, 0), 1)
             let top = layout.top(progress)
+            // Link morph: the card grows out of the tapped link (or the post frame,
+            // or — with no origin — starts at its open rect and only fades in).
+            let endRect = CGRect(x: 0, y: 0, width: proxy.size.width, height: min(layout.top(1) + 30, height))
+            let cardRect = ModulaBrowserMorph.cardRect(progress: clamped, from: morphStartRect(endRect: endRect), to: endRect)
             ZStack(alignment: .top) {
                 // The app underneath (nav bar, tab bar) dims as the drawer travels down.
                 Color.black.opacity(0.55 * clamped)
                     .allowsHitTesting(false)
-                // Live page card: a fixed-size web view clipped to the region above the drawer.
-                // Never covered by anything opaque — the glass morph veil below is a
-                // translucent sibling over this live view, so first paint shows through it.
-                pageCard(height: height, top: top, progress: clamped, safeTop: safe.top, scaleAnchor: morphAnchor(size: proxy.size)) {
+                // Live page card: the live web view clipped to the morph rect above the
+                // drawer. Never covered by anything opaque — the glass morph veil below
+                // is a translucent sibling over this live view, so first paint shows
+                // through it. During the morph the card sits above the drawer (zIndex)
+                // so it grows out of the tapped link instead of from behind the post.
+                pageCard(rect: cardRect, fullSize: CGSize(width: proxy.size.width, height: height), top: top, progress: clamped, safeTop: safe.top) {
                     ModulaWebViewRepresentable(page: page)
                 }
+                .zIndex(morphActive ? 1 : 0)
                 // Glass morph veil: real iOS 26 glass over the LIVE page (glass samples the
                 // live web view as its backdrop). Peaks mid-morph, gone at rest. No snapshot.
                 if morphActive, !reduceMotion {
-                    morphVeil(height: height, top: top, progress: clamped, scaleAnchor: morphAnchor(size: proxy.size))
+                    morphVeil(rect: cardRect, fullSize: CGSize(width: proxy.size.width, height: height), progress: clamped)
                         .allowsHitTesting(false)
+                        .zIndex(1)
                 }
                 if let post, let source {
                     drawer(post: post, source: source, layout: layout, top: top, progress: clamped, safeBottom: safe.bottom)
@@ -757,12 +773,14 @@ struct ModulaInAppBrowserView: View {
                         .padding(.horizontal, 12)
                         .offset(y: height - safe.bottom - 62 - 52)
                         .transition(.opacity)
+                        .zIndex(2)
                 }
                 bottomBar
                     .padding(.horizontal, 12)
                     .offset(y: (hasDrawer ? top - 60 : height - safe.bottom - 62) + (page.barsHidden && !hasDrawer ? 120 : 0))
-                    .opacity(hasDrawer ? Double(smooth(clamped, from: 0.55, to: 1)) : Double(clamped))
+                    .opacity(hasDrawer ? ModulaBrowserMorph.bottomBarOpacity(progress: clamped) : Double(clamped))
                     .allowsHitTesting(clamped > 0.9)
+                    .zIndex(2)
                     .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: page.barsHidden)
                 if let entry = page.resumeEntry, clamped > 0.9, reader == nil, page.failure == nil {
                     resumePill(entry)
@@ -816,35 +834,66 @@ struct ModulaInAppBrowserView: View {
         }
 
         .sheet(isPresented: $showExtensions, onDismiss: { page.applyContentPolicies(for: page.url, force: true) }) {
-            ModulaBrowserExtensionsView(currentHost: page.url.host)
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 4a: the Extensions list is scrollable,
+                // so .form ([.medium, .large]) is the honest sizing — the
+                // same detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    ModulaBrowserExtensionsView(currentHost: page.url.host)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showQR) {
-            ModulaBrowserQRSheet(url: page.url, title: page.title)
-                .presentationDetents([.medium])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 4a: the QR code + title + URL + Share
+                // button measure ~470 pt — over half height — so .card
+                // (capped at .medium) would clip the Share button.
+                // .content() hugs the measured height instead.
+                ModulaSheet(sizing: .content()) {
+                    ModulaBrowserQRSheet(url: page.url, title: page.title)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showAddress) {
-            ModulaBrowserAddressSheet(url: page.url, title: page.title) { url in
-                reader = nil
-                page.webView.load(URLRequest(url: url))
+            Group {
+                // Shared-sheet step 4a: the address field + history matches
+                // hug their content. The sheet's own NavigationStack made it
+                // greedy (measured height == given height), so the stack is
+                // gone: ModulaSheet owns the header + close button now.
+                ModulaSheet(sizing: .content(), title: "Address") {
+                    ModulaBrowserAddressSheet(url: page.url, title: page.title) { url in
+                        reader = nil
+                        page.webView.load(URLRequest(url: url))
+                    }
+                }
             }
-            .presentationDetents([.medium])
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showHistory) {
-            ModulaBrowserHistoryView { url in
-                showHistory = false
-                reader = nil
-                page.webView.load(URLRequest(url: url))
+            Group {
+                // Shared-sheet step 4a: the History list is scrollable, so
+                // .form ([.medium, .large]) is the honest sizing — the same
+                // detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    ModulaBrowserHistoryView { url in
+                        showHistory = false
+                        reader = nil
+                        page.webView.load(URLRequest(url: url))
+                    }
+                }
             }
-            .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showModulaShare) {
             Group {
-                ModulaShareSheet(payload: .link(url: page.url, title: page.title))
+                // Shared-sheet step 3 (F1): ModulaShareSheet no longer sets its
+                // own detents, so this non-central host owns the sizing —
+                // .form opens the share sheet at half, like the central path.
+                ModulaSheet(sizing: .form) {
+                    ModulaShareSheet(payload: .link(url: page.url, title: page.title))
+                }
             }
             .modulaSheetStyle()
         }
@@ -871,11 +920,6 @@ struct ModulaInAppBrowserView: View {
         let compact = max(drawerHeight - mediaHeight * (1 - clamped), 150)
         let origin = source?.originFrame?.minY ?? height * 0.5
         return BrowserDrawerLayout(height: height, startY: min(max(origin, 60), height - compact), compactTop: height - compact)
-    }
-
-    private func smooth(_ value: CGFloat, from a: CGFloat, to b: CGFloat) -> CGFloat {
-        let t = min(max((value - a) / (b - a), 0), 1)
-        return t * t * (3 - 2 * t)
     }
 
     private func open() {
@@ -995,13 +1039,13 @@ struct ModulaInAppBrowserView: View {
 
     // MARK: Page card
 
-    private func pageCard<Content: View>(height: CGFloat, top: CGFloat, progress p: CGFloat, safeTop: CGFloat, scaleAnchor: UnitPoint = .top, @ViewBuilder content: () -> Content) -> some View {
-        cardFrame(height: height, top: top, progress: p, scaleAnchor: scaleAnchor) {
+    private func pageCard<Content: View>(rect: CGRect, fullSize: CGSize, top: CGFloat, progress p: CGFloat, safeTop: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        cardFrame(rect: rect, fullSize: fullSize, progress: p) {
             ZStack(alignment: .top) {
                 Color(uiColor: .systemBackground)
                 content()
                 if let reader {
-                    ModulaReaderView(article: reader, scale: page.zoom, bottomInset: height - top, domain: page.domain,
+                    ModulaReaderView(article: reader, scale: page.zoom, bottomInset: fullSize.height - top, domain: page.domain,
                                      tweaks: ModulaBrowserExtensions.shared.readerTweaks(for: page.url)) { self.reader = nil }
                         .modifier(ModulaKeepAwake(key: ModulaKeepAwake.readerKey))
                         .transition(.opacity)
@@ -1027,23 +1071,38 @@ struct ModulaInAppBrowserView: View {
     }
 
     /// The card frame the live page and the morph veil share, so the veil tracks
-    /// the page exactly through the morph (same clip, scale, fade).
-    private func cardFrame<Content: View>(height: CGFloat, top: CGFloat, progress p: CGFloat, scaleAnchor: UnitPoint, @ViewBuilder content: () -> Content) -> some View {
-        let visible = max(min(top + 30, height), 0)
-        return content()
-            .frame(height: height)
-            .frame(height: visible, alignment: .top)
-            .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
-            .scaleEffect(0.94 + 0.06 * p, anchor: scaleAnchor)
-            .opacity(Double(min(1, 0.25 + p * 1.6)))
+    /// the page exactly through the morph (same clip, opacity). The content is
+    /// laid out full-size and clipped to the morph rect, so the page grows out
+    /// of the tapped link instead of unrolling from the post's top edge.
+    private func cardFrame<Content: View>(rect: CGRect, fullSize: CGSize, progress p: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        ZStack(alignment: .topLeading) {
+            content()
+                .frame(width: fullSize.width, height: fullSize.height)
+        }
+        .frame(width: rect.width, height: rect.height, alignment: .topLeading)
+        .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
+        .position(x: rect.midX, y: rect.midY)
+        .opacity(Double(min(1, 0.25 + p * 1.6)))
+    }
+
+    /// The card grows out of the tapped link; no link (debug hook, notification)
+    /// falls back to the post frame, and no origin at all means no morph — the
+    /// card starts at its open rect and only fades in.
+    private func morphStartRect(endRect: CGRect) -> CGRect {
+        #if DEBUG
+        if let debug = DebugSettingsHarness.browserLinkFrame { return debug }
+        #endif
+        if let link = source?.linkFrame, link.width > 0, link.height > 0 { return link }
+        if let origin = source?.originFrame, origin.width > 0, origin.height > 0 { return origin }
+        return endRect
     }
 
     /// Translucent glass over the live page during the morph. Direct `Glass.clear`
     /// — NOT `modulaGlass`: its opaque fallbacks (Reduce Transparency, Low Power /
     /// thermal "lighter") would re-introduce the blank cover this morph removes.
-    /// On iOS < 26 there is no glass to show; the scale morph still runs.
-    private func morphVeil(height: CGFloat, top: CGFloat, progress p: CGFloat, scaleAnchor: UnitPoint) -> some View {
-        cardFrame(height: height, top: top, progress: p, scaleAnchor: scaleAnchor) {
+    /// On iOS < 26 there is no glass to show; the rect morph still runs.
+    private func morphVeil(rect: CGRect, fullSize: CGSize, progress p: CGFloat) -> some View {
+        cardFrame(rect: rect, fullSize: fullSize, progress: p) {
             if #available(iOS 26.0, *) {
                 Color.clear
                     .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 44, style: .continuous))
@@ -1052,12 +1111,6 @@ struct ModulaInAppBrowserView: View {
                 Color.clear
             }
         }
-    }
-
-    /// The card grows out of the tapped link: anchor at the post's frame centre.
-    /// No origin (debug hook, notification) → centre.
-    private func morphAnchor(size: CGSize) -> UnitPoint {
-        ModulaBrowserMorph.anchor(originFrame: source?.originFrame, size: size)
     }
 
     /// The morph runs only when the effect gate allows motion, transparency is
@@ -2440,9 +2493,11 @@ private struct ModulaBrowserAddressSheet: View {
         _text = State(initialValue: url.absoluteString)
     }
 
+    // Shared-sheet step 4a: no NavigationStack here — the stack is greedy,
+    // so ModulaSheet could never measure this sheet. The "Address" title and
+    // the close button now come from ModulaSheet at the host site.
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
                 if let title, !title.isEmpty {
                     Text(title).font(.headline).lineLimit(2)
                 }
@@ -2490,14 +2545,9 @@ private struct ModulaBrowserAddressSheet: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
             }
             .padding(16)
-            .navigationTitle("Address")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
-        .tint(.primary)
+            .tint(.primary)
     }
 
     private func go() {

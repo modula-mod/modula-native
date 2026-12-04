@@ -42,7 +42,10 @@ final class ChatEmojiPickerUITests: XCTestCase {
         // from it trips Swift 6 region isolation.
         app.buttons["Emoji and GIFs"].tap()
         XCTAssertTrue(app.buttons["Stickers"].waitForExistence(timeout: 10))
-        app.buttons["Emoji"].tap()
+        // Tap the tab by identifier, not label: when the panel reopens on the
+        // persisted GIFs tab, the GIFs empty state shows a label-only "Emoji"
+        // alternative button, so the label query matches two buttons.
+        app.buttons["composer.panel.emoji"].tap()
         app.buttons["Show keyboard"].tap()
         XCTAssertTrue(app.buttons["Emoji and GIFs"].waitForExistence(timeout: 10))
     }
@@ -138,5 +141,138 @@ final class ChatEmojiPickerUITests: XCTestCase {
             "Panel did not reopen on the persisted Stickers tab"
         )
         XCTAssertFalse(app.buttons["grinning face"].exists, "Panel reopened on Emoji, not the persisted tab")
+    }
+
+    func testFarCategoryJumpScrollsGrid() {
+        openPanel()
+        // "Symbols" is the last section: before the fix the tap moved the highlight
+        // but the grid never scrolled (ScrollViewReader no-ops on unmaterialised rows).
+        app.buttons["Symbols"].tap()
+        XCTAssertTrue(app.buttons["Symbols"].isSelected, "Symbols category did not become selected")
+        XCTAssertTrue(
+            app.staticTexts["Symbols"].waitForExistence(timeout: 10),
+            "Grid did not jump to the Symbols section"
+        )
+    }
+
+    func testHighlightFollowsScroll() {
+        openPanel()
+        // Drag the grid up from just below the search field, three times: the Smileys
+        // section alone is ~750 pt tall, so one drag leaves the highlight correctly
+        // on Smileys — only a genuinely deep scroll moves it past that section.
+        let field = app.textFields["Search emoji or words like “love”"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Emoji search field missing")
+        let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 5.0))
+        for _ in 0..<3 {
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -500)))
+        }
+        sleep(1)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-highlight-after-scroll"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertFalse(
+            app.buttons["Smileys & people"].isSelected,
+            "Highlight stayed on Smileys & people after a deep scroll"
+        )
+    }
+
+    func testSearchMorphShowsSuggestedAndCancels() {
+        openPanel()
+        let field = app.textFields["Search emoji or words like “love”"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "Emoji search field missing")
+        field.tap()
+        field.typeText("love")
+        // The search itself proves the field took focus; Cancel proves the morph.
+        XCTAssertTrue(
+            app.staticTexts["Suggested"].waitForExistence(timeout: 5),
+            "Search results did not appear"
+        )
+        XCTAssertTrue(
+            app.buttons["Cancel"].waitForExistence(timeout: 5),
+            "Cancel did not morph in on search focus"
+        )
+        app.buttons["Cancel"].tap()
+        XCTAssertFalse(app.staticTexts["Suggested"].exists, "Suggested results still present after Cancel")
+        XCTAssertFalse(app.buttons["Cancel"].exists, "Cancel still present after Cancel")
+    }
+
+    func testPlusOpensExtensionsEmptyState() {
+        openPanel()
+        app.buttons["Panel extensions"].tap()
+        XCTAssertTrue(
+            app.staticTexts["Panel extensions"].waitForExistence(timeout: 5),
+            "Extensions sheet title missing"
+        )
+        XCTAssertTrue(
+            app.staticTexts["No extensions yet — modules can add tabs to this panel."].waitForExistence(timeout: 5),
+            "Extensions empty state did not appear"
+        )
+        let sheetShot = XCTAttachment(screenshot: app.screenshot())
+        sheetShot.name = "chat-panel-extensions-sheet"
+        sheetShot.lifetime = .keepAlways
+        add(sheetShot)
+        app.buttons["composer.panel.extensions.done"].tap()
+        XCTAssertTrue(
+            app.buttons["Emoji"].waitForExistence(timeout: 5),
+            "Panel tabs missing after closing extensions"
+        )
+    }
+
+    func testCategoryBarsTransparentScreenshotProof() {
+        // The bars carry no pill background on any tab: the icons float on the panel.
+        // Transparency itself is proven by the screenshots (reviewed by eye); the test
+        // pins that every tab's category controls still exist and are hittable.
+        openPanel()
+        XCTAssertTrue(app.buttons["Symbols"].waitForExistence(timeout: 10), "Emoji category bar missing")
+        var shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-category-emoji"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Stickers"].tap()
+        XCTAssertTrue(app.buttons["Sprout"].waitForExistence(timeout: 10), "Sticker section row missing")
+        shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-category-stickers"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["GIFs"].tap()
+        XCTAssertTrue(app.buttons["Trending"].waitForExistence(timeout: 10), "GIF category chips missing")
+        shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "chat-panel-category-gifs"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testChatAttachTrayShowsWorkingOptionsOnly() {
+        // The + in the field pill opens the shared attach tray. Only options with a
+        // working chat path are offered: GIF and Sticker open the panel; Voice note is
+        // handled inside the composer when voice notes are enabled. Photos, Camera,
+        // Poll, Location and File have no chat path and must not appear as dead tiles.
+        // (The panel is closed in setUp, so the field pill is showing.)
+        app.buttons["Add attachment"].tap()
+        // Tiles carry the composer's own `composer.attach.<id>` identifier.
+        XCTAssertTrue(
+            app.buttons["composer.attach.gif"].waitForExistence(timeout: 10),
+            "GIF tile missing from the chat attach tray"
+        )
+        XCTAssertTrue(
+            app.buttons["composer.attach.sticker"].exists,
+            "Sticker tile missing from the chat attach tray"
+        )
+        for dead in ["photos", "camera", "poll", "location", "file"] {
+            XCTAssertFalse(
+                app.buttons["composer.attach.\(dead)"].exists,
+                "Chat attach tray shows a dead tile: \(dead)"
+            )
+        }
+        let trayShot = XCTAttachment(screenshot: app.screenshot())
+        trayShot.name = "chat-attach-tray"
+        trayShot.lifetime = .keepAlways
+        add(trayShot)
+        app.buttons["Close attachments"].tap()
+        XCTAssertTrue(
+            app.buttons["Add attachment"].waitForExistence(timeout: 5),
+            "Attach tray did not close"
+        )
     }
 }

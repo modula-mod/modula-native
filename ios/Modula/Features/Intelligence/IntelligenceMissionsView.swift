@@ -77,8 +77,7 @@ struct IntelligenceMissionsView: View {
             }
             .accessibilityIdentifier("intelligence.missions")
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
+        // Detents/chrome come from the central ModulaSheet (shared-sheet step 3).
     }
 
     // MARK: - Missions list
