@@ -179,12 +179,16 @@ struct ProfileView: View {
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsModulaCode) {
-            if let profile {
-                ModulaProfileCodeView(profile: profile) {
-                    showsModulaCode = false
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    if let profile {
+                        ModulaProfileCodeView(profile: profile) {
+                            showsModulaCode = false
+                        }
                 }
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            }
+            .modulaSheetStyle()
             }
         }
         .sheet(item: $activityShare) { item in
@@ -196,9 +200,13 @@ struct ProfileView: View {
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsFrames) {
-            ProfileAvatarOverlayEditor()
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    ProfileAvatarOverlayEditor()
+                }
+            }
+            .modulaSheetStyle()
         }
         .overlay(alignment: .top) {
             if copiedBanner {
