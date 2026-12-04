@@ -103,7 +103,15 @@ struct MolibooSettingsView: View {
             }
         }
         .sensoryFeedback(.impact(flexibility: .soft), trigger: cheer) { _, _ in haptics }
-        .sheet(isPresented: $showOnboarding) { MolibooWelcomeSheet { onboarded = true; showOnboarding = false }.modulaSheetStyle() }
+        .sheet(isPresented: $showOnboarding) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    MolibooWelcomeSheet { onboarded = true; showOnboarding = false }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(item: $premiumKind) { kind in
             Group {
                 // Shared-sheet step 5.
@@ -616,8 +624,6 @@ struct MolibooWelcomeSheet: View {
             .padding(.bottom, ModulaSpacing.lg)
         }
         .environment(\.colorScheme, .dark)
-        .presentationDetents([.large])
-        .modulaSheetStyle()
         .presentationBackground(.clear)
         .onAppear {
             withAnimation(motionOn ? .spring(response: 0.7, dampingFraction: 0.75) : nil) { appear = true }
