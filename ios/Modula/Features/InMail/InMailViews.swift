@@ -324,7 +324,9 @@ struct InMailInboxView: View {
 
     /// One inbox row: tap opens the thread (with the hero morph). The
     /// trailing swipe is the triage set — Archive (Unarchive inside the
-    /// archive folder) / Mark read (or Mark unread) / Move — and the
+    /// archive folder) / Mark read (or Mark unread) / Move / Trash
+    /// (A13, absent inside Trash itself; main's later triage already
+    /// superseded A13's Archive, so only Trash is ported) — and the
     /// leading swipe is Important / Pin. The old trailing "Open" action is
     /// gone: tapping the row opens, so it was pure redundancy taking a slot
     /// triage needs.
@@ -375,6 +377,13 @@ struct InMailInboxView: View {
                 moveRequest = InMailMoveRequest(threadID: thread.id)
             } label: { Label("Move", systemImage: "folder") }
             .tint(Color(uiColor: .systemGray))
+            if thread.folder != "trash" {
+                Button(role: .destructive) {
+                    HapticEngine.shared.play(.selection)
+                    Task { await app.inMail.moveThread(thread.id, to: .system(.trash)) }
+                } label: { Label("Trash", systemImage: "trash") }
+                .accessibilityIdentifier("inmail.row.trash")
+            }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
