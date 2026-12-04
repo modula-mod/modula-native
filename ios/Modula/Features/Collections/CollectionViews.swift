@@ -76,49 +76,53 @@ struct CollectionsView: View {
             }
         }
         .sheet(isPresented: $showCreate) {
-            NavigationStack {
-                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                    if let error = app.collections.error {
-                        Text(error).foregroundStyle(.red)
-                    }
-                    TextField("Collection name", text: $newName)
-                        .textFieldStyle(.plain)
-                        .padding(14)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
-                    Label(app.collections.capabilities.serverCollections
-                          ? "Saved locally, synced to your account"
-                          : "Stored on this iPhone",
-                          systemImage: app.collections.capabilities.serverCollections ? "checkmark.icloud" : "iphone")
-                        .font(.subheadline.weight(.semibold))
-                    Text(app.collections.capabilities.serverCollections
-                         ? "If you’re offline, the collection is queued and replays safely after sign-in and connectivity return."
-                         : "Collections stay on this device. There isn’t a collections API, so they aren’t synced.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                }
-                .padding(20)
-                .modulaCanvas()
-                .navigationTitle("New Collection")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { showCreate = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Create") {
-                            guard app.collections.create(name: newName) != nil else { return }
-                            newName = ""
-                            showCreate = false
-                            HapticEngine.shared.play(.confirmation)
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                            if let error = app.collections.error {
+                                Text(error).foregroundStyle(.red)
+                            }
+                            TextField("Collection name", text: $newName)
+                                .textFieldStyle(.plain)
+                                .padding(14)
+                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                            Label(app.collections.capabilities.serverCollections
+                                  ? "Saved locally, synced to your account"
+                                  : "Stored on this iPhone",
+                                  systemImage: app.collections.capabilities.serverCollections ? "checkmark.icloud" : "iphone")
+                                .font(.subheadline.weight(.semibold))
+                            Text(app.collections.capabilities.serverCollections
+                                 ? "If you’re offline, the collection is queued and replays safely after sign-in and connectivity return."
+                                 : "Collections stay on this device. There isn’t a collections API, so they aren’t synced.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.modulaPrimary)
-                        .tint(Color(hex: "#D66056"))
-                        .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .padding(20)
+                        .modulaCanvas()
+                        .navigationTitle("New Collection")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") { showCreate = false }
+                            }
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Create") {
+                                    guard app.collections.create(name: newName) != nil else { return }
+                                    newName = ""
+                                    showCreate = false
+                                    HapticEngine.shared.play(.confirmation)
+                                }
+                                .buttonStyle(.modulaPrimary)
+                                .tint(Color(hex: "#D66056"))
+                                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }
                     }
                 }
             }
-            .presentationDetents([.medium])
             .modulaSheetStyle()
         }
         .confirmationDialog(

@@ -148,6 +148,106 @@ final class FeedsPayloadDecoderTests: XCTestCase {
         XCTAssertEqual(page.items[0].id, "post-ok")
     }
 
+    func testDecodesNewsItem() {
+        let value: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("news"), "id": .string("news-bbc-1"),
+                    "rankedAt": .string("2026-12-03T10:00:00.000Z"),
+                    "payload": .object([
+                        "title": .string("Example headline"),
+                        "sourceName": .string("BBC News"),
+                        "url": .string("https://www.bbc.co.uk/news/example"),
+                        "imageUrl": .string("https://ichef.bbci.co.uk/news/example.jpg"),
+                        "publishedAt": .string("2026-12-03T09:30:00.000Z"),
+                        "summary": .string("One-line RSS description.")
+                    ])
+                ])
+            ]),
+            "feedId": .string("week-summary"),
+            "ranking": .string("chrono")
+        ])
+        let page = FeedsPayloadDecoder.feedPage(from: value)
+        XCTAssertEqual(page.items.count, 1)
+        XCTAssertEqual(page.items[0].kind, .news)
+        XCTAssertEqual(page.feedId, "week-summary")
+        XCTAssertEqual(page.ranking, "chrono")
+        guard case .news(let news) = page.items[0].payload else {
+            return XCTFail("News item should decode as .news")
+        }
+        XCTAssertEqual(news.title, "Example headline")
+        XCTAssertEqual(news.sourceName, "BBC News")
+        XCTAssertEqual(news.url.absoluteString, "https://www.bbc.co.uk/news/example")
+        XCTAssertEqual(news.imageURL?.absoluteString, "https://ichef.bbci.co.uk/news/example.jpg")
+        XCTAssertNotNil(news.publishedAt)
+        XCTAssertEqual(news.summary, "One-line RSS description.")
+    }
+
+    func testNewsItemWithoutOptionalFieldsStillDecodes() {
+        let value: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("news"), "id": .string("news-bbc-2"),
+                    "payload": .object([
+                        "title": .string("Headline only"),
+                        "sourceName": .string("BBC News"),
+                        "url": .string("https://www.bbc.co.uk/news/other")
+                    ])
+                ])
+            ]),
+            "feedId": .string("week-summary")
+        ])
+        let page = FeedsPayloadDecoder.feedPage(from: value)
+        XCTAssertEqual(page.items.count, 1)
+        guard case .news(let news) = page.items[0].payload else {
+            return XCTFail("News item should decode as .news")
+        }
+        XCTAssertNil(news.imageURL)
+        XCTAssertNil(news.publishedAt)
+        XCTAssertNil(news.summary)
+    }
+
+    func testNewsItemMissingTitleOrURLIsDropped() {
+        let value: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("news"), "id": .string("news-no-url"),
+                    "payload": .object(["title": .string("No URL here")])
+                ]),
+                .object([
+                    "kind": .string("news"), "id": .string("news-no-title"),
+                    "payload": .object(["url": .string("https://www.bbc.co.uk/news/x")])
+                ]),
+                .object([
+                    "kind": .string("news"), "id": .string("news-bad-scheme"),
+                    "payload": .object([
+                        "title": .string("Bad scheme"),
+                        "url": .string("ftp://example.com/file")
+                    ])
+                ]),
+                .object([
+                    "kind": .string("news"), "id": .string("news-ok"),
+                    "payload": .object([
+                        "title": .string("Keeps the good one"),
+                        "sourceName": .string("BBC News"),
+                        "url": .string("https://www.bbc.co.uk/news/ok")
+                    ])
+                ])
+            ]),
+            "feedId": .string("week-summary")
+        ])
+        let page = FeedsPayloadDecoder.feedPage(from: value)
+        XCTAssertEqual(page.items.count, 1)
+        XCTAssertEqual(page.items[0].id, "news-ok")
+    }
+
+    func testFeedItemKindParsesNewsAndKeepsUnknownFallback() {
+        XCTAssertEqual(FeedItemKind(parsing: "news"), .news)
+        XCTAssertEqual(FeedItemKind(parsing: "NEWS"), .news)
+        XCTAssertEqual(FeedItemKind(parsing: "teleport"), .unknown)
+        XCTAssertEqual(FeedItemKind(parsing: nil), .unknown)
+    }
+
     func testLikeStateAndPinDecode() {
         let like: JSONValue = .object([
             "feedId": .string("for-you"), "liked": .bool(true), "likeCount": .number(4)

@@ -86,40 +86,47 @@ struct ModuleDetailV2View: View {
         }
         .sheet(isPresented: $confirmInstall) {
             Group {
-                ModulePermissionReviewSheet(
-                    moduleID: moduleID,
-                    localDevelopment: product?.betaClassification == "local-development",
-                    moduleName: product?.name ?? "Module",
-                    operation: isInstalled ? .update : .install,
-                    fromVersion: installedVersion,
-                    toVersion: app.catalogue.product(moduleID)?.latestVersion ?? installedVersion,
-                    permissions: reviewedPermissions,
-                    previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
-                    onConfirm: { plan in
-                        confirmInstall = false
-                        Task { await runInstall(approvedPlan: plan) }
-                    },
-                    onCancel: { confirmInstall = false }
-                )
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ModulePermissionReviewSheet(
+                        moduleID: moduleID,
+                        localDevelopment: product?.betaClassification == "local-development",
+                        moduleName: product?.name ?? "Module",
+                        operation: isInstalled ? .update : .install,
+                        fromVersion: installedVersion,
+                        toVersion: app.catalogue.product(moduleID)?.latestVersion ?? installedVersion,
+                        permissions: reviewedPermissions,
+                        previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
+                        onConfirm: { plan in
+                            confirmInstall = false
+                            Task { await runInstall(approvedPlan: plan) }
+                        },
+                        onCancel: { confirmInstall = false }
+                    )
+                }
+                }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $confirmRedownload) {
-            ModulePermissionReviewSheet(
-                moduleID: moduleID,
-                localDevelopment: false,
-                moduleName: product?.name ?? "Module",
-                operation: .download,
-                fromVersion: installedVersion,
-                toVersion: installedVersion,
-                permissions: reviewedPermissions,
-                previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
-                onConfirm: { plan in
-                    confirmRedownload = false
-                    Task { await runRedownload(approvedPlan: plan) }
-                },
-                onCancel: { confirmRedownload = false }
-            )
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                ModulePermissionReviewSheet(
+                    moduleID: moduleID,
+                    localDevelopment: false,
+                    moduleName: product?.name ?? "Module",
+                    operation: .download,
+                    fromVersion: installedVersion,
+                    toVersion: installedVersion,
+                    permissions: reviewedPermissions,
+                    previouslyGranted: Set(app.catalogue.reviewedGrants[moduleID] ?? []),
+                    onConfirm: { plan in
+                        confirmRedownload = false
+                        Task { await runRedownload(approvedPlan: plan) }
+                    },
+                    onCancel: { confirmRedownload = false }
+                )
+                }
+            .modulaSheetStyle()
         }
         .confirmationDialog("Uninstall \(product?.name ?? "module")?", isPresented: $confirmUninstall, titleVisibility: .visible) {
             Button("Uninstall", role: .destructive) { Task { await runUninstall(choice: .keepData) } }
@@ -131,7 +138,11 @@ struct ModuleDetailV2View: View {
             Text("Uninstall keeps this module’s data on your account, so reinstalling brings it back. Deleting data removes those records permanently and may ask you to confirm your password.")
         }
         .sheet(item: $stepUp) { context in
-            ModuleUninstallStepUpSheet(
+            Group {
+                // Shared-sheet step 4e: .content() (not .card) so the sheet
+                // grows to .large instead of clipping the Cancel/Confirm row;
+                ModulaSheet(sizing: .content(), title: "Confirm it’s you", background: .material) {
+                    ModuleUninstallStepUpSheet(
                 email: app.auth.account?.email ?? "",
                 moduleName: product?.name ?? "this module",
                 submit: { credential, isReprompt in
@@ -154,7 +165,9 @@ struct ModuleDetailV2View: View {
                 onFinished: { outcome in
                     handleUninstallOutcome(outcome, name: product?.name ?? "Module")
                 }
-            )
+                    )
+                }
+            }
         }
         .sheet(item: $versionTarget) { option in
             Group {
@@ -1277,8 +1290,6 @@ private struct ModulePermissionReviewSheet: View {
                 planError = error.localizedDescription
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("module.permission-review")
     }
 

@@ -771,21 +771,27 @@ struct PostCommentsView: View {
         }
         .accessibilityIdentifier(isSheet ? "post.comments.sheet" : "post.comments")
         .sheet(item: $assistantDraft) { draft in
-            MascotAssistantDraftSheet(
-                draft: draft,
-                onSend: { text in
-                    guard let store else { return }
-                    store.draft = text
-                    store.replyingTo = store.items.first { $0.id == draft.commentID }
-                    Task {
-                        _ = await store.send()
-                        assistantBrain.react(.celebrate)
-                    }
-                },
-                onDiscard: {
-                    assistantBrain.react(.shy)
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MascotAssistantDraftSheet(
+                        draft: draft,
+                        onSend: { text in
+                            guard let store else { return }
+                            store.draft = text
+                            store.replyingTo = store.items.first { $0.id == draft.commentID }
+                            Task {
+                                _ = await store.send()
+                                assistantBrain.react(.celebrate)
+                            }
+                        },
+                        onDiscard: {
+                            assistantBrain.react(.shy)
+                        }
+                    )
                 }
-            )
+            }
+            .modulaSheetStyle()
         }
         .onChange(of: store?.items.map(\.id) ?? []) { _, _ in
             guard let store else { return }
@@ -1748,14 +1754,12 @@ struct PostCommentsView: View {
                     }
                 )
                 .id("\(mediaPanelTab.rawValue)-\(stickerSection ?? "")")
+                .modulaFloatingMediaPanel()
                 .zIndex(1)
             }
         }
-        // Solid fill under the whole inset (composer + panel) so nothing from the
-        // comment list or the home feed peeks through the home-indicator zone.
-        .background {
-            if mediaPanelActive { canvas.ignoresSafeArea(edges: .bottom) }
-        }
+        // No solid fill behind the panel: it floats over the list like chat's, with the
+        // panel's own fill and the composer's own canvas backing covering the zone.
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaPanelActive)
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaStage)
         .gesture(

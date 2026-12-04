@@ -65,11 +65,16 @@ struct ChatPinnedMessagesBar: View {
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, 6)
             .sheet(isPresented: $showAll) {
-                ChatPinnedMessagesList(conversationID: conversationID) { id in
-                    showAll = false
-                    onJump(id)
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        ChatPinnedMessagesList(conversationID: conversationID) { id in
+                            showAll = false
+                            onJump(id)
+                        }
+                    }
                 }
-                .presentationDetents([.medium, .large])
+                .modulaSheetStyle()
             }
             .accessibilityIdentifier("messages.pinnedBar")
         }
@@ -406,7 +411,6 @@ struct MessageTextSelectionSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 }
 
@@ -473,10 +477,23 @@ struct ConversationExtrasPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: $selectingText) { item in MessageTextSelectionSheet(text: item.text) }
+            .sheet(item: $selectingText) { item in 
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MessageTextSelectionSheet(text: item.text)
+                    }
+                }
+                .modulaSheetStyle()
+            }
             .sheet(item: $sharingText) { item in
-                MessageActivitySheet(items: [item.text])
-                    .presentationDetents([.medium, .large])
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MessageActivitySheet(items: [item.text])
+                    }
+                }
+                .modulaSheetStyle()
             }
             .sheet(isPresented: $showSchedule) { ChatScheduleSheet(conversationID: conversationID) }
             .translationPresentation(isPresented: $showTranslate, text: translateText)
