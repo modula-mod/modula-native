@@ -298,6 +298,25 @@ final class InMailInboxUITests: XCTestCase {
         )
     }
 
+    /// A16: the empty state carries a Compose CTA that opens the composer.
+    /// Reached through search (fixture mode serves all threads regardless
+    /// of category, so a no-match search is the empty state — same path as
+    /// the scoped-copy test above).
+    func testEmptyStateComposeButtonOpensComposer() throws {
+        _ = try openInbox()
+        let search = app.textFields["Search In-Mail"]
+        XCTAssertTrue(search.waitForExistence(timeout: 30), "Search field missing")
+        search.tap()
+        search.typeText("zzzqqq")
+        let compose = app.buttons["inmail.empty.compose"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 10), "Empty state has no Compose CTA")
+        compose.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["inmail.compose"].waitForExistence(timeout: 10),
+            "Compose CTA did not open the composer"
+        )
+    }
+
     /// The reported flip, guarded: tapping Social must not empty the list
     /// or show the global clear copy when the category has threads.
     func testTappingSocialKeepsThreadsVisible() throws {

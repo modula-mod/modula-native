@@ -312,5 +312,10 @@ enum SpatialSheetMetrics {
 
     /// Quick and crisp, no bounce at rest; same curve as the sidebar so both sheets feel alike.
     static var settleSpring: Animation { .spring(duration: 0.3, bounce: 0) }
+    /// Softer entrance for the profile sheet (motion step 5): matches `modulaAppear`
+    /// (response 0.45, damping 0.85) so the sheet arrives as one surface instead of
+    /// a card shoved in. The settle spring stays crisp for gestures, the dock and
+    /// the sidebar.
+    static var sheetEntranceSpring: Animation { .spring(response: 0.45, dampingFraction: 0.85) }
     static var reduceMotionFade: Animation { .easeInOut(duration: 0.2) }
 }

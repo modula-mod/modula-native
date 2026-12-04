@@ -170,7 +170,17 @@ struct HomeView: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
-        .sheet(isPresented: $editingHome) { HomeSectionEditor(raw: $homeSectionsRaw).modulaSheetStyle() }
+        .sheet(isPresented: $editingHome) {
+            Group {
+                // Shared-sheet step 4c: the section list is scrollable, so
+                // .form ([.medium, .large]) is the honest sizing — the same
+                // detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    HomeSectionEditor(raw: $homeSectionsRaw)
+                }
+            }
+            .modulaSheetStyle()
+        }
         // Back online: a feed that failed (or is showing the offline warm page) refreshes itself.
         .onReceive(NotificationCenter.default.publisher(for: .modulaConnectivityRestored)) { _ in
             let failed: Bool = { if case .failed = app.home.state(for: mode).loadState { return true }; return false }()
@@ -568,9 +578,15 @@ struct HomeView: View {
         .padding(.vertical, 8)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
         .sheet(isPresented: $editingQuickActions) {
-            HomeQuickActionEditor(raw: $quickActionsRaw)
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 4c: the quick-actions list is greedy,
+                // so .content() could never measure it; .form keeps the
+                // same detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    HomeQuickActionEditor(raw: $quickActionsRaw)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -2362,8 +2378,6 @@ struct HomeSectionEditor: View {
                 raw = HomeSectionLayout.encode(value)
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("home.edit.sheet")
     }
 

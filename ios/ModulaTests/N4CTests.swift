@@ -2840,6 +2840,48 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.replyDrafts["t1"], "")
     }
 
+    /// A10: a reply appears at once as a queued optimistic message while
+    /// the POST is still in flight, then the server echo replaces it in
+    /// the same slot — never a duplicate, never a second append.
+    func testReplyAppendsOptimisticallyThenReplacesWithServerEcho() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 300_000_000
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        let sending = Task { await store.reply(to: "t1") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        // Still in flight, but the message is already visible, queued.
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.messages["t1"]?.first?.body, "Hi")
+        XCTAssertEqual(store.messages["t1"]?.first?.sendStatus, .queued)
+        XCTAssertTrue(store.messages["t1"]?.first?.isOwn ?? false)
+        await sending.value
+        // The echo took the optimistic row's slot: one message, server id.
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.messages["t1"]?.first?.id, "reply")
+        XCTAssertEqual(store.replyDrafts["t1"], "")
+    }
+
+    /// A10: on failure the optimistic row is removed again, so the failed
+    /// reply leaves no ghost message — the draft is restored, as before.
+    func testReplyFailureRemovesOptimisticMessage() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 300_000_000
+        fake.replyError = APIError.invalidResponse
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        let sending = Task { await store.reply(to: "t1") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        // The optimistic row is visible while the send is in flight…
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.messages["t1"]?.first?.sendStatus, .queued)
+        await sending.value
+        // …and gone once the send fails, with the draft back for retry.
+        XCTAssertEqual(store.messages["t1"]?.count ?? 0, 0)
+        XCTAssertEqual(store.replyDrafts["t1"], "Hi")
+        XCTAssertEqual(store.actionError, "Couldn't send message.")
+    }
+
     /// The in-flight guard is per thread: replies to different threads do
     /// not block each other.
     func testReplyToDifferentThreadsNotBlocked() async {
@@ -2998,6 +3040,8 @@ final class FakeInMailRepository: InMailRepository {
     func reply(thread: InMailThreadID, body: String) async throws -> InMailMessage {
         replyCalls += 1
         replyBodies.append(body)
+        // A10: the delay runs before the error, so a test can observe the
+        // optimistic row mid-flight even when the send is going to fail.
         // Wait before answering (and before throwing): a real failure takes
         // time, and tests need the in-flight window to type new text.
         if replyDelayNanoseconds > 0 { try? await Task.sleep(nanoseconds: replyDelayNanoseconds) }

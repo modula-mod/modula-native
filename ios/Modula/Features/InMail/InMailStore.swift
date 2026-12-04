@@ -567,6 +567,24 @@ final class InMailStore {
         // "did it register?" re-tap.
         replyDrafts[id] = ""
         HapticEngine.shared.play(.lightImpact)
+        // A10: optimistic append — the reply appears at once as a queued
+        // message (the thread view springs insertions in after its first
+        // load), and the server echo replaces it in the same slot. A
+        // failure removes it again and restores the draft, the pre-A10
+        // retry path — no ghost message is left behind.
+        let optimistic = InMailMessage(
+            id: "im-optimistic-\(UUID().uuidString)",
+            subject: nil,
+            body: text,
+            sender: MessagingFixtures.me,
+            createdAt: Date(),
+            isOwn: true,
+            hasFullBody: true,
+            sendStatus: .queued
+        )
+        var items = messages[id] ?? []
+        items.append(optimistic)
+        messages[id] = items
 #if DEBUG
         if Self.fixtureEnabled {
             // Fixture inbox has no network session: the reply lands locally
@@ -582,27 +600,35 @@ final class InMailStore {
                 hasFullBody: true,
                 sendStatus: .sent
             )
-            var items = messages[id] ?? []
-            items.append(message)
-            messages[id] = items
+            replaceOptimistic(optimistic, with: message, in: id)
             HapticEngine.shared.play(.success)
             return
         }
 #endif
         do {
             let message = try await repository.reply(thread: id, body: text)
-            var items = messages[id] ?? []
-            items.append(message)
-            messages[id] = items
+            replaceOptimistic(optimistic, with: message, in: id)
             HapticEngine.shared.play(.success)
         } catch {
             // Keep the text so the user can retry without retyping — but
             // only if the user hasn't typed something new mid-flight.
+            messages[id]?.removeAll { $0.id == optimistic.id }
             if (replyDrafts[id] ?? "").isEmpty {
                 replyDrafts[id] = text
             }
             actionError = "Couldn't send message."
             HapticEngine.shared.play(.failure)
+        }
+    }
+
+    /// Swaps an optimistic reply for the server echo in the same slot, so
+    /// the list never shows both (A10). If the optimistic row is gone (the
+    /// thread reloaded mid-flight), the echo appends instead.
+    private func replaceOptimistic(_ optimistic: InMailMessage, with message: InMailMessage, in id: InMailThreadID) {
+        if let index = messages[id]?.firstIndex(where: { $0.id == optimistic.id }) {
+            messages[id]?[index] = message
+        } else {
+            messages[id, default: []].append(message)
         }
     }
 
