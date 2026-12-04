@@ -11,82 +11,52 @@ struct PersonalisationSettingsHost: View {
     @AppStorage("settings.personalisation.captionSize") private var captionSize = "standard"
 
     var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(
-                    title: "Personalisation",
-                    subtitle: "How Modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
-                    symbol: "slider.horizontal.3"
-                )
-                SettingsSceneGraphic(style: .constellation)
-                SettingsGroup(title: "Destinations") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(
-                            title: "Recommendations",
-                            subtitle: "Suggested people and modules",
-                            symbol: "sparkles"
-                        ) { app.navigation.open(.settings(.personalisation(.recommendations))) }
-                        SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Stories",
-                            subtitle: "Auto-advance and viewing prefs",
-                            symbol: "circle.dashed"
-                        ) { app.navigation.open(.settings(.personalisation(.stories))) }
-                        SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Captions",
-                            subtitle: "Post caption density",
-                            symbol: "text.alignleft"
-                        ) { app.navigation.open(.settings(.personalisation(.captions))) }
-                    }
-                }
-                SettingsAPIFootnote(text: "Saved on this device only. Theme and Edge Picker options are in Appearance.")
-            }
-            .navigationTitle("Personalisation")
-            .navigationBarTitleDisplayMode(.inline)
-            .accessibilityIdentifier("settings.personalisation")
-        case .recommendations:
-            Form {
-                Section {
+        // M5: Recommendations / Stories / Captions are sections of this screen,
+        // not destinations — the child routes land here (aliases).
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Personalisation",
+                subtitle: "How Modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
+                symbol: "slider.horizontal.3"
+            )
+            SettingsSceneGraphic(style: .constellation)
+            SettingsGroup(title: "Recommendations", subtitle: "Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.") {
+                SettingsToggleCard {
                     Toggle("Suggested people", isOn: $suggestedPeople)
                     Toggle("Suggested modules", isOn: $moduleSuggestions)
-                } footer: {
-                    Text("Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.")
                 }
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Recommendations")
-            .navigationBarTitleDisplayMode(.inline)
-        case .stories:
-            Form {
-                Section {
+            .settingsAnchor("personalisation.recommendations")
+            SettingsGroup(title: "Stories", subtitle: "Saved on this device.") {
+                SettingsToggleCard {
                     Toggle("Auto-advance stories", isOn: $storyAutoAdvance)
-                } footer: {
-                    Text("Saved on this device.")
                 }
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Stories")
-            .navigationBarTitleDisplayMode(.inline)
-        case .captions:
-            Form {
-                Section {
-                    Picker("Size", selection: $captionSize) {
+            .settingsAnchor("personalisation.stories")
+            SettingsGroup(title: "Captions", subtitle: "Changes post text size, line spacing and how much shows before “Show more”.") {
+                SettingsToggleCard {
+                    Picker("Caption density", selection: $captionSize) {
                         Text("Compact").tag("compact")
                         Text("Standard").tag("standard")
                         Text("Comfortable").tag("comfortable")
                     }
                     .pickerStyle(.inline)
-                } header: {
-                    Text("Caption density")
-                } footer: {
-                    Text("Changes post text size, line spacing and how much shows before “Show more”.")
                 }
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Captions")
-            .navigationBarTitleDisplayMode(.inline)
+            .settingsAnchor("personalisation.captions")
+            SettingsAPIFootnote(text: "Saved on this device only. Theme and Edge Picker options are in Appearance.")
+        }
+        .navigationTitle("Personalisation")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.personalisation")
+        .task(id: route) {
+            // Child routes are aliases: land on their section of this screen.
+            switch route {
+            case .recommendations: app.navigation.settingsFocusAnchor = "personalisation.recommendations"
+            case .stories: app.navigation.settingsFocusAnchor = "personalisation.stories"
+            case .captions: app.navigation.settingsFocusAnchor = "personalisation.captions"
+            case .root: break
+            }
         }
     }
 }
@@ -307,35 +277,30 @@ struct FeedSettingsHost: View {
     }
 }
 
-struct BatterySettingsHost: View {
-    let route: BatterySettingsRoute
-    @AppStorage("settings.battery.dataSaver") private var dataSaver = false
-    @AppStorage("settings.battery.reduceMotionExtra") private var reduceMotionExtra = false
-    @AppStorage("settings.battery.pauseAutoplayOnLowPower") private var pauseAutoplay = true
+// MARK: - Calls (§11.3, Step I)
+//
+// The four call rows used to live inside Appearance — wrong home. One screen
+// under Notifications & Communication, same rows, no function dropped.
+// (The old BatterySettingsHost lived here; Battery & Network merged into
+// BatteryNetworkSettingsPage, reached from the destination switch.)
 
+struct CallsSettingsPage: View {
     var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(
-                    title: "Battery & Data",
-                    subtitle: "Keep Modula light when power or cellular is constrained.",
-                    symbol: "battery.100.bolt"
-                )
-                BatteryDataGraphic(dataSaver: dataSaver, pauseAutoplay: pauseAutoplay)
-                SettingsToggleCard {
-                    Toggle("Data saver", isOn: $dataSaver)
-                        .settingsAnchor("battery.dataSaver")
-                    Toggle("Pause autoplay in Low Power Mode", isOn: $pauseAutoplay)
-                        .settingsAnchor("battery.lowPower")
-                    Toggle("Extra motion reduction", isOn: $reduceMotionExtra)
-                        .settingsAnchor("battery.motion")
-                }
-                SettingsAPIFootnote(text: "Data saver stops feed videos downloading on their own, stops autoplay on cellular, skips chat link previews and uploads smaller photos. Extra motion reduction calms animations and Metal effects across Modula, like Reduce Motion. Low Power Mode and Low Data Mode are set in iOS Settings.")
-            }
-            .navigationTitle("Battery & Data")
-            .navigationBarTitleDisplayMode(.inline)
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Calls",
+                subtitle: "Your Modula call ID, number, and call preferences.",
+                symbol: "phone"
+            )
+            CallIDSettingsRow()
+            CallsPreferencesRow()
+            ModulaNumberSettingsRow()
+            ConnectPhoneNumbersRow()
+            SettingsAPIFootnote(text: "A Modula call ID is an app ID, not a phone number — it never reaches the phone network.")
         }
+        .navigationTitle("Calls")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.calls")
     }
 }
 
@@ -516,7 +481,6 @@ struct ChatsSettingsHost: View {
     @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
     @State private var showsQuickReplies = false
     @State private var browserExtensions = ModulaBrowserExtensions.shared
-    @State private var showsBrowserExtensions = false
 
     var body: some View {
         switch route {
@@ -557,6 +521,10 @@ struct ChatsSettingsHost: View {
                                          symbol: "pin.circle", isOn: $pinnedAsGrid)
                         .accessibilityIdentifier("settings.chats.pinnedGrid")
                 }
+                // §11.4: the default chat wallpaper lives here now, not in Appearance.
+                SettingsGroup(title: "Chat wallpaper", subtitle: "Default background for your chats. A single conversation can still pick its own from inside the chat.") {
+                    ChatWallpaperSettingsRow()
+                }
                 SettingsAPIFootnote(text: "These change how chats look and behave on this iPhone.")
             }
             .navigationTitle("Chats")
@@ -594,13 +562,10 @@ struct ChatsSettingsHost: View {
                         Toggle("Keep browsing data", isOn: $keepBrowsingData)
                             .accessibilityIdentifier("settings.links.keepBrowsingData")
                         if browserExtensions.enabled {
-                            Button("Browser extensions") { showsBrowserExtensions = true }
+                            // §11.2: extension management lives on Modules —
+                            // this button is a link there, not a second home.
+                            Button("Browser extensions") { app.navigation.open(.settings(.modules(.root))) }
                                 .accessibilityIdentifier("settings.links.extensions")
-                                .sheet(isPresented: $showsBrowserExtensions) {
-                                    ModulaBrowserExtensionsView()
-                                        .presentationDetents([.medium, .large])
-                                        .modulaSheetStyle()
-                                }
                         }
                         Button("Clear browsing data", role: .destructive) {
                             Task {

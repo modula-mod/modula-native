@@ -814,9 +814,6 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage("settings.sharing.copyAsLink") private var copyAsLink = false
     @AppStorage("settings.photos.autoSaveStories") private var autoSaveStories = false
     @AppStorage("settings.photos.limitedLibraryHint") private var limitedHint = true
-    @AppStorage("settings.focus.hideBadges") private var hideBadges = false
-    @AppStorage("settings.focus.dimActivity") private var dimActivity = true
-    @AppStorage("settings.focus.allowMentions") private var allowMentions = true
 
     var body: some View {
         SettingsScrollCanvas {
@@ -830,11 +827,13 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps)
             }
+            .settingsAnchor("behaviour.typing")
             SettingsGroup(title: "Search") {
                 SettingsTileToggle(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules)
                 SettingsDivider()
                 SettingsTileToggle(title: "Show people first", symbol: "person.2.fill", isOn: $peopleFirst)
             }
+            .settingsAnchor("behaviour.search")
             SettingsGroup(title: "Sharing") {
                 SettingsTileToggle(title: "Use the system share sheet", symbol: "square.and.arrow.up", isOn: $preferNative).settingsAnchor("sharing.sheet")
                 SettingsDivider()
@@ -842,18 +841,13 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsDivider()
                 SettingsTileToggle(title: "Copy link instead of opening sheet", symbol: "link", isOn: $copyAsLink)
             }
+            .settingsAnchor("behaviour.sharing")
             SettingsGroup(title: "Photos") {
                 SettingsTileToggle(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories)
                 SettingsDivider()
                 SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint)
             }
-            SettingsGroup(title: "During iOS Focus") {
-                SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges)
-                SettingsDivider()
-                SettingsTileToggle(title: "Dim Activity", symbol: "moon.stars.fill", isOn: $dimActivity).settingsAnchor("focus.dimActivity")
-                SettingsDivider()
-                SettingsTileToggle(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $allowMentions)
-            }
+            .settingsAnchor("behaviour.photos")
         }
         .navigationTitle("Gestures, Typing & Sharing")
         .navigationBarTitleDisplayMode(.inline)
@@ -916,6 +910,22 @@ struct PrivacySafetySettingsPage: View {
                 SettingsDivider()
                 SettingsTileRow(title: "Make a Privacy Request", symbol: "hand.raised.fill") { app.navigation.open(.settings(.help(.contact))) }
             }
+            // M1: the old Security Center folds in here. Passkeys and the
+            // recovery / two-factor / Apple flows keep their own detail screen
+            // (their step-up and sheet state needs it) — one tap in, from this
+            // section — while App Lock, Password and Sessions live on this page.
+            SettingsGroup(title: "Sign-in & security", subtitle: "How you prove it’s you when you sign in somewhere new.") {
+                SettingsTileRow(title: "Passkeys", subtitle: "Sign in with Face ID instead of a password", symbol: "person.badge.key") { app.navigation.open(.settings(.passkeys(.root))) }
+                SettingsDivider()
+                SettingsTileRow(title: "Recovery codes & two-factor", subtitle: "Authenticator app, recovery codes, Sign in with Apple", symbol: "key.horizontal") { app.navigation.open(.settings(.privacy(.securityDetail))) }
+                SettingsDivider()
+                SettingsTileRow(title: "Password", value: "Reset by email", symbol: "key") { app.navigation.open(.settings(.account(.password))) }
+            }
+            .settingsAnchor("privacy.security")
+            SettingsGroup(title: "Devices & sessions", subtitle: "Where this account is signed in.") {
+                SettingsTileRow(title: "Sessions", subtitle: "Devices signed into this account", symbol: "laptopcomputer.and.iphone") { app.navigation.open(.settings(.account(.sessions))) }
+            }
+            .settingsAnchor("privacy.sessions")
             SettingsGroup(title: "Security", subtitle: "App Lock protects the signed-in app on this device. It doesn’t replace account login.") {
                 SettingsTileToggle(title: "App Lock", symbol: "lock.fill", isOn: Binding(
                     get: { lock.enabled },
@@ -929,6 +939,7 @@ struct PrivacySafetySettingsPage: View {
                     }
                 ))
                 .accessibilityIdentifier("settings.applock.enable")
+                .settingsAnchor("privacy.appLock")
                 if lock.enabled, lock.isSlideOnly {
                     SettingsDivider()
                     Label("Slide to unlock is a privacy screen, not security: anyone holding your phone can open Modula. Add a passcode for real protection.", systemImage: "hand.draw")
@@ -984,6 +995,7 @@ struct PrivacySafetySettingsPage: View {
                     set: { lock.setBiometricsEnabled($0) }
                 ))
                 .disabled(!lock.biometricAvailability.isUsable)
+                .settingsAnchor("privacy.biometrics")
                 SettingsDivider()
                 SettingsTileToggle(title: "Hide in App Switcher", symbol: "eye.slash.fill", isOn: Binding(
                     get: { lock.settings.hideInAppSwitcher },
@@ -1046,11 +1058,6 @@ struct PrivacySafetySettingsPage: View {
                     SettingsTileToggle(title: "Lock Haptics", symbol: "iphone.radiowaves.left.and.right", isOn: Binding(
                         get: { lock.settings.hapticsEnabled }, set: { lock.setHapticsEnabled($0) }))
                 }
-            }
-            SettingsGroup(title: "Account security") {
-                SettingsTileRow(title: "Password", value: "Reset by email", symbol: "key") { app.navigation.open(.settings(.account(.password))) }
-                SettingsDivider()
-                SettingsTileRow(title: "Sessions", symbol: "laptopcomputer.and.iphone") { app.navigation.open(.settings(.account(.sessions))) }
             }
             if lock.enabled, !lock.isSlideOnly {
                 Button("Forgot Passcode? Sign Out and Reset App Lock", role: .destructive) { confirmSignOutReset = true }
