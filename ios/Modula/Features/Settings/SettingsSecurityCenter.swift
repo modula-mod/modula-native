@@ -207,7 +207,10 @@ struct SettingsSecurityCenter: View {
         }
         .sheet(item: $stepUpRetry) { retry in
             Group {
-                PasswordStepUpSheet(reason: retry.reason) { Task { await retry.action() } }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    PasswordStepUpSheet(reason: retry.reason) { Task { await retry.action() } }
+                }
             }
             .modulaSheetStyle()
         }

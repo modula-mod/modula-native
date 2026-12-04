@@ -597,9 +597,13 @@ struct ChatsSettingsHost: View {
                             Button("Browser extensions") { showsBrowserExtensions = true }
                                 .accessibilityIdentifier("settings.links.extensions")
                                 .sheet(isPresented: $showsBrowserExtensions) {
-                                    ModulaBrowserExtensionsView()
-                                        .presentationDetents([.medium, .large])
-                                        .modulaSheetStyle()
+                                    Group {
+                                        // Shared-sheet step 5.
+                                        ModulaSheet(sizing: .form) {
+                                            ModulaBrowserExtensionsView()
+                                        }
+                                    }
+                                    .modulaSheetStyle()
                                 }
                         }
                         Button("Clear browsing data", role: .destructive) {
