@@ -109,14 +109,14 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
     /// "Your In-Mail is clear". A selected category, folder, flag or search
     /// gets its own copy, so an empty Social tab never claims the whole
     /// In-Mail is clear (list bug 2026-12-02: tapping Social showed the
-    /// global copy even though Primary still had threads).
-    static func emptyCopy(for filter: InMailListFilter, query: String, customFolderName: String? = nil) -> (title: String, message: String)? {
+    /// global copy even though Primary still had threads). Flags beat the
+    /// folder (Sent + Important says "No important mail"); a custom folder
+    /// names itself from `folders`, falling back to "Folder" when it no
+    /// longer resolves, instead of the global copy.
+    static func emptyCopy(for filter: InMailListFilter, query: String, folders: [InMailFolder] = []) -> (title: String, message: String)? {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty {
             return ("No matches", "Nothing in In-Mail matches that search.")
-        }
-        if case .system(.sent) = filter.folder {
-            return ("No sent mail yet", "Mail you send will show up here.")
         }
         if filter.importantOnly {
             return ("No important mail", "Mark a message as Important to find it here.")
@@ -127,11 +127,14 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
             }
             return ("All caught up", "No unread mail in this view.")
         }
+        if case .system(.sent) = filter.folder {
+            return ("No sent mail yet", "Mail you send will show up here.")
+        }
         if filter.folder.isInbox, let category = filter.category, category != .primary {
             return ("Nothing in \(category.title)", "No mail in this category yet.")
         }
-        if case .custom = filter.folder, let name = customFolderName {
-            return ("\(name) is empty", "Move mail here to find it later.")
+        if case .custom = filter.folder {
+            return ("\(filter.folder.title(folders: folders)) is empty", "Move mail here to find it later.")
         }
         return nil
     }

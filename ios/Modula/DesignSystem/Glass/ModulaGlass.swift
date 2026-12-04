@@ -179,7 +179,10 @@ struct ModulaGlassSendButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .disabled(!ready && !busy)
+        // Busy means a send is already in flight: the spinner shows and
+        // the button takes no more taps (a tap here used to re-fire
+        // `action` while the first send was still running).
+        .disabled(!ready || busy)
         .animation(.snappy(duration: 0.18), value: active)
         .accessibilityLabel(busy ? "Sending" : title)
     }

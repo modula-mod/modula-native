@@ -2284,6 +2284,22 @@ final class InMailDomainTests: XCTestCase {
             InMailListFilter.emptyCopy(for: InMailListFilter(importantOnly: true), query: "")?.title,
             "No important mail"
         )
+        // Flags beat the folder: Sent + Important says "No important mail",
+        // Sent + Unread says "All caught up" — Sent no longer wins.
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(folder: .system(.sent), importantOnly: true), query: "")?.title,
+            "No important mail"
+        )
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(folder: .system(.sent), unreadOnly: true), query: "")?.title,
+            "All caught up"
+        )
+        // A whitespace-only query is no query: it falls through to the
+        // filter copy instead of "No matches".
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(category: .social), query: "   ")?.title,
+            "Nothing in Social"
+        )
         // Unread-only, with and without a category.
         XCTAssertEqual(
             InMailListFilter.emptyCopy(for: InMailListFilter(unreadOnly: true), query: "")?.title,
@@ -2298,12 +2314,16 @@ final class InMailDomainTests: XCTestCase {
             InMailListFilter.emptyCopy(for: InMailListFilter(category: .social), query: "zzzqqq")?.title,
             "No matches"
         )
-        // A custom folder names itself; without a name it falls back to nil.
+        // A custom folder names itself from the folders list; one that no
+        // longer resolves falls back to "Folder", not the global copy.
         XCTAssertEqual(
-            InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("f-1"), category: nil), query: "", customFolderName: "Work")?.title,
+            InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("folder-work"), category: nil), query: "", folders: InMailFixtures.folders.folders)?.title,
             "Work is empty"
         )
-        XCTAssertNil(InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("f-1"), category: nil), query: ""))
+        XCTAssertEqual(
+            InMailListFilter.emptyCopy(for: InMailListFilter(folder: .custom("gone"), category: nil), query: "", folders: InMailFixtures.folders.folders)?.title,
+            "Folder is empty"
+        )
     }
 
     // MARK: - A11 local search (subject/sender/preview + loaded bodies)
@@ -2820,6 +2840,48 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.replyDrafts["t1"], "")
     }
 
+    /// A10: a reply appears at once as a queued optimistic message while
+    /// the POST is still in flight, then the server echo replaces it in
+    /// the same slot — never a duplicate, never a second append.
+    func testReplyAppendsOptimisticallyThenReplacesWithServerEcho() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 300_000_000
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        let sending = Task { await store.reply(to: "t1") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        // Still in flight, but the message is already visible, queued.
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.messages["t1"]?.first?.body, "Hi")
+        XCTAssertEqual(store.messages["t1"]?.first?.sendStatus, .queued)
+        XCTAssertTrue(store.messages["t1"]?.first?.isOwn ?? false)
+        await sending.value
+        // The echo took the optimistic row's slot: one message, server id.
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.messages["t1"]?.first?.id, "reply")
+        XCTAssertEqual(store.replyDrafts["t1"], "")
+    }
+
+    /// A10: on failure the optimistic row is removed again, so the failed
+    /// reply leaves no ghost message — the draft is restored, as before.
+    func testReplyFailureRemovesOptimisticMessage() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 300_000_000
+        fake.replyError = APIError.invalidResponse
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        let sending = Task { await store.reply(to: "t1") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        // The optimistic row is visible while the send is in flight…
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.messages["t1"]?.first?.sendStatus, .queued)
+        await sending.value
+        // …and gone once the send fails, with the draft back for retry.
+        XCTAssertEqual(store.messages["t1"]?.count ?? 0, 0)
+        XCTAssertEqual(store.replyDrafts["t1"], "Hi")
+        XCTAssertEqual(store.actionError, "Couldn't send message.")
+    }
+
     /// The in-flight guard is per thread: replies to different threads do
     /// not block each other.
     func testReplyToDifferentThreadsNotBlocked() async {
@@ -2855,6 +2917,51 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(fake.replyCalls, 2)
         XCTAssertEqual(store.messages["t1"]?.count, 1)
         XCTAssertEqual(store.replyDrafts["t1"], "")
+    }
+
+    /// The three duplicate-send protections together: while a reply is in
+    /// flight the store reports it (the composer binds `sending:` to this,
+    /// so its send button disables and shows a spinner), a second submit
+    /// is a no-op at the store, and exactly one POST goes out.
+    func testReplyCombinedGuardsBlockDuplicateSubmission() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 300_000_000
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        let first = Task { await store.reply(to: "t1") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        // The composer button reads this: sending disables it.
+        XCTAssertTrue(store.isReplying(to: "t1"))
+        XCTAssertFalse(ModulaComposerState(text: "Hi", isEnabled: true, isSending: true).canSend)
+        // Second tap while the first is still in flight: no second POST.
+        await store.reply(to: "t1")
+        await first.value
+        XCTAssertFalse(store.isReplying(to: "t1"))
+        XCTAssertEqual(fake.replyCalls, 1)
+        XCTAssertEqual(fake.replyBodies, ["Hi"])
+        XCTAssertEqual(store.messages["t1"]?.count, 1)
+        XCTAssertEqual(store.replyDrafts["t1"], "")
+    }
+
+    /// A failed reply keeps text typed mid-flight instead of restoring the
+    /// old draft over it (the NB1 branch: the draft is non-empty when the
+    /// send fails, so the restore is skipped).
+    func testReplyFailureKeepsTextTypedMidFlight() async {
+        let fake = FakeInMailRepository()
+        fake.replyDelayNanoseconds = 300_000_000
+        fake.replyError = APIError.invalidResponse
+        let store = InMailStore(repository: fake)
+        store.replyDrafts["t1"] = "Hi"
+        let first = Task { await store.reply(to: "t1") }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(store.isReplying(to: "t1"))
+        // The user types something new while the send is failing.
+        store.replyDrafts["t1"] = "Hi — plus more"
+        await first.value
+        XCTAssertFalse(store.isReplying(to: "t1"))
+        XCTAssertEqual(store.replyDrafts["t1"], "Hi — plus more")
+        XCTAssertEqual(store.messages["t1"]?.count ?? 0, 0)
+        XCTAssertEqual(store.actionError, "Couldn't send message.")
     }
 
     func testExternalDraftPersistsFields() {
@@ -2933,8 +3040,12 @@ final class FakeInMailRepository: InMailRepository {
     func reply(thread: InMailThreadID, body: String) async throws -> InMailMessage {
         replyCalls += 1
         replyBodies.append(body)
-        if let replyError { throw replyError }
+        // A10: the delay runs before the error, so a test can observe the
+        // optimistic row mid-flight even when the send is going to fail.
+        // Wait before answering (and before throwing): a real failure takes
+        // time, and tests need the in-flight window to type new text.
         if replyDelayNanoseconds > 0 { try? await Task.sleep(nanoseconds: replyDelayNanoseconds) }
+        if let replyError { throw replyError }
         return InMailMessage(id: "reply", subject: nil, body: body, sender: MessagingFixtures.me, createdAt: Date(), isOwn: true)
     }
 
@@ -2994,6 +3105,99 @@ final class FakeInMailRepository: InMailRepository {
         if let foldersError { throw foldersError }
         lastImportant = (thread: id, important: important)
         return important
+    }
+}
+
+@MainActor
+/// The reply POST carries one Idempotency-Key per submit (server dedup,
+/// PR #316): a key is present, it is a UUID, and two submits get
+/// different keys.
+final class InMailReplyIdempotencyTests: XCTestCase {
+    private final class KeyCaptureProtocol: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, String))?
+        nonisolated(unsafe) static var capturedKeys: [String] = []
+        nonisolated(unsafe) static var capturedPaths: [String] = []
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            guard let handler = Self.handler else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                return
+            }
+            if let key = request.value(forHTTPHeaderField: "Idempotency-Key") {
+                Self.capturedKeys.append(key)
+            }
+            Self.capturedPaths.append("\(request.httpMethod ?? "") \(request.url?.path ?? "")")
+            let (status, body) = handler(request)
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: status, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
+    }
+
+    private static func tokens(_ n: Int) -> String {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let access = f.string(from: Date().addingTimeInterval(15 * 60))
+        let refresh = f.string(from: Date().addingTimeInterval(30 * 86_400))
+        return #"{"ok":true,"data":{"accessToken":"access-\#(n)","refreshToken":"refresh-\#(n)","sessionId":"s","accessExpiresAt":"\#(access)","refreshExpiresAt":"\#(refresh)"}}"#
+    }
+
+    private func makeClient() -> GreenfieldClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [KeyCaptureProtocol.self]
+        KeyCaptureProtocol.handler = { request in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case ("POST", "/v1/sessions"):
+                return (201, Self.tokens(1))
+            case ("GET", "/v1/accounts/me"):
+                return (200, #"{"ok":true,"data":{"accountId":"acct-1","primaryHandle":"me","status":"active"}}"#)
+            case ("POST", "/v1/in-mail/t1/replies"):
+                let posted = ((try? JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])?["body"] as? String) ?? "Hi"
+                let payload: [String: Any] = ["ok": true, "data": ["message": ["id": "m1", "body": posted]]]
+                let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+                return (200, String(decoding: data, as: UTF8.self))
+            default:
+                return (404, "{}")
+            }
+        }
+        KeyCaptureProtocol.capturedKeys = []
+        KeyCaptureProtocol.capturedPaths = []
+        return GreenfieldClient(
+            baseURL: URL(string: "https://reply-key-test-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: config)
+        )
+    }
+
+    override func tearDown() {
+        KeyCaptureProtocol.handler = nil
+        KeyCaptureProtocol.capturedKeys = []
+        KeyCaptureProtocol.capturedPaths = []
+        super.tearDown()
+    }
+
+    func testReplyPostCarriesOneIdempotencyKeyPerSubmit() async throws {
+        let client = makeClient()
+        _ = try await client.signIn(email: "a@b.c", password: "pw")
+        let repository = GreenfieldInMailRepository(client: client)
+        let first = try await repository.reply(thread: "t1", body: "Hi")
+        XCTAssertEqual(first.body, "Hi")
+        let second = try await repository.reply(thread: "t1", body: "Hi again")
+        XCTAssertEqual(second.body, "Hi again")
+        let keys = KeyCaptureProtocol.capturedKeys
+        XCTAssertEqual(keys.count, 2, "Each submit must carry its own key; got paths: \(KeyCaptureProtocol.capturedPaths)")
+        XCTAssertNotEqual(keys[0], keys[1], "Two submits must not reuse one key")
+        for key in keys {
+            XCTAssertNotNil(UUID(uuidString: key), "Idempotency-Key is not a UUID: \(key)")
+        }
+        XCTAssertEqual(KeyCaptureProtocol.capturedPaths.filter { $0 == "POST /v1/in-mail/t1/replies" }.count, 2)
     }
 }
 
