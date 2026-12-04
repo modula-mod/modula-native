@@ -2602,8 +2602,8 @@ struct ConversationView: View {
                     }
                     .modulaSheetStyle()
                 }
-                .transition(.opacity)
             }
+            .transition(.opacity)
         }
         }
         .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
@@ -3941,6 +3941,7 @@ struct MessageBubble: View {
                             showRead: app.messaging.capabilities.readReceipts && ModulaPreferences.chatShowReadReceipts,
                             accent: Color.primary
                         )
+                        .id(message.delivery)
                         .onTapGesture {
                             if app.messaging.capabilities.groupReadReceipts, message.isOwn, !message.id.hasPrefix("local-") {
                                 onAction(.init(id: "receipts", title: "Seen by"))
