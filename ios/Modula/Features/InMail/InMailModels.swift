@@ -208,6 +208,81 @@ struct InMailThreadFolderState: Sendable, Equatable {
     var trashedAt: Date?
 }
 
+// MARK: - Mail identity (A9)
+//
+// The account's own Modula mailbox: `GET /v1/accounts/me/modula-mail`
+// (`MailIdentitySummary` in the API's `identity-service.ts`). The native
+// app shows the user's own @modula.digital address nowhere in In-Mail
+// today; this is the data behind the Account section in More.
+// The endpoint returns `null` (no identity yet) instead of an object.
+// `quotaBytes`/`storageUsedBytes` are null in practice (provisioning
+// inserts null) — shown only when both are present. The DTO carries no
+// display name, so none is shown.
+
+/// Forwarding state of the account's Modula mailbox.
+struct InMailMailForwarding: Hashable, Sendable, Equatable {
+    var enabled: Bool
+    var destination: String?
+    var keepLocalCopy: Bool
+}
+
+/// `MailIdentityState` from the API (`identity-service.ts`).
+enum InMailMailIdentityStatus: String, Hashable, Sendable {
+    case pending, queued, provisioning, active, suspended, released, failed
+    case adoptionRequired = "adoption_required"
+
+    /// User-facing label. Provisioning states read as one "Setting up" —
+    /// the distinction between pending/queued/provisioning is server
+    /// bookkeeping, not something the user acts on.
+    var label: String {
+        switch self {
+        case .pending, .queued, .provisioning: "Setting up"
+        case .active: "Active"
+        case .suspended: "Suspended"
+        case .released: "Released"
+        case .failed: "Couldn't be set up"
+        case .adoptionRequired: "Needs attention"
+        }
+    }
+}
+
+/// The account's own Modula mailbox identity (`MailIdentitySummary`).
+struct InMailMailIdentity: Hashable, Sendable, Equatable {
+    let id: String
+    let address: String
+    let localPart: String
+    let domain: String
+    let status: InMailMailIdentityStatus
+    let provider: String?
+    let providerReference: String?
+    let forwarding: InMailMailForwarding
+    let quotaBytes: Int?
+    let storageUsedBytes: Int?
+    let requiresOperatorAdoption: Bool
+    let activatedAt: Date?
+    let updatedAt: Date
+
+    /// "1 GB of 5 GB used" — nil unless both numbers are present, so a
+    /// null quota (the provisioning default) shows no storage row at all
+    /// instead of a misleading "0 of 0".
+    var storageSummary: String? {
+        guard let used = storageUsedBytes, let quota = quotaBytes, quota > 0 else { return nil }
+        let usedText = ByteCountFormatter.string(fromByteCount: Int64(used), countStyle: .file)
+        let quotaText = ByteCountFormatter.string(fromByteCount: Int64(quota), countStyle: .file)
+        return "\(usedText) of \(quotaText) used"
+    }
+
+    /// One line for the forwarding row: off, on with its destination, or
+    /// on with no destination recorded.
+    var forwardingSummary: String {
+        guard forwarding.enabled else { return "Forwarding off" }
+        if let destination = forwarding.destination, !destination.isEmpty {
+            return "Forwards to \(destination)" + (forwarding.keepLocalCopy ? " · keeps a copy" : "")
+        }
+        return "Forwarding on"
+    }
+}
+
 // MARK: - External mail (server Phase 4 PR 5 read DTOs)
 //
 // Inbound mail has no actor: `sender_actor_id` is NULL and the sender is an
@@ -534,6 +609,10 @@ struct InMailBackendCapabilities: Sendable, Equatable {
         static let compose = "/v1/in-mail"
         static func reply(_ id: String) -> String { "/v1/in-mail/\(escape(id))/replies" }
         static let folders = "/v1/in-mail/folders"
+        /// The account's own Modula mailbox identity (A9). No list/thread
+        /// capability gate: the route is account-scoped, not In-Mail-list
+        /// scoped, and a null body means "no mailbox yet".
+        static let mailIdentity = "/v1/accounts/me/modula-mail"
         static func folder(_ id: String) -> String { "/v1/in-mail/folders/\(escape(id))" }
         static func move(_ id: String) -> String { "/v1/in-mail/\(escape(id))/move" }
         static func important(_ id: String) -> String { "/v1/in-mail/\(escape(id))/important" }
@@ -666,6 +745,38 @@ enum InMailPayloadDecoder {
             category: value["category"]?.string.flatMap(InMailCategory.init(rawValue:)),
             important: value["important"]?.bool ?? false,
             trashedAt: value["trashedAt"]?.string.flatMap(MessagingPayloadDecoder.decodeDate)
+        )
+    }
+
+    /// `MailIdentitySummary` (`identity-service.ts:18-36`, serialized
+    /// `:507-529`). Nil for a null payload (no identity yet) and for a
+    /// payload with no usable id/address — never fatal. `forwarding`
+    /// defaults to off when absent; unknown `status` values read as
+    /// pending rather than dropping the whole identity.
+    static func mailIdentity(_ value: JSONValue) -> InMailMailIdentity? {
+        if value == .null { return nil }
+        let identity = value["identity"] ?? value
+        guard let id = identity["mailIdentityId"]?.string ?? identity["id"]?.string,
+              let address = identity["address"]?.string else { return nil }
+        let forwarding = identity["forwarding"]
+        return InMailMailIdentity(
+            id: id,
+            address: address,
+            localPart: identity["localPart"]?.string ?? "",
+            domain: identity["domain"]?.string ?? "",
+            status: identity["status"]?.string.flatMap(InMailMailIdentityStatus.init(rawValue:)) ?? .pending,
+            provider: identity["provider"]?.string,
+            providerReference: identity["providerReference"]?.string,
+            forwarding: InMailMailForwarding(
+                enabled: forwarding?["enabled"]?.bool ?? false,
+                destination: forwarding?["destination"]?.string,
+                keepLocalCopy: forwarding?["keepLocalCopy"]?.bool ?? false
+            ),
+            quotaBytes: identity["quotaBytes"]?.int,
+            storageUsedBytes: identity["storageUsedBytes"]?.int,
+            requiresOperatorAdoption: identity["requiresOperatorAdoption"]?.bool ?? false,
+            activatedAt: identity["activatedAt"]?.string.flatMap(MessagingPayloadDecoder.decodeDate),
+            updatedAt: MessagingPayloadDecoder.decodeDate(identity["updatedAt"]?.string) ?? Date()
         )
     }
 
@@ -884,4 +995,23 @@ enum InMailFixtures {
     }
 
     static let newDraft = InMailDraft(toHandle: "sophia.chen", subject: "", body: "")
+
+    /// DEBUG fixture identity (A9): an active mailbox with forwarding off
+    /// and a 5 GB quota, so the Account section in More has something to
+    /// render under `--uitest-inmail-fixture`.
+    static let mailIdentity = InMailMailIdentity(
+        id: "mail-identity-fixture",
+        address: "you@modula.digital",
+        localPart: "you",
+        domain: "modula.digital",
+        status: .active,
+        provider: nil,
+        providerReference: nil,
+        forwarding: InMailMailForwarding(enabled: false, destination: nil, keepLocalCopy: false),
+        quotaBytes: 5_368_709_120,
+        storageUsedBytes: 1_073_741_824,
+        requiresOperatorAdoption: false,
+        activatedAt: now.addingTimeInterval(-86_400 * 30),
+        updatedAt: now
+    )
 }
