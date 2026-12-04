@@ -2710,6 +2710,39 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.mailIdentityState, .failed("Couldn't load account info."))
     }
 
+    // MARK: A15 — composer From line Send gate
+
+    func testSendIdentityReadyWhenLoaded() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentity = InMailFixtures.mailIdentity
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentityIfNeeded()
+        XCTAssertTrue(store.hasSendIdentity)
+    }
+
+    func testSendIdentityNotReadyWhenNoMailbox() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentity = nil
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentity()
+        XCTAssertFalse(store.hasSendIdentity)
+    }
+
+    func testSendIdentityNotReadyWhenLoadFails() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentityError = APIError.invalidResponse
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentity()
+        XCTAssertFalse(store.hasSendIdentity)
+    }
+
+    func testSendIdentityNotReadyBeforeLoad() {
+        let fake = FakeInMailRepository()
+        fake.mailIdentity = InMailFixtures.mailIdentity
+        let store = InMailStore(repository: fake)
+        XCTAssertFalse(store.hasSendIdentity)
+    }
+
     // MARK: External mail (server Phase 4 PR 5 read DTOs)
 
     func testExternalMessageDecoding() {

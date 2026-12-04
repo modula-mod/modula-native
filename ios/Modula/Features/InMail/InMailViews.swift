@@ -1253,6 +1253,38 @@ struct InMailComposer: View {
         @Bindable var mail = app.inMail
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                // A15: From row — the sending mailbox identity. Always
+                // present so the layout does not shift when the identity
+                // arrives; address only (the DTO carries no display name).
+                switch mail.mailIdentityState {
+                case .loaded:
+                    if let identity = mail.mailIdentity {
+                        field(title: "From") {
+                            Text(identity.address)
+                                .accessibilityIdentifier("inmail.compose.from")
+                        }
+                    } else {
+                        field(title: "From") {
+                            Text("Your mailbox isn't connected yet — try again shortly.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .accessibilityIdentifier("inmail.compose.from.unavailable")
+                        }
+                    }
+                case .failed:
+                    field(title: "From") {
+                        Text("Couldn't load account info.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("inmail.compose.from.error")
+                    }
+                case .idle, .loading, .refreshing:
+                    field(title: "From") {
+                        ProgressView()
+                            .accessibilityLabel("Loading sender address")
+                            .accessibilityIdentifier("inmail.compose.from.loading")
+                    }
+                }
                 ModulaSegmentedControl("Send to", selection: $mail.draft.isExternal, segments: [(false, "Modula user"), (true, "Email address")])
                     .accessibilityIdentifier("inmail.compose.mode")
                 if mail.draft.isExternal {
@@ -1314,7 +1346,7 @@ struct InMailComposer: View {
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.modulaPrimary)
-                .disabled(mail.sendState == .sending || !mail.capabilities.send)
+                .disabled(mail.sendState == .sending || !mail.capabilities.send || !mail.hasSendIdentity)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, ModulaSpacing.md)
@@ -1351,6 +1383,9 @@ struct InMailComposer: View {
                mail.draft.body.isEmpty {
                 mail.draft = persisted.asComposerDraft()
             }
+        }
+        .task {
+            await app.inMail.loadMailIdentityIfNeeded()
         }
         .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.compose))))
     }

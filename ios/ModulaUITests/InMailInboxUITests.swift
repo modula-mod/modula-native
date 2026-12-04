@@ -306,4 +306,27 @@ final class InMailInboxUITests: XCTestCase {
             "Tapping Social showed the global clear copy"
         )
     }
+
+    /// A15: the composer shows the sending mailbox address as its From
+    /// row once the identity loads (fixture identity under
+    /// `--uitest-inmail-fixture`), and Send is enabled with it loaded.
+    func testComposerShowsFromAddress() throws {
+        _ = try openInbox()
+        let create = app.buttons["communication.create"]
+        XCTAssertTrue(create.waitForExistence(timeout: 30), "Create button missing")
+        create.tap()
+        let compose = app.buttons["Compose mail"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 10), "Compose mail action missing")
+        compose.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["inmail.compose"].waitForExistence(timeout: 10),
+            "Composer did not open"
+        )
+        let from = app.descendants(matching: .any)["inmail.compose.from"]
+        XCTAssertTrue(from.waitForExistence(timeout: 10), "From row missing")
+        XCTAssertTrue(from.label.contains("you@modula.digital"), "From row should show the fixture address, got: \(from.label)")
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10), "Send button missing")
+        XCTAssertTrue(send.isEnabled, "Send must be enabled with the identity loaded")
+    }
 }
