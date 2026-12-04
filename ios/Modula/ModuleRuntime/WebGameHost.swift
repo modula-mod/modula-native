@@ -165,19 +165,75 @@ enum WebGamePackageServe {
 }
 
 
+/// Bridge v1 surface for catalogue games served by WebGameHost: the same
+/// capabilities the GUBIC player offers, minus player.profile (no account
+/// handle is exposed to game code in v1). The server re-validates every
+/// achievement and session transition; the bridge only gates and forwards.
+enum WebGameHostBridge {
+    /// Capabilities for catalogue games. The server is the achievement
+    /// authority, so the host does not need the catalogue entry to gate.
+    static let capabilities: Set<String> = ["lifecycle", "score", "achievements"]
+
+    /// The hello payload injected with the bootstrap script, mirroring
+    /// GubicPlayerView. Player is NSNull in v1: no player.profile capability.
+    static func hello(reduceMotion: Bool, locale: String = Locale.current.identifier) -> [String: Any] {
+        [
+            "bridgeVersion": 1,
+            "reduceMotion": reduceMotion,
+            "locale": locale,
+            "capabilities": capabilities.sorted(),
+            "player": NSNull(),
+        ]
+    }
+
+    /// Both pause event names, so Bridge v1 games (gubic:) and older content
+    /// (modula:) both pause and resume.
+    static func pauseEvents(resumed: Bool) -> [String] {
+        resumed ? ["gubic:resume", "modula:resume"] : ["gubic:pause", "modula:pause"]
+    }
+}
+
+/// WKUserContentController retains its handlers strongly; this breaks the cycle.
+/// Twin of the private helper in GubicPlayerView.swift.
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}
+
 /// One host for every verified HTML5 game. Nothing in this view depends on a
 /// particular JavaScript engine or game identity.
 struct WebGameHost: View {
+    /// The catalogue game id (product id). Catalogue games are always
+    /// server-backed: sessions and achievements go to Greenfield.
+    let gameID: String
     let name: String
     let entry: URL
     let close: () -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var store: GubicStore
     @State private var paused = false
     @State private var processFailed = false
     @State private var webView: WKWebView?
     @State private var packageVerified = false
     @State private var documentReady = false
     @State private var loadingProgress = 0.0
+    @State private var score = 0
+    @State private var toast: String?
+    @State private var sessionId: String?
+    @State private var sessionNote: String?
+    @State private var gameOverScore: Int?
+
+    init(gameID: String, name: String, entry: URL, client: GreenfieldClient, close: @escaping () -> Void) {
+        self.gameID = gameID
+        self.name = name
+        self.entry = entry
+        self.close = close
+        _store = State(initialValue: GubicStore(client: client))
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -187,7 +243,17 @@ struct WebGameHost: View {
                     Button(action: close) { Label("Exit game", systemImage: "xmark") }
                         .accessibilityIdentifier("game.host.exit")
                     Spacer()
-                    Text(name).lineLimit(1).font(.caption.weight(.semibold))
+                    VStack(spacing: 1) {
+                        Text(name).lineLimit(1).font(.caption.weight(.semibold))
+                        if let sessionNote {
+                            Text(sessionNote).lineLimit(1).font(.caption2)
+                                .foregroundStyle(.white.opacity(0.75))
+                        } else if score > 0 {
+                            Text("Score \(score)").lineLimit(1).font(.caption2)
+                                .foregroundStyle(.white.opacity(0.75))
+                                .accessibilityIdentifier("game.host.score")
+                        }
+                    }
                     Spacer()
                     Button(action: { setPaused(!paused) }) {
                         Label(paused ? "Resume" : "Pause", systemImage: paused ? "play.fill" : "pause.fill")
@@ -201,8 +267,16 @@ struct WebGameHost: View {
                 .background(.black)
                 WebGameSurface(entry: entry, processFailed: $processFailed, webView: $webView,
                                packageVerified: $packageVerified, documentReady: $documentReady,
-                               loadingProgress: $loadingProgress)
+                               loadingProgress: $loadingProgress, reduceMotion: reduceMotion,
+                               onMessage: handle)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if let toast {
+                ModulaInlineToast(text: toast, symbol: "trophy.fill", font: .subheadline.weight(.semibold),
+                                  tint: .white.opacity(0.25), foreground: .white, minHeight: 44)
+                    .padding(.top, 72)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .accessibilityIdentifier("game.host.toast")
             }
             if !documentReady && !processFailed {
                 Color.black.ignoresSafeArea()
@@ -251,6 +325,20 @@ struct WebGameHost: View {
                 }
                 .foregroundStyle(.white)
                 .background(.black)
+            } else if let finalScore = gameOverScore {
+                Color.black.opacity(0.72).ignoresSafeArea()
+                VStack(spacing: 22) {
+                    Text("Game over").font(.title.bold())
+                        .accessibilityIdentifier("game.host.gameover")
+                    Text("Score \(finalScore)").font(.title2.weight(.semibold))
+                        .accessibilityIdentifier("game.host.finalScore")
+                    Button("Play again") { playAgain() }
+                        .buttonStyle(.modulaPrimary)
+                        .accessibilityIdentifier("game.host.playAgain")
+                    Button("Exit game") { close() }.buttonStyle(.modulaSecondary)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if paused {
                 Color.black.opacity(0.72).ignoresSafeArea()
                 VStack(spacing: 22) {
@@ -267,13 +355,17 @@ struct WebGameHost: View {
         }
         .toolbar(.hidden, for: .tabBar)
         .toolbar(.hidden, for: .navigationBar)
+        .task { await beginSession() }
+        .task(id: sessionId) { await heartbeatLoop() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { setPaused(true) }
         }
         .onDisappear {
+            endSession()
             webView?.stopLoading()
             webView?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
             (webView?.navigationDelegate as? WebGameSurface.Coordinator)?.handler?.closeSession()
+            webView?.configuration.userContentController.removeAllScriptMessageHandlers()
             webView?.loadHTMLString("", baseURL: nil)
             webView = nil
         }
@@ -281,11 +373,83 @@ struct WebGameHost: View {
 
     private func setPaused(_ value: Bool) {
         paused = value
-        let event = value ? "modula:pause" : "modula:resume"
-        // One-way lifecycle notification. No native capability or account data
-        // is made callable from the page.
+        // One-way lifecycle notification, on both event names: the Bridge v1
+        // shim listens to gubic:pause/resume, older content to modula:pause/resume.
+        // No native capability or account data is made callable from the page.
         webView?.setAllMediaPlaybackSuspended(value, completionHandler: nil)
-        webView?.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))")
+        for event in WebGameHostBridge.pauseEvents(resumed: !value) {
+            webView?.evaluateJavaScript("window.dispatchEvent(new Event('\(event)'))")
+        }
+    }
+
+    private func handle(_ message: GubicBridgeMessage) {
+        switch message {
+        case .ready: break
+        case .score(let value): score = value
+        case .gameOver(let value):
+            score = value
+            endSession()
+            HapticEngine.shared.play(.selection)
+            gameOverScore = value
+        case .achievement(let key): unlock(key)
+        }
+    }
+
+    private func unlock(_ key: String) {
+        // Catalogue games are always server-backed: the server is the
+        // achievement authority and rejects undeclared keys.
+        guard let sessionId else { return }
+        Task {
+            if let result = try? await store.unlock(sessionId: sessionId, key: key), result.new {
+                show("\(result.title) · \(result.points) pts")
+            }
+        }
+    }
+
+    private func show(_ text: String) {
+        withAnimation(reduceMotion ? nil : .snappy) { toast = text }
+        HapticEngine.shared.play(.selection)
+        Task {
+            try? await Task.sleep(for: .seconds(2.4))
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { if toast == text { toast = nil } }
+        }
+    }
+
+    private func beginSession() async {
+        guard sessionId == nil else { return }
+        do {
+            sessionId = try await store.startSession(gameId: gameID)
+        } catch {
+            sessionNote = "Playing offline · session not recorded"
+        }
+    }
+
+    private func heartbeatLoop() async {
+        guard let sessionId else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(60))
+            if Task.isCancelled { break }
+            await store.heartbeat(sessionId: sessionId)
+        }
+    }
+
+    private func endSession() {
+        guard let sessionId else { return }
+        self.sessionId = nil
+        let store = store
+        Task { await store.endSession(sessionId: sessionId) }
+    }
+
+    private func playAgain() {
+        gameOverScore = nil
+        score = 0
+        sessionNote = nil
+        guard let webView,
+              let entryURL = (webView.navigationDelegate as? WebGameSurface.Coordinator)?.handler?.entryURL else { return }
+        WebGameSurface.loadGame(entryURL, in: webView) { success in
+            if !success { processFailed = true }
+        }
+        Task { await beginSession() }
     }
 }
 
@@ -296,6 +460,8 @@ private struct WebGameSurface: UIViewRepresentable {
     @Binding var packageVerified: Bool
     @Binding var documentReady: Bool
     @Binding var loadingProgress: Double
+    let reduceMotion: Bool
+    let onMessage: (GubicBridgeMessage) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -304,7 +470,7 @@ private struct WebGameSurface: UIViewRepresentable {
         let configuration: WKWebViewConfiguration
         do {
             let handler = try VerifiedGameSchemeHandler(entry: entry)
-            configuration = Self.configuration(handler: handler)
+            configuration = Self.configuration(handler: handler, reduceMotion: reduceMotion)
             context.coordinator.handler = handler
             gameURL = handler.entryURL
             DispatchQueue.main.async { packageVerified = true }
@@ -316,6 +482,9 @@ private struct WebGameSurface: UIViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
+        // The bridge handler is registered before the first load so no game
+        // message is missed; the coordinator rate-limits and validates.
+        view.configuration.userContentController.add(WeakMessageHandler(context.coordinator), name: "gubic")
         view.isOpaque = false
         view.backgroundColor = .black
         view.scrollView.isScrollEnabled = false
@@ -338,12 +507,18 @@ private struct WebGameSurface: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {}
 
-    static func configuration(handler: VerifiedGameSchemeHandler) -> WKWebViewConfiguration {
+    static func configuration(handler: VerifiedGameSchemeHandler, reduceMotion: Bool) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.allowsInlineMediaPlayback = true
+        // Bridge v1: frozen window.gubic in the main frame only, exactly as the
+        // GUBIC player injects it. Catalogue games are server-backed, so the
+        // hello carries no player handle in v1 (no player.profile capability).
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: GubicBridgeMessage.bootstrapScript(hello: WebGameHostBridge.hello(reduceMotion: reduceMotion)),
+                         injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // WebKit can leave denied device requests unresolved on custom schemes.
         // Resolve them as denied in every game frame; the native delegates below
         // remain the authority even if game JavaScript changes these functions.
@@ -426,20 +601,39 @@ private struct WebGameSurface: UIViewRepresentable {
         coordinator.progressObservation = nil
         view.stopLoading()
         coordinator.handler?.closeSession()
+        view.configuration.userContentController.removeAllScriptMessageHandlers()
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.loadHTMLString("", baseURL: nil)
         view.removeFromSuperview()
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         let parent: WebGameSurface
         var handler: VerifiedGameSchemeHandler?
         var progressObservation: NSKeyValueObservation?
+        private var limiter = GubicBridgeRateLimiter()
         var onNavigationComplete: ((Error?) -> Void)?
         /// The main-frame document committed (the WebContent process is up and parsing it).
         var onNavigationCommitted: (() -> Void)?
         init(_ parent: WebGameSurface) { self.parent = parent }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            // Only the verified entry document on its own modula-game:// origin
+            // may speak to the bridge. Everything else is dropped silently.
+            guard message.frameInfo.isMainFrame,
+                  message.frameInfo.securityOrigin.protocol == VerifiedGameSchemeHandler.scheme,
+                  message.frameInfo.securityOrigin.host == handler?.origin,
+                  let parsed = GubicBridgeMessage.parse(message.body, capabilities: WebGameHostBridge.capabilities) else { return }
+            let type: String = switch parsed {
+            case .ready: "ready"
+            case .score: "score"
+            case .achievement: "achievement"
+            case .gameOver: "gameOver"
+            }
+            guard limiter.allow(type) else { return }
+            parent.onMessage(parsed)
+        }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             onNavigationCommitted?()
@@ -671,12 +865,13 @@ enum WebGameResourceProbe {
         let handler = try VerifiedGameSchemeHandler(entry: entry)
         let surface = WebGameSurface(entry: entry, processFailed: .constant(false),
                                      webView: .constant(nil), packageVerified: .constant(false),
-                                     documentReady: .constant(false), loadingProgress: .constant(0))
+                                     documentReady: .constant(false), loadingProgress: .constant(0),
+                                     reduceMotion: false, onMessage: { _ in })
         let delegate = WebGameSurface.Coordinator(surface)
         delegate.handler = handler
         delegate.onNavigationComplete = onNavigationComplete
         delegate.onNavigationCommitted = onNavigationCommitted
-        let browser = WKWebView(frame: .zero, configuration: WebGameSurface.configuration(handler: handler))
+        let browser = WKWebView(frame: .zero, configuration: WebGameSurface.configuration(handler: handler, reduceMotion: false))
         browser.navigationDelegate = delegate
         browser.uiDelegate = delegate
         return WebGameBrowserProbe(browser: browser, delegate: delegate, handler: handler)

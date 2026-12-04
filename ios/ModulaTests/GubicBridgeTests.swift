@@ -298,3 +298,42 @@ final class GubicBridgeTests: XCTestCase {
         XCTAssertEqual(loaded.lobbySize, 8)
     }
 }
+
+final class WebGameHostBridgeTests: XCTestCase {
+    func testCatalogueCapabilitiesAreLifecycleScoreAchievements() {
+        XCTAssertEqual(WebGameHostBridge.capabilities, ["lifecycle", "score", "achievements"])
+    }
+
+    func testHelloCarriesBridgeVersionCapabilitiesAndNoPlayerInV1() {
+        let hello = WebGameHostBridge.hello(reduceMotion: true, locale: "en-GB")
+        XCTAssertEqual(hello["bridgeVersion"] as? Int, 1)
+        XCTAssertEqual(hello["reduceMotion"] as? Bool, true)
+        XCTAssertEqual(hello["locale"] as? String, "en-GB")
+        XCTAssertEqual(hello["capabilities"] as? [String], ["achievements", "lifecycle", "score"])
+        XCTAssertTrue(hello["player"] is NSNull)
+    }
+
+    func testPauseEventsCoverBothBridgeAndLegacyNames() {
+        XCTAssertEqual(WebGameHostBridge.pauseEvents(resumed: false), ["gubic:pause", "modula:pause"])
+        XCTAssertEqual(WebGameHostBridge.pauseEvents(resumed: true), ["gubic:resume", "modula:resume"])
+    }
+
+    func testBootstrapScriptExposesFrozenGubicAPI() {
+        let script = GubicBridgeMessage.bootstrapScript(hello: WebGameHostBridge.hello(reduceMotion: false))
+        XCTAssertTrue(script.contains("window.webkit.messageHandlers.gubic.postMessage"))
+        XCTAssertTrue(script.contains("Object.defineProperty(window, 'gubic'"))
+        XCTAssertTrue(script.contains("gubic:hello"))
+        XCTAssertTrue(script.contains("version: 1"))
+    }
+
+    func testOrbitArenaAchievementsParseUnderHostCapabilities() {
+        for key in ["first-orb", "arena-50", "arena-100"] {
+            XCTAssertEqual(
+                GubicBridgeMessage.parse(["type": "achievement", "key": key], capabilities: WebGameHostBridge.capabilities),
+                .achievement(key))
+        }
+        XCTAssertEqual(
+            GubicBridgeMessage.parse(["type": "score", "value": 10], capabilities: WebGameHostBridge.capabilities),
+            .score(10))
+    }
+}
