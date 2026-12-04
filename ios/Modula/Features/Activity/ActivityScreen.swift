@@ -22,7 +22,6 @@ struct ActivityScreen: View {
         .modulaSoftScrollEdge()
         .navigationTitle("Activity")
         .navigationBarTitleDisplayMode(.large)
-        .modulaSidebarTrigger()
         .accessibilityIdentifier("activity.\(mode.rawValue)")
         .task(id: mode) {
             await app.activity.loadIfNeeded(mode, signedIn: app.auth.isSignedIn)

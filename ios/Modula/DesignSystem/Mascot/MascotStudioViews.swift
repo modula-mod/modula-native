@@ -215,16 +215,23 @@ struct MascotStudioView: View {
         }
         .sheet(item: $detailItem) { item in
             Group {
-                MascotItemDetailSheet(item: item, selection: selection) { equipped in
-                    if equipped { celebrateEquip() }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MascotItemDetailSheet(item: item, selection: selection) { equipped in
+                        if equipped { celebrateEquip() }
+                    }
                 }
-            }
+                }
             .modulaSheetStyle()
         }
         .sheet(item: $shareImage) { img in
-            MascotActivitySheet(items: [img.image])
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MascotActivitySheet(items: [img.image])
+                }
+            }
+            .modulaSheetStyle()
         }
         .alert("Save outfit", isPresented: $naming) {
             TextField("Name", text: $presetName)
@@ -1086,8 +1093,6 @@ struct MascotItemDetailSheet: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 20)
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .modulaGlassPresentation()
         .onAppear {
             if wardrobe.outfit.contains(item) { dye = wardrobe.outfit.dye(for: item.slot) }

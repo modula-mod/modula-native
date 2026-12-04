@@ -36,7 +36,6 @@ struct ReelFeedView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var videoCoordinator = FeedVideoCoordinator()
     @State private var showsComments = false
-    @State private var commentsDetent: PresentationDetent = .medium
     @State private var expandedVideo: ModulaAttachment?
     /// Bottom edge of the top bar in screen space, so page controls
     /// (full-screen button) are laid out below it instead of under it.
@@ -186,9 +185,6 @@ struct ReelFeedView: View {
         .sheet(isPresented: $showsComments) {
             if let reel = current, reel.postID != nil {
                 PostCommentsSheet(postID: reel.postID ?? reel.id)
-                    .presentationDetents([.medium, .large], selection: $commentsDetent)
-                    .modulaSheetStyle()
-                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
@@ -219,7 +215,7 @@ struct ReelFeedView: View {
             // `--debug-open-comments`: open the comments sheet on the first reel for screenshots.
             guard ProcessInfo.processInfo.arguments.contains("--debug-open-comments") else { return }
             try? await Task.sleep(for: .milliseconds(1500))
-            if current?.postID != nil { commentsDetent = .medium; showsComments = true }
+            if current?.postID != nil { showsComments = true }
         }
         #endif
         .accessibilityIdentifier("reels.feed")
@@ -243,7 +239,6 @@ struct ReelFeedView: View {
                         controlsTopInset: topBarBottom,
                         onComment: {
                             guard reel.postID != nil else { return }
-                            commentsDetent = .medium
                             showsComments = true
                         },
                         onExpand: { expandedVideo = reel.attachment },

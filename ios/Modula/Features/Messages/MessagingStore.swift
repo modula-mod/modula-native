@@ -967,6 +967,14 @@ final class MessagingStore {
     }
 
     private func refreshThread(_ id: ConversationID, markRead: Bool) async {
+        // Item 13: seed from the on-disk warm cache so a cold open renders
+        // instantly. The network refresh below then renders as `.refreshing`
+        // on top of the cached content instead of the skeleton.
+        if threads[id]?.isEmpty ?? true,
+           let warm = await repository.warmMessages(for: id), !warm.items.isEmpty {
+            threads[id] = MessagingOrdering.messagesChronological(warm.items)
+            threadState[id] = .loaded
+        }
         let hasContent = !(threads[id] ?? []).isEmpty
         threadState[id] = hasContent ? .refreshing : .loading
         do {
@@ -1419,6 +1427,58 @@ final class MessagingStore {
         threads[id] = messages
         threadState[id] = .loaded
     }
+
+    #if DEBUG
+    /// Item 13 test seam (DEBUG only): append one message to an installed
+    /// debug thread, so UI tests can exercise the off-screen incoming flow.
+    func appendDebugMessage(_ message: Message, to id: ConversationID) {
+        guard threads[id] != nil else { return }
+        threads[id]?.append(message)
+    }
+
+    /// Item 13 test seam: seed the saved read position from a
+    /// `--debug-mark-read=<conversationID>:<messageID>` launch argument, so a
+    /// UI test can reproduce a first open with unread messages without a
+    /// server session.
+    func applyDebugMarkReadArgument() {
+        let prefix = "--debug-mark-read="
+        let args = ProcessInfo.processInfo.arguments.filter { $0.hasPrefix(prefix) }
+        guard let raw = args.last else { return }
+        let value = raw.replacingOccurrences(of: prefix, with: "")
+        let parts = value.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2 else { return }
+        let targetConversation = String(parts[0])
+        let targetMessage = String(parts[1])
+        markReadLocally(targetMessage, in: targetConversation)
+    }
+
+    /// Item 13 test seam: append one incoming fixture message after the
+    /// `--debug-incoming-after-ms=<ms>` launch-argument delay, so a UI test
+    /// can exercise the "N new messages" pill while scrolled up.
+    func scheduleDebugIncomingMessage(to id: ConversationID) {
+        let prefix = "--debug-incoming-after-ms="
+        let args = ProcessInfo.processInfo.arguments.filter { $0.hasPrefix(prefix) }
+        guard let raw = args.last else { return }
+        let text = raw.replacingOccurrences(of: prefix, with: "")
+        guard let ms = Int(text) else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(ms))
+            appendDebugMessage(
+                Message(
+                    id: "debug-incoming-\(UUID().uuidString)",
+                    conversationID: id,
+                    sender: MessagingDebugFixture.sophia,
+                    body: .text("Debug incoming"),
+                    sentAt: Date(),
+                    delivery: .read,
+                    isOwn: false,
+                    localDraft: nil
+                ),
+                to: id
+            )
+        }
+    }
+    #endif
 
     func installDebugRequests(_ items: [MessageRequest]) {
         requests = items

@@ -52,7 +52,6 @@ struct DiscoverScreen: View {
                     .accessibilityHidden(!collapsed)
             }
         }
-        .modulaSidebarTrigger()
         // Overlay (not safeAreaInset): the scroll views reserve the expanded header's height
         // as fixed top padding, so collapsing never changes their insets, and the collapsed
         // bar sits flush on top of the content instead of a tall, see-through inset.

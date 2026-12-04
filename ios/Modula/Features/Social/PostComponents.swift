@@ -158,6 +158,17 @@ struct PostCard: View {
         // Preview/options live on post chrome; the like control owns reaction long-press.
         // Links in this post open in the Modula browser; the post itself becomes its drawer.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frameBox.frame = $0 }
+        // Tap tracker: records the finger's touch-down point (global) so a link tap
+        // can morph out of the actual link. Simultaneous so scrolling and the body's
+        // own tap gesture are unaffected; onChanged fires on touch-down, before the
+        // link's openURL action runs.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { value in
+                    frameBox.tapPoint = value.location
+                    frameBox.tapDate = Date()
+                }
+        )
         .environment(\.modulaLinkSource, linkSource(for: post))
         .environment(\.openURL, OpenURLAction { url in
             if let route = PostTextLinks.route(for: url) {
@@ -169,7 +180,9 @@ struct PostCard: View {
     }
 
     private func linkSource(for post: SocialPost) -> ModulaBrowserSource {
-        ModulaBrowserSource(post: post, onLike: onLike, onComment: onComment, onRepost: onRepost, onSave: onSave, onShare: onShare, originFrame: frameBox.frame)
+        var source = ModulaBrowserSource(post: post, onLike: onLike, onComment: onComment, onRepost: onRepost, onSave: onSave, onShare: onShare, originFrame: frameBox.frame, frameBox: frameBox)
+        source.linkFrame = frameBox.linkRect()
+        return source
     }
 
     private func menuRequest(for post: SocialPost, anchor: CGRect) -> PostMenuRequest {
@@ -377,7 +390,7 @@ struct PostBody: View {
                             app.navigation.push(route)
                             return .handled
                         }
-                        return ModulaLinkRouter.handle(url, source: linkSource)
+                        return ModulaLinkRouter.handle(url, source: linkSourceResolvingTap())
                     })
                     // Speed (preconnect): the tappable raw URLs in this text
                     // have no card when the post has media (and no preview
@@ -400,7 +413,7 @@ struct PostBody: View {
                 // Rich preview for the first web link when the post has no structured link card.
                 if post.link == nil, !post.hasMedia, let url = ModulaLinkDetector.firstWebURL(in: text) {
                     ModulaRichLinkCard(url: url)
-                        .environment(\.openURL, OpenURLAction { ModulaLinkRouter.handle($0, source: linkSource) })
+                        .environment(\.openURL, OpenURLAction { ModulaLinkRouter.handle($0, source: linkSourceResolvingTap()) })
                 }
                 if allowsCollapse && text.count > collapseThreshold {
                     HStack(spacing: ModulaSpacing.xs) {
@@ -425,6 +438,14 @@ struct PostBody: View {
                 PostTranslationControl(text: text)
             }
         }
+    }
+
+    /// The environment source is built at render, before the tap — resolve the
+    /// tapped link's rect now, at tap time, so the browser grows out of the link.
+    private func linkSourceResolvingTap() -> ModulaBrowserSource? {
+        guard var source = linkSource else { return nil }
+        if let rect = source.frameBox?.linkRect() { source.linkFrame = rect }
+        return source
     }
 
     /// Settings → Personalisation → Captions.
@@ -614,18 +635,37 @@ struct PostActions: View {
         .postReactionPickerPresented(showsReactionPicker)
         .overlay(alignment: .topLeading) {
             if showsReactionPicker {
-                PostReactionPicker(
-                    current: post.viewerReaction ?? (post.liked ? .like : nil),
-                    multiEnabled: app.postActions.capabilities.multiReactions,
-                    postID: post.id,
-                    onSelect: { reaction in
-                        showsReactionPicker = false
-                        Task { await app.postActions.setReaction(post, reaction: reaction) }
-                    },
-                    onCancel: { showsReactionPicker = false }
-                )
-                .offset(y: -56)
-                .zIndex(2)
+                // The picker used to latch the whole feed's scroll lock with
+                // no way out: the overlay had no tap-outside dismiss, and
+                // with scrolling disabled the row could never scroll
+                // off-screen to unmount and reset. A transparent full-screen
+                // scrim behind the picker closes it on any tap outside (same
+                // pattern as ReelViewer's reactionLayer). The picker itself
+                // stays above the scrim, so picks still land on it.
+                GeometryReader { geo in
+                    let origin = geo.frame(in: .global).origin
+                    let screenSize = UIScreen.main.bounds.size
+                    ZStack(alignment: .topLeading) {
+                        Color.black.opacity(0.001)
+                            .contentShape(Rectangle())
+                            .onTapGesture { showsReactionPicker = false }
+                            .accessibilityHidden(true)
+                            .frame(width: screenSize.width, height: screenSize.height)
+                            .offset(x: -origin.x, y: -origin.y)
+                        PostReactionPicker(
+                            current: post.viewerReaction ?? (post.liked ? .like : nil),
+                            multiEnabled: app.postActions.capabilities.multiReactions,
+                            postID: post.id,
+                            onSelect: { reaction in
+                                showsReactionPicker = false
+                                Task { await app.postActions.setReaction(post, reaction: reaction) }
+                            },
+                            onCancel: { showsReactionPicker = false }
+                        )
+                        .offset(y: -56)
+                        .zIndex(2)
+                    }
+                }
             }
         }
     }
@@ -852,6 +892,18 @@ extension ModulaPreferences.CaptionSize {
 /// Non-observed frame holder (written during scroll, read when a link is tapped).
 final class ModulaFrameBox {
     var frame: CGRect = .zero
+    /// Last touch-down point on the card (global), with its time. Written by the
+    /// card's tap tracker, read when a link is tapped — the touch-down precedes
+    /// the link's openURL action, so this is always the current tap.
+    var tapPoint: CGPoint?
+    var tapDate: Date?
+
+    /// The tapped link's rect: a small card centred on the last tap, fresh only.
+    /// VoiceOver activation and stale taps fall back to the post frame (nil here).
+    func linkRect() -> CGRect? {
+        guard let tapPoint, let tapDate, Date().timeIntervalSince(tapDate) < 1.5 else { return nil }
+        return ModulaBrowserMorph.linkRect(around: tapPoint, in: frame)
+    }
 }
 
 // MARK: - Shared feed post

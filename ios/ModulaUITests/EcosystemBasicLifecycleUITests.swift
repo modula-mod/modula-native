@@ -195,9 +195,10 @@ final class WebGameRegistryUITests: XCTestCase {
         let openDeepLink = springboard.alerts.buttons["Open"].firstMatch
         if openDeepLink.exists { openDeepLink.tap() }
         let app = try signedInApp()
-        let sidebar = app.buttons["shell.sidebar.trigger"].firstMatch
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 10))
-        sidebar.tap()
+        // The hamburger is gone: the left-edge swipe is the way into the sidebar.
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        start.press(forDuration: 0.01, thenDragTo: end)
         let settings = app.buttons["shell.sidebar.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
@@ -262,7 +263,10 @@ final class WebGameRegistryUITests: XCTestCase {
     func testRemoveReinstalledDashAndReclaimRuntime() throws {
         continueAfterFailure = false
         let app = try signedInApp()
-        app.buttons["shell.sidebar.trigger"].tap()
+        // The hamburger is gone: the left-edge swipe is the way into the sidebar.
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        start.press(forDuration: 0.01, thenDragTo: end)
         app.buttons["shell.sidebar.settings"].tap()
         let storage = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Storage & Downloads")).firstMatch
         for _ in 0..<8 where !storage.exists { app.swipeUp() }
@@ -285,7 +289,10 @@ final class WebGameRegistryUITests: XCTestCase {
     func testReclaimRuntimeAfterProductHubUninstalls() throws {
         continueAfterFailure = false
         let app = try signedInApp()
-        app.buttons["shell.sidebar.trigger"].tap()
+        // The hamburger is gone: the left-edge swipe is the way into the sidebar.
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        let end = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        start.press(forDuration: 0.01, thenDragTo: end)
         app.buttons["shell.sidebar.settings"].tap()
         let storage = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Storage & Downloads")).firstMatch
         for _ in 0..<8 where !storage.exists { app.swipeUp() }
