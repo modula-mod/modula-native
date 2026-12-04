@@ -62,7 +62,15 @@ struct InMailInboxView: View {
             .accessibilityIdentifier("inmail.inbox")
             .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.inbox))))
             .sheet(item: $moveRequest) { request in
-                InMailMoveSheet(threadID: request.threadID)
+                Group {
+                    // Shared-sheet step 4d: a Form with push pickers, so
+                    // .form (half at rest, pull to full) — not .card, which
+                    // could never measure this content.
+                    ModulaSheet(sizing: .form, contentScrolls: true) {
+                        InMailMoveSheet(threadID: request.threadID)
+                    }
+                }
+                .modulaSheetStyle()
             }
     }
 
@@ -563,7 +571,13 @@ struct InMailThreadView: View {
             }
         }
         .sheet(isPresented: $showingMove) {
-            InMailMoveSheet(threadID: threadID)
+            Group {
+                // Shared-sheet step 4d: see the inbox move site above.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    InMailMoveSheet(threadID: threadID)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(item: $viewingAttachment) { viewable in
             AttachmentViewerRouter(attachment: viewable.attachment) {
@@ -973,7 +987,14 @@ struct InMailFoldersView: View {
         }
         .accessibilityIdentifier("inmail.folders")
         .sheet(item: $editor) { request in
-            InMailFolderEditorSheet(request: request)
+            Group {
+                // Shared-sheet step 4d: a Form with a push parent picker,
+                // so .form (half at rest, pull to full).
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    InMailFolderEditorSheet(request: request)
+                }
+            }
+            .modulaSheetStyle()
         }
         .confirmationDialog(
             "Delete folder?",
