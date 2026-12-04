@@ -1169,15 +1169,6 @@ struct MascotItemDetailSheet: View {
 }
 
 /// Kept for callers of the old premium sheet: shows the detail sheet for the current mascot.
-struct MascotWardrobePremiumSheet: View {
-    let item: MascotWardrobeItem
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
-
-    var body: some View {
-        MascotItemDetailSheet(item: item, selection: MascotSelection.resolve(raw: kindRaw))
-    }
-}
-
 // MARK: - Sparkle burst on try-on
 
 struct SparkleBurst: View {
