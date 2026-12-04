@@ -2684,6 +2684,111 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertEqual(store.localThreads(matching: InMailListFilter(folder: .all)).map(\.id), ["t1", "t2"])
     }
 
+    // MARK: Mail identity (A9)
+
+    func testMailIdentityPath() {
+        XCTAssertEqual(InMailBackendCapabilities.Paths.mailIdentity, "/v1/accounts/me/modula-mail")
+    }
+
+    func testMailIdentityDecoding() {
+        let payload: JSONValue = .object([
+            "mailIdentityId": .string("mi-1"),
+            "address": .string("andrei@modula.digital"),
+            "localPart": .string("andrei"),
+            "domain": .string("modula.digital"),
+            "status": .string("active"),
+            "provider": .string("hestia"),
+            "providerReference": .string("mail-andrei"),
+            "forwarding": .object([
+                "enabled": .bool(true),
+                "destination": .string("msjoy.andre@gmail.com"),
+                "keepLocalCopy": .bool(true)
+            ]),
+            "quotaBytes": .number(5_368_709_120),
+            "storageUsedBytes": .number(1_073_741_824),
+            "requiresOperatorAdoption": .bool(false),
+            "activatedAt": .string("2026-11-01T00:00:00Z"),
+            "updatedAt": .string("2026-12-01T00:00:00Z")
+        ])
+        let identity = InMailPayloadDecoder.mailIdentity(payload)
+        XCTAssertEqual(identity?.address, "andrei@modula.digital")
+        XCTAssertEqual(identity?.status, .active)
+        XCTAssertEqual(identity?.status.label, "Active")
+        XCTAssertEqual(identity?.provider, "hestia")
+        XCTAssertEqual(identity?.forwarding.enabled, true)
+        XCTAssertEqual(identity?.forwarding.destination, "msjoy.andre@gmail.com")
+        XCTAssertEqual(identity?.forwardingSummary, "Forwards to msjoy.andre@gmail.com · keeps a copy")
+        XCTAssertNotNil(identity?.storageSummary)
+        XCTAssertEqual(identity?.requiresOperatorAdoption, false)
+        XCTAssertNotNil(identity?.activatedAt)
+    }
+
+    func testMailIdentityDecodingToleratesNullQuotaAndMissingForwarding() {
+        let payload: JSONValue = .object([
+            "mailIdentityId": .string("mi-2"),
+            "address": .string("pending@modula.digital"),
+            "localPart": .string("pending"),
+            "domain": .string("modula.digital"),
+            "status": .string("provisioning"),
+            "provider": .null,
+            "providerReference": .null,
+            "quotaBytes": .null,
+            "storageUsedBytes": .null,
+            "requiresOperatorAdoption": .bool(false),
+            "activatedAt": .null,
+            "updatedAt": .string("2026-12-01T00:00:00Z")
+        ])
+        let identity = InMailPayloadDecoder.mailIdentity(payload)
+        XCTAssertEqual(identity?.status, .provisioning)
+        XCTAssertEqual(identity?.status.label, "Setting up")
+        XCTAssertNil(identity?.storageSummary)
+        XCTAssertEqual(identity?.forwardingSummary, "Forwarding off")
+        XCTAssertNil(identity?.activatedAt)
+    }
+
+    func testMailIdentityDecodingReturnsNilForNullPayload() {
+        XCTAssertNil(InMailPayloadDecoder.mailIdentity(.null))
+        XCTAssertNil(InMailPayloadDecoder.mailIdentity(.object([:])))
+    }
+
+    func testMailIdentityAdoptionStatusLabel() {
+        XCTAssertEqual(InMailMailIdentityStatus(rawValue: "adoption_required"), .adoptionRequired)
+        XCTAssertEqual(InMailMailIdentityStatus.adoptionRequired.label, "Needs attention")
+    }
+
+    func testStoreLoadsMailIdentity() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentity = InMailFixtures.mailIdentity
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentityIfNeeded()
+        XCTAssertEqual(store.mailIdentity?.address, "you@modula.digital")
+        XCTAssertEqual(store.mailIdentityState, .loaded)
+        let calls = await fake.mailIdentityCalls
+        XCTAssertEqual(calls, 1)
+        // Second load is a no-op: the identity is fetched once per store.
+        await store.loadMailIdentityIfNeeded()
+        let callsAfter = await fake.mailIdentityCalls
+        XCTAssertEqual(callsAfter, 1)
+    }
+
+    func testStoreMailIdentityNilWhenNoMailbox() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentity = nil
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentity()
+        XCTAssertNil(store.mailIdentity)
+        XCTAssertEqual(store.mailIdentityState, .loaded)
+    }
+
+    func testStoreMailIdentityFailure() async {
+        let fake = FakeInMailRepository()
+        fake.mailIdentityError = APIError.invalidResponse
+        let store = InMailStore(repository: fake)
+        await store.loadMailIdentity()
+        XCTAssertNil(store.mailIdentity)
+        XCTAssertEqual(store.mailIdentityState, .failed("Couldn't load account info."))
+    }
+
     // MARK: External mail (server Phase 4 PR 5 read DTOs)
 
     func testExternalMessageDecoding() {
@@ -3477,6 +3582,16 @@ final class FakeInMailRepository: InMailRepository {
         if replyDelayNanoseconds > 0 { try? await Task.sleep(nanoseconds: replyDelayNanoseconds) }
         if let replyError { throw replyError }
         return InMailMessage(id: replyMessageID, subject: nil, body: body, sender: MessagingFixtures.me, createdAt: replyCreatedAt ?? Date(), isOwn: true)
+    }
+
+    var mailIdentity: InMailMailIdentity?
+    var mailIdentityError: Error?
+    var mailIdentityCalls = 0
+
+    func mailIdentity() async throws -> InMailMailIdentity? {
+        mailIdentityCalls += 1
+        if let mailIdentityError { throw mailIdentityError }
+        return mailIdentity
     }
 
     func folders() async throws -> InMailFolderList {

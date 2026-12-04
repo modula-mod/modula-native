@@ -102,6 +102,14 @@ final class InMailStore {
     /// served the previous account's cached page before the clear ran.
     private var cachedPageIsCurrentAccount = true
 
+    // MARK: - Mail identity (A9)
+
+    /// The account's own Modula mailbox identity, or nil when the account
+    /// has none yet. Loaded on demand from More — not with the inbox — so
+    /// opening mail never pays for a second request it doesn't show.
+    private(set) var mailIdentity: InMailMailIdentity?
+    private(set) var mailIdentityState: MessagingLoadState = .idle
+
     init(client: GreenfieldClient, capabilities: InMailBackendCapabilities = .production) {
         self.repository = GreenfieldInMailRepository(client: client, capabilities: capabilities)
         self.capabilities = capabilities
@@ -546,6 +554,28 @@ final class InMailStore {
             guard generation == foldersGeneration else { return }
             foldersState = .failed("Couldn't load folders.")
             foldersError = "Couldn't load folders."
+        }
+    }
+
+    func loadMailIdentityIfNeeded() async {
+        guard mailIdentityState == .idle else { return }
+        await loadMailIdentity()
+    }
+
+    func loadMailIdentity() async {
+#if DEBUG
+        if Self.fixtureEnabled {
+            mailIdentity = InMailFixtures.mailIdentity
+            mailIdentityState = .loaded
+            return
+        }
+#endif
+        mailIdentityState = .loading
+        do {
+            mailIdentity = try await repository.mailIdentity()
+            mailIdentityState = .loaded
+        } catch {
+            mailIdentityState = .failed("Couldn't load account info.")
         }
     }
 
