@@ -31,12 +31,12 @@ struct CallOverlayHost: ViewModifier {
                        calls.media?.isVoiceOnly != true,
                        session.phase == .active || session.phase == .reconnecting {
                         CallFloatingVideoWindow(session: session)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                             .zIndex(11)
                     } else {
                         // Round 12: glass pill with Mute and End on it (was a green "return to call" capsule).
                         CallMinimisedPill(session: session)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                             .zIndex(11)
                     }
                 }
@@ -68,6 +68,8 @@ struct CallScreen: View {
     @State private var selfViewCorner: CallSelfViewCorner = .topTrailing
     /// Live drag translation while the self-view is being dragged; reset on release.
     @State private var selfViewDrag: CGSize = .zero
+    /// C2 V6: true while the self-view is being dragged (drives the lift).
+    @State private var selfViewDragging = false
     /// Tap-to-hide: the top bar and controls fade out, leaving just the video.
     @State private var controlsHidden = false
     /// In-call keypad / audio panels replace the control rows (Phone-style).
@@ -199,7 +201,12 @@ struct CallScreen: View {
                 .modifier(CallFlipCameraEffect(isFront: media?.isFrontCamera ?? true))
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.18)))
-                .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+                // C2 V6: the box lifts while it is dragged, then settles on snap.
+                .scaleEffect(selfViewDragging && !reduceMotion ? 1.04 : 1)
+                .shadow(color: .black.opacity(selfViewDragging && !reduceMotion ? 0.5 : 0.35),
+                        radius: selfViewDragging && !reduceMotion ? 18 : 12,
+                        y: selfViewDragging && !reduceMotion ? 10 : 6)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selfViewDragging)
                 .position(selfViewCenter(in: proxy))
                 .gesture(selfViewDragGesture(in: proxy))
                 .transition(.opacity)
@@ -225,6 +232,7 @@ struct CallScreen: View {
         DragGesture(minimumDistance: 6)
             .onChanged { value in
                 selfViewDrag = value.translation
+                selfViewDragging = true
             }
             .onEnded { value in
                 let size = proxy.size
@@ -236,6 +244,7 @@ struct CallScreen: View {
                 let snap = {
                     selfViewCorner = nearest
                     selfViewDrag = .zero
+                    selfViewDragging = false
                 }
                 if reduceMotion {
                     snap()
@@ -410,14 +419,15 @@ struct CallScreen: View {
                 .contentTransition(.numericText())
                 .frame(height: 30)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(80), spacing: 12), count: 3), spacing: 12) {
-                ForEach([("1", ""), ("2", "ABC"), ("3", "DEF"),
-                         ("4", "GHI"), ("5", "JKL"), ("6", "MNO"),
-                         ("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ"),
-                         ("*", ""), ("0", "+"), ("#", "")], id: \.0) { key in
+                ForEach(Array([("1", ""), ("2", "ABC"), ("3", "DEF"),
+                               ("4", "GHI"), ("5", "JKL"), ("6", "MNO"),
+                               ("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ"),
+                               ("*", ""), ("0", "+"), ("#", "")].enumerated()), id: \.element.0) { index, key in
                     CallsKeypadKey(digit: key.0, letters: key.1) {
                         calls.sendDTMF(key.0)
                         if dialedTones.count < 24 { dialedTones.append(key.0) }
                     }
+                    .modulaAppear(delay: reduceMotion ? 0 : Double(index) * 0.02)
                 }
             }
             Button("Hide keypad") {
@@ -505,12 +515,15 @@ private enum CallSelfViewCorner: Equatable {
 struct CallQualityBadge: View {
     let quality: CallLinkQuality
     var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "cellularbars", variableValue: quality.bars)
                 .font(compact ? .caption : .footnote)
                 .symbolRenderingMode(.hierarchical)
+                // C2 V5: the bars morph when the link changes.
+                .contentTransition(.symbolEffect(.replace))
             if !compact, quality != .good {
                 Text(quality.label).font(.footnote.weight(.semibold))
             }
@@ -523,6 +536,8 @@ struct CallQualityBadge: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(quality.label)
+        // C2 V5: animate the badge when the link quality changes.
+        .animation(reduceMotion ? nil : .snappy(0.25), value: quality)
     }
 }
 
@@ -614,6 +629,7 @@ struct CallControlButton: View {
     let title: String
     let style: Style
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
@@ -627,12 +643,16 @@ struct CallControlButton: View {
                     .frame(width: 66, height: 66)
                     .background { background }
                     .contentTransition(.symbolEffect(.replace))
+                    // C2 V4: the glyph bounces as the toggle flips.
+                    .symbolEffect(.bounce, value: isOn)
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.85))
             }
         }
         .buttonStyle(CallPressStyle())
+        // C2 V4: the glass→white flip morphs instead of snapping.
+        .animation(reduceMotion ? nil : .snappy(0.25), value: style)
         .accessibilityLabel(title)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
@@ -651,7 +671,8 @@ struct CallControlButton: View {
         switch style {
         case .toggle(let on):
             // Round 12: off = Liquid Glass, on = solid white (black glyph).
-            if on { Circle().fill(.white) } else { Color.clear.modulaGlass(in: Circle(), interactive: false) }
+            // C2 V4: crossfade the two backgrounds on the toggle flip.
+            if on { Circle().fill(.white).transition(.opacity) } else { Color.clear.modulaGlass(in: Circle(), interactive: false).transition(.opacity) }
         case .destructive:
             Circle().fill(Color.red)
         case .accept:
@@ -688,6 +709,8 @@ struct CallFloatingVideoWindow: View {
     private var calls: CallManager { CallManager.shared }
     private var media: CallMediaEngine? { calls.media }
     private var record: CallRecord { session.record }
+    /// C2 V7: true while the floating window is being dragged (drives the lift).
+    private var draggingWindow: Bool { dragOffset != .zero }
 
     static let size = CGSize(width: 180, height: 240)
     /// The tab bar is ~76pt; the window sits 20pt above it.
@@ -747,7 +770,12 @@ struct CallFloatingVideoWindow: View {
             .frame(width: Self.size.width, height: Self.size.height)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.2)))
-            .shadow(color: .black.opacity(0.4), radius: 16, y: 8)
+            // C2 V7: the window lifts while it is dragged, then settles on snap.
+            .scaleEffect(draggingWindow && !reduceMotion ? 1.04 : 1)
+            .shadow(color: .black.opacity(draggingWindow && !reduceMotion ? 0.55 : 0.4),
+                    radius: draggingWindow && !reduceMotion ? 22 : 16,
+                    y: draggingWindow && !reduceMotion ? 12 : 8)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: draggingWindow)
             .position(windowCenter(in: proxy))
         }
         .onAppear {
@@ -937,7 +965,8 @@ struct CallHistoryRow: View {
         HStack(spacing: 6) {
             Image(systemName: symbol)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Color.secondary)
+                // C2 V1: missed calls get the red treatment, like Phone.
+                .foregroundStyle(CallCopy.isMissed(record) ? .red : .secondary)
                 .frame(width: 16)
             Text(CallCopy.historyTitle(record))
                 .font(.caption.weight(CallCopy.isMissed(record) ? .bold : .semibold))
@@ -1037,6 +1066,9 @@ struct CallsHomeView: View {
                 case .keypad: CallsKeypad()
                 }
             }
+            // C2 V3: tab content morphs instead of snapping (no .id(tab): that
+            // would reset list scroll state).
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Lists run to the bottom edge and scroll under the floating switcher; this keeps
             // the last rows reachable above it.
@@ -1461,6 +1493,9 @@ struct CallsRecentsList: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
+                // C2 V2: All↔Missed and voice/video filtering morph the list.
+                .animation(reduceMotion ? nil : .snappy(0.25), value: missedOnly)
+                .animation(reduceMotion ? nil : .snappy(0.25), value: kindFilterRaw)
             }
         }
         .task { await app.calls.loadRecents() }
@@ -1514,7 +1549,8 @@ struct CallsRecentsList: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Label(subtitle(record), systemImage: symbol(record))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            // C2 V1: missed calls get the red treatment, like Phone.
+                            .foregroundStyle(missed ? .red : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         if let note = notes.note(for: record.id) {
                             Label(note, systemImage: "note.text")
@@ -2441,11 +2477,20 @@ struct CallsKeypadKey: View {
     var tones = true
     let onTap: () -> Void
     var onLongPress: () -> Void = {}
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// C2 V8: brief teal flash on tap; cleared shortly after so it fades out.
+    @State private var flash = false
 
     var body: some View {
         Button {
             HapticEngine.shared.play(.selection)
             if tones { Self.playTone(digit) }
+            if !reduceMotion {
+                flash = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    withAnimation(.easeOut(duration: 0.18)) { flash = false }
+                }
+            }
             onTap()
         } label: {
             VStack(spacing: -2) {
@@ -2458,6 +2503,8 @@ struct CallsKeypadKey: View {
             .foregroundStyle(.primary)
             .frame(width: 80, height: 80)
             .modulaGlass(in: Circle(), interactive: true)
+            // C2 V8: brief teal flash on tap (0.16 opacity, fades in 0.18 s).
+            .overlay(Circle().fill(Color.modulaPrimaryFill).opacity(flash ? 0.16 : 0))
             .contentShape(Circle())
         }
         .buttonStyle(CallPressStyle())
@@ -2496,8 +2543,11 @@ struct CallsKeypadKey: View {
 /// Full-width bright-green call button. Tap: voice. Touch and hold: voice or video.
 struct CallsGreenCallButton: View {
     var working = false
+    /// C2 V9: teal glow when an entry is present and the button can place a call.
+    var ready = false
     let place: (CallMediaKind) -> Void
     static let green = Color(red: 0.2, green: 0.78, blue: 0.35)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button { place(.audio) } label: {
@@ -2507,7 +2557,10 @@ struct CallsGreenCallButton: View {
             .foregroundStyle(.white)
             .frame(width: 80, height: 80)
             .background(Circle().fill(Self.green))
+            .shadow(color: ready && !reduceMotion ? Color.modulaPrimaryFill.opacity(0.55) : .clear,
+                    radius: ready && !reduceMotion ? 12 : 0)
         }
+        .animation(reduceMotion ? nil : .snappy(0.25), value: ready)
         .buttonStyle(CallPressStyle())
         .contextMenu {
             Button("Voice Call", systemImage: "phone") { place(.audio) }
@@ -2729,14 +2782,18 @@ struct CallsKeypad: View {
                         } onLongPress: {
                             longPress(key.0)
                         }
+                        .modulaAppear(delay: reduceMotion ? 0 : Double(row * 3 + column) * 0.02)
                     }
                 }
             }
             // @ · call · delete share the digit columns, so all three line up under * 0 #.
             GridRow {
                 handleKey
-                CallsGreenCallButton(working: working) { place($0) }
+                    .modulaAppear(delay: reduceMotion ? 0 : 0.24)
+                CallsGreenCallButton(working: working, ready: !entry.isEmpty) { place($0) }
+                    .modulaAppear(delay: reduceMotion ? 0 : 0.26)
                 deleteKey
+                    .modulaAppear(delay: reduceMotion ? 0 : 0.28)
             }
         }
     }
@@ -2825,7 +2882,7 @@ struct CallsKeypad: View {
             .frame(maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 // Floats on its own shadow, no backdrop band; the list scrolls underneath.
-                CallsGreenCallButton(working: working) { place($0) }
+                CallsGreenCallButton(working: working, ready: !entry.isEmpty) { place($0) }
                     .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
                     .padding(.bottom, CallsHomeView.barClearance + 12)
                     .frame(maxWidth: .infinity)
