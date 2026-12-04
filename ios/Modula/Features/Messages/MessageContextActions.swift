@@ -267,6 +267,14 @@ enum MessageFocusLayout {
     static let barHeight: CGFloat = 52
     static let rowHeight: CGFloat = 46
     static let gap: CGFloat = 10
+    /// One control group in the grouped card: its caption header + its row
+    /// of icon buttons. The card adds `menuVerticalPadding` in total.
+    static let groupHeaderHeight: CGFloat = 26
+    static let groupRowHeight: CGFloat = 58
+    static let menuVerticalPadding: CGFloat = 8
+    /// The Back row at the top of the More submenu (minHeight 44, not a
+    /// full `rowHeight` row).
+    static let submenuBackRowHeight: CGFloat = 44
 
     struct Result: Equatable {
         /// Vertical shift applied to the bubble (and the bar/menu attached to it).
@@ -275,12 +283,35 @@ enum MessageFocusLayout {
         var bubbleHeight: CGFloat
     }
 
+    /// Height of the grouped card: one header + one button row per group,
+    /// hairlines between groups, and the More row underneath when present.
+    /// The More submenu is plain rows — use `submenuHeight(childCount:)`.
+    static func groupedMenuHeight(groupCount: Int, hasMore: Bool) -> CGFloat {
+        guard groupCount > 0 || hasMore else { return 0 }
+        let groups = CGFloat(groupCount) * (groupHeaderHeight + groupRowHeight)
+        let dividers = CGFloat(max(0, groupCount - 1)) + (hasMore && groupCount > 0 ? 1 : 0)
+        let more = hasMore ? rowHeight : 0
+        return groups + dividers + more + menuVerticalPadding
+    }
+
+    /// Height of the More submenu: Back row + one plain row per child,
+    /// plus one divider after Back and one between each pair of children
+    /// (a divider is 1 pt, as in groupedMenuHeight).
+    static func submenuHeight(childCount: Int) -> CGFloat {
+        menuVerticalPadding + submenuBackRowHeight + CGFloat(childCount) * rowHeight
+            + CGFloat(max(1, childCount))
+    }
+
     static func resolve(bubble: CGRect, menuCount: Int, hasBar: Bool, container: CGRect, safeTop: CGFloat, safeBottom: CGFloat) -> Result {
+        resolve(bubble: bubble, menuHeight: CGFloat(menuCount) * rowHeight, hasBar: hasBar,
+                container: container, safeTop: safeTop, safeBottom: safeBottom)
+    }
+
+    static func resolve(bubble: CGRect, menuHeight: CGFloat, hasBar: Bool, container: CGRect, safeTop: CGFloat, safeBottom: CGFloat) -> Result {
         let top = container.minY + safeTop + 8
         let bottom = container.maxY - safeBottom - 8
-        let menuHeight = CGFloat(menuCount) * rowHeight
         let above = hasBar ? barHeight + gap : 0
-        let below = menuCount > 0 ? menuHeight + gap : 0
+        let below = menuHeight > 0 ? menuHeight + gap : 0
         let available = max(80, bottom - top - above - below)
         let bubbleHeight = min(bubble.height, available)
         var minY = bubble.minY
@@ -308,9 +339,15 @@ struct MessageFocusOverlay: View {
     var body: some View {
         GeometryReader { proxy in
             let container = proxy.frame(in: .global)
+            // The More submenu is plain rows (Back + children); the grouped
+            // card measures from its groups + the More row underneath.
+            // (A ternary: ViewBuilder treats an if/else statement as views.)
+            let menuHeight: CGFloat = showingMore
+                ? MessageFocusLayout.submenuHeight(childCount: visibleMenuActions.count)
+                : MessageFocusLayout.groupedMenuHeight(groupCount: focusGroups.count, hasMore: hasMoreRow)
             let layout = MessageFocusLayout.resolve(
                 bubble: request.frame,
-                menuCount: request.actions.count,
+                menuHeight: menuHeight,
                 hasBar: request.canReact,
                 container: container,
                 safeTop: proxy.safeAreaInsets.top,
@@ -384,6 +421,20 @@ struct MessageFocusOverlay: View {
         return request.actions
     }
 
+    /// Primary rows (everything except the More overflow) in their three
+    /// control groups. Empty groups are omitted.
+    private var focusGroups: [ModulaContextActionGroup] {
+        MessageFocusGroups.groups(for: request.actions.filter { $0.id != MessageThreadMenu.Result.moreID })
+    }
+
+    private var hasMoreRow: Bool {
+        request.actions.contains { $0.id == MessageThreadMenu.Result.moreID }
+    }
+
+    private var moreAction: ModulaContextAction? {
+        request.actions.first { $0.id == MessageThreadMenu.Result.moreID }
+    }
+
     private var actionMenu: some View {
         VStack(spacing: 0) {
             if showingMore {
@@ -405,35 +456,108 @@ struct MessageFocusOverlay: View {
                 .accessibilityLabel("Back to message actions")
                 .accessibilityIdentifier("messages.focus.action.more.back")
                 Divider().padding(.leading, 16)
-            }
-            ForEach(Array(visibleMenuActions.enumerated()), id: \.element.id) { index, action in
-                Button {
-                    if action.id == MessageThreadMenu.Result.moreID, !action.children.isEmpty {
-                        showingMore = true
-                    } else {
-                        select(action)
-                    }
-                } label: {
-                    HStack {
-                        Text(action.title)
-                        Spacer(minLength: 16)
-                        if let symbol = action.systemImage { Image(systemName: symbol) }
-                    }
-                    .font(.body)
-                    .foregroundStyle(action.role == .destructive ? Color.red : Color.primary)
-                    .padding(.horizontal, ModulaSpacing.md)
-                    .frame(minHeight: 44)
-                    .frame(height: MessageFocusLayout.rowHeight)
-                    .contentShape(Rectangle())
+                ForEach(Array(visibleMenuActions.enumerated()), id: \.element.id) { index, action in
+                    menuRowButton(action)
+                    if index < visibleMenuActions.count - 1 { Divider().padding(.leading, ModulaSpacing.md) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("messages.focus.action.\(action.id)")
-                if index < visibleMenuActions.count - 1 { Divider().padding(.leading, ModulaSpacing.md) }
+            } else {
+                ForEach(Array(focusGroups.enumerated()), id: \.element.id) { index, group in
+                    groupSection(group)
+                    if index < focusGroups.count - 1 || hasMoreRow { Divider().padding(.leading, 16) }
+                }
+                if let more = moreAction { menuRowButton(more) }
             }
         }
+        .padding(.vertical, 4)
         .frame(width: 240)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("messages.focus.menu")
+    }
+
+    /// One control group: a small caption and a row of icon buttons, each a
+    /// tinted circle with its label underneath. Destructive actions keep
+    /// their red treatment inside the group.
+    private func groupSection(_ group: ModulaContextActionGroup) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(group.title ?? "")
+                .font(.caption2.weight(.semibold))
+                .textCase(.uppercase)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .frame(height: MessageFocusLayout.groupHeaderHeight)
+                .accessibilityHidden(true)
+            HStack(spacing: 0) {
+                ForEach(group.actions) { action in
+                    groupButton(action)
+                }
+            }
+            .frame(height: MessageFocusLayout.groupRowHeight)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(group.title ?? "") actions")
+        .accessibilityIdentifier("messages.focus.group.\(group.id)")
+    }
+
+    private func groupButton(_ action: ModulaContextAction) -> some View {
+        let destructive = action.role == .destructive
+        return Button {
+            guard action.isInteractive else { return }
+            select(action)
+        } label: {
+            VStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(destructive ? Color.red.opacity(0.12) : Color.primary.opacity(0.08))
+                        .frame(width: 38, height: 38)
+                    if let symbol = action.systemImage {
+                        Image(systemName: symbol)
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                }
+                Text(action.title)
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(destructive ? Color.red : Color.primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: MessageFocusLayout.groupRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!action.isInteractive)
+        .opacity(action.isInteractive ? 1 : 0.4)
+        .accessibilityIdentifier("messages.focus.action.\(action.id)")
+        .accessibilityLabel(action.resolvedAccessibilityLabel)
+    }
+
+    /// The old flat list row, unchanged: the More row below the groups and
+    /// every row of the More submenu.
+    private func menuRowButton(_ action: ModulaContextAction) -> some View {
+        Button {
+            guard action.isInteractive else { return }
+            if action.id == MessageThreadMenu.Result.moreID, !action.children.isEmpty {
+                showingMore = true
+            } else {
+                select(action)
+            }
+        } label: {
+            HStack {
+                Text(action.title)
+                Spacer(minLength: 16)
+                if let symbol = action.systemImage { Image(systemName: symbol) }
+            }
+            .font(.body)
+            .foregroundStyle(action.role == .destructive ? Color.red : Color.primary)
+            .padding(.horizontal, ModulaSpacing.md)
+            .frame(minHeight: 44)
+            .frame(height: MessageFocusLayout.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!action.isInteractive)
+        .opacity(action.isInteractive ? 1 : 0.4)
+        .accessibilityIdentifier("messages.focus.action.\(action.id)")
     }
 
     private func select(_ action: ModulaContextAction) {

@@ -77,6 +77,7 @@ enum FeedItemKind: String, Hashable, Sendable {
     case featuredModule = "featured-module"
     case suggestedProfile = "suggested-profile"
     case media
+    case news
     case unknown
 
     init(parsing raw: String?) {
@@ -87,6 +88,7 @@ enum FeedItemKind: String, Hashable, Sendable {
         case "featured-module": self = .featuredModule
         case "suggested-profile": self = .suggestedProfile
         case "media": self = .media
+        case "news": self = .news
         default: self = .unknown
         }
     }
@@ -102,6 +104,20 @@ enum FeedItemPayload: Hashable, Sendable {
     case featuredModule(DiscoverFeaturedModule)
     case profile(DiscoverPerson)
     case media(DiscoverPostMedia)
+    case news(NewsItem)
+}
+
+/// One story of the Week Summary feed (`week-summary`: BBC sources only,
+/// past 7 days). The server sends the RSS one-line description as plain
+/// text — never publisher HTML (no sanitizer exists in the repo) — so the
+/// card renders title + summary as plain `Text` only.
+struct NewsItem: Hashable, Sendable {
+    let title: String
+    let sourceName: String
+    let url: URL
+    let imageURL: URL?
+    let publishedAt: Date?
+    let summary: String?
 }
 
 /// One timeline entry of `GET /v1/feeds/:feedId/items` (design §1.3).
@@ -207,9 +223,37 @@ enum FeedsPayloadDecoder {
         case .media:
             guard let media = DiscoverPayloadDecoder.mediaItem(value) else { return nil }
             return .media(media)
+        case .news:
+            guard let news = newsItem(from: value) else { return nil }
+            return .news(news)
         case .unknown:
             return nil
         }
+    }
+
+    /// News DTO (`title, sourceName, url, imageUrl, publishedAt, summary`).
+    /// Title + a valid http(s) URL are required — without either the card
+    /// has nothing to show or nowhere to go, so the item is dropped like
+    /// any other undecodable payload. `imageUrl` / `publishedAt` / `summary`
+    /// are optional; snake_case spellings are accepted like the rest of
+    /// this decoder.
+    static func newsItem(from value: JSONValue) -> NewsItem? {
+        guard let title = value["title"]?.string, !title.isEmpty,
+              let urlString = value["url"]?.string,
+              let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
+        else { return nil }
+        let imageURL = (value["imageUrl"]?.string ?? value["image_url"]?.string)
+            .flatMap(URL.init(string:))
+        return NewsItem(
+            title: title,
+            sourceName: value["sourceName"]?.string ?? value["source_name"]?.string ?? "",
+            url: url,
+            imageURL: imageURL,
+            publishedAt: decodeDate(value["publishedAt"]?.string ?? value["published_at"]?.string),
+            summary: value["summary"]?.string
+        )
     }
 
     static func likeState(from value: JSONValue) -> FeedLikeState? {
