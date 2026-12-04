@@ -821,8 +821,6 @@ struct Lab30WhatsNewSheet: View {
                 .padding(.horizontal, ModulaSpacing.lg)
             Button("Not now") { dismiss() }.padding(.bottom, ModulaSpacing.md)
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
     }
 }
 
@@ -839,8 +837,11 @@ struct Lab30WhatsNewPresenter: ViewModifier {
             }
             .sheet(isPresented: $showWhatsNew, onDismiss: { seenVersion = Lab30Keys.whatsNewVersion }) {
                 Group {
-                    Lab30WhatsNewSheet { Task { try? await Task.sleep(for: .milliseconds(400)); showGallery = true } }
-                }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        Lab30WhatsNewSheet { Task { try? await Task.sleep(for: .milliseconds(400)); showGallery = true } }
+                    }
+                    }
                 .modulaSheetStyle()
             }
             .sheet(isPresented: $showGallery) { NavigationStack { Lab30GalleryView() }.modulaSheetStyle() }
@@ -1164,8 +1165,6 @@ struct Lab30GlassShareSheet: View {
             .padding(.bottom, ModulaSpacing.sm)
         }
         .frame(maxWidth: .infinity)
-        .presentationDetents([.height(260)])
-        .modulaSheetStyle()
         .presentationBackground(.clear)
         .background(Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 32, style: .continuous), interactive: false).ignoresSafeArea())
         .sensoryFeedback(.success, trigger: copied)
@@ -1337,7 +1336,15 @@ struct Lab30GalleryView: View {
         .navigationTitle("30 new ideas")
         .fullScreenCover(isPresented: $showReader) { Lab30FocusReader(title: "On Liquid Glass", author: "Modula team", text: String(repeating: "Glass that bends light and gets out of the way. ", count: 80)) }
         .fullScreenCover(isPresented: $showStory) { Lab30StoryPlayer(colors: [.purple, .orange, .teal, .pink]) }
-        .sheet(isPresented: $showShare) { Lab30GlassShareSheet(url: URL(string: "https://modula.digital")!, people: people) { _ in showShare = false }.modulaSheetStyle() }
+        .sheet(isPresented: $showShare) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .card) {
+                    Lab30GlassShareSheet(url: URL(string: "https://modula.digital")!, people: people) { _ in showShare = false }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $showSettings) { NavigationStack { Lab30SettingsRedesignPreview() }.modulaSheetStyle() }
         .overlay { Lab30CoachMarksOverlay(marks: Lab30CoachMarksOverlay.defaultMarks) }
     }

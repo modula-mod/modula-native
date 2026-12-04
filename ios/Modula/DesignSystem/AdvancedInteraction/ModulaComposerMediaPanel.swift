@@ -809,9 +809,33 @@ struct ModulaStickerPicker: View {
         }
         .task { await load() }
         .onAppear { if let initialSection { selected = initialSection } }
-        .sheet(isPresented: $creatingPack) { ModulaCustomPackEditor(pack: nil).modulaSheetStyle() }
-        .sheet(item: $editingPack) { ModulaCustomPackEditor(pack: $0).modulaSheetStyle() }
-        .sheet(item: $premiumKind) { MascotPremiumSheet(kind: $0).modulaSheetStyle() }
+        .sheet(isPresented: $creatingPack) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ModulaCustomPackEditor(pack: nil)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(item: $editingPack) { pack in
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ModulaCustomPackEditor(pack: pack)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(item: $premiumKind) { kind in
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .content()) {
+                    MascotPremiumSheet(kind: kind)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityIdentifier("composer.panel.stickers.grid")
     }
 
