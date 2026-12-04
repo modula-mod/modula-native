@@ -63,6 +63,13 @@ struct ModulaComposerMediaPanel: View {
     var onEmoji: (String) -> Void
     var onGif: (ModulaGif) -> Void
     var onSticker: ((ModulaSticker) -> Void)? = nil
+    /// Which composer surface this panel is in. Extension tabs only appear
+    /// when the tab declares this surface (chat first; others opt in later).
+    var surface: PanelExtensionSurface = .chat
+    /// Pick handler for extension tabs. Nil on surfaces that have not wired
+    /// one yet (comments, creation, stories): their tabs cannot pick, and
+    /// no extension tab declares those surfaces in v1.
+    var onPanelPick: ((PanelExtensionPick) -> Void)? = nil
 
     @State private var tab: PanelTab = .builtIn(.emoji)
     /// True while the emoji search field is focused (or holds a query): the tab row fades out
@@ -80,7 +87,7 @@ struct ModulaComposerMediaPanel: View {
     /// registered panel extensions. The segmented control scrolls once there are more than five.
     private var tabs: [PanelTab] {
         Tab.allCases.filter { ($0 != .gifs || allowsGifs) && ($0 != .stickers || onSticker != nil) }.map(PanelTab.builtIn)
-            + ModulaMediaPanelExtensionRegistry.extensions.map(PanelTab.extensionTab)
+            + ModulaMediaPanelExtensionRegistry.extensions(for: surface).map(PanelTab.extensionTab)
     }
 
     /// Last-used tab for this surface wins over the initial tab; the initial
@@ -141,7 +148,10 @@ struct ModulaComposerMediaPanel: View {
                     ModulaGifPicker(repository: GreenfieldGifRepository(client: client), onPick: onGif) { alt in
                         withAnimation(.snappy) { tab = alt }
                     }
-                case .extensionTab(let ext): ext.content()
+                case .extensionTab(let ext):
+                    if ext.items.isEmpty { ext.content() } else {
+                        ModulaPanelExtensionItemGrid(items: ext.items, onPick: onPanelPick)
+                    }
                 }
             }
             .frame(height: contentHeight)
@@ -182,6 +192,7 @@ struct ModulaComposerMediaPanel: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: tab)
         .transition(reduceMotion ? .opacity : .offset(y: 40).combined(with: .opacity))
         .onAppear { tab = restoredTab() }
+        .task { await PanelExtensionFeedStore.shared.refreshIfNeeded(client: client) }
         .onChange(of: tab) { _, new in
             if let key = persistTabKey { UserDefaults.standard.set(new.persistedValue, forKey: key) }
             // Leaving the emoji tab ends the search morph (the grid rebuilds on tab change,
@@ -189,7 +200,7 @@ struct ModulaComposerMediaPanel: View {
             if new != .builtIn(.emoji) { searchActive = false }
         }
         .sheet(isPresented: $showingExtensions) {
-            ModulaMediaPanelExtensionsSheet { selected in
+            ModulaMediaPanelExtensionsSheet(surface: surface) { selected in
                 tab = selected
                 showingExtensions = false
             }

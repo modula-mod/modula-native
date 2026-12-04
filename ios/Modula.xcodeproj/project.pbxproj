@@ -252,6 +252,8 @@
 		2EEAA0F73DFB8DA7C4592A74 /* LI02IntelligenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 834A240ED776595650758ACA /* LI02IntelligenceTests.swift */; };
 		31481FAA55613DA55B530A41 /* NodusMemoryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E435D0DE95F2C71A8C5D51 /* NodusMemoryModels.swift */; };
 		36217ECF8FA82AEF220905B2 /* ModuleSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90EAE77878B8E7792468645E /* ModuleSession.swift */; };
+		6EDF6EB455A94017552912B4 /* ModuleSettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA6E542021E1DB9E1A938EE0 /* ModuleSettingsStore.swift */; };
+		BB898C65B59F6B87D075AA07 /* ModuleSettingsSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 888B3AA44EDAC0A744AD9B6A /* ModuleSettingsSchema.swift */; };
 		3AD8D6231F5274974F54F780 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BECD2968D22B6943830857 /* SignInView.swift */; };
 		3DFCE2030F6AC41D3386B2F5 /* NativeLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AA9CD0861813EF42C424B9A /* NativeLaunchTests.swift */; };
 		FDDB4AD66CF626400E4C88AD /* SharedSheetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9FC8F11A45502478D75EF6E /* SharedSheetUITests.swift */; };
@@ -349,6 +351,7 @@
 		A5010000000000000000000C /* AppLockViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4010000000000000000000C /* AppLockViews.swift */; };
 		A5010000000000000000000D /* SettingsRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4010000000000000000000D /* SettingsRegistry.swift */; };
 		A5010000000000000000000E /* SettingsCategoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4010000000000000000000E /* SettingsCategoryViews.swift */; };
+		B074E5E38C738DC7945C19DA /* ModuleSettingsForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEC1C33205F30F88C3936486 /* ModuleSettingsForm.swift */; };
 		A5010000000000000000000F /* GreenfieldAccountClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4010000000000000000000F /* GreenfieldAccountClient.swift */; };
 		A50100000000000000000010 /* AuthProductViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000010 /* AuthProductViews.swift */; };
 		A50100000000000000000011 /* ReactionKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40100000000000000000011 /* ReactionKind.swift */; };
@@ -708,6 +711,10 @@
 		PU5H00000000000000000011 /* PushNotificationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = PU5H00000000000000000001 /* PushNotificationController.swift */; };
 		PU5H00000000000000000012 /* PushNotificationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PU5H00000000000000000002 /* PushNotificationSettingsView.swift */; };
 		R50100000000000000000010 /* SettingsCreatorPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000010 /* SettingsCreatorPages.swift */; };
+		CS0200000000000000000001 /* CreatorImpressionTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000001 /* CreatorImpressionTracker.swift */; };
+		CS0200000000000000000002 /* CreatorStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000002 /* CreatorStudioView.swift */; };
+		CS0200000000000000000003 /* CreatorStudioModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000003 /* CreatorStudioModels.swift */; };
+		CS0200000000000000000004 /* CreatorStudioInspirationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS0100000000000000000004 /* CreatorStudioInspirationView.swift */; };
 		R50100000000000000000009 /* SettingsAccountPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000009 /* SettingsAccountPages.swift */; };
 		R50100000000000000000008 /* SettingsRemoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000008 /* SettingsRemoteModels.swift */; };
 		R50100000000000000000007 /* ModulaCameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000007 /* ModulaCameraCapture.swift */; };
@@ -1008,6 +1015,8 @@
 		8EA749138365B53444A18694 /* NodusConversationModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusConversationModels.swift; path = Core/Intelligence/Nodus/Conversation/NodusConversationModels.swift; sourceTree = "<group>"; };
 		9041733DFED31156EFEE81C2 /* ModulaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ModulaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		90EAE77878B8E7792468645E /* ModuleSession.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleSession.swift; path = ModuleRuntime/ModuleSession.swift; sourceTree = "<group>"; };
+		DA6E542021E1DB9E1A938EE0 /* ModuleSettingsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleSettingsStore.swift; path = ModuleRuntime/ModuleSettingsStore.swift; sourceTree = "<group>"; };
+		888B3AA44EDAC0A744AD9B6A /* ModuleSettingsSchema.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleSettingsSchema.swift; path = ModuleRuntime/ModuleSettingsSchema.swift; sourceTree = "<group>"; };
 		9153219B0B0AFEC87CD926A6 /* NodusLearningView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusLearningView.swift; path = Features/Developer/Nodus/NodusLearningView.swift; sourceTree = "<group>"; };
 		97029B142178008022F2424B /* ModuleBackendRequest.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleBackendRequest.swift; path = ModuleRuntime/Bridge/ModuleBackendRequest.swift; sourceTree = "<group>"; };
 		9835AA81D7D5E62C87948FE5 /* IntelligenceExecutionKind.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceExecutionKind.swift; path = Core/Intelligence/Contracts/IntelligenceExecutionKind.swift; sourceTree = "<group>"; };
@@ -1061,6 +1070,7 @@
 		A4010000000000000000000C /* AppLockViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppLockViews.swift; path = Features/AppLock/AppLockViews.swift; sourceTree = "<group>"; };
 		A4010000000000000000000D /* SettingsRegistry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsRegistry.swift; path = Core/Settings/SettingsRegistry.swift; sourceTree = "<group>"; };
 		A4010000000000000000000E /* SettingsCategoryViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsCategoryViews.swift; path = Features/Settings/SettingsCategoryViews.swift; sourceTree = "<group>"; };
+		FEC1C33205F30F88C3936486 /* ModuleSettingsForm.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleSettingsForm.swift; path = Features/Settings/ModuleSettingsForm.swift; sourceTree = "<group>"; };
 		A4010000000000000000000F /* GreenfieldAccountClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GreenfieldAccountClient.swift; path = Core/Networking/GreenfieldAccountClient.swift; sourceTree = "<group>"; };
 		A40100000000000000000010 /* AuthProductViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuthProductViews.swift; path = Core/Authentication/AuthProductViews.swift; sourceTree = "<group>"; };
 		A40100000000000000000011 /* ReactionKind.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReactionKind.swift; path = Features/Social/Reactions/ReactionKind.swift; sourceTree = "<group>"; };
@@ -1452,6 +1462,10 @@
 		PU5H00000000000000000002 /* PushNotificationSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PushNotificationSettingsView.swift; path = Features/Settings/Real/PushNotificationSettingsView.swift; sourceTree = "<group>"; };
 		PU5H00000000000000000004 /* Modula.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = Modula.entitlements; path = Modula.entitlements; sourceTree = "<group>"; };
 		R40100000000000000000010 /* SettingsCreatorPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsCreatorPages.swift; path = Features/Settings/Real/SettingsCreatorPages.swift; sourceTree = "<group>"; };
+		CS0100000000000000000001 /* CreatorImpressionTracker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorImpressionTracker.swift; path = Features/CreatorStudio/CreatorImpressionTracker.swift; sourceTree = "<group>"; };
+		CS0100000000000000000002 /* CreatorStudioView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioView.swift; path = Features/CreatorStudio/CreatorStudioView.swift; sourceTree = "<group>"; };
+		CS0100000000000000000003 /* CreatorStudioModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioModels.swift; path = Features/CreatorStudio/CreatorStudioModels.swift; sourceTree = "<group>"; };
+		CS0100000000000000000004 /* CreatorStudioInspirationView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioInspirationView.swift; path = Features/CreatorStudio/CreatorStudioInspirationView.swift; sourceTree = "<group>"; };
 		R40100000000000000000009 /* SettingsAccountPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsAccountPages.swift; path = Features/Settings/Real/SettingsAccountPages.swift; sourceTree = "<group>"; };
 		R40100000000000000000008 /* SettingsRemoteModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsRemoteModels.swift; path = Features/Settings/Real/SettingsRemoteModels.swift; sourceTree = "<group>"; };
 		R40100000000000000000007 /* ModulaCameraCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaCameraCapture.swift; path = Features/Creation/Media/ModulaCameraCapture.swift; sourceTree = "<group>"; };
@@ -1921,6 +1935,7 @@
 				A4010000000000000000000C /* AppLockViews.swift */,
 				A4010000000000000000000D /* SettingsRegistry.swift */,
 				A4010000000000000000000E /* SettingsCategoryViews.swift */,
+				FEC1C33205F30F88C3936486 /* ModuleSettingsForm.swift */,
 				A4010000000000000000000F /* GreenfieldAccountClient.swift */,
 				A40100000000000000000010 /* AuthProductViews.swift */,
 				A40100000000000000000013 /* ProfileFullBleedChrome.swift */,
@@ -2077,6 +2092,10 @@
 				PU5H00000000000000000002 /* PushNotificationSettingsView.swift */,
 				PU5H00000000000000000004 /* Modula.entitlements */,
 				R40100000000000000000010 /* SettingsCreatorPages.swift */,
+				CS0100000000000000000001 /* CreatorImpressionTracker.swift */,
+				CS0100000000000000000002 /* CreatorStudioView.swift */,
+				CS0100000000000000000003 /* CreatorStudioModels.swift */,
+				CS0100000000000000000004 /* CreatorStudioInspirationView.swift */,
 				R40100000000000000000009 /* SettingsAccountPages.swift */,
 				R40100000000000000000008 /* SettingsRemoteModels.swift */,
 				R40100000000000000000007 /* ModulaCameraCapture.swift */,
@@ -2150,6 +2169,8 @@
 				M80100000000000000000006 /* ModuleCapabilityBroker.swift */,
 				M80100000000000000000007 /* ModuleActionBroker.swift */,
 				90EAE77878B8E7792468645E /* ModuleSession.swift */,
+				DA6E542021E1DB9E1A938EE0 /* ModuleSettingsStore.swift */,
+				888B3AA44EDAC0A744AD9B6A /* ModuleSettingsSchema.swift */,
 				736C8CEB3F723FE3824B717E /* ModuleCompatibility.swift */,
 				A632D57B46DA145ADCE10292 /* ReactNativeContainer.swift */,
 				7D0904A1437768EB6AFED58D /* ReactNativeViewController.swift */,
@@ -2787,6 +2808,7 @@
 				A5010000000000000000000C /* AppLockViews.swift in Sources */,
 				A5010000000000000000000D /* SettingsRegistry.swift in Sources */,
 				A5010000000000000000000E /* SettingsCategoryViews.swift in Sources */,
+				B074E5E38C738DC7945C19DA /* ModuleSettingsForm.swift in Sources */,
 				A5010000000000000000000F /* GreenfieldAccountClient.swift in Sources */,
 				A50100000000000000000010 /* AuthProductViews.swift in Sources */,
 				A50100000000000000000011 /* ReactionKind.swift in Sources */,
@@ -3048,6 +3070,10 @@
 				PU5H00000000000000000011 /* PushNotificationController.swift in Sources */,
 				PU5H00000000000000000012 /* PushNotificationSettingsView.swift in Sources */,
 				R50100000000000000000010 /* SettingsCreatorPages.swift in Sources */,
+				CS0200000000000000000001 /* CreatorImpressionTracker.swift in Sources */,
+				CS0200000000000000000002 /* CreatorStudioView.swift in Sources */,
+				CS0200000000000000000003 /* CreatorStudioModels.swift in Sources */,
+				CS0200000000000000000004 /* CreatorStudioInspirationView.swift in Sources */,
 				R50100000000000000000009 /* SettingsAccountPages.swift in Sources */,
 				R50100000000000000000008 /* SettingsRemoteModels.swift in Sources */,
 				R50100000000000000000007 /* ModulaCameraCapture.swift in Sources */,
@@ -3129,6 +3155,8 @@
 				M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */,
 				M90100000000000000000009 /* DeveloperStudioView.swift in Sources */,
 				36217ECF8FA82AEF220905B2 /* ModuleSession.swift in Sources */,
+				6EDF6EB455A94017552912B4 /* ModuleSettingsStore.swift in Sources */,
+				BB898C65B59F6B87D075AA07 /* ModuleSettingsSchema.swift in Sources */,
 				EE84C2D615FD8B38CF506921 /* ModuleCompatibility.swift in Sources */,
 				18C0C36383D976CD0F415505 /* ReactNativeContainer.swift in Sources */,
 				118234885584A931FC29652A /* ReactNativeViewController.swift in Sources */,

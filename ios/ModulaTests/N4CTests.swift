@@ -2580,6 +2580,58 @@ final class InMailDomainTests: XCTestCase {
         XCTAssertTrue(store.threads.isEmpty)
     }
 
+    /// A13: the Trash swipe is the same move path as Archive, to the
+    /// trash system folder — the thread leaves the inbox list.
+    func testStoreMoveToTrashDropsThreadThatLeavesTheFilter() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t1", subject: "Hi", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: false
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        XCTAssertEqual(store.threads.count, 1)
+        await store.moveThread("t1", to: .system(.trash))
+        let move = await fake.lastMove
+        XCTAssertEqual(move?.folder, .system(.trash))
+        // Trashed out of the inbox: gone from the list, not deleted.
+        XCTAssertTrue(store.threads.isEmpty)
+    }
+
+    /// A13: moving to trash stamps trashedAt (server moveThread sets
+    /// inmail_trashed_at only for trash); the thread stays visible while
+    /// the Trash folder itself is being viewed.
+    func testStoreMoveToTrashStampsTrashedAt() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t1", subject: "Hi", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: false
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.applyFilter(InMailListFilter(folder: .system(.trash), category: nil))
+        await store.moveThread("t1", to: .system(.trash))
+        XCTAssertEqual(store.thread(id: "t1")?.folder, "trash")
+        XCTAssertNotNil(store.thread(id: "t1")?.trashedAt)
+    }
+
+    /// A13: archiving keeps the thread in All Mail (only spam/trash leave
+    /// it) and never stamps trashedAt.
+    func testStoreMoveToArchiveKeepsThreadInAllMail() async {
+        let fake = FakeInMailRepository()
+        let thread = InMailThread(
+            id: "t1", subject: "Hi", participants: [], preview: "", unread: false,
+            updatedAt: InMailFixtures.now, folder: "inbox", category: .primary, important: false
+        )
+        fake.page = InMailPage(items: [thread], nextCursor: nil, hasMore: false)
+        let store = InMailStore(repository: fake)
+        await store.applyFilter(InMailListFilter(folder: .all, category: nil))
+        await store.moveThread("t1", to: .system(.archive))
+        XCTAssertEqual(store.thread(id: "t1")?.folder, "archive")
+        XCTAssertNil(store.thread(id: "t1")?.trashedAt)
+    }
+
     func testStoreImportantToggleAndLocalFallbackFiltering() async {
         let fake = FakeInMailRepository()
         let flagged = InMailThread(
@@ -3135,7 +3187,13 @@ final class FakeInMailRepository: InMailRepository {
     func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState {
         if let foldersError { throw foldersError }
         lastMove = (thread: id, folder: folder, category: category)
-        return InMailThreadFolderState(id: id, folder: folder.queryValue, category: category, important: false, trashedAt: nil)
+        // Mirror the server (service.ts moveThread): inmail_trashed_at is
+        // stamped only when the destination is trash.
+        let trashedAt: Date? = {
+            if case .system(.trash) = folder { return Date() }
+            return nil
+        }()
+        return InMailThreadFolderState(id: id, folder: folder.queryValue, category: category, important: false, trashedAt: trashedAt)
     }
 
     func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool {

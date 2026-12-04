@@ -1757,7 +1757,8 @@ struct PostCommentsView: View {
                     onSticker: { sticker in
                         store?.addSticker(sticker)
                         mediaPanelActive = false
-                    }
+                    },
+                    surface: .comments
                 )
                 .id("\(mediaPanelTab.rawValue)-\(stickerSection ?? "")")
                 .modulaFloatingMediaPanel()

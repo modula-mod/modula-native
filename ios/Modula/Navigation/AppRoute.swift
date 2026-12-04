@@ -238,9 +238,9 @@ enum QRCodeSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum TimeUnitsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum KeyboardSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
-enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about }
+enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about, settings }
 enum ModuleSettingsRoute: Hashable {
-    case root, installed, updates, autoUpdates, permissions
+    case root, installed, updates, autoUpdates, permissions, extensions
     case module(String, ModuleSettingsSection)
 }
 enum SettingsRoute: Hashable {
@@ -359,6 +359,10 @@ enum AppRoute: Hashable {
     case community(CommunityRoute)
     /// Board: the widget console (t240u).
     case board
+    /// Creator Studio home (Addition 1): analytics, inspiration, LIVE, monetisation.
+    case creatorStudio
+    /// Creator Studio › Inspiration detail (trending topics + Week Summary news).
+    case creatorStudioInspiration
     case feeds(FeedsRoute)
 
     var tab: AppTab? {
@@ -368,7 +372,7 @@ enum AppRoute: Hashable {
         case .feeds: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
-        case .profile, .me, .saved, .collections, .drafts: .profile
+        case .profile, .me, .saved, .collections, .drafts, .creatorStudio, .creatorStudioInspiration: .profile
         default: nil
         }
     }
@@ -458,6 +462,10 @@ enum RouteParser {
             return .command
         case "board":
             return p.count == 1 ? .board : nil
+        case "creator-studio":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .creatorStudio }
+            return p[1] == "inspiration" ? .creatorStudioInspiration : nil
         case "feeds":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
@@ -561,6 +569,7 @@ enum RouteParser {
                 case "updates": return .settings(.modules(.updates))
                 case "auto-updates": return .settings(.modules(.autoUpdates))
                 case "permissions": return .settings(.modules(.permissions))
+                case "extensions": return .settings(.modules(.extensions))
                 default: return validID(p[2]) ? .settings(.modules(.module(p[2], .general))) : nil
                 }
             }
@@ -718,6 +727,8 @@ enum RouteSerializer {
             case .collection(let id): "/collections/\(id)"
             }
         case .board: "/board"
+        case .creatorStudio: "/creator-studio"
+        case .creatorStudioInspiration: "/creator-studio/inspiration"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
         case .drafts(let route):
@@ -757,6 +768,7 @@ enum RouteSerializer {
             case .updates: "/settings/modules/updates"
             case .autoUpdates: "/settings/modules/auto-updates"
             case .permissions: "/settings/modules/permissions"
+            case .extensions: "/settings/modules/extensions"
             case .module(let id, let section): path("settings", "modules", id, section == .general ? nil : section.rawValue)
             }
         case .dataStorage(let r): setting("data-storage", r.rawValue)

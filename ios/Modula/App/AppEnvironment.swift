@@ -520,6 +520,7 @@ final class AppEnvironment {
         stories.resetForAccountChange()
         posts.resetForAccountChange()
         postActions.resetForAccountChange()
+        PanelExtensionFeedStore.shared.resetForAccountChange()
     }
 
     func performSignOut(resetAppLock: Bool = true) async {

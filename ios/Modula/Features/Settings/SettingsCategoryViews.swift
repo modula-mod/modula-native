@@ -718,6 +718,8 @@ struct ModuleSettingsHost: View {
             SettingsCapabilityUnavailableView(title: dest?.title ?? "Auto Updates", reason: dest?.unavailableReason ?? "", symbol: "arrow.clockwise")
         case .permissions:
             ModulePermissionsOverview()
+        case .extensions:
+            ModuleExtensionsView()
         case .module(let id, let section):
             InstalledModuleSettings(moduleID: id, section: section)
         }
@@ -780,12 +782,27 @@ private struct ModuleInstalledList: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
         List {
-            ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }) { product in
+            ForEach(visibleProducts) { product in
                 Button {
                     app.navigation.open(.settings(.modules(.module(product.id, .general))))
                 } label: {
-                    Label(product.name, systemImage: "shippingbox")
+                    HStack(spacing: 12) {
+                        ModuleArtImage(source: product.presentation?.icon?.source.map(ModuleArtSource.remote)) {
+                            Image(systemName: "shippingbox")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(product.name)
+                            Text(versionLine(for: product))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
+                .accessibilityIdentifier("settings.modules.installed.\(product.id)")
             }
             if app.catalogue.installedIDs.isEmpty && app.runtime.manifests.isEmpty {
                 Text("No modules are installed on this account.")
@@ -796,8 +813,30 @@ private struct ModuleInstalledList: View {
         .navigationTitle("Installed")
     }
 
+    /// Installed or bundled modules, alphabetical by name — the iOS
+    /// pattern: real icon + name + installed version.
+    private var visibleProducts: [CatalogueProduct] {
+        app.catalogue.products
+            .filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     private func bundled(_ id: String) -> Bool {
         app.runtime.manifests.contains { $0.id == id }
+    }
+
+    private func versionLine(for product: CatalogueProduct) -> String {
+        let manifest = app.runtime.manifests.first { $0.id == product.id }
+        let accountID = app.runtime.accountID ?? app.catalogue.accountID
+        let active = accountID.flatMap {
+            ModuleArtifactStore().release(in: .active, accountID: $0, moduleId: product.id)?.version
+        }
+        let version = ModuleInstalledVersion.installed(activeReleaseVersion: active, manifestVersion: manifest?.version)
+        var line = version ?? "Version unknown"
+        if !app.catalogue.installedIDs.contains(product.id) {
+            line += " · Bundled only"
+        }
+        return line
     }
 }
 
@@ -831,12 +870,37 @@ private struct InstalledModuleSettings: View {
     var body: some View {
         let product = app.catalogue.product(moduleID)
         let manifest = app.runtime.manifests.first { $0.id == moduleID }
+        let accountID = app.runtime.accountID ?? app.catalogue.accountID
+        // Installed version: the active cached release, falling back to the
+        // bundled manifest. Never the catalogue's latest version — that
+        // belongs on the Updates section only (Step M correctness fix: the
+        // general section used to show `product.latestVersion` as "Version").
+        let installedVersion: String? = {
+            if let accountID,
+               let release = ModuleArtifactStore().release(in: .active, accountID: accountID, moduleId: moduleID) {
+                return release.version
+            }
+            return manifest?.version
+        }()
         Form {
             switch section {
             case .general:
                 LabeledContent("Name", value: product?.name ?? manifest?.name ?? moduleID)
-                LabeledContent("Version", value: product?.latestVersion ?? manifest?.version ?? "—")
+                LabeledContent("Version", value: installedVersion ?? "—")
                 LabeledContent("Installed", value: app.catalogue.installedIDs.contains(moduleID) ? "Yes" : "Bundled only")
+                if manifest?.declaresSettings == true {
+                    Button {
+                        app.navigation.open(.settings(.modules(.module(moduleID, .settings))))
+                    } label: {
+                        HStack {
+                            Text("Settings")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.modules.settings-row")
+                }
             case .permissions:
                 if let manifest, !manifest.permissions.isEmpty {
                     ForEach(manifest.permissions, id: \.self) { permission in
@@ -855,13 +919,24 @@ private struct InstalledModuleSettings: View {
                 Text("Data saved by this module isn’t removed when you clear the cache.")
                     .foregroundStyle(.secondary)
             case .updates:
-                LabeledContent("Installed version", value: manifest?.version ?? "Not installed")
+                LabeledContent("Installed version", value: installedVersion ?? "Not installed")
                 LabeledContent("Latest version", value: product?.latestVersion ?? "Not published")
             case .diagnostics:
                 LabeledContent("Runtime", value: manifest?.runtime ?? "—")
                 LabeledContent("Bridge", value: ModuleRuntimeController.bridgeVersion)
             case .about:
                 Text(product?.description ?? "No description yet.")
+            case .settings:
+                if let manifest {
+                    ModuleSettingsForm(
+                        moduleID: moduleID,
+                        manifest: manifest,
+                        accountID: accountID
+                    )
+                } else {
+                    Text("This module doesn't declare any settings.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .modulaSoftScrollEdge()
@@ -872,6 +947,9 @@ private struct InstalledModuleSettings: View {
                 Menu {
                     Button("Open") { app.navigation.open(.module(moduleID, localPath: nil)) }
                     Button("Product page") { app.navigation.open(.productHub(.module(moduleID, .overview))) }
+                    if manifest?.declaresSettings == true {
+                        Button("Settings") { app.navigation.open(.settings(.modules(.module(moduleID, .settings)))) }
+                    }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -1987,5 +2065,139 @@ struct DeviceSettingsBackupGroup: View {
         } message: {
             Text("Matching preferences on this phone are replaced. Your account, messages and posts aren’t affected.")
         }
+    }
+}
+
+
+
+// MARK: - Module Extensions (panel tabs + browser extensions)
+
+/// Extensions section on the Modules screen (settings audit §11.1, panel
+/// survey §7.5): composer panel extensions from installed modules, and the
+/// browser extensions home. Per-account state is the source of truth: the
+/// panel rows come from `GET /v1/modules/contributions` via
+/// `PanelExtensionFeedStore`, and the on/off switch is the module-level
+/// enable/disable — there is no per-contribution toggle endpoint yet (see
+/// NATIVE-PLAN.md §6), so a tab can only be turned off with its module.
+struct ModuleExtensionsView: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var feed = PanelExtensionFeedStore.shared
+    @State private var browserExtensions = ModulaBrowserExtensions.shared
+    @State private var installations: [ModuleInstallation] = []
+    @State private var mutatingIDs: Set<String> = []
+    @State private var loadFailed = false
+    @State private var showingBrowserExtensions = false
+
+    var body: some View {
+        List {
+            Section("Panel extensions") {
+                if feed.panelContributions.isEmpty {
+                    Text("No extensions yet — modules can add tabs to this panel.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(feed.panelContributions, id: \.extensionID) { contribution in
+                        panelRow(contribution)
+                    }
+                }
+            }
+            Section("Browser extensions") {
+                if browserExtensions.enabled {
+                    Button("Browser extensions") { showingBrowserExtensions = true }
+                        .accessibilityIdentifier("settings.modules.extensions.browser")
+                } else {
+                    Text("Browser extensions aren’t available.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if loadFailed, feed.panelContributions.isEmpty {
+                Section {
+                    Text("Couldn’t load extensions.")
+                        .foregroundStyle(.secondary)
+                    Button("Retry") { Task { await refresh() } }
+                }
+            }
+        }
+        .modulaSoftScrollEdge()
+        .navigationTitle("Extensions")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.modules.extensions")
+        .sheet(isPresented: $showingBrowserExtensions) {
+            ModulaBrowserExtensionsView()
+                .presentationDetents([.medium, .large])
+                .modulaSheetStyle()
+        }
+        .task {
+            await ModulaBrowserExtensions.shared.probeIfNeeded(client: app.client)
+            await refresh()
+        }
+    }
+
+    @ViewBuilder
+    private func panelRow(_ contribution: ModuleContribution) -> some View {
+        let installation = installations.first { $0.moduleId == contribution.moduleId }
+        let isOn = installation?.isRunnable ?? false
+        let isBusy = mutatingIDs.contains(contribution.moduleId)
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(isOn: Binding(
+                get: { isOn },
+                set: { _ in
+                    HapticEngine.shared.play(.selection)
+                    Task { await setModuleEnabled(contribution.moduleId, enabled: !isOn) }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(contribution.manifest["title"]?.string ?? contribution.id)
+                        .font(.body.weight(.semibold))
+                    Text([contribution.moduleId, contribution.version.map { "v\($0)" }].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(isBusy || installation == nil)
+            Text(capabilitiesLine(contribution))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if !isOn, installation != nil {
+                Text("Off — turn on the module to show this tab in the composer.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func capabilitiesLine(_ contribution: ModuleContribution) -> String {
+        let capabilities = contribution.manifest["capabilities"]?.array?.compactMap(\.string) ?? []
+        var parts: [String] = []
+        if capabilities.contains("composer.insertText") { parts.append("Can insert text into the composer") }
+        if capabilities.contains("composer.insertMedia") { parts.append("Can insert media into the composer") }
+        if parts.isEmpty { return "Cannot insert into the composer" }
+        return parts.joined(separator: " · ")
+    }
+
+    private func refresh() async {
+        do {
+            try await feed.refresh(client: app.client)
+            installations = try await app.client.installedModules()
+            loadFailed = false
+        } catch {
+            loadFailed = true
+        }
+    }
+
+    private func setModuleEnabled(_ moduleID: String, enabled: Bool) async {
+        guard !mutatingIDs.contains(moduleID) else { return }
+        mutatingIDs.insert(moduleID)
+        defer { mutatingIDs.remove(moduleID) }
+        do {
+            let key = "ios-\(enabled ? "enable" : "disable")-\(moduleID)-\(UUID().uuidString)"
+            if enabled {
+                try await app.client.enableModule(moduleID, idempotencyKey: key)
+            } else {
+                try await app.client.disableModule(moduleID, idempotencyKey: key)
+            }
+        } catch {
+            // The refresh below restores the toggle to server state.
+        }
+        await refresh()
     }
 }

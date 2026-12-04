@@ -294,6 +294,17 @@ struct InMailInboxView: View {
                         moveRequest = InMailMoveRequest(threadID: thread.id)
                     } label: { Label("Move", systemImage: "folder") }
                     .tint(Color(uiColor: .systemGray))
+                    Button {
+                        HapticEngine.shared.play(.selection)
+                        Task { await app.inMail.moveThread(thread.id, to: .system(.archive)) }
+                    } label: { Label("Archive", systemImage: "archivebox") }
+                    .tint(.primary)
+                    .accessibilityIdentifier("inmail.row.archive")
+                    Button(role: .destructive) {
+                        HapticEngine.shared.play(.selection)
+                        Task { await app.inMail.moveThread(thread.id, to: .system(.trash)) }
+                    } label: { Label("Trash", systemImage: "trash") }
+                    .accessibilityIdentifier("inmail.row.trash")
                 }
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
                     Button {
