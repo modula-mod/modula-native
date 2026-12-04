@@ -238,7 +238,7 @@ enum QRCodeSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum TimeUnitsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum KeyboardSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
-enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about }
+enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about, settings }
 enum ModuleSettingsRoute: Hashable {
     case root, installed, updates, autoUpdates, permissions
     case module(String, ModuleSettingsSection)

@@ -780,12 +780,27 @@ private struct ModuleInstalledList: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
         List {
-            ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }) { product in
+            ForEach(visibleProducts) { product in
                 Button {
                     app.navigation.open(.settings(.modules(.module(product.id, .general))))
                 } label: {
-                    Label(product.name, systemImage: "shippingbox")
+                    HStack(spacing: 12) {
+                        ModuleArtImage(source: product.presentation?.icon?.source.map(ModuleArtSource.remote)) {
+                            Image(systemName: "shippingbox")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(product.name)
+                            Text(versionLine(for: product))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
+                .accessibilityIdentifier("settings.modules.installed.\(product.id)")
             }
             if app.catalogue.installedIDs.isEmpty && app.runtime.manifests.isEmpty {
                 Text("No modules are installed on this account.")
@@ -796,8 +811,30 @@ private struct ModuleInstalledList: View {
         .navigationTitle("Installed")
     }
 
+    /// Installed or bundled modules, alphabetical by name — the iOS
+    /// pattern: real icon + name + installed version.
+    private var visibleProducts: [CatalogueProduct] {
+        app.catalogue.products
+            .filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     private func bundled(_ id: String) -> Bool {
         app.runtime.manifests.contains { $0.id == id }
+    }
+
+    private func versionLine(for product: CatalogueProduct) -> String {
+        let manifest = app.runtime.manifests.first { $0.id == product.id }
+        let accountID = app.runtime.accountID ?? app.catalogue.accountID
+        let active = accountID.flatMap {
+            ModuleArtifactStore().release(in: .active, accountID: $0, moduleId: product.id)?.version
+        }
+        let version = ModuleInstalledVersion.installed(activeReleaseVersion: active, manifestVersion: manifest?.version)
+        var line = version ?? "Version unknown"
+        if !app.catalogue.installedIDs.contains(product.id) {
+            line += " · Bundled only"
+        }
+        return line
     }
 }
 
@@ -831,12 +868,37 @@ private struct InstalledModuleSettings: View {
     var body: some View {
         let product = app.catalogue.product(moduleID)
         let manifest = app.runtime.manifests.first { $0.id == moduleID }
+        let accountID = app.runtime.accountID ?? app.catalogue.accountID
+        // Installed version: the active cached release, falling back to the
+        // bundled manifest. Never the catalogue's latest version — that
+        // belongs on the Updates section only (Step M correctness fix: the
+        // general section used to show `product.latestVersion` as "Version").
+        let installedVersion: String? = {
+            if let accountID,
+               let release = ModuleArtifactStore().release(in: .active, accountID: accountID, moduleId: moduleID) {
+                return release.version
+            }
+            return manifest?.version
+        }()
         Form {
             switch section {
             case .general:
                 LabeledContent("Name", value: product?.name ?? manifest?.name ?? moduleID)
-                LabeledContent("Version", value: product?.latestVersion ?? manifest?.version ?? "—")
+                LabeledContent("Version", value: installedVersion ?? "—")
                 LabeledContent("Installed", value: app.catalogue.installedIDs.contains(moduleID) ? "Yes" : "Bundled only")
+                if manifest?.declaresSettings == true {
+                    Button {
+                        app.navigation.open(.settings(.modules(.module(moduleID, .settings))))
+                    } label: {
+                        HStack {
+                            Text("Settings")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("settings.modules.settings-row")
+                }
             case .permissions:
                 if let manifest, !manifest.permissions.isEmpty {
                     ForEach(manifest.permissions, id: \.self) { permission in
@@ -855,13 +917,24 @@ private struct InstalledModuleSettings: View {
                 Text("Data saved by this module isn’t removed when you clear the cache.")
                     .foregroundStyle(.secondary)
             case .updates:
-                LabeledContent("Installed version", value: manifest?.version ?? "Not installed")
+                LabeledContent("Installed version", value: installedVersion ?? "Not installed")
                 LabeledContent("Latest version", value: product?.latestVersion ?? "Not published")
             case .diagnostics:
                 LabeledContent("Runtime", value: manifest?.runtime ?? "—")
                 LabeledContent("Bridge", value: ModuleRuntimeController.bridgeVersion)
             case .about:
                 Text(product?.description ?? "No description yet.")
+            case .settings:
+                if let manifest {
+                    ModuleSettingsForm(
+                        moduleID: moduleID,
+                        manifest: manifest,
+                        accountID: accountID
+                    )
+                } else {
+                    Text("This module doesn't declare any settings.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .modulaSoftScrollEdge()
@@ -872,6 +945,9 @@ private struct InstalledModuleSettings: View {
                 Menu {
                     Button("Open") { app.navigation.open(.module(moduleID, localPath: nil)) }
                     Button("Product page") { app.navigation.open(.productHub(.module(moduleID, .overview))) }
+                    if manifest?.declaresSettings == true {
+                        Button("Settings") { app.navigation.open(.settings(.modules(.module(moduleID, .settings)))) }
+                    }
                 } label: {
                     Image(systemName: "ellipsis")
                 }
