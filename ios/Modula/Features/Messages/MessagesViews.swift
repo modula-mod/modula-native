@@ -595,7 +595,8 @@ struct ConversationListView: View {
                             .frame(minHeight: 34)
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    // C1: folder chips press like the composer accessory chips.
+                    .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
                     .modulaGlass(in: Capsule(), interactive: true)
                     .accessibilityLabel("Folder \(name)")
                 }
@@ -783,6 +784,8 @@ struct ConversationListView: View {
                 if case .failed = app.messaging.historyState { return true }
                 return false
             }())
+        // C1: skeleton / empty ↔ list crossfades instead of popping when the inbox loads.
+        Group {
         if items.isEmpty && !showHistoryBlock {
             VStack(spacing: 0) {
                 header(matches: items.count, visible: visible, drafts: drafts)
@@ -790,6 +793,7 @@ struct ConversationListView: View {
                     .frame(maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity, alignment: .top)
+            .transition(.opacity)
         } else {
             ScrollViewReader { proxy in
             List {
@@ -867,7 +871,10 @@ struct ConversationListView: View {
             // Round 61: pinning, archiving and new messages move rows with a short spring.
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: items.map(\.id))
             }
+            .transition(.opacity)
         }
+        }
+        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: items.isEmpty)
     }
 
     static let topRowID = "messages.inbox.top"
@@ -2301,14 +2308,19 @@ struct ConversationView: View {
     @ViewBuilder
     private var thread: some View {
         let items = app.messaging.messages(for: conversationID)
+        // C1: skeleton / error / starter ↔ thread crossfades instead of popping when the thread loads.
+        Group {
         switch app.messaging.threadState[conversationID] ?? .idle {
         case .loading where items.isEmpty:
             MessagesThreadSkeleton()
+                .transition(.opacity)
         case .failed(let message) where items.isEmpty:
             ModulaErrorState(message: message) {
                 Task { await app.messaging.refreshThread(conversationID) }
             }
+            .transition(.opacity)
         case _ where items.isEmpty:
+            Group {
             if app.messaging.capabilities.send {
                 MessageStarterView(conversation: conversation) { text in
                     app.messaging.drafts[conversationID] = text
@@ -2321,6 +2333,8 @@ struct ConversationView: View {
                     symbol: "text.bubble"
                 )
             }
+            }
+            .transition(.opacity)
         default:
             ScrollViewReader { proxy in
                 ScrollView {
@@ -2589,7 +2603,10 @@ struct ConversationView: View {
                     .modulaSheetStyle()
                 }
             }
+            .transition(.opacity)
         }
+        }
+        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
     }
 
     /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
@@ -2751,6 +2768,23 @@ struct ConversationView: View {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { focusRequest = nil }
+    }
+
+    /// C1 (motion-plan spot 7): focus the composer only once the hold-to-react
+    /// overlay has finished dismissing (see ChatComposerFocusDelay). Reply /
+    /// edit state is set immediately by the caller; only the focus waits, so
+    /// the keyboard + reply banner arrive together after the overlay is gone.
+    /// Paths without an overlay (swipe-to-reply, keyboard) focus at once.
+    private func focusComposerAfterOverlay() {
+        guard focusRequest != nil else {
+            composerFocused = true
+            return
+        }
+        let delay = ChatComposerFocusDelay.milliseconds(overlayUp: true, reduceMotion: reduceMotion)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(delay))
+            composerFocused = true
+        }
     }
 
     private func scrollToLatest(_ items: [Message], proxy: ScrollViewProxy) {
@@ -2922,14 +2956,14 @@ struct ConversationView: View {
             replyQuote = nil
             let who = message.isOwn ? "yourself" : message.sender.displayName
             reply = ModulaComposerReply(title: "Replying to \(who)", excerpt: MessagePreviewText.plain(message.body.text))
-            composerFocused = true
+            focusComposerAfterOverlay()
             HapticEngine.shared.play(.selection)
         case "edit":
             editing = message
             replyTarget = nil
             app.messaging.drafts[conversationID] = message.body.text
             reply = ModulaComposerReply(title: "Editing message", excerpt: ModulaLocalSticker.extract(message.body.text).text)
-            composerFocused = true
+            focusComposerAfterOverlay()
         case "delete":
             unsending = message
         case "star":
@@ -2978,7 +3012,7 @@ struct ConversationView: View {
             reply = ModulaComposerReply(title: "Replying to \(who)", excerpt: MessagePreviewText.plain(message.body.text))
             // The quote is added when sending, so the field only holds what you type.
             replyQuote = quoted
-            composerFocused = true
+            focusComposerAfterOverlay()
             HapticEngine.shared.play(.selection)
         default:
             break
@@ -3143,6 +3177,8 @@ struct ConversationView: View {
             }
             .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
             .modulaGlass(in: Capsule(), interactive: true)
+            // C1: same entrance as the jump-to-latest pill — no more popping in/out.
+            .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
             .padding(.leading, ModulaLayout.contentInset)
             .padding(.bottom, 6)
             .accessibilityLabel("Jump to first unread message")
@@ -3905,6 +3941,7 @@ struct MessageBubble: View {
                             showRead: app.messaging.capabilities.readReceipts && ModulaPreferences.chatShowReadReceipts,
                             accent: Color.primary
                         )
+                        .id(message.delivery)
                         .onTapGesture {
                             if app.messaging.capabilities.groupReadReceipts, message.isOwn, !message.id.hasPrefix("local-") {
                                 onAction(.init(id: "receipts", title: "Seen by"))
@@ -3912,6 +3949,8 @@ struct MessageBubble: View {
                         }
                         .accessibilityAddTraits(app.messaging.capabilities.groupReadReceipts && message.isOwn ? .isButton : [])
                         .accessibilityHint(app.messaging.capabilities.groupReadReceipts && message.isOwn ? "Shows who has read this" : "")
+                        // C1: the sending spinner → sent ticks swap morphs instead of popping.
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
                         // Read receipt avatar: the reader's tiny face under your last read message (1:1 chats).
                         if showsStatus, message.delivery == .read,
                            app.messaging.capabilities.readReceipts, ModulaPreferences.chatShowReadReceipts,
@@ -3931,6 +3970,8 @@ struct MessageBubble: View {
                         }
                     }
                 }
+                // C1: drives the delivery-status morph (sending → sent → delivered → read).
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: message.delivery)
             }
             if !message.isOwn { Spacer(minLength: sideGutter) }
         }
@@ -4773,10 +4814,12 @@ struct MessagePersonRow: View {
 // MARK: - Messages v2 chrome
 
 /// Shimmering skeleton rows used while a list loads.
+/// A10: the placeholder rows sweep with the shared `modulaShimmer`
+/// instead of pulsing as a block — the same shimmer the skeleton kit
+/// uses. Static under Reduce Motion (the shimmer gates itself via
+/// `ModulaEffectGate`).
 struct MessagesSkeletonList: View {
     var label: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -4797,11 +4840,7 @@ struct MessagesSkeletonList: View {
             Spacer()
         }
         .padding(.top, 14)
-        .opacity(pulse ? 0.55 : 1)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
-        }
+        .modulaShimmer()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
@@ -4928,6 +4967,19 @@ extension View {
 }
 
 
+/// C1: how long the composer waits before taking focus after a hold-to-react
+/// overlay action. The overlay calls onSelect BEFORE it fades out (0.16 s
+/// fade, onDismiss at 140 ms), so focusing synchronously raises the keyboard
+/// while the overlay is still dismissing. 320 ms clears the dismissal with
+/// margin (80 ms under Reduce Motion, where the dismiss is instant). No
+/// overlay up: focus immediately.
+enum ChatComposerFocusDelay {
+    static func milliseconds(overlayUp: Bool, reduceMotion: Bool) -> Int {
+        guard overlayUp else { return 0 }
+        return reduceMotion ? 80 : 320
+    }
+}
+
 // MARK: - Thread timeline
 
 enum MessageTimeline {
@@ -5003,6 +5055,8 @@ struct MessageStarterView: View {
                         .offset(x: 30, y: 10)
                         .accessibilityHidden(true)
                 }
+                // C1: the empty chat arrives staggered, not all at once.
+                .modulaAppear(delay: 0)
             VStack(spacing: 4) {
                 Text(conversation?.title ?? "New conversation")
                     .font(.title3.weight(.bold))
@@ -5010,12 +5064,14 @@ struct MessageStarterView: View {
                     Text(handle).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
+            .modulaAppear(delay: 0.05)
             Text("Say hi — your first message starts the chat.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .modulaAppear(delay: 0.08)
             ModulaGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
-                    ForEach(openers, id: \.self) { opener in
+                    ForEach(Array(openers.enumerated()), id: \.element) { index, opener in
                         Button { onPick(opener) } label: {
                             Text(opener)
                                 .font(.subheadline.weight(.medium))
@@ -5027,6 +5083,7 @@ struct MessageStarterView: View {
                         }
                         .buttonStyle(.plain)
                         .modulaGlass(in: Capsule(), interactive: true)
+                        .modulaAppear(delay: 0.12 + Double(index) * 0.04)
                     }
                 }
             }
@@ -5192,17 +5249,21 @@ struct DirectMessageView: View {
                 VStack(spacing: 14) {
                     ModulaAvatar(initials: initials, url: profile?.avatarURL, size: 88, name: name)
                         .padding(.top, 36)
+                        // C1: the new chat arrives staggered, not all at once.
+                        .modulaAppear(delay: 0)
                     VStack(spacing: 4) {
                         Text(name).font(.title3.weight(.bold))
                         if profile != nil { Text("@\(handle)").font(.subheadline).foregroundStyle(.secondary) }
                     }
+                    .modulaAppear(delay: 0.05)
                     Text("Say hi — your first message starts the chat.")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
+                        .modulaAppear(delay: 0.08)
                     ModulaGlassGroup(spacing: 8) {
                         HStack(spacing: 8) {
-                            ForEach(["👋", "Hey!", "How’s it going?"], id: \.self) { opener in
+                            ForEach(Array(["👋", "Hey!", "How’s it going?"].enumerated()), id: \.element) { index, opener in
                                 Button {
                                     app.messaging.drafts[key] = opener
                                     composerFocused = true
@@ -5218,6 +5279,7 @@ struct DirectMessageView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .modulaGlass(in: Capsule(), interactive: true)
+                                .modulaAppear(delay: 0.12 + Double(index) * 0.04)
                             }
                         }
                     }
