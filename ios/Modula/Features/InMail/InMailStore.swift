@@ -110,6 +110,13 @@ final class InMailStore {
     private(set) var mailIdentity: InMailMailIdentity?
     private(set) var mailIdentityState: MessagingLoadState = .idle
 
+    /// True once a sending mailbox identity is loaded (A15). The
+    /// composer disables Send while this is false — the From row
+    /// states the sending identity, so sending without one would
+    /// contradict it; the server would reject such a send anyway
+    /// (`isMailboxCredentialUnavailable`).
+    var hasSendIdentity: Bool { mailIdentity != nil }
+
     init(client: GreenfieldClient, capabilities: InMailBackendCapabilities = .production) {
         self.repository = GreenfieldInMailRepository(client: client, capabilities: capabilities)
         self.capabilities = capabilities
