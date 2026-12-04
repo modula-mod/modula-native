@@ -13,7 +13,7 @@ struct CreatorInsightsView: View {
     @State private var revealed = false
 
     enum Metric: String, CaseIterable, Identifiable {
-        case engagement = "Engagement", followers = "New followers", comments = "Comments", storyViews = "Story views"
+        case engagement = "Engagement", followers = "New followers", comments = "Comments", storyViews = "Story views", postViews = "Post views", profileViews = "Profile views", reach = "Reach"
         var id: String { rawValue }
         func value(_ point: CreatorInsightsResponse.Point) -> Int {
             switch self {
@@ -21,6 +21,9 @@ struct CreatorInsightsView: View {
             case .followers: point.newFollowers
             case .comments: point.comments
             case .storyViews: point.storyViews
+            case .postViews: point.postViews
+            case .profileViews: point.profileViews
+            case .reach: point.reach
             }
         }
     }
@@ -66,6 +69,15 @@ struct CreatorInsightsView: View {
             SettingsStatChip(label: "Comments", value: insights.totals.comments.formatted(), symbol: "bubble.left")
             SettingsStatChip(label: "Shares & saves", value: (insights.totals.shares + insights.totals.saves).formatted(), symbol: "square.and.arrow.up")
             SettingsStatChip(label: "Posts", value: insights.totals.posts.formatted(), symbol: "square.and.pencil")
+            if insights.viewTrackingSince == nil {
+                Text("Post views, profile views and reach aren’t tracked yet. They’ll appear here once someone views your posts or profile.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .gridCellColumns(2)
+            } else {
+                SettingsStatChip(label: "Post views", value: insights.totals.postViews.formatted(), symbol: "eye")
+                SettingsStatChip(label: "Profile views", value: insights.totals.profileViews.formatted(), symbol: "person")
+                SettingsStatChip(label: "Reach", value: insights.totals.reach.formatted(), symbol: "person.3")
+            }
         }
     }
 
