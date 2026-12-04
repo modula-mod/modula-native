@@ -14,6 +14,12 @@ struct HomeView: View {
     /// True once the story tray has scrolled under the navigation bar; the
     /// tray then "folds" into a small avatar stack beside the title.
     @State private var storyTrayFolded = false
+    /// True once the feed switcher has scrolled under the navigation bar; the
+    /// pinned switcher then collapses away and a compact pill (current feed,
+    /// tap for the Feeds sheet, swipe to switch) takes its place at the top.
+    /// Same fold point as the story tray (110/170 hysteresis) so the header
+    /// compacts as one unit instead of jumping twice.
+    @State private var feedSwitcherCollapsed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modulaHeroScope) private var heroScope
     @Environment(\.colorScheme) private var colorScheme
@@ -94,7 +100,11 @@ struct HomeView: View {
             }
             .modulaSoftScrollEdge()
             .modulaFreezesScrollDuringReactions()
-            .modulaPinnedTopBar { homeFeedSwitcher }
+            .modulaPinnedTopBar {
+                // Collapsed on scroll: the bar goes to zero height and the feed
+                // gains the space; the compact pill below takes over switching.
+                if !feedSwitcherCollapsed { homeFeedSwitcher }
+            }
             .environment(\.modulaTopChromeBottom, topChromeBottom)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 (proxy.frame(in: .global).minY + proxy.safeAreaInsets.top).rounded()
@@ -109,6 +119,17 @@ struct HomeView: View {
             } action: { _, folded in
                 withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
                     storyTrayFolded = folded
+                }
+            }
+            .onScrollGeometryChange(for: Bool.self) { [feedSwitcherCollapsed] geometry in
+                // Same fold point as the story tray (110/170 hysteresis): the
+                // switcher collapses away once the feed itself is what fills
+                // the screen, and returns when scrolling back near the top.
+                let y = geometry.contentOffset.y + geometry.contentInsets.top
+                return feedSwitcherCollapsed ? y > 110 : y > 170
+            } action: { _, collapsed in
+                withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
+                    feedSwitcherCollapsed = collapsed
                 }
             }
             .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -135,6 +156,10 @@ struct HomeView: View {
                 backToTopPill
                     .padding(.top, 56)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            } else if feedSwitcherCollapsed {
+                feedSwitcherPill
+                    .padding(.top, 56)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
@@ -145,7 +170,17 @@ struct HomeView: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
-        .sheet(isPresented: $editingHome) { HomeSectionEditor(raw: $homeSectionsRaw).modulaSheetStyle() }
+        .sheet(isPresented: $editingHome) {
+            Group {
+                // Shared-sheet step 4c: the section list is scrollable, so
+                // .form ([.medium, .large]) is the honest sizing — the same
+                // detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    HomeSectionEditor(raw: $homeSectionsRaw)
+                }
+            }
+            .modulaSheetStyle()
+        }
         // Back online: a feed that failed (or is showing the offline warm page) refreshes itself.
         .onReceive(NotificationCenter.default.publisher(for: .modulaConnectivityRestored)) { _ in
             let failed: Bool = { if case .failed = app.home.state(for: mode).loadState { return true }; return false }()
@@ -543,9 +578,15 @@ struct HomeView: View {
         .padding(.vertical, 8)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
         .sheet(isPresented: $editingQuickActions) {
-            HomeQuickActionEditor(raw: $quickActionsRaw)
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 4c: the quick-actions list is greedy,
+                // so .content() could never measure it; .form keeps the
+                // same detents, now owned by ModulaSheet.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    HomeQuickActionEditor(raw: $quickActionsRaw)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -619,6 +660,35 @@ struct HomeView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("home.feed.switcher")
+    }
+
+    /// Compact feed pill while the switcher is collapsed on scroll: names the
+    /// current feed, taps open the Feeds sheet, swipes switch feeds (same 44pt
+    /// threshold as the accessory edge-loop swipe). Scrolling back to the top
+    /// brings the full switcher back.
+    private var feedSwitcherPill: some View {
+        let segment = HomeFeedSegment(mode: mode)
+        return ModulaFloatingPill(title: segment.title, symbol: segment.symbol, identifier: "home.feed.pill") {
+            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+            HapticEngine.shared.play(.navigation)
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
+            guard abs(value.translation.width) > abs(value.translation.height) * 1.4,
+                  abs(value.translation.width) > 44,
+                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1) else { return }
+            guard next.mode != mode else { return }
+            app.navigation.replaceContext(with: .home(next.mode))
+            HapticEngine.shared.play(.navigation)
+        })
+        .accessibilityLabel("Current feed: \(segment.title)")
+        .accessibilityHint("Tap for all feeds, swipe left or right to change feed")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: if let next = segment.neighbour(1) { app.navigation.replaceContext(with: .home(next.mode)) }
+            case .decrement: if let next = segment.neighbour(-1) { app.navigation.replaceContext(with: .home(next.mode)) }
+            @unknown default: break
+            }
+        }
     }
 
     /// Reference filter chips; each filters the loaded feed by real post fields.
@@ -2308,8 +2378,6 @@ struct HomeSectionEditor: View {
                 raw = HomeSectionLayout.encode(value)
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("home.edit.sheet")
     }
 

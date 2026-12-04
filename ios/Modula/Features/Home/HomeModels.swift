@@ -92,6 +92,14 @@ struct HomeFeedSegment: Identifiable, Hashable, Sendable {
     var title: String { mode.heroSubtitle }
     var symbol: String { mode.feedSymbol }
     static let all: [HomeFeedSegment] = HomeMode.allCases.map { HomeFeedSegment(mode: $0) }
+
+    /// Next / previous segment in Home order (no wrap-around). The collapsed
+    /// feed pill's swipe uses this, mirroring `ShellQuickTab.neighbour`.
+    func neighbour(_ step: Int) -> HomeFeedSegment? {
+        guard let index = Self.all.firstIndex(of: self) else { return nil }
+        let target = index + step
+        return Self.all.indices.contains(target) ? Self.all[target] : nil
+    }
 }
 
 /// Time-of-day greeting for the Home hero. The name comes from the signed-in profile;

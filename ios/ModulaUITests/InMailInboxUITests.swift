@@ -36,8 +36,10 @@ final class InMailInboxUITests: XCTestCase {
     /// launch (the route is stored pending and the inbox never appears in
     /// the test's window), while the Chats deep link + mode switcher is the
     /// path the Communication Dock tests already prove.
-    @discardableResult
-    private func openInbox() throws -> (category: XCUIElement, firstRow: XCUIElement) {
+    /// Navigates to the In-Mail inbox and returns the Primary category
+    /// pill. No row assertion: the failed-load state shows the empty state,
+    /// not rows.
+    private func navigateToInbox() throws -> XCUIElement {
         // Anchor on the Primary category pill, not `inmail.inbox`: the
         // container identifier does not resolve since the Round 59 hub
         // refactor renders the inbox inside CommunicationHubPages (the same
@@ -70,6 +72,12 @@ final class InMailInboxUITests: XCTestCase {
             }
             XCTAssertTrue(category.waitForExistence(timeout: 30), "In-Mail inbox did not appear")
         }
+        return category
+    }
+
+    @discardableResult
+    private func openInbox() throws -> (category: XCUIElement, firstRow: XCUIElement) {
+        let category = try navigateToInbox()
         let firstRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'inmail.row.'")).firstMatch
         XCTAssertTrue(firstRow.waitForExistence(timeout: 30), "No In-Mail row appeared")
@@ -323,6 +331,47 @@ final class InMailInboxUITests: XCTestCase {
         XCTAssertFalse(
             app.staticTexts["Your In-Mail is clear"].exists,
             "Tapping Social showed the global clear copy"
+        )
+    }
+
+    /// The failed-load branch keeps the scoped copy: a failed Social load
+    /// still says "Nothing in Social" (with a retry banner), never the
+    /// global "Your In-Mail is clear". Needs `--uitest-inmail-load-fails`,
+    /// so this test relaunches the app with that argument.
+    func testFailedLoadShowsScopedCopyNotGlobalClear() throws {
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-skip-first-run",
+            "--uitest-local-module-session",
+            "--uitest-local-account", "inmail-fixture-01",
+            "--uitest-inmail-fixture",
+            "--uitest-inmail-load-fails",
+            "--reset-appearance",
+            "--modula-disable-hang-watchdog",
+            "-settings.labs.experimentalChrome", "YES",
+        ]
+        app.launch()
+        XCTAssertTrue(
+            app.buttons["tab.home"].waitForExistence(timeout: 30),
+            "App did not reach the shell (tab.home)"
+        )
+        _ = try navigateToInbox()
+        let social = app.buttons["inmail.category.social"]
+        XCTAssertTrue(social.waitForExistence(timeout: 30), "Social category missing")
+        social.tap()
+        XCTAssertTrue(social.isSelected, "Social did not become selected after tap")
+        XCTAssertTrue(
+            app.staticTexts["Nothing in Social"].waitForExistence(timeout: 10),
+            "Failed Social load did not show the scoped copy"
+        )
+        XCTAssertFalse(
+            app.staticTexts["Your In-Mail is clear"].exists,
+            "Failed load still claims the whole In-Mail is clear"
+        )
+        XCTAssertTrue(
+            app.otherElements["messages.retryBanner"].waitForExistence(timeout: 10),
+            "Failed load did not show the retry banner"
         )
     }
 }

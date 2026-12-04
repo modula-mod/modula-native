@@ -339,12 +339,15 @@ struct ModulaComposer: View {
         }
         .sheet(item: Binding(get: { linkSheet.map { LinkSheetItem(mode: $0) } }, set: { linkSheet = $0?.mode })) { item in
             Group {
-                ModulaLinkInsertSheet(mode: item.mode, initialText: rich.selectedText) { label, value in
-                    switch item.mode {
-                    case .link: rich.insertLink(text: label, url: value)
-                    case .abbr: rich.insertAbbreviation(label, title: value)
+                // Shared-sheet step 4b: two short fields, so .card.
+                ModulaSheet(sizing: .card) {
+                    ModulaLinkInsertSheet(mode: item.mode, initialText: rich.selectedText) { label, value in
+                        switch item.mode {
+                        case .link: rich.insertLink(text: label, url: value)
+                        case .abbr: rich.insertAbbreviation(label, title: value)
+                        }
+                    }
                 }
-            }
             }
             .modulaSheetStyle()
         }
@@ -1134,7 +1137,10 @@ struct ModulaComposer: View {
     }
 
     private func send() {
-        guard state.canSend else { return }
+        // Explicit sending guard alongside canSend (which already folds
+        // !isSending in): a second tap must never re-fire onSend while a
+        // send is in flight, even if the state is rebuilt mid-flight.
+        guard !sending, state.canSend else { return }
         if dictation.isListening { dictation.stop() }
         onSend()
         HapticEngine.shared.play(.actionConfirmed)

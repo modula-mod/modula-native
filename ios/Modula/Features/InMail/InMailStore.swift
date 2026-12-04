@@ -56,6 +56,12 @@ final class InMailStore {
     /// Threads for the inbox list: server-filtered normally; when the folders
     /// flag is off the server list is unfiltered, so the current filter is
     /// applied locally from the folder state each thread carries.
+    /// Search (A11) is local-only: subject, sender (participant name, or
+    /// external display name / address), preview, and — for threads whose
+    /// messages are already loaded (opened at least once) — the message
+    /// bodies. A thread never opened cannot match on body text; the inbox
+    /// copy says so. Server search (`?q=`) is a separate follow-up; the
+    /// endpoint does not exist in production yet.
     var visibleThreads: [InMailThread] {
         let base = foldersDisabled ? localThreads(matching: filter) : threads.sorted { $0.updatedAt > $1.updatedAt }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -63,7 +69,9 @@ final class InMailStore {
         return base.filter {
             $0.subject.lowercased().contains(q)
             || $0.participants.contains { $0.displayName.lowercased().contains(q) }
+            || $0.externalSender.map { $0.display.lowercased().contains(q) || $0.address.lowercased().contains(q) } ?? false
             || $0.preview.lowercased().contains(q)
+            || messages[$0.id]?.contains { $0.body.lowercased().contains(q) } ?? false
         }
     }
 
@@ -99,6 +107,14 @@ final class InMailStore {
     /// Never compiled into Release.
     static var fixtureEnabled: Bool {
         ProcessInfo.processInfo.arguments.contains("--uitest-inmail-fixture")
+    }
+
+    /// UITest-only: `--uitest-inmail-load-fails` makes the fixture load fail
+    /// instead of serving threads, so UI tests can pin the failed-load
+    /// empty state (scoped copy + retry banner) with no network.
+    /// Never compiled into Release.
+    static var fixtureLoadFails: Bool {
+        ProcessInfo.processInfo.arguments.contains("--uitest-inmail-load-fails")
     }
 
     /// Six realistic threads: internal + external senders, unread/important
@@ -222,6 +238,10 @@ final class InMailStore {
 
     func refresh() async {
 #if DEBUG
+        if Self.fixtureEnabled, Self.fixtureLoadFails {
+            loadState = .failed("Couldn't load messages.")
+            return
+        }
         if Self.fixtureEnabled {
             threads = Self.fixtureThreads
             nextCursor = nil
@@ -547,6 +567,24 @@ final class InMailStore {
         // "did it register?" re-tap.
         replyDrafts[id] = ""
         HapticEngine.shared.play(.lightImpact)
+        // A10: optimistic append — the reply appears at once as a queued
+        // message (the thread view springs insertions in after its first
+        // load), and the server echo replaces it in the same slot. A
+        // failure removes it again and restores the draft, the pre-A10
+        // retry path — no ghost message is left behind.
+        let optimistic = InMailMessage(
+            id: "im-optimistic-\(UUID().uuidString)",
+            subject: nil,
+            body: text,
+            sender: MessagingFixtures.me,
+            createdAt: Date(),
+            isOwn: true,
+            hasFullBody: true,
+            sendStatus: .queued
+        )
+        var items = messages[id] ?? []
+        items.append(optimistic)
+        messages[id] = items
 #if DEBUG
         if Self.fixtureEnabled {
             // Fixture inbox has no network session: the reply lands locally
@@ -562,27 +600,35 @@ final class InMailStore {
                 hasFullBody: true,
                 sendStatus: .sent
             )
-            var items = messages[id] ?? []
-            items.append(message)
-            messages[id] = items
+            replaceOptimistic(optimistic, with: message, in: id)
             HapticEngine.shared.play(.success)
             return
         }
 #endif
         do {
             let message = try await repository.reply(thread: id, body: text)
-            var items = messages[id] ?? []
-            items.append(message)
-            messages[id] = items
+            replaceOptimistic(optimistic, with: message, in: id)
             HapticEngine.shared.play(.success)
         } catch {
             // Keep the text so the user can retry without retyping — but
             // only if the user hasn't typed something new mid-flight.
+            messages[id]?.removeAll { $0.id == optimistic.id }
             if (replyDrafts[id] ?? "").isEmpty {
                 replyDrafts[id] = text
             }
             actionError = "Couldn't send message."
             HapticEngine.shared.play(.failure)
+        }
+    }
+
+    /// Swaps an optimistic reply for the server echo in the same slot, so
+    /// the list never shows both (A10). If the optimistic row is gone (the
+    /// thread reloaded mid-flight), the echo appends instead.
+    private func replaceOptimistic(_ optimistic: InMailMessage, with message: InMailMessage, in id: InMailThreadID) {
+        if let index = messages[id]?.firstIndex(where: { $0.id == optimistic.id }) {
+            messages[id]?[index] = message
+        } else {
+            messages[id, default: []].append(message)
         }
     }
 

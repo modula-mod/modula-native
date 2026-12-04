@@ -18,7 +18,10 @@ struct InMailRouteView: View {
 struct InMailInboxView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("inmail.showCategoryTabs") private var showCategoryTabs = true
+    /// A14: thread-list density, persisted like `showCategoryTabs` above.
+    @AppStorage("inmail.listDensity") private var listDensity = InMailListDensity.comfortable
 
     /// When set, this list is locked to one filter (Sent tab, a folder route).
     /// Nil means the home inbox, where the folder menu picks the filter.
@@ -28,6 +31,9 @@ struct InMailInboxView: View {
 
     @State private var activeFilter: InMailListFilter
     @State private var moveRequest: InMailMoveRequest?
+    /// A11: the search field owns focus so submit dismisses the keyboard;
+    /// the clear button (in `ModulaSearchField`) clears without dismissing.
+    @FocusState private var searchFocused: Bool
 
     init(
         lockedFilter: InMailListFilter? = nil,
@@ -97,9 +103,14 @@ struct InMailInboxView: View {
 
     private var search: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail")
+            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true) {
+                searchFocused = false
+            }
             if !app.inMail.query.isEmpty, !app.inMail.capabilities.serverSearch {
-                Text("Searches loaded threads only.")
+                // A11: local search now covers loaded message bodies too —
+                // but only for threads already opened, so the copy names
+                // that limit instead of claiming the whole mailbox.
+                Text("Searches loaded threads and opened messages.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -230,12 +241,7 @@ struct InMailInboxView: View {
     /// change the user makes, so the copy always matches the list. The plain
     /// inbox returns nil and keeps the global "Your In-Mail is clear".
     private var emptyCopy: (title: String, message: String)? {
-        let filter = activeFilter
-        let customName: String? = {
-            guard case .custom(let id) = filter.folder else { return nil }
-            return app.inMail.folder(id: id)?.name
-        }()
-        return InMailListFilter.emptyCopy(for: filter, query: app.inMail.query, customFolderName: customName)
+        InMailListFilter.emptyCopy(for: activeFilter, query: app.inMail.query, folders: app.inMail.folders)
     }
 
     /// A7: arm the hero morph so the thread zooms out of its row, then push.
@@ -264,10 +270,13 @@ struct InMailInboxView: View {
                 Button {
                     openThread(thread)
                 } label: {
-                    InMailRow(thread: thread)
+                    InMailRow(thread: thread, density: listDensity)
                 }
                 .buttonStyle(.plain)
                 .listRowBackground(Color.clear)
+                // A10: row entrance for list changes (filter, search,
+                // load-more) — driven by the animation on the List below.
+                .transition(.opacity.combined(with: .move(edge: .top)))
                 .modulaHeroSource("inmail.thread", key: thread.id)
                 .onAppear {
                     if thread.id == items.last?.id {
@@ -296,6 +305,13 @@ struct InMailInboxView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modulaSoftScrollEdge()
+            // A10: rows fade under the filter chrome on the shared
+            // progressive edge blur, not a new effect.
+            .modulaEdgeBlur(.top, height: ModulaEdgeBlur.restingFade)
+            // A10: rows morph when the list changes (filter, search,
+            // load-more) instead of swapping instantly. Animating on ids
+            // only: read-state flips keep the same ids and stay still.
+            .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.25), value: items.map(\.id))
             .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
         }
         if let error = app.inMail.folderActionError {
@@ -315,11 +331,15 @@ private struct InMailMoveRequest: Identifiable {
 
 struct InMailRow: View {
     let thread: InMailThread
+    /// A14: row density — comfortable is the A1 3-line row; compact
+    /// tightens the padding, drops the preview to one line and shrinks the
+    /// avatar. Defaults to comfortable so existing call sites are unchanged.
+    var density: InMailListDensity = .comfortable
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             avatar
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: density == .compact ? 4 : 6) {
                 HStack {
                     if thread.unread {
                         ModulaUnreadIndicator(count: 1, tone: .accent, maximum: 9).accessibilityHidden(true)
@@ -358,10 +378,10 @@ struct InMailRow: View {
                 Text(thread.preview)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(density == .compact ? 1 : 2)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, density == .compact ? 2 : 6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([
             thread.unread ? "Unread" : "Read",
@@ -381,14 +401,17 @@ struct InMailRow: View {
     /// Attachment indicator: the server S0 hasAttachments field is on
     /// server main (PR 301), so the paperclip shows when the thread has
     /// one (boolean only - no count in the DTO).
+    /// A14: compact rows use a smaller avatar to match the tighter row.
+    private var avatarSize: CGFloat { density == .compact ? 32 : 40 }
+
     @ViewBuilder
     private var avatar: some View {
         if let participant = thread.participants.first {
-            ModulaAvatar(initials: participant.initials, url: participant.avatarURL, size: 40, name: participant.displayName)
+            ModulaAvatar(initials: participant.initials, url: participant.avatarURL, size: avatarSize, name: participant.displayName)
         } else if let external = thread.externalSender {
-            ModulaAvatar(initials: external.initials, size: 40, name: external.display)
+            ModulaAvatar(initials: external.initials, size: avatarSize, name: external.display)
         } else {
-            ModulaAvatar(initials: "?", size: 40)
+            ModulaAvatar(initials: "?", size: avatarSize)
         }
     }
 }
@@ -464,6 +487,9 @@ struct InMailThreadView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingMove = false
     @State private var viewingAttachment: InMailViewableAttachment?
+    /// A10: false until the first load lands, so the initial cards never
+    /// replay an entrance — only messages appended after that animate in.
+    @State private var listAnimationsEnabled = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -478,13 +504,27 @@ struct InMailThreadView: View {
                         viewingAttachment = InMailViewableAttachment(attachment: attachment)
                     }
                     .id(message.id)
+                    // A10: the send/reply entrance — the new card rises in
+                    // with a spring; removal just fades. Gated by the
+                    // animation above, so the first load stays still.
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .bottom).combined(with: .opacity),
+                        removal: .opacity
+                    ))
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, ModulaSpacing.md)
             .modulaReadableWidth()
+            // A10: an appended reply springs in (insertion transition on
+            // the card below); the count is the only driver, so quote
+            // expands and read-state flips stay still.
+            .animation(listAnimationsEnabled && !ModulaEffectGate.reduceMotion(reduceMotion) ? .snappy(duration: 0.3) : nil, value: threadMessages.count)
         }
         .modulaSoftScrollEdge()
+        // A10: messages fade under the nav bar on the shared progressive
+        // edge blur, the same treatment as the inbox list top.
+        .modulaEdgeBlur(.top, height: ModulaEdgeBlur.restingFade)
         // A5: the reply composer is pinned under the thread instead of
         // sitting at the end of the scroll content, so it stays reachable
         // on a long thread (PostCommentsView pattern). The canvas backing
@@ -493,7 +533,12 @@ struct InMailThreadView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { reply(proxy: proxy) }
         .navigationTitle(thread?.subject ?? "In-Mail")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await app.inMail.loadThread(threadID) }
+        .task {
+            await app.inMail.loadThread(threadID)
+            // A10: only now may appended messages animate in — the first
+            // load must not replay an entrance for every card.
+            listAnimationsEnabled = true
+        }
         .accessibilityIdentifier("inmail.thread.\(threadID)")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -618,7 +663,7 @@ struct InMailThreadView: View {
                         let before = threadMessages.count
                         await app.inMail.reply(to: threadID)
                         if threadMessages.count > before, let latest = threadMessages.last {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                            withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .easeOut(duration: 0.25)) {
                                 proxy.scrollTo(latest.id, anchor: .bottom)
                             }
                         }
@@ -1153,6 +1198,9 @@ struct InMailFolderEditorSheet: View {
 struct InMailPreferencesView: View {
     @Environment(AppEnvironment.self) private var app
     @AppStorage("inmail.showCategoryTabs") private var showCategoryTabs = true
+    /// A14: persisted list density (same @AppStorage pattern as the
+    /// category-tabs toggle above); the inbox row reads the same key.
+    @AppStorage("inmail.listDensity") private var listDensity = InMailListDensity.comfortable
 
     var body: some View {
         // A6a: the Settings visual system - grouped sections with footers,
@@ -1181,6 +1229,16 @@ struct InMailPreferencesView: View {
             Section("Display") {
                 Toggle("Show category tabs", isOn: $showCategoryTabs)
                     .accessibilityIdentifier("inmail.prefs.category-tabs")
+                // A14: comfortable / compact thread-list density, in the
+                // shared segmented control (never a system segmented Picker
+                // — the boundary check forbids it). The inbox row reads the
+                // same @AppStorage key, so the choice applies immediately.
+                ModulaSegmentedControl(
+                    "List density",
+                    selection: $listDensity,
+                    segments: InMailListDensity.allCases.map { ($0, $0.title) },
+                    identifier: { "inmail.prefs.density.\($0.rawValue)" }
+                )
             }
             Section {
             } footer: {

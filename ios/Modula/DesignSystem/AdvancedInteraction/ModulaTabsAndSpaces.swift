@@ -83,6 +83,11 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var showsSymmetricEdgeFade = false
     func symmetricEdgeFade() -> Self { var copy = self; copy.showsSymmetricEdgeFade = true; return copy }
 
+    /// No glass track behind the segments: the sliding thumb alone marks the selection.
+    /// Opt-in — every other caller keeps the glass capsule track.
+    var showsTrack = true
+    func trackless() -> Self { var copy = self; copy.showsTrack = false; return copy }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Namespace private var thumb
@@ -184,16 +189,26 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     }
 
     private func row(scrolling: Bool) -> some View {
-        ModulaSegmentGlassContainer {
-            HStack(spacing: ModulaSpacing.hairline) {
-                ForEach(segments) { segment in
-                    button(segment, scrolling: scrolling)
-                        .frame(maxWidth: scrolling ? nil : .infinity)
-                        .id(segment.id)
+        Group {
+            if showsTrack {
+                ModulaSegmentGlassContainer {
+                    segmentsRow(scrolling: scrolling)
+                        .padding(3)
+                        .modulaGlass(in: Capsule(), interactive: false)
                 }
+            } else {
+                segmentsRow(scrolling: scrolling)
             }
-            .padding(3)
-            .modulaGlass(in: Capsule(), interactive: false)
+        }
+    }
+
+    private func segmentsRow(scrolling: Bool) -> some View {
+        HStack(spacing: ModulaSpacing.hairline) {
+            ForEach(segments) { segment in
+                button(segment, scrolling: scrolling)
+                    .frame(maxWidth: scrolling ? nil : .infinity)
+                    .id(segment.id)
+            }
         }
     }
 
