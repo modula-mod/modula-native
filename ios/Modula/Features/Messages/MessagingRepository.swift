@@ -26,6 +26,28 @@ actor GreenfieldMessagingRepository: MessagingRepository {
     func cachedConversations() -> ConversationPage? { conversationMemory["root"] }
     func cachedMessages(for id: ConversationID) -> MessagePage? { messageMemory[id] }
 
+    /// On-disk cache name for a thread's first page. The id is sanitised to
+    /// alphanumerics and "-", because the name becomes a filename.
+    static func threadCacheName(_ id: ConversationID) -> String {
+        let safe = id.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" }
+        return "thread-" + String(safe.prefix(100).map { Character($0) })
+    }
+
+    /// First page of a thread from the on-disk warm cache (nil when absent or
+    /// empty). The `account` parameter is a test seam: production callers leave
+    /// it nil and the current account is used.
+    func warmMessages(for id: ConversationID, account: String? = nil) async -> MessagePage? {
+        let resolvedAccount: String?
+        if let account {
+            resolvedAccount = account
+        } else {
+            resolvedAccount = await client.currentAccountID()
+        }
+        guard let value = await ModulaWarmCache.load(name: Self.threadCacheName(id), account: resolvedAccount) else { return nil }
+        let page = MessagingPayloadDecoder.messagePage(from: value, conversationID: id, viewerID: nil)
+        return page.items.isEmpty ? nil : page
+    }
+
     func conversations(cursor: String?) async throws -> ConversationPage {
         guard capabilities.listConversations else {
             throw APIError.unavailable("Couldn't load messages.")
@@ -63,7 +85,13 @@ actor GreenfieldMessagingRepository: MessagingRepository {
         )
         log(op: "messages", id: id, started: started)
         let page = MessagingPayloadDecoder.messagePage(from: value, conversationID: id, viewerID: nil)
-        if cursor == nil { messageMemory[id] = page }
+        if cursor == nil {
+            messageMemory[id] = page
+            // Item 13: warm the on-disk thread cache, mirroring the inbox path, so a
+            // cold open can render cached messages instantly instead of showing the
+            // skeleton until the network round trip completes.
+            ModulaWarmCache.store(value, name: Self.threadCacheName(id), account: await client.currentAccountID())
+        }
         return page
     }
 

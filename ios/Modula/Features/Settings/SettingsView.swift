@@ -433,13 +433,21 @@ struct SettingsView: View {
             // No toolbar search icon: the pinned search bar is the one search affordance.
         }
         .sheet(isPresented: $showsChanged, onDismiss: refreshChangedCount) {
-            SettingsChangedDefaultsSheet()
+            // Shared-sheet step 5.
+            ModulaSheet(sizing: .form) {
+                SettingsChangedDefaultsSheet()
+            }
+            .modulaSheetStyle()
         }
         .onAppear(perform: refreshChangedCount)
         .sheet(isPresented: $showsPrivacyDashboard) {
-            SettingsPrivacyDashboard()
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    SettingsPrivacyDashboard()
+                }
+            }
+            .modulaSheetStyle()
         }
         .fullScreenCover(isPresented: $showsQR) {
             SettingsQRModal { showsQR = false }
@@ -1008,8 +1016,6 @@ private struct SettingsQuickSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }
 
@@ -2338,7 +2344,11 @@ struct CustomNavigationSettingsView: View {
         .navigationTitle("Custom navigation")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editingTab) { tab in
-            TabAppearanceSheet(tab: tab).modulaSheetStyle()
+            // Shared-sheet step 5.
+            ModulaSheet(sizing: .form) {
+                TabAppearanceSheet(tab: tab)
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -2672,7 +2682,6 @@ private struct TabAppearanceSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { MessagesDoneButton { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder private func swatch(_ option: TabIconTint) -> some View {

@@ -53,9 +53,13 @@ struct GubicLobbiesView: View {
         .modulaCanvas()
         .task { await load() }
         .sheet(item: $room) { lobby in
-            NavigationStack { GubicLobbyRoomView(lobby: lobby, gameTitle: gameTitle, store: store) }
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { GubicLobbyRoomView(lobby: lobby, gameTitle: gameTitle, store: store) }
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 

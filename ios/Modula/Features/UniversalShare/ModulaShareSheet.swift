@@ -118,8 +118,7 @@ struct ModulaShareSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
+        // Detents/chrome come from the central ModulaSheet (shared-sheet step 3).
         .task { await loadPeople() }
         .task(id: query) { await search() }
         .onChange(of: audience.map(\.key)) { _, _ in remember(audience) }

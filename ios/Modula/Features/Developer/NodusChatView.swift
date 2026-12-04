@@ -156,46 +156,66 @@ struct NodusChatView: View {
         }
         .sheet(isPresented: $showingConversations) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusLibraryBrowser(model: model)
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingKnowledge) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusKnowledgeAttachmentSheet(model: model)
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingPlugins) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusPluginSheet(
                     query: $pluginQuery,
                     memoryOn: model.activeConversation?.memoryEnabled == true,
                     onSelect: handlePlugin
                 )
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingMemory) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NavigationStack { NodusMemoryView() }
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingChatSettings) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusChatSettingsSheet(model: model)
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingModels) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusModelSheet(identity: model.modelIdentity, availability: model.availability)
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingSystemInfo) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusSystemInfoSheet(
                     chats: model.conversations.count,
                     projects: model.library.projects.count,
@@ -204,11 +224,14 @@ struct NodusChatView: View {
                     personas: model.library.placements.filter { !$0.persona.isEmpty }.count,
                     skills: model.library.placements.filter { !$0.skillIDs.isEmpty }.count
                 )
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingConnectors, onDismiss: followConnector) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusConnectorsSheet(model: model, draftCount: attachments.count, onLibrary: {
                     connectorFollowUp = .library
                     showingConnectors = false
@@ -219,33 +242,67 @@ struct NodusChatView: View {
                     connectorFollowUp = .memory
                     showingConnectors = false
                 })
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingPrompts) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusMarketplaceSheet(model: model)
+                }
             }
             .modulaSheetStyle()
         }
-        .sheet(isPresented: $showingSkills) { NodusSkillsSheet(model: model).modulaSheetStyle() }
-        .sheet(isPresented: $showingPersona) { NodusPersonaSheet(model: model).modulaSheetStyle() }
-        .sheet(isPresented: $showingCustomise) { NodusCustomiseSheet(model: model).modulaSheetStyle() }
+        .sheet(isPresented: $showingSkills) {
+            Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    NodusSkillsSheet(model: model)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showingPersona) {
+            Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    NodusPersonaSheet(model: model)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showingCustomise) {
+            Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    NodusCustomiseSheet(model: model)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $showingRemote) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusRemoteSheet(
                     pathStatus: pathMonitor.status,
                     interfaceName: pathMonitor.interfaceName,
                     searchOn: model.activeConversation?.searchEnabled == true,
                     webCitations: model.messages.reduce(0) { $0 + $1.citations.filter { $0.kind == .web }.count }
                 )
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showingFunctions) {
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusFunctionsSheet(lastReply: model.messages.last(where: { $0.role == .nodus })?.text) { function in
                     perform(function)
+                }
                 }
             }
             .modulaSheetStyle()
@@ -262,13 +319,19 @@ struct NodusChatView: View {
         }
         .sheet(item: $correctionTarget) { message in
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 correctionSheet(message)
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(item: $savingCitation) { citation in
             Group {
+                // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusSaveSearchSourceSheet(citation: citation)
+                }
             }
             .modulaSheetStyle()
         }

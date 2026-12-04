@@ -1115,6 +1115,9 @@ private struct ShellSidebarRowStyle: ButtonStyle {
     }
 }
 
+/// The hamburger lives on ONLY in the Settings component catalog (a showcase of the
+/// component itself). No tab root shows it anymore: the left-edge swipe is the way
+/// into the sidebar, and the tab accessory keeps a VoiceOver "Open sidebar" action.
 struct ShellSidebarTrigger: View {
     @Environment(AppEnvironment.self) private var app
 
@@ -1127,27 +1130,23 @@ struct ShellSidebarTrigger: View {
     }
 }
 
-struct ShellSidebarTriggerModifier: ViewModifier {
+/// Inside a spatial sheet: Close at its root; pushed screens keep the system Back.
+/// (This used to also put the sidebar hamburger on tab roots; that branch is gone —
+/// the left-edge swipe opens the sidebar now.)
+struct SpatialSheetCloseModifier: ViewModifier {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.spatialSheetContext) private var sheet
 
     func body(content: Content) -> some View {
         content.toolbar {
-            if let sheet {
-                // Inside a spatial sheet: Close at its root; pushed screens keep the system Back.
-                if sheet.isRoot {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Close", systemImage: "xmark") {
-                            app.navigation.spatial.close(.profile)
-                            HapticEngine.shared.play(.navigation)
-                        }
-                            .accessibilityLabel("Close profile")
-                            .accessibilityIdentifier("spatial.profile.close")
-                    }
-                }
-            } else if app.navigation.isAtTabRoot {
+            if let sheet, sheet.isRoot {
                 ToolbarItem(placement: .topBarLeading) {
-                    ShellSidebarTrigger()
+                    Button("Close", systemImage: "xmark") {
+                        app.navigation.spatial.close(.profile)
+                        HapticEngine.shared.play(.navigation)
+                    }
+                        .accessibilityLabel("Close profile")
+                        .accessibilityIdentifier("spatial.profile.close")
                 }
             }
         }
@@ -1155,8 +1154,8 @@ struct ShellSidebarTriggerModifier: ViewModifier {
 }
 
 extension View {
-    func modulaSidebarTrigger() -> some View {
-        modifier(ShellSidebarTriggerModifier())
+    func modulaSpatialSheetClose() -> some View {
+        modifier(SpatialSheetCloseModifier())
     }
 
     /// Overlay drawer: a floating glass card slides in over the unscaled main screen.
