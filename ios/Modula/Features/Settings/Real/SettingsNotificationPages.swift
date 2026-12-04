@@ -80,13 +80,49 @@ final class NotificationPreferencesModel {
     }
 }
 
+// MARK: - Notification categories (shared rows + toggles)
+//
+// The per-type toggles for "In the app" (M3): whether each kind of activity
+// is CREATED at all (`/v1/accounts/me/notification-preferences`). Different
+// system from Push delivery — see MergedNotificationsPage (N1).
+
+struct NotificationCategoryToggles: View {
+    let scope: NotificationCategoriesView.Scope
+    var model: NotificationPreferencesModel
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        SettingsToggleCard {
+            ForEach(Array(NotificationCategoriesView.rows(for: scope).enumerated()), id: \.element.key) { index, row in
+                if index > 0 { SettingsDivider() }
+                Toggle(isOn: Binding(
+                    get: { model.bool(row.key, default: row.fallback) },
+                    set: { value in
+                        HapticEngine.shared.play(.selection)
+                        Task { await model.set([row.key: .bool(value)], client: app.client) }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                        Text(row.title)
+                        Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .disabled(!model.loaded || !app.auth.isSignedIn)
+        if let error = model.error {
+            Text(error).font(.footnote).foregroundStyle(.red)
+        }
+    }
+}
+
 struct NotificationCategoriesView: View {
     enum Scope { case social, modules }
     let scope: Scope
     @Environment(AppEnvironment.self) private var app
     @State private var model = NotificationPreferencesModel()
 
-    private var rows: [(key: String, title: String, detail: String, fallback: Bool)] {
+    static func rows(for scope: Scope) -> [(key: String, title: String, detail: String, fallback: Bool)] {
         switch scope {
         case .social:
             [("followEnabled", "New followers", "When someone follows you", true),
@@ -109,26 +145,9 @@ struct NotificationCategoriesView: View {
     var body: some View {
         Form {
             Section {
-                ForEach(rows, id: \.key) { row in
-                    Toggle(isOn: Binding(
-                        get: { model.bool(row.key, default: row.fallback) },
-                        set: { value in
-                            HapticEngine.shared.play(.selection)
-                            Task { await model.set([row.key: .bool(value)], client: app.client) }
-                        }
-                    )) {
-                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                            Text(row.title)
-                            Text(row.detail).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                NotificationCategoryToggles(scope: scope, model: model)
             } footer: {
                 Text("Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.")
-            }
-            .disabled(!model.loaded || !app.auth.isSignedIn)
-            if let error = model.error {
-                Text(error).font(.footnote).foregroundStyle(.red)
             }
         }
         .tint(.primary)
@@ -179,7 +198,14 @@ struct QuietHoursWindow: Equatable, Sendable {
     }
 }
 
-struct QuietHoursSettingsView: View {
+// MARK: - Quiet hours (account-level section for the merged Notifications screen)
+
+//
+// The Activity-badge + digest quiet hours (NOT push quiet hours — those live
+// in the "Push to this iPhone" group). Window stored on the account and
+// mirrored locally so the app can apply it offline.
+
+struct AccountQuietHoursSection: View {
     @Environment(AppEnvironment.self) private var app
     @AppStorage(QuietHoursWindow.enabledKey) private var enabled = false
     @AppStorage(QuietHoursWindow.startKey) private var start = 22 * 60
@@ -187,24 +213,20 @@ struct QuietHoursSettingsView: View {
     @State private var model = NotificationPreferencesModel()
 
     var body: some View {
-        Form {
-            Section {
+        SettingsGroup(title: "Quiet hours", subtitle: "While quiet hours are on, the Activity badge stays hidden and no digest is emailed. Modula doesn’t send push notifications yet; when it does, they’ll be held during this window too. Saved to your account in your current time zone (\(TimeZone.current.identifier)).") {
+            SettingsToggleCard {
                 Toggle("Quiet hours", isOn: $enabled.onChange { save() })
                 if enabled {
+                    SettingsDivider()
                     DatePicker("From", selection: timeBinding($start), displayedComponents: .hourAndMinute)
+                    SettingsDivider()
                     DatePicker("Until", selection: timeBinding($end), displayedComponents: .hourAndMinute)
                 }
-            } footer: {
-                Text("While quiet hours are on, the Activity badge stays hidden and no digest is emailed. Modula doesn’t send push notifications yet; when it does, they’ll be held during this window too. Saved to your account in your current time zone (\(TimeZone.current.identifier)).")
             }
             if let error = model.error {
                 Text(error).font(.footnote).foregroundStyle(.red)
             }
         }
-        .tint(.primary)
-        .modulaSoftScrollEdge()
-        .navigationTitle("Quiet Hours")
-        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
 
@@ -240,6 +262,7 @@ struct QuietHoursSettingsView: View {
         Task { await model.set(patch, client: app.client) }
     }
 }
+
 
 private extension Binding where Value == Bool {
     func onChange(_ action: @escaping () -> Void) -> Binding<Bool> {

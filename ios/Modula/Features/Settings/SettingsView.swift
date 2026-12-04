@@ -267,9 +267,6 @@ struct SettingsView: View {
                     settingsSection("Privacy & Security") {
                         TelegramRow(title: "Privacy and Security", symbol: "lock.fill", tint: .gray) { app.navigation.open(.settings(.privacy(.root))) }
                         TelegramDivider()
-                        TelegramRow(title: "Security Center", symbol: "lock.shield.fill", tint: .indigo) { app.navigation.open(.settings(.privacy(.security))) }
-                            .accessibilityIdentifier("settings.security-center.open")
-                        TelegramDivider()
                         TelegramRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill", tint: .indigo) { showsPrivacyDashboard = true }
                             .accessibilityIdentifier("settings.privacy-dashboard.open")
                     }
@@ -292,6 +289,9 @@ struct SettingsView: View {
                         TelegramRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill", tint: .green) { app.navigation.open(.settings(.chats(.root))) }
                         TelegramDivider()
                         TelegramRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill", tint: .pink) { app.navigation.open(.settings(.audio(.root))) }
+                        TelegramDivider()
+                        TelegramRow(title: "Calls", symbol: "phone.fill", tint: .green) { app.navigation.open(.settings(.calls)) }
+                            .accessibilityIdentifier("settings.calls.open")
                     }
 
                     settingsSection("Content, Social & Activity") {
@@ -320,6 +320,9 @@ struct SettingsView: View {
                         TelegramRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill", tint: .yellow) { app.navigation.open(.settings(.dataStorage(.packages))) }
                         TelegramDivider()
                         TelegramRow(title: "Power Saving", symbol: "battery.100.bolt", tint: .green, value: dataSaver ? "On" : "Off") { app.navigation.open(.settings(.battery(.root))) }
+                        TelegramDivider()
+                        TelegramRow(title: "Performance", symbol: "hare.fill", tint: .orange) { app.navigation.open(.settings(.about(.performance))) }
+                            .accessibilityIdentifier("settings.performance.open")
                         TelegramDivider()
                         // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
                         TelegramRow(title: "Migration", symbol: "arrow.triangle.swap", tint: .teal, value: "Not yet available") { app.navigation.open(.settings(.migration(.root))) }
@@ -1087,11 +1090,6 @@ struct AppearanceSettingsView: View {
                 navigationSection(store)
                 effectsSection
                 SettingsHapticsPreview()
-                ChatWallpaperSettingsRow()
-                CallIDSettingsRow()
-                CallsPreferencesRow()
-                ModulaNumberSettingsRow()
-                ConnectPhoneNumbersRow()
                 advancedSection(store)
 
                 Text("Saved on this iPhone. Account appearance sync isn’t available — the server route has no declared preference shape.")
@@ -2241,12 +2239,12 @@ enum SettingsV5Category {
         case .account, .premium, .creator, .passkeys, .qrCode, .family, .monetisation: "Account & Membership"
         case .privacy, .safety: "Privacy & Security"
         case .appearance, .personalisation, .accessibility, .language, .translate, .keyboard, .timeUnits: "Appearance & Accessibility"
-        case .notifications, .chats, .audio, .digests, .focus: "Notifications & Communication"
+        case .notifications, .chats, .audio, .digests, .focus, .calls: "Notifications & Communication"
         case .feed, .media, .camera, .photos, .gestures, .sharing, .finder: "Content, Social & Activity"
         case .modules, .features, .updates: "Modules & Marketplace"
         case .intelligence: "Intelligence & Agents"
         case .connectors, .integrations, .widgets, .location: "Connections & Automations"
-        case .dataStorage, .battery, .network, .migration: "Devices, Storage & Sync"
+        case .dataStorage, .battery, .network, .migration, .about(.performance): "Devices, Storage & Sync"
         case .help, .whatsNew, .about: "Help, Legal & About"
         case .developer, .labs: "Developer & Labs"
         default: "Settings"

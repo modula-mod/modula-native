@@ -72,11 +72,16 @@ struct SettingsDestinationHost: View {
             FeedSettingsHost(route: nested)
         case .battery, .network:
             BatteryNetworkSettingsPage()
+        case .focus:
+            // M3: Focus is a section of the merged Notifications screen.
+            MergedNotificationsPage(focusAnchor: "notifications.focus")
+        case .calls:
+            CallsSettingsPage()
         case .safety(let nested):
             SafetySettingsHost(route: nested)
         case .camera(let nested):
             CameraSettingsHost(route: nested)
-        case .gestures, .finder, .sharing, .keyboard, .photos, .focus:
+        case .gestures, .finder, .sharing, .keyboard, .photos:
             GeneralBehaviourSettingsPage()
         case .location(let nested):
             LocationSettingsHost(route: nested)
@@ -137,6 +142,18 @@ struct SettingsDestinationHost: View {
 
 // MARK: - Notifications
 
+// MARK: - Notifications (M3: one merged screen)
+//
+// Push + Social + Modules + Quiet Hours + Digests + Focus on one screen.
+// N1 reconcile (verified in code, not guessed): the two per-type lists bind
+// DIFFERENT preferences — Push's "Notify me about" is push *delivery*
+// (`/v1/push/preferences`, `PushPreferences.categories`) while Social/Modules
+// is whether that activity type is *created* at all
+// (`/v1/accounts/me/notification-preferences`, `followEnabled` etc.). So the
+// merged screen keeps both groups with plain headers saying which is which:
+// "In the app" (types that are created) vs "Push to this iPhone" (types that
+// notify). Old sub-routes are aliases that land on their section.
+
 struct NotificationSettingsHost: View {
     let route: NotificationSettingsRoute
     @Environment(AppEnvironment.self) private var app
@@ -144,51 +161,280 @@ struct NotificationSettingsHost: View {
     var body: some View {
         switch route {
         case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(
-                    title: "Notifications",
-                    subtitle: "Push authorization and category delivery.",
-                    symbol: "bell"
-                )
-                NotificationStackGraphic()
-                SettingsGroup(title: "Categories") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Push", subtitle: "Permission, categories and quiet hours", symbol: "iphone.radiowaves.left.and.right") {
-                            app.navigation.open(.settings(.notifications(.push)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Social", subtitle: "Reactions, comments, follows", symbol: "heart") {
-                            app.navigation.open(.settings(.notifications(.social)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Modules", subtitle: "Updates and activity", symbol: "shippingbox") {
-                            app.navigation.open(.settings(.notifications(.modules)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Quiet Hours", subtitle: "Delivery window", symbol: "moon.zzz") {
-                            app.navigation.open(.settings(.notifications(.quietHours)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open") {
-                            app.navigation.open(.settings(.digests(.root)))
+            MergedNotificationsPage(focusAnchor: nil)
+        case .push:
+            MergedNotificationsPage(focusAnchor: "notifications.push")
+        case .social:
+            MergedNotificationsPage(focusAnchor: "notifications.social")
+        case .modules:
+            MergedNotificationsPage(focusAnchor: "notifications.modules")
+        case .quietHours:
+            MergedNotificationsPage(focusAnchor: "notifications.quietHours")
+        }
+    }
+}
+
+struct MergedNotificationsPage: View {
+    let focusAnchor: String?
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pushModel = PushPreferencesModel()
+    @State private var creationModel = NotificationPreferencesModel()
+    @AppStorage("settings.focus.hideBadges") private var focusHideBadges = false
+    @AppStorage("settings.focus.dimActivity") private var focusDimActivity = true
+    @AppStorage("settings.focus.allowMentions") private var focusAllowMentions = true
+    #if DEBUG
+    @AppStorage(PushFeatureFlags.debugOverrideKey) private var debugPushEnabled = false
+    #endif
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Notifications",
+                subtitle: "What Modula creates, what it pushes to this iPhone, and when it stays quiet.",
+                symbol: "bell"
+            )
+            pushPermissionGroup
+            if app.push.flagEnabled {
+                if let prefs = pushModel.preferences {
+                    pushDeliveryGroup(prefs)
+                    pushQuietHoursGroup(prefs)
+                } else if pushModel.loading {
+                    ModulaSkeletonCards(cards: 2)
+                }
+                if let error = pushModel.error {
+                    ModulaNotice(
+                        tone: .error,
+                        message: error,
+                        actionTitle: "Try Again",
+                        action: { Task { await reloadPush() } }
+                    )
+                }
+            } else {
+                SettingsAPIFootnote(text: "Push delivery is switched off in this build until the Modula push service is live. In-app Activity keeps working.")
+            }
+            SettingsGroup(title: "In the app", subtitle: "Whether each kind of activity is created at all. A type that’s off never appears in Activity either.") {
+                NotificationCategoryToggles(scope: .social, model: creationModel)
+                SettingsDivider()
+                NotificationCategoryToggles(scope: .modules, model: creationModel)
+            }
+            .settingsAnchor("notifications.social")
+            AccountQuietHoursSection()
+                .settingsAnchor("notifications.quietHours")
+            DigestsSettingsSection()
+                .settingsAnchor("notifications.digests")
+            SettingsGroup(title: "During iOS Focus", subtitle: "What changes while an iOS Focus is on. To use these, add the Modula filter to a Focus: iOS Settings → Focus → choose a Focus → Add Filter → Modula.") {
+                SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $focusHideBadges)
+                SettingsDivider()
+                SettingsTileToggle(title: "Dim Activity", symbol: "moon.stars.fill", isOn: $focusDimActivity)
+                    .settingsAnchor("focus.dimActivity")
+                SettingsDivider()
+                SettingsTileToggle(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $focusAllowMentions)
+            }
+            .settingsAnchor("notifications.focus")
+            #if DEBUG
+            SettingsGroup(title: "Developer", subtitle: "Debug builds only. Turns on registration with /v1/push/devices.") {
+                SettingsToggleCard {
+                    Toggle("Enable push (pre-release)", isOn: $debugPushEnabled)
+                        .accessibilityIdentifier("settings.push.debugFlag")
+                }
+            }
+            #endif
+            SettingsAPIFootnote(text: "Notification permission comes from iOS. Push categories and quiet hours sync to your account.")
+        }
+        .navigationTitle("Notifications")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.notifications")
+        .task {
+            await reloadPush()
+            if app.auth.isSignedIn { await creationModel.load(client: app.client) }
+        }
+        .modulaRefreshable {
+            await reloadPush()
+            await creationModel.load(client: app.client)
+        }
+        #if DEBUG
+        .onChange(of: debugPushEnabled) { _, _ in Task { await reloadPush() } }
+        #endif
+        .task(id: focusAnchor) {
+            if let focusAnchor { app.navigation.settingsFocusAnchor = focusAnchor }
+        }
+    }
+
+    private func reloadPush() async {
+        await app.push.refreshAuthorization()
+        guard app.push.flagEnabled, app.auth.isSignedIn else { return }
+        await pushModel.load(client: app.client)
+    }
+
+    // MARK: Push — this iPhone
+
+    @ViewBuilder
+    private var pushPermissionGroup: some View {
+        SettingsGroup(title: "This iPhone") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                HStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: pushStatusSymbol)
+                        .font(.title3)
+                        .foregroundStyle(.primary)
+                        .symbolEffect(.bounce, value: reduceMotion ? 0 : pushStatusSymbol.hashValue)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                        Text(pushStatusTitle).modulaType(.headline, shrinks: true)
+                        Text(pushStatusDetail).modulaType(.caption, color: .secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("settings.push.status")
+                switch app.push.authorization {
+                case .notDetermined:
+                    ModulaButton(title: "Turn On Notifications", symbol: "bell.badge") {
+                        app.push.noteMoment(.settings)
+                    }
+                    .disabled(!app.push.flagEnabled || !app.auth.isSignedIn)
+                case .denied:
+                    ModulaButton(title: "Open iOS Settings", symbol: "gear") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            UIApplication.shared.open(url)
                         }
                     }
+                default:
+                    EmptyView()
                 }
-                SettingsAPIFootnote(text: "Notification permission comes from iOS. Push categories and quiet hours sync to your account.")
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Notifications")
-            .navigationBarTitleDisplayMode(.inline)
-            .accessibilityIdentifier("settings.notifications")
-        case .push:
-            PushNotificationSettingsView()
-        case .social:
-            NotificationCategoriesView(scope: .social)
-        case .modules:
-            NotificationCategoriesView(scope: .modules)
-        case .quietHours:
-            QuietHoursSettingsView()
+            .padding(.vertical, ModulaSpacing.sm)
         }
+    }
+
+    private var pushStatusSymbol: String {
+        switch app.push.authorization {
+        case .authorized, .provisional, .ephemeral: "bell.badge.fill"
+        case .denied: "bell.slash"
+        default: "bell"
+        }
+    }
+
+    private var pushStatusTitle: String {
+        switch app.push.authorization {
+        case .authorized: "Allowed"
+        case .provisional: "Delivered quietly"
+        case .ephemeral: "Allowed for this session"
+        case .denied: "Off in iOS Settings"
+        case .notDetermined: "Not turned on"
+        @unknown default: "Unknown"
+        }
+    }
+
+    private var pushStatusDetail: String {
+        switch app.push.registration {
+        case .registered: return "This device is registered for push."
+        case .registering: return "Registering this device…"
+        case .failed(let message): return message
+        case .unavailable: return "Push isn’t live in this build yet."
+        case .idle:
+            return app.push.authorization == .denied
+                ? "Turn notifications on for Modula in iOS Settings."
+                : "Modula asks iOS only after you choose to turn them on."
+        }
+    }
+
+    // MARK: Push — delivery
+
+    private func pushDeliveryGroup(_ prefs: PushPreferences) -> some View {
+        SettingsGroup(title: "Push to this iPhone", subtitle: "Which kinds of activity reach you as push notifications. Synced to your account on every device. Activity in the app is unaffected.") {
+            SettingsToggleCard {
+                Toggle(isOn: Binding(
+                    get: { prefs.enabled },
+                    set: { value in savePush(["enabled": .bool(value)]) { $0.enabled = value } }
+                )) {
+                    pushRowLabel("Push notifications", "All push from Modula on this account", "bell")
+                }
+                .accessibilityIdentifier("settings.push.enabled")
+                ForEach(Array(PushCategoryKey.allCases.enumerated()), id: \.element) { index, key in
+                    if index > 0 { SettingsDivider() }
+                    Toggle(isOn: Binding(
+                        get: { prefs.categories[key.rawValue] ?? true },
+                        set: { value in
+                            savePush(["categories": .object([key.rawValue: .bool(value)])]) { $0.categories[key.rawValue] = value }
+                        }
+                    )) {
+                        pushRowLabel(key.title, key.detail, key.symbol)
+                    }
+                    .accessibilityIdentifier("settings.push.category.\(key.rawValue)")
+                }
+            }
+            .disabled(!prefs.enabled)
+            .opacity(prefs.enabled ? 1 : 0.55)
+        }
+        .settingsAnchor("notifications.push")
+    }
+
+    private func pushQuietHoursGroup(_ prefs: PushPreferences) -> some View {
+        SettingsGroup(
+            title: "Quiet hours for push",
+            subtitle: "Push that arrives during this window is held and delivered when it ends. Times use \(prefs.quietHours.timezone)."
+        ) {
+            SettingsToggleCard {
+                Toggle(isOn: Binding(
+                    get: { prefs.quietHours.enabled },
+                    set: { value in savePushQuiet(prefs) { $0.enabled = value } }
+                )) {
+                    pushRowLabel("Quiet hours", "Hold push overnight", "moon.zzz")
+                }
+                .accessibilityIdentifier("settings.push.quietHours")
+                if prefs.quietHours.enabled {
+                    SettingsDivider()
+                    DatePicker("From", selection: pushTimeBinding(prefs.quietHours.start) { clock in savePushQuiet(prefs) { $0.start = clock } }, displayedComponents: .hourAndMinute)
+                    SettingsDivider()
+                    DatePicker("Until", selection: pushTimeBinding(prefs.quietHours.end) { clock in savePushQuiet(prefs) { $0.end = clock } }, displayedComponents: .hourAndMinute)
+                }
+            }
+            .disabled(!prefs.enabled)
+        }
+    }
+
+    private func pushRowLabel(_ title: String, _ detail: String, _ symbol: String) -> some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Image(systemName: symbol)
+                .foregroundStyle(.primary)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                Text(title)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func savePush(_ body: [String: JSONValue], apply: @escaping (inout PushPreferences) -> Void) {
+        HapticEngine.shared.play(.selection)
+        Task { await pushModel.patch(body, apply: apply, client: app.client) }
+    }
+
+    private func savePushQuiet(_ prefs: PushPreferences, _ change: @escaping (inout PushPreferences.QuietHours) -> Void) {
+        var quiet = prefs.quietHours
+        change(&quiet)
+        quiet.timezone = TimeZone.current.identifier
+        let body: [String: JSONValue] = ["quietHours": .object([
+            "enabled": .bool(quiet.enabled),
+            "start": .string(quiet.start),
+            "end": .string(quiet.end),
+            "timezone": .string(quiet.timezone),
+        ])]
+        savePush(body) { $0.quietHours = quiet }
+    }
+
+    private func pushTimeBinding(_ clock: String, set: @escaping (String) -> Void) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = QuietHoursWindow.minutes(clock) ?? 0
+                return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+            },
+            set: { date in
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                set(QuietHoursWindow.clock((parts.hour ?? 0) * 60 + (parts.minute ?? 0)))
+            }
+        )
     }
 }
 
@@ -254,9 +500,15 @@ struct PrivacySecurityHost: View {
 
     var body: some View {
         switch route {
-        case .security:
-            // Security Center: sign-in methods, recovery, devices and this iPhone's lock in one hierarchy.
+        case .securityDetail:
+            // Detail screen for the sign-in security flows (passkeys, recovery
+            // codes, two-factor, Sign in with Apple). Reached from the merged
+            // Privacy & Security screen's "Sign-in & security" section.
             SettingsSecurityCenter()
+        case .security:
+            // M1 alias: Security Center is no longer a separate home
+            // destination — it lands on the merged Privacy & Security screen.
+            PrivacySafetySettingsPage()
         case .root, .privacy, .appLock, .biometrics:
             // One page: Privacy + App Lock + Face ID (old sub-routes land here).
             PrivacySafetySettingsPage()
@@ -440,6 +692,9 @@ struct ModuleSettingsHost: View {
                         }
                     }
                 }
+                // Step I (§11.1/§11.2): Extensions live here, separate from the
+                // per-module Settings pages (Step M). Do not merge the two.
+                ModuleExtensionsSection()
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Modules")
@@ -466,6 +721,58 @@ struct ModuleSettingsHost: View {
         case .module(let id, let section):
             InstalledModuleSettings(moduleID: id, section: section)
         }
+    }
+}
+
+// MARK: - Extensions (Step I, §11.1/§11.2)
+//
+// One home for extension management: composer panel extensions (tabs modules
+// add to the composer media panel) and browser extensions (per-site decisions).
+// Until a module registers one, the section shows the honest empty state —
+// no fake entries. This is NOT the per-module Settings section (Step M):
+// Extensions = module-provided entries managed in one place; per-module
+// Settings = each installed module's own page.
+
+struct ModuleExtensionsSection: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var browserExtensions = ModulaBrowserExtensions.shared
+    @State private var showsBrowserExtensions = false
+
+    var body: some View {
+        SettingsGroup(title: "Extensions", subtitle: "Tabs modules add to the composer panel, and browser extensions, in one place.") {
+            VStack(spacing: 0) {
+                let extensions = ModulaMediaPanelExtensionRegistry.extensions
+                if extensions.isEmpty {
+                    Text("No extensions yet — modules can add tabs to this panel.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                } else {
+                    ForEach(Array(extensions.enumerated()), id: \.element.id) { index, ext in
+                        if index > 0 { SettingsDivider() }
+                        HStack(spacing: 12) {
+                            SettingsIconTile(symbol: ext.systemImage)
+                            Text(ext.title)
+                            Spacer(minLength: 8)
+                            Text("Composer panel").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 52)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                SettingsDivider()
+                SettingsNavigationRow(title: "Browser extensions", subtitle: browserExtensions.enabled ? "Manage per-site decisions" : "Not available yet", symbol: "puzzlepiece.extension") {
+                    showsBrowserExtensions = true
+                }
+                .accessibilityIdentifier("settings.modules.browserExtensions")
+            }
+        }
+        .sheet(isPresented: $showsBrowserExtensions) {
+            ModulaBrowserExtensionsView()
+                .presentationDetents([.medium, .large])
+                .modulaSheetStyle()
+        }
+        .task { await ModulaBrowserExtensions.shared.probeIfNeeded(client: app.client) }
     }
 }
 
@@ -651,98 +958,38 @@ private struct InstalledModuleSettings: View {
 
 // MARK: - Data & Storage
 
+// MARK: - Data & Storage (Step A: one merged screen)
+//
+// The four-way split is gone: the merged screen holds the storage breakdown,
+// packages & runtimes, cache clearing, downloads, backup and export.
+// Sub-routes .storage / .packages / .cache are aliases that land on their
+// section of this screen (via the search anchor mechanism); .downloads keeps
+// the downloaded-files list as its detail, and .backup / .export stay detail
+// destinations (honest unavailable canvas / export flow).
+//
+// Measurement reconcile (§8): the two snapshots measure DIFFERENT scopes and
+// are shown labelled as such instead of forced into one number —
+// StorageUsageSnapshot = Modula's own on-device footprint (caches, temporary
+// files, app data, draft media, plus device free space); PackageStorageSnapshot
+// = downloaded content (Modula Core, which is NOT optional, plus optional
+// modules/games/runtimes/models/assets and temporary cache). "Temporary files"
+// (tmp folder) and "Temporary cache" (URL + image disk cache) are different
+// things and are labelled differently. Core vs optional stays visible.
+
 struct DataStorageHost: View {
     let route: DataSettingsRoute
     @Environment(AppEnvironment.self) private var app
-    @State private var usage: StorageUsageSnapshot?
-    @State private var cleared = false
-    @State private var confirmingClearCache = false
-    @State private var clearingCache = false
 
     var body: some View {
         switch route {
         case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(
-                    title: "Data & Storage",
-                    subtitle: "Measured usage, cache, and your data export.",
-                    symbol: "internaldrive"
-                )
-                SettingsGroup(title: "On this device") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Storage", subtitle: "Measured local usage", symbol: "externaldrive") {
-                            app.navigation.open(.settings(.dataStorage(.storage)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Storage & Downloads", subtitle: "Packages and shared runtimes", symbol: "square.stack.3d.up") {
-                            app.navigation.open(.settings(.dataStorage(.packages)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Cache", subtitle: "Clear rebuildable cache", symbol: "xmark.bin") {
-                            app.navigation.open(.settings(.dataStorage(.cache)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Downloads", subtitle: "Downloaded content", symbol: "arrow.down.to.line") {
-                            app.navigation.open(.settings(.dataStorage(.downloads)))
-                        }
-                    }
-                }
-                DeviceSettingsBackupGroup()
-                SettingsGroup(title: "Account data") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Backup", subtitle: "Account or module backup", symbol: "arrow.clockwise.icloud") {
-                            app.navigation.open(.settings(.dataStorage(.backup)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Export", subtitle: "Account data export", symbol: "square.and.arrow.up") {
-                            app.navigation.open(.settings(.dataStorage(.export)))
-                        }
-                    }
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Data & Storage")
-            .navigationBarTitleDisplayMode(.inline)
-        case .packages:
-            PackageStorageDownloadsView(accountID: app.catalogue.accountID)
+            MergedDataStoragePage(focusAnchor: nil)
         case .storage:
-            ModulaStorageOverview(usage: usage) {
-                usage = await Task.detached(priority: .utility) { StorageUsageSnapshot.measure() }.value
-            }
-            .navigationTitle("Storage")
-            .navigationBarTitleDisplayMode(.inline)
-            // Walking the cache folders can take a while; measure off the main thread.
-            .task { usage = await Task.detached(priority: .utility) { StorageUsageSnapshot.measure() }.value }
+            MergedDataStoragePage(focusAnchor: "dataStorage.storage")
+        case .packages:
+            MergedDataStoragePage(focusAnchor: "dataStorage.packages")
         case .cache:
-            Form {
-                Text("Clears cached network responses only. Account sessions, drafts and offline module data are kept.")
-                    .foregroundStyle(.secondary)
-                Button("Clear Cache", role: .destructive) {
-                    confirmingClearCache = true
-                    HapticEngine.shared.play(.warning)
-                }
-                .disabled(clearingCache)
-                .confirmationDialog("Clear cache?", isPresented: $confirmingClearCache, titleVisibility: .visible) {
-                    Button("Clear Cache", role: .destructive) {
-                        clearingCache = true
-                        Task {
-                            // Clear only the known rebuildable response cache.
-                            await Task.detached(priority: .userInitiated) { StorageUsageSnapshot.clearCache() }.value
-                            clearingCache = false
-                            cleared = true
-                            HapticEngine.shared.play(.confirmation)
-                            AccessibilityNotification.Announcement("Cache cleared").post()
-                        }
-                    }
-                } message: {
-                    Text("Images and temporary files will download again when needed.")
-                }
-                if cleared {
-                    Text("Cache cleared.")
-                }
-            }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Cache")
+            MergedDataStoragePage(focusAnchor: "dataStorage.cache")
         case .downloads:
             MediaDownloadsView()
         case .export:
@@ -751,6 +998,101 @@ struct DataStorageHost: View {
             let dest = SettingsRegistry.destination(for: .dataStorage(route))
             SettingsCapabilityUnavailableView(title: dest?.title ?? "Unavailable", reason: dest?.unavailableReason ?? "", symbol: dest?.symbol ?? "slash.circle")
         }
+    }
+}
+
+struct MergedDataStoragePage: View {
+    let focusAnchor: String?
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var usage: StorageUsageSnapshot?
+    @State private var cleared = false
+    @State private var confirmingClearCache = false
+    @State private var clearingCache = false
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Data & Storage",
+                subtitle: "Measured usage, cache, downloads, and your data export.",
+                symbol: "internaldrive"
+            )
+            if let usage {
+                StorageRingCard(usage: usage)
+                    .settingsAnchor("dataStorage.storage")
+            } else {
+                ProgressView("Measuring storage…")
+                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: false)
+            }
+            PackageStorageSections(accountID: app.catalogue.accountID)
+                .settingsAnchor("dataStorage.packages")
+            SettingsGroup(title: "Cache", subtitle: "Free up space by clearing rebuildable cache. Account sessions, drafts and offline module data are kept.") {
+                VStack(spacing: 0) {
+                    Button("Clear Cache", role: .destructive) {
+                        confirmingClearCache = true
+                        HapticEngine.shared.play(.warning)
+                    }
+                    .disabled(clearingCache)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if cleared {
+                        SettingsDivider()
+                        Text("Cache cleared.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                    }
+                }
+            }
+            .settingsAnchor("dataStorage.cache")
+            SettingsGroup(title: "Downloads", subtitle: "Photos, videos, audio and files you open from posts and messages, kept for offline viewing.") {
+                SettingsNavigationRow(title: "Downloaded files", subtitle: "Open, share or delete", symbol: "arrow.down.to.line") {
+                    app.navigation.open(.settings(.dataStorage(.downloads)))
+                }
+            }
+            .settingsAnchor("dataStorage.downloads")
+            SettingsGroup(title: "Account data") {
+                VStack(spacing: 0) {
+                    SettingsNavigationRow(title: "Backup", subtitle: "Account or module backup", symbol: "arrow.clockwise.icloud") {
+                        app.navigation.open(.settings(.dataStorage(.backup)))
+                    }
+                    SettingsDivider()
+                    SettingsNavigationRow(title: "Export", subtitle: "Account data export", symbol: "square.and.arrow.up") {
+                        app.navigation.open(.settings(.dataStorage(.export)))
+                    }
+                }
+            }
+            DeviceSettingsBackupGroup()
+            SettingsAPIFootnote(text: "Storage is measured on this device. Clearing the cache only removes network responses and cached images — they download again when needed.")
+        }
+        .navigationTitle("Data & Storage")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.data-storage")
+        .task { await refreshUsage() }
+        .task(id: focusAnchor) {
+            if let focusAnchor { app.navigation.settingsFocusAnchor = focusAnchor }
+        }
+        .confirmationDialog("Clear cache?", isPresented: $confirmingClearCache, titleVisibility: .visible) {
+            Button("Clear Cache", role: .destructive) {
+                clearingCache = true
+                Task {
+                    // Clear only the known rebuildable response cache.
+                    await Task.detached(priority: .userInitiated) { StorageUsageSnapshot.clearCache() }.value
+                    clearingCache = false
+                    cleared = true
+                    HapticEngine.shared.play(.confirmation)
+                    AccessibilityNotification.Announcement("Cache cleared").post()
+                    await refreshUsage()
+                }
+            }
+        } message: {
+            Text("Images and temporary files will download again when needed.")
+        }
+    }
+
+    private func refreshUsage() async {
+        usage = await Task.detached(priority: .utility) { StorageUsageSnapshot.measure() }.value
     }
 }
 
@@ -818,7 +1160,7 @@ struct StorageUsageSnapshot: Sendable {
     }
 }
 
-private struct DownloadedPackageRow: Identifiable, Sendable {
+struct DownloadedPackageRow: Identifiable, Sendable {
     let id: String
     let version: String
     let isGame: Bool
@@ -826,7 +1168,7 @@ private struct DownloadedPackageRow: Identifiable, Sendable {
     let runtimeDigest: String?
 }
 
-private struct PackageStorageSnapshot: Sendable {
+struct PackageStorageSnapshot: Sendable {
     let coreBytes: Int64
     let moduleBytes: Int64
     let gameBytes: Int64
@@ -882,7 +1224,10 @@ private struct PackageStorageSnapshot: Sendable {
     }
 }
 
-private struct PackageStorageDownloadsView: View {
+// MARK: - Downloads & packages sections (shared by the merged Data & Storage
+// screen and the old Storage & Downloads destination, now an alias of it).
+
+struct PackageStorageSections: View {
     let accountID: String?
     @Environment(AppEnvironment.self) private var app
     @AppStorage("settings.downloads.allowCellular") private var allowCellular = false
@@ -896,15 +1241,9 @@ private struct PackageStorageDownloadsView: View {
     private func bytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
 
     var body: some View {
-        SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Storage & Downloads", subtitle: "Measured optional content on this device.", symbol: "square.stack.3d.up")
-            ShellSceneImage(scene: .storageCloud)
-                .scaledToFit()
-                .frame(height: 120)
-                .frame(maxWidth: .infinity)
-                .accessibilityHidden(true)
+        Group {
             if let usage {
-                SettingsGroup(title: "Usage") {
+                SettingsGroup(title: "Downloads & packages", subtitle: "Measured optional content on this device. Modula Core is part of the app itself — it isn’t optional, and it isn’t counted in the optional total.") {
                     VStack(spacing: 0) {
                         LabeledContent("Modula Core", value: bytes(usage.coreBytes))
                         SettingsDivider()
@@ -978,9 +1317,6 @@ private struct PackageStorageDownloadsView: View {
             }
             if let errorMessage { Text(errorMessage).foregroundStyle(.red).font(.footnote) }
         }
-        .modulaSoftScrollEdge()
-        .navigationTitle("Storage & Downloads")
-        .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
         .confirmationDialog("Remove downloaded package?", isPresented: Binding(get: { packageToRemove != nil }, set: { if !$0 { packageToRemove = nil } }), titleVisibility: .visible) {
             if let packageToRemove {
@@ -1043,7 +1379,9 @@ struct AccessibilitySettingsHost: View {
     var body: some View {
         Form {
             switch route {
-            case .root, .text:
+            case .root, .text, .motion, .contrast:
+                // M2: Motion and Contrast are sections of this screen, not
+                // destinations — .motion / .contrast land here (aliases).
                 Section {
                     AccessibilityPreviewGraphic(
                         sample: "Modula text follows the system size you choose.",
@@ -1060,17 +1398,16 @@ struct AccessibilitySettingsHost: View {
                 } header: { Text("Text") } footer: {
                     Text("Modula follows the text size and Bold Text you set in iOS. Modula Text Size adds a small extra scale on top and never overrides Dynamic Type.")
                 }
-                if route == .root {
+                .settingsAnchor("accessibility.text")
+                if route != .text {
                     Section {
-                        Button { app.navigation.open(.settings(.accessibility(.motion))) } label: {
-                            LabeledContent { Text(reduceMotion ? "Reduced" : "Full") } label: { Label("Motion", systemImage: "figure.walk.motion") }
-                        }
+                        LabeledContent { Text(reduceMotion ? "Reduced" : "Full") } label: { Label("Motion", systemImage: "figure.walk.motion") }
+                            .settingsAnchor("accessibility.motion")
                         LabeledContent { Text(reduceTransparency ? "On" : "Off") } label: { Label("Reduce Transparency", systemImage: "square.on.square.intersection.dashed") }
-                        Button { app.navigation.open(.settings(.accessibility(.contrast))) } label: {
-                            LabeledContent { Text(contrast == .increased ? "Increased" : "Standard") } label: { Label("Contrast", systemImage: "circle.lefthalf.filled") }
-                        }
+                        LabeledContent { Text(contrast == .increased ? "Increased" : "Standard") } label: { Label("Contrast", systemImage: "circle.lefthalf.filled") }
+                            .settingsAnchor("accessibility.contrast")
                     } header: { Text("Vision & motion") } footer: {
-                        Text("With Reduce Motion on, Moliboos hold a still pose and screens fade instead of sliding. With Reduce Transparency on, glass surfaces become solid so text stays readable.")
+                        Text("With Reduce Motion on, Moliboos hold a still pose and screens fade instead of sliding. Modula never overrides Reduce Motion. With Reduce Transparency on, glass surfaces become solid so text stays readable. Increase Contrast in iOS Settings is respected; Appearance › Contrast & Transparency can raise contrast further without disabling system settings.")
                     }
                     .foregroundStyle(.primary)
                     Section {
@@ -1086,23 +1423,10 @@ struct AccessibilitySettingsHost: View {
                         Text("These are system settings, so changing them affects every app on your iPhone.")
                     }
                 }
-            case .contrast:
-                Section {
-                    LabeledContent("System contrast", value: contrast == .increased ? "Increased" : "Standard")
-                    LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
-                } footer: {
-                    Text("Increase Contrast in iOS Settings is respected. Appearance › Contrast & Transparency can raise contrast further without disabling system settings.")
-                }
-            case .motion:
-                Section {
-                    LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
-                } footer: {
-                    Text("Modula never overrides Reduce Motion. Motion Personality only applies when the system allows motion; otherwise animations become simple fades.")
-                }
             }
         }
         .modulaSoftScrollEdge()
-        .navigationTitle(route == .root ? "Accessibility" : settingsDisplayTitle(route.rawValue))
+        .navigationTitle(route == .text ? settingsDisplayTitle(route.rawValue) : "Accessibility")
         .accessibilityIdentifier("settings.accessibility")
     }
 }
@@ -1271,6 +1595,8 @@ struct AboutSettingsHost: View {
             LegalDocumentView(document: .document(.privacy))
         case .terms:
             LegalDocumentView(document: .document(.terms))
+        case .performance:
+            PerformanceSettingsPage()
         case .root, .version, .licenses:
             aboutForm
         }
@@ -1288,7 +1614,6 @@ struct AboutSettingsHost: View {
                     Text("Include the version and build when you contact support so we can find the right fix faster.")
                 }
                 if route == .root {
-                    AboutPerformanceSection()
                     Section {
                         Button { app.navigation.open(.settings(.about(.privacy))) } label: { Label("Privacy Policy", systemImage: "hand.raised") }
                         Button { app.navigation.open(.settings(.about(.terms))) } label: { Label("Terms of Service", systemImage: "doc.text") }
@@ -1308,8 +1633,8 @@ struct AboutSettingsHost: View {
                 }
             case .licenses:
                 Text("React Native, Hermes and CocoaPods components ship under their upstream licenses in the iOS workspace. Application source is Modula.")
-            case .privacy, .terms:
-                EmptyView() // Rendered by LegalDocumentView above.
+            case .privacy, .terms, .performance:
+                EmptyView() // Rendered by LegalDocumentView / PerformanceSettingsPage above.
             }
         }
         .modulaSoftScrollEdge()
@@ -1341,9 +1666,15 @@ private struct StorageUsageRowStyle: LabeledContentStyle {
 //
 // Every figure is measured on this device. There is no account cloud-storage endpoint, so the
 // ring shows how Modula's own on-device footprint splits up, plus real device free space.
-struct ModulaStorageOverview: View {
-    let usage: StorageUsageSnapshot?
-    var refresh: () async -> Void
+// MARK: - Storage overview (reference: ring chart, breakdown, quick actions, premium card)
+//
+// Every figure is measured on this device. There is no account cloud-storage endpoint, so the
+// ring shows how Modula's own on-device footprint splits up, plus real device free space.
+// Extracted from the old standalone Storage screen so the merged Data & Storage screen
+// and any detail can share the same ring (same 0.9 s ease-out, same reduce-motion path).
+
+struct StorageRingCard: View {
+    let usage: StorageUsageSnapshot
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
@@ -1362,41 +1693,8 @@ struct ModulaStorageOverview: View {
     private func fmt(_ v: Int64) -> String { ByteCountFormatter.string(fromByteCount: v, countStyle: .file) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-                if let usage {
-                    ringCard(usage)
-                } else {
-                    ProgressView("Measuring storage…")
-                        .frame(maxWidth: .infinity, minHeight: 200)
-                        .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: false)
-                }
-                premiumCard
-                quickActions
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.bottom, 40)
-        }
-        .modulaCanvas()
-        .modulaSoftScrollEdge()
-        .refreshable { await refresh() }
-        .onAppear { appeared = true }
-    }
-
-    private var header: some View {
-        ModulaPageTitle(title: "Storage", subtitle: "More room for what matters.", spacing: 4) {
-            Image("SceneStorageCloud")
-                .resizable().scaledToFit()
-                .frame(width: 130, height: 100)
-                .accessibilityHidden(true)
-        }
-        .padding(.top, 8)
-    }
-
-    private func ringCard(_ u: StorageUsageSnapshot) -> some View {
-        let parts = slices(u)
-        let total = max(u.totalBytes, 1)
+        let parts = slices(usage)
+        let total = max(usage.totalBytes, 1)
         var start = 0.0
         let arcs: [(Slice, Double, Double)] = parts.map { slice in
             let len = Double(slice.bytes) / Double(total)
@@ -1414,7 +1712,7 @@ struct ModulaStorageOverview: View {
                             .rotationEffect(.degrees(-90))
                     }
                     VStack(spacing: 2) {
-                        Text(fmt(u.totalBytes)).font(.title3.bold().monospacedDigit()).minimumScaleFactor(0.6).lineLimit(1)
+                        Text(fmt(usage.totalBytes)).font(.title3.bold().monospacedDigit()).minimumScaleFactor(0.6).lineLimit(1)
                         Text("used by Modula").font(.caption2).foregroundStyle(.secondary)
                     }
                     .padding(18)
@@ -1422,7 +1720,7 @@ struct ModulaStorageOverview: View {
                 .frame(width: 140, height: 140)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.9), value: appeared)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Modula uses \(fmt(u.totalBytes)) on this device")
+                .accessibilityLabel("Modula uses \(fmt(usage.totalBytes)) on this device")
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(parts) { slice in
                         HStack(spacing: 8) {
@@ -1439,7 +1737,7 @@ struct ModulaStorageOverview: View {
                     }
                 }
             }
-            if let totalDevice = u.deviceTotalBytes, let free = u.deviceAvailableBytes {
+            if let totalDevice = usage.deviceTotalBytes, let free = usage.deviceAvailableBytes {
                 Divider()
                 Label("\(fmt(free)) free of \(fmt(totalDevice)) on this iPhone", systemImage: "iphone")
                     .font(.caption)
@@ -1448,71 +1746,19 @@ struct ModulaStorageOverview: View {
         }
         .padding(16)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: false, specular: true)
-    }
-
-    private var premiumCard: some View {
-        Button {
-            app.navigation.open(.settings(.premium(.root)))
-            HapticEngine.shared.play(.navigation)
-        } label: {
-            HStack(spacing: 12) {
-                Image("SceneStorageCloud").resizable().scaledToFit().frame(width: 72).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("MODULA PREMIUM").font(.caption2.weight(.bold)).foregroundStyle(app.appearance.liveAccent)
-                    Text("More room. More freedom.").font(.headline)
-                    Text("Horizon adds unlimited modules and exclusive scenes.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .frame(minHeight: 96)
-            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: true, tint: app.appearance.liveAccent.opacity(0.18), specular: true)
-    }
-
-    private var quickActions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Manage space").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            action("Clear cache", "Free cached images and responses", "sparkles", .green) { app.navigation.open(.settings(.dataStorage(.cache))) }
-            action("Downloads", "Media saved for offline", "arrow.down.circle.fill", .blue) { app.navigation.open(.settings(.dataStorage(.downloads))) }
-            action("Packages & runtimes", "Optional module content", "square.stack.3d.up.fill", .purple) { app.navigation.open(.settings(.dataStorage(.packages))) }
-            action("Export your data", "Download a copy of your account", "square.and.arrow.up.fill", .pink) { app.navigation.open(.settings(.dataStorage(.export))) }
-        }
-    }
-
-    private func action(_ title: String, _ subtitle: String, _ symbol: String, _ tint: Color, _ run: @escaping () -> Void) -> some View {
-        Button {
-            run()
-            HapticEngine.shared.play(.navigation)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(tint.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.subheadline.weight(.semibold))
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(12)
-            .frame(minHeight: 64)
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        .onAppear { appeared = true }
     }
 }
 
-
 /// Last-launch timings recorded on this device by `ModulaPerf` (never uploaded).
-private struct AboutPerformanceSection: View {
+// MARK: - Performance (Step C: its own screen, moved out of About)
+//
+// Same keys and same behaviour as the old About section — Lighter effects,
+// Auto-open reply threads, Glass message bubbles, Clear image cache — plus the
+// last-launch timings. Timings count in on appear (staggered, static under
+// Reduce Motion via the shared appear helper); toggles as before.
+
+struct PerformanceSettingsPage: View {
     private let d = UserDefaults.standard
     /// Same keys as Settings → Battery / Feed, surfaced here as speed switches.
     @AppStorage("settings.battery.reduceMotionExtra") private var reduceEffects = false
@@ -1521,69 +1767,98 @@ private struct AboutPerformanceSection: View {
     @AppStorage(ModulaGlassSettings.glassBubblesKey) private var glassBubbles = false
 
     var body: some View {
-        Section {
-            #if DEBUG
-            LabeledContent("Build type", value: "Debug (slower)")
-            #else
-            LabeledContent("Build type", value: "Release (optimised)")
-            #endif
-            row("First frame", key: "modula.perf.firstFrame")
-            row("Ready", key: "modula.perf.gateReady")
-            row("Home feed", key: "modula.perf.firstFeedRow")
-            if d.object(forKey: "modula.perf.launchFrames") != nil {
-                let frames = d.integer(forKey: "modula.perf.launchFrames")
-                let hitches = d.integer(forKey: "modula.perf.launchHitches")
-                LabeledContent("Dropped frames (first 12 s)", value: "\(hitches) of \(frames)")
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Performance",
+                subtitle: "How fast Modula feels on this iPhone — measured here, never uploaded.",
+                symbol: "hare"
+            )
+            SettingsGroup(title: "Last launch") {
+                VStack(spacing: 0) {
+                    #if DEBUG
+                    LabeledContent("Build type", value: "Debug (slower)")
+                    #else
+                    LabeledContent("Build type", value: "Release (optimised)")
+                    #endif
+                    timingRow("First frame", key: "modula.perf.firstFrame", delay: 0.05)
+                    timingRow("Ready", key: "modula.perf.gateReady", delay: 0.10)
+                    timingRow("Home feed", key: "modula.perf.firstFeedRow", delay: 0.15)
+                    if d.object(forKey: "modula.perf.launchFrames") != nil {
+                        let frames = d.integer(forKey: "modula.perf.launchFrames")
+                        let hitches = d.integer(forKey: "modula.perf.launchHitches")
+                        LabeledContent("Dropped frames (first 12 s)", value: "\(hitches) of \(frames)")
+                            .modulaAppear(delay: 0.20)
+                    }
+                }
+                .labeledContentStyle(StorageUsageRowStyle())
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.vertical, ModulaSpacing.xxs)
             }
-            Toggle(isOn: $reduceEffects) {
-                Label("Lighter effects", systemImage: "hare")
-            }
-            .accessibilityHint("Turns off scroll reveal and decorative motion for a faster feel")
-            Toggle(isOn: $expandThreads) {
-                Label("Auto-open reply threads", systemImage: "text.bubble")
-            }
-            .accessibilityHint("Off makes the comments sheet open with fewer requests")
-            Toggle(isOn: $glassBubbles) {
-                Label("Glass message bubbles", systemImage: "bubble.left")
-            }
-            .accessibilityHint("Off draws received messages with a flat fill, which scrolls faster")
-            Button {
-                let info = Bundle.main.infoDictionary
-                let version = info?["CFBundleShortVersionString"] as? String ?? "?"
-                let build = info?["CFBundleVersion"] as? String ?? "?"
-                let device = UIDevice.current
-                UIPasteboard.general.string = "Modula \(version) (\(build)) · \(device.systemName) \(device.systemVersion)"
-                HapticEngine.shared.play(.confirmation)
-            } label: {
-                Label("Copy version info", systemImage: "doc.on.doc")
-            }
-            Button {
-                ModulaImageDiskCache.clear()
-                imageCacheBytes = 0
-                HapticEngine.shared.play(.selection)
-            } label: {
-                LabeledContent {
-                    Text(imageCacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")
-                } label: {
-                    Label("Clear image cache", systemImage: "photo.stack")
+            SettingsGroup(title: "Speed switches") {
+                SettingsToggleCard {
+                    Toggle(isOn: $reduceEffects) {
+                        Label("Lighter effects", systemImage: "hare")
+                    }
+                    .accessibilityHint("Turns off scroll reveal and decorative motion for a faster feel")
+                    Toggle(isOn: $expandThreads) {
+                        Label("Auto-open reply threads", systemImage: "text.bubble")
+                    }
+                    .accessibilityHint("Off makes the comments sheet open with fewer requests")
+                    Toggle(isOn: $glassBubbles) {
+                        Label("Glass message bubbles", systemImage: "bubble.left")
+                    }
+                    .accessibilityHint("Off draws received messages with a flat fill, which scrolls faster")
                 }
             }
-            .disabled(imageCacheBytes == 0)
-            .task {
-                imageCacheBytes = await Task.detached(priority: .utility) { ModulaImageDiskCache.byteCount() }.value
+            SettingsGroup(title: "Tools") {
+                VStack(spacing: 0) {
+                    Button {
+                        let info = Bundle.main.infoDictionary
+                        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+                        let build = info?["CFBundleVersion"] as? String ?? "?"
+                        let device = UIDevice.current
+                        UIPasteboard.general.string = "Modula \(version) (\(build)) · \(device.systemName) \(device.systemVersion)"
+                        HapticEngine.shared.play(.confirmation)
+                    } label: {
+                        Label("Copy version info", systemImage: "doc.on.doc")
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    SettingsDivider()
+                    Button {
+                        ModulaImageDiskCache.clear()
+                        imageCacheBytes = 0
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        LabeledContent {
+                            Text(imageCacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "…")
+                        } label: {
+                            Label("Clear image cache", systemImage: "photo.stack")
+                        }
+                    }
+                    .disabled(imageCacheBytes == 0)
+                    .padding(16)
+                }
             }
-        } header: { Text("Performance") } footer: {
-            Text("Timings are measured on this device on the last launch, from process start, and stay on your phone.")
+            SettingsAPIFootnote(text: "Timings are measured on this device on the last launch, from process start, and stay on your phone.")
+        }
+        .navigationTitle("Performance")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.performance")
+        .task {
+            imageCacheBytes = await Task.detached(priority: .utility) { ModulaImageDiskCache.byteCount() }.value
         }
     }
 
     @ViewBuilder
-    private func row(_ title: String, key: String) -> some View {
+    private func timingRow(_ title: String, key: String, delay: Double) -> some View {
         if d.object(forKey: key) != nil {
             LabeledContent(title, value: "\(d.integer(forKey: key)) ms")
+                .modulaAppear(delay: delay)
         }
     }
 }
+
 
 
 /// The last few settings pages opened, shown at the top of Settings. Local only.

@@ -13,6 +13,9 @@ protocol InMailRepository: Sendable {
     func deleteFolder(_ id: InMailFolderID) async throws -> Int
     func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState
     func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool
+    /// The account's own Modula mailbox identity (A9). Nil when the
+    /// account has no mail identity yet.
+    func mailIdentity() async throws -> InMailMailIdentity?
 }
 
 extension InMailRepository {
@@ -214,6 +217,27 @@ actor GreenfieldInMailRepository: InMailRepository {
         )
         log(op: "important", id: id, started: started)
         return value["important"]?.bool ?? important
+    }
+
+    func mailIdentity() async throws -> InMailMailIdentity? {
+        let started = Date()
+        let value: JSONValue
+        do {
+            value = try await client.authenticatedJSON(
+                "GET",
+                path: InMailBackendCapabilities.Paths.mailIdentity
+            )
+        } catch APIError.invalidResponse {
+            // The endpoint answers `data: null` when the account has no
+            // mail identity yet, and the envelope decoder reads a null
+            // `data` as absent (`decodeEnvelope` throws invalidResponse).
+            // Null here means "no mailbox", not a broken response — so a
+            // missing identity is nil, while 401/403/5xx still throw.
+            return nil
+        }
+        log(op: "mail-identity", id: nil, started: started)
+        if value == .null { return nil }
+        return InMailPayloadDecoder.mailIdentity(value)
     }
 
     private func log(op: String, id: String?, started: Date) {

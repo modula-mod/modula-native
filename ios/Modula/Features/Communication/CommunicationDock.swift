@@ -47,12 +47,50 @@ struct CommunicationDock: View {
         .modulaGlass(in: Capsule(), interactive: false)
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 6)
+        // Round 62: the swipe lives ONLY on the dock capsule. A full-width swipe
+        // over the content would fight the lists' swipeActions and the
+        // conversation's swipe-to-reply; dragging the dock itself fights nothing.
+        .gesture(swipeGesture())
         // The pill must be a group element: without this, the identifier set
         // here replaces the identifiers of the buttons inside it (switcher and
         // dock items all reported as "communication.dock"), and no
         // otherElements entry exists for the dock at all.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("communication.dock")
+    }
+
+    // MARK: - Slidable tab bar (Round 62)
+    //
+    // Dragging horizontally on the dock capsule slides to the next / previous mode
+    // (Chat → In-Mail → Voice, clamped at the ends — no wrap). `minimumDistance: 12`
+    // keeps plain taps on the switcher and dock items working: a tap never moves
+    // 12 pt, so the drag never steals it, and a drag fails the tap.
+
+    private func swipeGesture() -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .local)
+            .onChanged { value in
+                // A swipe dismisses the switcher menu, like a tap outside does.
+                dockState.switcherOpen = false
+                guard !reduceMotion else { return }
+                let raw = value.translation.width
+                // Past an end the page resists instead of following the finger:
+                // a quarter of the drag, and it can never commit (no neighbour).
+                if CommunicationDockState.neighbour(of: dockState.mode, step: raw < 0 ? 1 : -1) == nil {
+                    dockState.modeDragTranslation = raw * 0.25
+                } else {
+                    dockState.modeDragTranslation = raw
+                }
+            }
+            .onEnded { value in
+                let target = dockState.mode(afterSwipe: value.translation.width)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+                    dockState.modeDragTranslation = 0
+                    if let target {
+                        HapticEngine.shared.play(.navigation)
+                        dockState.select(target, app: app)
+                    }
+                }
+            }
     }
 
     @ViewBuilder
@@ -230,6 +268,9 @@ struct CommunicationMailMoreView: View {
         // Every destination and identifier is unchanged; the dock bar itself
         // is untouched.
         List {
+            Section("Account") {
+                accountRows
+            }
             Section {
                 Button {
                     app.navigation.push(.drafts(.inMail))
@@ -270,7 +311,48 @@ struct CommunicationMailMoreView: View {
         // for "communication.mail.more" -- the test keys on the Drafts row
         // instead (see CommunicationDockUITests).
         .accessibilityIdentifier("communication.mail.more")
-        .task { await app.inMail.loadFoldersIfNeeded() }
+        .task {
+            await app.inMail.loadFoldersIfNeeded()
+            await app.inMail.loadMailIdentityIfNeeded()
+        }
+    }
+
+    /// Account section rows (A9): the user's own @modula.digital address,
+    /// status, storage (only when the server reports a quota) and
+    /// forwarding. A missing identity is not an error — the mailbox just
+    /// isn't provisioned yet — so it reads as the same "isn't connected
+    /// yet" copy the send path uses.
+    @ViewBuilder
+    private var accountRows: some View {
+        switch app.inMail.mailIdentityState {
+        case .loaded:
+            if let identity = app.inMail.mailIdentity {
+                LabeledContent("Address") {
+                    Text(identity.address)
+                        .textSelection(.enabled)
+                }
+                .accessibilityIdentifier("communication.mail.more.account.address")
+                LabeledContent("Status", value: identity.status.label)
+                    .accessibilityIdentifier("communication.mail.more.account.status")
+                if let storage = identity.storageSummary {
+                    LabeledContent("Storage", value: storage)
+                        .accessibilityIdentifier("communication.mail.more.account.storage")
+                }
+                LabeledContent("Forwarding", value: identity.forwardingSummary)
+                    .accessibilityIdentifier("communication.mail.more.account.forwarding")
+            } else {
+                Text("Your mailbox isn't connected yet — try again shortly.")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("communication.mail.more.account.unavailable")
+            }
+        case .failed:
+            Text("Couldn't load account info.")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("communication.mail.more.account.error")
+        case .idle, .loading, .refreshing:
+            ProgressView("Loading account…")
+                .accessibilityIdentifier("communication.mail.more.account.loading")
+        }
     }
 
     private func folderRow(system: InMailSystemFolder) -> some View {

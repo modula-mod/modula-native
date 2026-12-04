@@ -179,7 +179,7 @@ enum AppearanceSettingsRoute: String, CaseIterable, Codable, Hashable {
     case preview
 }
 enum NotificationSettingsRoute: String, CaseIterable, Codable, Hashable { case root, push, social, modules, quietHours = "quiet-hours" }
-enum PrivacySettingsRoute: String, CaseIterable, Codable, Hashable { case root, privacy, security, glassPrivacy = "glass-privacy", blocked, appLock = "app-lock", biometrics }
+enum PrivacySettingsRoute: String, CaseIterable, Codable, Hashable { case root, privacy, security, securityDetail = "security-detail", glassPrivacy = "glass-privacy", blocked, appLock = "app-lock", biometrics }
 enum DataSettingsRoute: String, CaseIterable, Codable, Hashable { case root, storage, packages = "storage-downloads", cache, downloads, backup, export }
 enum AccessibilitySettingsRoute: String, CaseIterable, Codable, Hashable { case root, text, contrast, motion }
 enum FeatureSettingsRoute: String, CaseIterable, Codable, Hashable { case root, enabled, experimental }
@@ -190,7 +190,7 @@ enum DeveloperSettingsRoute: String, CaseIterable, Codable, Hashable {
     case nodusMemory = "nodus-memory", nodusLearning = "nodus-learning"
     case nodusModel = "nodus-model", nodusSearch = "nodus-search"
 }
-enum AboutSettingsRoute: String, CaseIterable, Codable, Hashable { case root, version, licenses, privacy, terms }
+enum AboutSettingsRoute: String, CaseIterable, Codable, Hashable { case root, version, licenses, privacy, terms, performance }
 enum IntelligenceSettingsRoute: String, CaseIterable, Codable, Hashable { case root, models, knowledge, privacy, tools, missions }
 enum PersonalisationSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, recommendations, stories, captions
@@ -291,6 +291,9 @@ enum SettingsRoute: Hashable {
     case updates(UpdateSettingsRoute)
     case developer(DeveloperSettingsRoute)
     case about(AboutSettingsRoute)
+    /// Calls settings (moved out of Appearance — §11.3): call ID, preferences,
+    /// Modula Number and linked phone numbers, one screen.
+    case calls
 }
 enum MessagesRoute: Hashable {
     case inbox
@@ -607,6 +610,7 @@ enum RouteParser {
         case "family": return FamilySettingsRoute(rawValue: tail).map { .settings(.family($0)) }
         case "time-units": return TimeUnitsSettingsRoute(rawValue: tail).map { .settings(.timeUnits($0)) }
         case "keyboard": return KeyboardSettingsRoute(rawValue: tail).map { .settings(.keyboard($0)) }
+        case "calls": return .settings(.calls)
         default: return nil
         }
     }
@@ -798,6 +802,7 @@ enum RouteSerializer {
         case .family(let r): setting("family", r.rawValue)
         case .timeUnits(let r): setting("time-units", r.rawValue)
         case .keyboard(let r): setting("keyboard", r.rawValue)
+        case .calls: "/settings/calls"
         }
     }
     private static func setting(_ root: String, _ raw: String) -> String { path("settings", root, raw == "root" ? nil : raw) }
