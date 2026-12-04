@@ -132,9 +132,9 @@ struct ModuleDetailV2View: View {
         }
         .sheet(item: $stepUp) { context in
             Group {
-                // Shared-sheet step 4e: a short confirm, so .card with the
-                // shared header; .material keeps the Liquid Glass look.
-                ModulaSheet(sizing: .card, title: "Confirm it’s you", background: .material) {
+                // Shared-sheet step 4e: .content() (not .card) so the sheet
+                // grows to .large instead of clipping the Cancel/Confirm row;
+                ModulaSheet(sizing: .content(), title: "Confirm it’s you", background: .material) {
                     ModuleUninstallStepUpSheet(
                 email: app.auth.account?.email ?? "",
                 moduleName: product?.name ?? "this module",
