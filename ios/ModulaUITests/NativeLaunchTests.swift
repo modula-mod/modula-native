@@ -2966,30 +2966,45 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         attachScreenshot(app, name: "home-feed-switcher-shell")
     }
 
-    func testAccessorySwipeStillSwitchesFeeds() throws {
+    func testAccessorySwipePagesContexts() throws {
         let app = try launchOnFollowing()
         // The minimised pill never appears on Home by design
         // (`tabBarMinimizes(.home) == false`), so no scroll compacts the
-        // accessory there: the expanded host is always showing, and its
-        // swipe pages contexts instead of switching feeds. The
+        // accessory there. The quick-tabs page is gone — feeds switch from
+        // the Home segmented control — so the accessory opens on Tools and
+        // its swipe pages contexts (Tools / Modules / Quick). The
         // feed-switching swipe lives on the pill (other tabs, bar
         // minimised); its step function is pinned by the ShellQuickTab
         // unit tests. What Home can prove: the edge-loop swipe still
-        // pages, and the strip and the switcher stay in sync.
+        // pages, paging does not change the feed, and the switcher still
+        // switches feeds.
         let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
         XCTAssertTrue(accessory.waitForExistence(timeout: 10), "Shell accessory is present")
-        XCTAssertTrue(app.buttons["accessory.quick.following"].waitForExistence(timeout: 10),
-                      "Accessory opens on its quick-tabs page on Home")
+        XCTAssertTrue(app.buttons["accessory.feeds"].waitForExistence(timeout: 10),
+                      "Accessory opens on Tools on Home")
         accessory.swipeLeft()
-        let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
-        XCTAssertTrue(feeds.waitForExistence(timeout: 5), "Edge-loop swipe still pages to Tools")
+        XCTAssertTrue(app.buttons["accessory.hub"].waitForExistence(timeout: 5), "Edge-loop swipe still pages to Modules")
         XCTAssertEqual(homeRoute(app), "/home/following", "Paging the accessory does not change the feed")
         accessory.swipeRight()
-        XCTAssertTrue(app.buttons["accessory.quick.following"].waitForExistence(timeout: 5),
-                      "Edge-loop swipe back returns to the quick tabs")
-        app.buttons["accessory.quick.forYou"].firstMatch.tap()
-        XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Existing strip still switches to For You")
-        XCTAssertTrue(segment(app, "for-you").isSelected, "Switcher follows the strip to For You")
+        XCTAssertTrue(app.buttons["accessory.feeds"].waitForExistence(timeout: 5),
+                      "Edge-loop swipe back returns to Tools")
+        segment(app, "for-you").tap()
+        XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Switcher still switches to For You")
+        XCTAssertTrue(segment(app, "for-you").isSelected, "Control follows the tap to For You")
         attachScreenshot(app, name: "home-feed-switcher-swipe")
+    }
+
+    func testFeedSwitcherCollapsesToPillOnScroll() throws {
+        let app = try launchOnFollowing()
+        // Scrolling down collapses the pinned switcher into the compact
+        // pill; scrolling back to the top brings the full switcher back.
+        let pill = app.descendants(matching: .any)["home.feed.pill"].firstMatch
+        for _ in 0..<6 where !pill.exists { app.swipeUp() }
+        XCTAssertTrue(pill.waitForExistence(timeout: 5), "Scrolling down collapses the switcher into its pill")
+        XCTAssertFalse(app.descendants(matching: .any)["home.feed.switcher"].exists, "Pinned switcher is gone while collapsed")
+        for _ in 0..<8 where !app.descendants(matching: .any)["home.feed.switcher"].exists { app.swipeDown() }
+        XCTAssertTrue(app.descendants(matching: .any)["home.feed.switcher"].waitForExistence(timeout: 5),
+                      "Scrolling back to the top brings the switcher back")
+        attachScreenshot(app, name: "home-feed-switcher-collapsed")
     }
 }
