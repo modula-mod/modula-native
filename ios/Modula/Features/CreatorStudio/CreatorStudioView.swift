@@ -11,6 +11,8 @@ struct CreatorStudioView: View {
     @State private var error: String?
     @State private var topics: [DiscoverTopic] = []
     @State private var news: [StudioNewsItem] = []
+    @State private var payouts: PayoutsLedgerResponse?
+    @State private var payoutsError: String?
 
     /// Home window is fixed at 28 days; the detail screen offers 7 / 28 / 90.
     private let window = 28
@@ -20,6 +22,8 @@ struct CreatorStudioView: View {
             analyticsCard
             inspirationPreview
             liveCard
+            monetisationCard
+            startCreatingCard
         }
         .navigationTitle("Creator Studio")
         .navigationBarTitleDisplayMode(.inline)
@@ -120,6 +124,51 @@ struct CreatorStudioView: View {
         async let previewNews = CreatorStudioInspirationData.loadNews(client: app.client, limit: 3)
         topics = await previewTopics
         news = await previewNews
+        do {
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/payouts")
+            payouts = try GreenfieldValueDecoder.decode(PayoutsLedgerResponse.self, from: value)
+            payoutsError = nil
+        } catch {
+            if payouts == nil { self.payoutsError = "Couldn’t load payouts. Pull to try again." }
+        }
+    }
+
+    // MARK: - Monetisation (Step 4)
+
+    private var monetisationCard: some View {
+        SettingsGroup(title: "Monetisation", subtitle: "Earnings and payouts") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                if let payouts {
+                    if payouts.payoutsEnabled {
+                        Text("Payouts are enabled\(payouts.provider.map { " via \($0)" } ?? "").")
+                            .font(.subheadline.weight(.medium))
+                    } else {
+                        Text(payouts.reason ?? "Payouts aren’t available yet.")
+                            .font(.subheadline.weight(.medium))
+                        Text("There’s no payment provider connected yet, so earnings can’t be paid out.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else if let payoutsError {
+                    Text(payoutsError).font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+                SettingsNavigationRow(title: "Payouts", subtitle: "Creator balance", symbol: "banknote") {
+                    app.navigation.open(.settings(.monetisation(.payouts)))
+                }
+                SettingsNavigationRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext") {
+                    app.navigation.open(.settings(.monetisation(.invoices)))
+                }
+            }
+        }
+    }
+
+    private var startCreatingCard: some View {
+        SettingsGroup(title: "Start creating", subtitle: "Turn today into something worth measuring") {
+            SettingsNavigationRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil") {
+                app.navigation.open(.compose(.post))
+            }
+        }
     }
 
     // MARK: - LIVE (Step 3)
