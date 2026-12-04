@@ -14,6 +14,7 @@
 - Settings root uses a short full-bleed profile cover under the status bar, blurred toward the bottom, with the real avatar overlapping it. Keep the existing progressive blur (identity collapses toward the island region, not Live Activities) and do not duplicate rows that open the same Appearance destinations. Group destinations hierarchically with one system search control. Prefer toggles, context menus, or bottom sheets when a full push is unnecessary. Account and major destinations are graphical and animated. Intelligence is a dedicated capability-honest Nodus card; do not fabricate model status, privacy claims, or live metrics.
 
 ## Learned Workspace Facts
+- Simulator compile-check: use `ios/scripts/build-for-testing.sh` (or the same `xcodebuild build-for-testing ... -destination "generic/platform=iOS Simulator"` with NO `-sdk` flag). Passing `-sdk iphonesimulator` forces the host-only MLX macro plugin (`MLXHuggingFaceMacros`) to build for the simulator, and the build fails with `MLXHuggingFaceMacros produced malformed response` because the plugin binary cannot execute on the macOS host. This broke build-for-testing on every branch at once on 2026-12-04; device builds were unaffected because the watcher never passes `-sdk`. Gate the build start on `pgrep -x xcodebuild` (one build at a time; never kill another agent's build).
 
 - `modula-native` is a Swift/SwiftUI iOS app; React Native exists only inside ModuleHost for module execution after `/module/:moduleId`.
 - Backend is Greenfield; authorized VPS access is via SSH host `modula-vps`.
