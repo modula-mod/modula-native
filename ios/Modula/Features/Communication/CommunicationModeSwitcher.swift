@@ -178,11 +178,20 @@ struct CommunicationModeSwitcher: View {
             .frame(maxWidth: .infinity, minHeight: 52)
             .background { Capsule().fill(Color.primary.opacity(0.1)) }
             .contentShape(Capsule())
+            // Round 62: the mode thumb slides with a dock swipe — a fifth of the
+            // drag, clamped, so the switcher visibly follows the finger while the
+            // hub page slides underneath. Zero at rest (and under Reduce Motion,
+            // where the drag never records a translation).
+            .offset(x: thumbOffset)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isSelected)
         .accessibilityLabel("Communication mode, \(dockState.mode.title). \(CommunicationUnread.total(app: app)) unread in total.")
         .accessibilityIdentifier("communication.mode.switcher")
+    }
+
+    private var thumbOffset: CGFloat {
+        min(max(dockState.modeDragTranslation * 0.2, -14), 14)
     }
 }
 

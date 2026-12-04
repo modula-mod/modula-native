@@ -43,20 +43,78 @@ enum CommunicationHubPage: String, Hashable, Sendable, CaseIterable {
     }
 }
 
-/// The hub's content: the selected page for the current mode, in the shared scaffold, over the
-/// same chat wallpaper Chats always had (nothing when no default wallpaper is set: plain canvas).
+/// The hub's content: one page per mode, all mounted, only the active one visible.
+///
+/// Round 62 (slidable tab bar): the three modes' current pages stay alive in a horizontal
+/// pager — the active page at offset 0, its neighbours one page-width off-screen — instead
+/// of swapping a single page in place. That is what preserves a mode's list scroll
+/// position across mode switches: the page never leaves the hierarchy, so its list
+/// keeps its state; only its tab (page) is preserved today, and the scroll reset with it.
+///
+/// This deliberately does NOT go through `ModulaHubScaffold`: the scaffold keys its
+/// content with `.id(page)`, which rebuilds the whole content subtree — every mode's
+/// page — on any page change, and that rebuild is exactly what drops scroll state.
+/// The hub replicates the scaffold's chrome here instead (full frame, hidden scroll
+/// background, shared wallpaper, inline title), with a stable identity per mode and a
+/// per-mode `.id(page)` so a tab switch inside one mode still crossfades (0.16 s)
+/// exactly like before, while the other modes are untouched.
 struct CommunicationHubPages: View {
     @Bindable var dockState: CommunicationDockState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let page = dockState.page
-        ModulaHubScaffold(title: page.title, page: page) { current in
-            pageView(current)
-                .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
-        } background: {
-            MessagesWallpaper(conversationID: nil)
+        GeometryReader { proxy in
+            ZStack {
+                ForEach(CommunicationMode.allCases) { mode in
+                    if dockState.visitedModes.contains(mode) {
+                        modePage(mode, width: proxy.size.width)
+                            .offset(x: slideOffset(for: mode, width: proxy.size.width))
+                            .opacity(mode == dockState.mode || mode == dockState.modeDragTarget ? 1 : 0)
+                            .disabled(mode != dockState.mode)
+                            .accessibilityHidden(mode != dockState.mode)
+                            .allowsHitTesting(mode == dockState.mode)
+                    }
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            // One slide animation for the whole pager: a mode change slides the pages
+            // (.snappy 0.22 s, the shell's timing). A drag translation is not animated
+            // here, so the pages follow the finger directly and only the commit /
+            // snap-back animates. Reduce Motion: instant switch, no slide.
+            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: dockState.mode)
         }
-        .accessibilityIdentifier("communication.hub.\(page.rawValue)")
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollContentBackground(.hidden)
+        .background { MessagesWallpaper(conversationID: nil).ignoresSafeArea() }
+        .navigationTitle(dockState.page.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("communication.hub.\(dockState.page.rawValue)")
+    }
+
+    /// Horizontal offset of one mode's page: its slot in the pager (± one page width
+    /// per step from the active mode) plus the live dock-drag translation, so the
+    /// pages track the finger during a swipe and settle on commit / snap-back.
+    private func slideOffset(for mode: CommunicationMode, width: CGFloat) -> CGFloat {
+        let order = CommunicationMode.allCases
+        let active = order.firstIndex(of: dockState.mode) ?? 0
+        let index = order.firstIndex(of: mode) ?? 0
+        return CGFloat(index - active) * width + dockState.modeDragTranslation
+    }
+
+    /// One mode's current page, mounted with a stable identity per mode. The page is
+    /// keyed by its own tab (`.id(page)`) so a tab switch inside the mode still
+    /// crossfades exactly like before — but a mode switch never touches this mode's
+    /// identity, so its list keeps its scroll position while it sits hidden.
+    @ViewBuilder
+    private func modePage(_ mode: CommunicationMode, width: CGFloat) -> some View {
+        let page = CommunicationHubPage.page(mode: mode, item: dockState.tabs[mode])
+        pageView(page)
+            .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
+            .frame(width: width)
+            .clipped()
+            .id(page)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: page)
     }
 
     @ViewBuilder
