@@ -502,10 +502,13 @@ struct CreationStudioView: View {
         .animation(stageMotion, value: recorder.isRecording)
         .sheet(item: Binding(get: { linkSheet.map { ComposerLinkSheetItem(mode: $0) } }, set: { linkSheet = $0?.mode })) { item in
             Group {
-                ModulaLinkInsertSheet(mode: item.mode, initialText: rich.selectedText) { label, value in
-                    switch item.mode {
-                    case .link: rich.insertLink(text: label, url: value)
-                    case .abbr: rich.insertAbbreviation(label, title: value)
+                // Shared-sheet step 4b: two short fields, so .card.
+                ModulaSheet(sizing: .card) {
+                    ModulaLinkInsertSheet(mode: item.mode, initialText: rich.selectedText) { label, value in
+                        switch item.mode {
+                        case .link: rich.insertLink(text: label, url: value)
+                        case .abbr: rich.insertAbbreviation(label, title: value)
+                        }
                     }
                 }
             }
