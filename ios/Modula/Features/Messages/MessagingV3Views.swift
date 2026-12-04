@@ -45,8 +45,6 @@ struct MessageReactorsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .task { await app.messaging.loadReactionDetails(message) }
         .accessibilityIdentifier("messages.reactors")
     }
@@ -103,8 +101,6 @@ struct MessageReceiptsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .task { await app.messaging.loadReceipts(message) }
         .accessibilityIdentifier("messages.receipts")
     }

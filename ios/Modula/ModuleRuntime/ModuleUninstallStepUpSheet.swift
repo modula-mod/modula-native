@@ -33,9 +33,11 @@ struct ModuleUninstallStepUpSheet: View {
     private enum Field: Hashable { case password, totp }
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    // Shared-sheet step 4e: no NavigationStack here — the stack is greedy,
+    // so ModulaSheet could never measure this sheet. The "Confirm it's you"
+    // title and the close button now come from ModulaSheet at the host site.
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 20) {
                 Text(headline)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -97,8 +99,6 @@ struct ModuleUninstallStepUpSheet: View {
                         .accessibilityIdentifier("module.uninstall.stepup.retryAfter")
                 }
 
-                Spacer(minLength: 0)
-
                 if mode == .signInAgain {
                     HStack(spacing: ModulaSpacing.sm) {
                         Button("Cancel") { cancel() }
@@ -136,17 +136,7 @@ struct ModuleUninstallStepUpSheet: View {
                 }
             }
             .padding(20)
-            .navigationTitle("Confirm it’s you")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { cancel() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationBackground { sheetBackground }
-        .onAppear { focus = .password }
+            .onAppear { focus = .password }
         .onDisappear {
             clearSecrets()
             if !didFinish {
@@ -214,18 +204,6 @@ struct ModuleUninstallStepUpSheet: View {
             Color(uiColor: .secondarySystemBackground)
         } else {
             Color.clear
-        }
-    }
-
-    @ViewBuilder
-    private var sheetBackground: some View {
-        if reduceTransparency || !isIOS26GlassAvailable {
-            Color(uiColor: .systemBackground)
-        } else if #available(iOS 26.0, *) {
-            Color.clear
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 0, style: .continuous))
-        } else {
-            Color(uiColor: .systemBackground)
         }
     }
 

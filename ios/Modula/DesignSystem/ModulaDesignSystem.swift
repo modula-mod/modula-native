@@ -1058,7 +1058,11 @@ struct ModulaBadge: View {
     }
     private var foreground: Color { style == .filled ? .white : color }
 }
-struct ModulaCard<Content: View>: View { @ViewBuilder var content: Content; @Environment(AppEnvironment.self) private var app; @Environment(\.colorScheme) private var scheme; var body: some View { content.padding(ModulaSpacing.md * app.appearance.density.spacingScale).frame(maxWidth: .infinity, alignment: .leading).background(ModulaPalette.resolve(app.appearance, scheme: scheme).surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous)).overlay(RoundedRectangle(cornerRadius: radius).stroke(.primary.opacity(ModulaLayout.hairlineOpacity))).accessibilityElement(children: .contain) }; private var radius: Double { switch app.appearance.interfaceShape { case .soft: ModulaRadius.large; case .balanced: ModulaRadius.balanced; case .precise: ModulaRadius.small } } }
+/// THE card: palette surface, hairline stroke, density-aware padding, shape-aware radius.
+/// `tint` is an optional faint wash over the surface (A3: own In-Mail messages read
+/// slightly tinted against incoming ones — the only tinted use so far; default nil keeps
+/// every existing card exactly as it was).
+struct ModulaCard<Content: View>: View { @ViewBuilder var content: Content; var tint: Color? = nil; @Environment(AppEnvironment.self) private var app; @Environment(\.colorScheme) private var scheme; init(tint: Color? = nil, @ViewBuilder content: () -> Content) { self.tint = tint; self.content = content() }; var body: some View { content.padding(ModulaSpacing.md * app.appearance.density.spacingScale).frame(maxWidth: .infinity, alignment: .leading).background { ZStack { ModulaPalette.resolve(app.appearance, scheme: scheme).surface; if let tint { tint.opacity(0.07) } }.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }.overlay(RoundedRectangle(cornerRadius: radius).stroke(.primary.opacity(ModulaLayout.hairlineOpacity))).accessibilityElement(children: .contain) }; private var radius: Double { switch app.appearance.interfaceShape { case .soft: ModulaRadius.large; case .balanced: ModulaRadius.balanced; case .precise: ModulaRadius.small } } }
 
 private struct ModulaCanvasModifier: ViewModifier {
     @Environment(AppEnvironment.self) private var app
@@ -1135,7 +1139,53 @@ struct ModulaListRow: View {
     }
 }
 struct ModulaSection<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.sm) { ModulaText(text: title, role: .headline).accessibilityAddTraits(.isHeader); content }.frame(maxWidth: .infinity, alignment: .leading) } }
-struct ModulaSearchField: View { @Binding var text: String; var prompt = "Search"; var body: some View { TextField(prompt, text: $text).textFieldStyle(.plain).padding(.horizontal, ModulaLayout.fieldHorizontalPadding).frame(minHeight: ModulaLayout.minimumTouch).modulaGlass(in: Capsule(), interactive: true).accessibilityLabel(prompt) } }
+/// The shared search field. A bare `TextField` by default; callers opt into
+/// focus + clear + submit (A11, In-Mail): pass a `FocusState` binding to
+/// drive focus from outside, `showsClearButton` for the × that clears
+/// without dismissing, and `onSubmit` for the Search return key, which
+/// dismisses the keyboard. Other call sites are unchanged.
+struct ModulaSearchField: View {
+    @Binding var text: String
+    var prompt = "Search"
+    var focus: FocusState<Bool>.Binding?
+    var showsClearButton = false
+    var onSubmit: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let focus {
+                TextField(prompt, text: $text)
+                    .focused(focus)
+                    .submitLabel(.search)
+                    .onSubmit {
+                        focus.wrappedValue = false
+                        onSubmit?()
+                    }
+                    .accessibilityLabel(prompt)
+            } else {
+                TextField(prompt, text: $text)
+                    .submitLabel(.search)
+                    .onSubmit { onSubmit?() }
+                    .accessibilityLabel(prompt)
+            }
+            if showsClearButton, !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("modula.search.clear")
+            }
+        }
+        .textFieldStyle(.plain)
+        .padding(.horizontal, ModulaLayout.fieldHorizontalPadding)
+        .frame(minHeight: ModulaLayout.minimumTouch)
+        .modulaGlass(in: Capsule(), interactive: true)
+    }
+}
 struct ModulaMetric: View { var value: String; var label: String; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { ModulaText(text: value, role: .metric); ModulaText(text: label, role: .caption, color: .secondary) }.accessibilityElement(children: .combine) } }
 /// THE chip (Round 23 folded ModulaAccentChip, OnboardingChip and ActivityPillButton into it).
 /// - Selected / prominent: the black/white primary fill. Unselected: Liquid Glass (solid under

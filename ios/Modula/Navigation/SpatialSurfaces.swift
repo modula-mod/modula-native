@@ -98,14 +98,15 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 }
 
                 // Modules Dock is rendered exactly once, below, by SpatialDockLayer.
-                // (A second rendering lived here — SpatialModulesDock — and stacked a
-                // second Modules sheet on top of the full InstalledModulesPanel every
-                // time the dock opened. Do not re-add it: one dock, one coordinator.)
+                // (A second dock — SpatialModulesDock — used to render here too and
+                // stacked a second Modules sheet on top of the panel every time the
+                // dock opened. It was deleted in the shared-sheet build; do not
+                // re-add it: one dock, one coordinator.)
 
                 if visible, let target = shownTarget ?? spatial.profileTarget ?? (openDrag != 0 ? .me : nil) {
                     scrim(progress: progress, width: width)
                         .zIndex(2)
-                    sheet(target: target, width: width, insets: insets)
+                    sheet(target: target, width: width, insets: insets, progress: progress)
                         .offset(x: reduceMotion ? 0 : (1 - progress) * travel)
                         .opacity(reduceMotion ? progress : 1)
                         .zIndex(3)
@@ -117,7 +118,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
-        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: presented)
+        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.sheetEntranceSpring, value: presented)
         .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: spatial.dockState)
         .onChange(of: spatial.profileTarget) { _, target in
             if let target { shownTarget = target } else { scheduleClear() }
@@ -141,7 +142,7 @@ struct SpatialSurfaceContainer<Content: View>: View {
             .accessibilityHidden(!spatial.isProfileOpen)
     }
 
-    private func sheet(target: SpatialProfileTarget, width: CGFloat, insets: EdgeInsets) -> some View {
+    private func sheet(target: SpatialProfileTarget, width: CGFloat, insets: EdgeInsets, progress: CGFloat) -> some View {
         @Bindable var spatial = self.spatial
         // Floating card: all four corners rounded, inset a little from the top and bottom safe areas.
         let shape = RoundedRectangle(cornerRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
@@ -153,6 +154,12 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: false))
                 }
         }
+        // Motion step 5: the sheet content arrives with the slide — faint and
+        // slightly small at the start, full as the sheet settles. Driven by the
+        // same progress as the slide offset, so edge drags stay consistent.
+        // Static under Reduce Motion (the outer sheet already fades with progress).
+        .opacity(reduceMotion ? 1 : 0.55 + 0.45 * progress)
+        .scaleEffect(reduceMotion ? 1 : 0.98 + 0.02 * progress)
         .environment(\.routeTransitionNamespace, sheetRouteTransitions)
         .id(target)
         .environment(\.shellChromeMetrics, ShellChromeMetrics.resolve(policy: .policy(for: target.route, isTabRoot: true)))
@@ -214,8 +221,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
 
     private func scheduleClear() {
         // Leave the content in place until the slide-out has finished.
+        // 700 ms covers the step-5 entrance spring (response 0.45), which settles
+        // slower than the old 0.3 s settle spring.
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(700))
             if spatial.profileTarget == nil { shownTarget = nil }
         }
     }
@@ -325,20 +334,40 @@ private struct SpatialDockLayer: View {
     private var drag: CGFloat = 0
     /// Last open detent, kept while the dock animates closed.
     @State private var shownState: SpatialDockState = .half
+    /// Last measured height of the panel's half-mode content (header + grid +
+    /// explore banner + padding), reported by `InstalledModulesPanel`. Nil
+    /// until the first measurement lands; the half detent then falls back to
+    /// 46 % of the container.
+    @State private var halfContentHeight: CGFloat?
+
+    /// Measured full height of the half dock (handle zone + panel content +
+    /// bottom inset), once the panel has reported its content height.
+    private var measuredHalfHeight: CGFloat? {
+        halfContentHeight.map { $0 + 28 + bottomInset }
+    }
+
+    /// Adopts the panel's half-mode content height; the dock's half detent
+    /// follows it (capped at 46 % by `dockHeight`). Deduped so a steady
+    /// measurement does not re-render the dock every layout pass.
+    private func adoptHalfContentHeight(_ height: CGFloat) {
+        guard height > 0, abs((halfContentHeight ?? -1) - height) > 0.5 else { return }
+        halfContentHeight = height
+    }
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
 
     var body: some View {
         let state = spatial.dockState
         let open = state != .collapsed
-        let base = SpatialNavigationCoordinator.dockHeight(for: open ? state : .collapsed, container: containerHeight)
+        let base = SpatialNavigationCoordinator.dockHeight(for: open ? state : .collapsed, container: containerHeight,
+                                                               contentHeight: measuredHalfHeight)
         let maxHeight = SpatialNavigationCoordinator.dockHeight(for: .expanded, container: containerHeight)
-        // Follow the finger while swiping up from the bottom bar: the removed
-        // SpatialModulesDock owned this; without it the dock would only appear
-        // on release. liveDockDrag is negative while dragging up (0 otherwise).
+        // Follow the finger while swiping up from the bottom bar: without this
+        // the dock would only appear on release. liveDockDrag is negative while
+        // dragging up (0 otherwise).
         let live = state == .collapsed ? -spatial.liveDockDrag : 0
         let height = min(max(base + live - drag, 0), maxHeight)
-        let progress = maxHeight > 0 ? min(height / SpatialNavigationCoordinator.dockHeight(for: .half, container: containerHeight), 1) : 0
+        let progress = maxHeight > 0 ? min(height / SpatialNavigationCoordinator.dockHeight(for: .half, container: containerHeight, contentHeight: measuredHalfHeight), 1) : 0
         let shape = UnevenRoundedRectangle(topLeadingRadius: SpatialSheetMetrics.cornerRadius,
                                            bottomLeadingRadius: 0, bottomTrailingRadius: 0,
                                            topTrailingRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
@@ -356,7 +385,8 @@ private struct SpatialDockLayer: View {
 
                 VStack(spacing: 0) {
                     handle
-                    InstalledModulesPanel(dockState: open ? state : shownState, onClose: collapse)
+                    InstalledModulesPanel(dockState: open ? state : shownState, onClose: collapse,
+                                          onHalfContentHeight: adoptHalfContentHeight)
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
                 }
                 .frame(height: max(height, 1), alignment: .top)
@@ -382,10 +412,10 @@ private struct SpatialDockLayer: View {
     }
 
     /// Grabber strip: the drag zone (the grid below keeps its own scroll and taps).
+    /// The shared `ModulaSheetHandle` (with the one-time stretch cue) replaces the
+    /// hand-drawn 40×5 capsule; the zone, gestures and identifiers are unchanged.
     private var handle: some View {
-        Capsule()
-            .fill(Color.primary.opacity(0.22))
-            .frame(width: 40, height: 5)
+        ModulaSheetHandle()
             .frame(maxWidth: .infinity, minHeight: 28)
             .contentShape(Rectangle())
             // Tap the grabber to toggle half ↔ full height.
@@ -399,11 +429,11 @@ private struct SpatialDockLayer: View {
                     .onEnded { value in
                         let target = SpatialNavigationCoordinator.settledDock(
                             from: spatial.dockState, translation: value.translation.height,
-                            predicted: value.predictedEndTranslation.height, container: containerHeight)
+                            predicted: value.predictedEndTranslation.height, container: containerHeight,
+                            contentHeight: measuredHalfHeight)
                         set(target)
                     }
             )
-            .onTapGesture { set(spatial.dockState == .expanded ? .half : .expanded) }
             .accessibilityLabel(spatial.dockState == .expanded ? "Shrink Modules Dock" : "Expand Modules Dock")
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("spatial.dock.handle")

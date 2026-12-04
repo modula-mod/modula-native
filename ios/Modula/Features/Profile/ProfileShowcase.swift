@@ -51,11 +51,15 @@ struct ProfileShowcaseShelf: View {
                 .accessibilityLabel("Showcase is saved on this device until profiles can sync it")
         }
         .sheet(isPresented: $editing) {
-            ProfileShowcasePicker(selection: Binding(
-                get: { picks },
-                set: { raw = ProfileShowcaseStore.encode($0) }
-            ))
-            .presentationDetents([.medium, .large])
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ProfileShowcasePicker(selection: Binding(
+                        get: { picks },
+                        set: { raw = ProfileShowcaseStore.encode($0) }
+                    ))
+                }
+            }
             .modulaSheetStyle()
         }
         .accessibilityElement(children: .contain)
