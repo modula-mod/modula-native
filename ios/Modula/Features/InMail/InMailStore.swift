@@ -109,6 +109,14 @@ final class InMailStore {
         ProcessInfo.processInfo.arguments.contains("--uitest-inmail-fixture")
     }
 
+    /// UITest-only: `--uitest-inmail-load-fails` makes the fixture load fail
+    /// instead of serving threads, so UI tests can pin the failed-load
+    /// empty state (scoped copy + retry banner) with no network.
+    /// Never compiled into Release.
+    static var fixtureLoadFails: Bool {
+        ProcessInfo.processInfo.arguments.contains("--uitest-inmail-load-fails")
+    }
+
     /// Six realistic threads: internal + external senders, unread/important
     /// mix, every category. Dates are relative to now so relative-time
     /// rendering stays stable.
@@ -230,6 +238,10 @@ final class InMailStore {
 
     func refresh() async {
 #if DEBUG
+        if Self.fixtureEnabled, Self.fixtureLoadFails {
+            loadState = .failed("Couldn't load messages.")
+            return
+        }
         if Self.fixtureEnabled {
             threads = Self.fixtureThreads
             nextCursor = nil
