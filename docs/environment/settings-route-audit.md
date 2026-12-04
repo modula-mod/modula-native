@@ -118,6 +118,7 @@ Updated with the settings-routes-polish branch. **Status** is the registry avail
 | /settings/modules/updates | IMPLEMENTED | LIVE | Module Updates |  |
 | /settings/modules/auto-updates | CAPABILITY-UNAVAILABLE | SCOPED | Auto Updates |  |
 | /settings/modules/permissions | IMPLEMENTED | LIVE | Module Permissions |  |
+| /settings/modules/:moduleId/settings | IMPLEMENTED | LIVE | Module Settings | Renders only when the module declares settings; no bundled module declares any yet. |
 | /settings/data-storage | IMPLEMENTED | NAV | Data & Storage | Subtitle no longer says “export honesty” |
 | /settings/data-storage/storage | IMPLEMENTED | SYSTEM | Storage |  |
 | /settings/data-storage/cache | IMPLEMENTED | SYSTEM | Cache |  |
@@ -155,7 +156,7 @@ Totals: APPLIED 23, DEV 10, EMPTY 1, IN-APP 2, LIVE 11, LOCAL-ONLY 24, NAV 16, S
 
 Legal documents are native and bundled: `LegalDocument` (`ios/Modula/Core/Settings/LegalDocuments.swift`) holds the Privacy Policy and Terms of Service with a version, last-updated date and draft status, and `markdown` renders a portable copy for the future web version. Render either with the DEBUG harness: `--debug-settings-route /settings/about/privacy` or `/settings/about/terms`.
 
-Installed module detail routes (`/settings/modules/:moduleId/…`) are LIVE, built dynamically from catalogue and HostBridge manifests.
+Installed module detail routes (`/settings/modules/:moduleId/…`) are LIVE, built dynamically from catalogue and HostBridge manifests. Step M reworked the Installed list (real icon + name + installed version, alphabetical) and fixed the general section's Version row to show the installed version instead of the catalogue latest version.
 
 ## Open decision: LOCAL-ONLY preferences
 

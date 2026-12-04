@@ -124,6 +124,7 @@ final class NativeFoundationTests: XCTestCase {
             "/settings/safety/reporting",
             "/settings/media/video",
             "/settings/monetisation/plans",
+            "/settings/modules/digital.modula.vault-notes/settings",
             "/module/digital.modula.vault-notes/note/123"
         ]
         for path in cases {
