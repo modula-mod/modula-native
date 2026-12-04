@@ -4870,12 +4870,44 @@ struct MessagesFriendlyEmpty: View {
         return (title ?? scoped.title, message ?? scoped.message, scoped.symbol)
     }
 
+    /// The empty state's primary action: start a chat for the inbox, write
+    /// a mail for In-Mail (A16). Other scopes have no primary action.
     private var startAction: (() -> Void)? {
-        guard scope == .inbox else { return nil }
-        return {
-            // Round 59: the hello composer is a sheet over the hub (the push overlapped its header).
-            if let hub { hub.showNewChat = true } else { app.navigation.push(.messages(.new)) }
-            HapticEngine.shared.play(.navigation)
+        switch scope {
+        case .inbox:
+            return {
+                // Round 59: the hello composer is a sheet over the hub (the push overlapped its header).
+                if let hub { hub.showNewChat = true } else { app.navigation.push(.messages(.new)) }
+                HapticEngine.shared.play(.navigation)
+            }
+        case .inMail:
+            return {
+                // A16: the empty state opens the composer directly — the
+                // same route the hub's "+" create button pushes.
+                app.navigation.push(.messages(.inMail(.compose)))
+                HapticEngine.shared.play(.navigation)
+            }
+        default:
+            return nil
+        }
+    }
+
+    /// A16: In-Mail's empty state gets a compose CTA ("Compose"), following
+    /// the inbox's "Start a chat" pattern; other scopes keep no button.
+    private var primaryButtonTitle: String? {
+        switch scope {
+        case .inbox: "Start a chat"
+        case .inMail: "Compose"
+        default: nil
+        }
+    }
+
+    /// New identifiers follow the `inmail.*` scheme; the inbox keeps its own.
+    private var primaryButtonIdentifier: String? {
+        switch scope {
+        case .inbox: "messages.empty.start"
+        case .inMail: "inmail.empty.compose"
+        default: nil
         }
     }
 
@@ -4891,11 +4923,11 @@ struct MessagesFriendlyEmpty: View {
                 title: copy.title,
                 message: copy.message,
                 symbol: copy.symbol,
-                primaryTitle: scope == .inbox ? "Start a chat" : nil,
+                primaryTitle: primaryButtonTitle,
                 primarySymbol: "square.and.pencil",
                 primaryAction: startAction,
                 mood: scope == .inbox ? .wave : nil,
-                primaryIdentifier: "messages.empty.start"
+                primaryIdentifier: primaryButtonIdentifier
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
