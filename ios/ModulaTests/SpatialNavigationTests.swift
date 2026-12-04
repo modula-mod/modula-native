@@ -100,6 +100,27 @@ final class SpatialNavigationTests: XCTestCase {
         XCTAssertLessThan(SpatialNavigationCoordinator.dockHeight(for: .expanded, container: c), c)
     }
 
+    func testDockHalfHeightFollowsMeasuredContent() {
+        let c: CGFloat = 900
+        // Few modules: half is the measured content height, not 46 % of the screen.
+        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .half, container: c, contentHeight: 280), 280)
+        // Many modules: half caps at 46 %.
+        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .half, container: c, contentHeight: 900), 414)
+        // Unknown content: the old 46 % fallback.
+        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .half, container: c), 414)
+        // Expanded ignores the measured half height.
+        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .expanded, container: c, contentHeight: 280), 792)
+    }
+
+    func testDockSettleUsesMeasuredHalfHeight() {
+        let c: CGFloat = 900
+        // Drag to 300 with a 280 pt half settles on half, not collapsed.
+        XCTAssertEqual(
+            SpatialNavigationCoordinator.settledDock(from: .collapsed, translation: -300, predicted: -300,
+                                                     container: c, contentHeight: 280),
+            .half)
+    }
+
     // MARK: Horizontal settle
 
     func testHorizontalSettleUsesProjectedEndForFlicks() {

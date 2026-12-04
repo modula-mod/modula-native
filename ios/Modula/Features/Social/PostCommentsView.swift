@@ -1754,14 +1754,12 @@ struct PostCommentsView: View {
                     }
                 )
                 .id("\(mediaPanelTab.rawValue)-\(stickerSection ?? "")")
+                .modulaFloatingMediaPanel()
                 .zIndex(1)
             }
         }
-        // Solid fill under the whole inset (composer + panel) so nothing from the
-        // comment list or the home feed peeks through the home-indicator zone.
-        .background {
-            if mediaPanelActive { canvas.ignoresSafeArea(edges: .bottom) }
-        }
+        // No solid fill behind the panel: it floats over the list like chat's, with the
+        // panel's own fill and the composer's own canvas backing covering the zone.
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaPanelActive)
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaStage)
         .gesture(
