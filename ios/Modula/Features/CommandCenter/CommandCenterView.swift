@@ -554,6 +554,20 @@ struct CreateActionPicker: View {
                     }
                     .accessibilityIdentifier("create.live")
                 }
+                Button {
+                    dismiss()
+                    app.navigation.open(.audioRooms(.list))
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Start an audio room")
+                            Text("Live voice with speakers and listeners").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "waveform").foregroundStyle(.orange)
+                    }
+                }
+                .accessibilityIdentifier("create.audioRoom")
             }
             .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
             .modulaSoftScrollEdge()

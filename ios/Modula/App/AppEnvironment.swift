@@ -30,6 +30,7 @@ final class AppEnvironment {
     let inMail: InMailStore
     let stories: StoryStore
     let reels: ReelStore
+    let audioRooms: AudioRoomStore
     let commandRecents: CommandRecentsStore
     let saved: SavedStore
     let collections: CollectionStore
@@ -126,6 +127,7 @@ final class AppEnvironment {
         inMail = InMailStore(client: client)
         stories = StoryStore(client: client)
         reels = ReelStore(client: client)
+        audioRooms = AudioRoomStore(client: client)
         commandRecents = CommandRecentsStore()
         saved = SavedStore(client: client, state: posts)
         collections = CollectionStore(client: client)

@@ -327,6 +327,8 @@ enum DraftsRoute: Hashable { case root, posts, inMail, stories }
 
 enum FeedsRoute: Hashable { case list, feed(String) }
 
+enum AudioRoomsRoute: Hashable { case list, room(String) }
+
 enum AppRoute: Hashable {
     case boot
     case auth(AuthRoute)
@@ -357,12 +359,14 @@ enum AppRoute: Hashable {
     /// Board: the widget console (t240u).
     case board
     case feeds(FeedsRoute)
+    /// Live audio rooms (P5): list / one room.
+    case audioRooms(AudioRoomsRoute)
 
     var tab: AppTab? {
         switch self {
         case .home: .home
         case .discover, .search: .discover
-        case .feeds: .discover
+        case .feeds, .audioRooms: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
         case .profile, .me, .saved, .collections, .drafts: .profile
@@ -459,6 +463,10 @@ enum RouteParser {
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
             return validID(p[1]) ? .feeds(.feed(p[1])) : nil
+        case "audio-rooms":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .audioRooms(.list) }
+            return validID(p[1]) ? .audioRooms(.room(p[1])) : nil
         case "saved":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .saved(.root) }
@@ -716,6 +724,8 @@ enum RouteSerializer {
         case .board: "/board"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
+        case .audioRooms(let route):
+            switch route { case .list: "/audio-rooms"; case .room(let id): "/audio-rooms/\(id)" }
         case .drafts(let route):
             switch route {
             case .root: "/drafts"
