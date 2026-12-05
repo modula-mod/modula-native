@@ -1,9 +1,15 @@
 import SwiftUI
 
 /// P10 — Explore grid: a ranked 3-column grid of the top photos and reels
-/// (IG Explore model). Ranked server-side once `GET /v1/discover/explore` is live;
-/// until then the repository ranks the dashboard payload on device (engagement,
-/// then recency) and the store applies "Your Algorithm" preferences on top.
+/// (IG Explore model). Ranked server-side by `GET /v1/discover/explore`
+/// (server #364, canonical): each cell is `{ kind, id, media, post }` and the
+/// tile lays out from `cell.media` only — the full post is only needed on
+/// tap-through. Until that route is live the repository ranks the dashboard
+/// payload on device (engagement, then recency) and the store applies
+/// "Your Algorithm" preferences on top of the fallback only.
+///
+/// Tiles are stills: video tiles show their poster with a play badge and open the
+/// reel player on tap (muted autoplay in the grid is follow-up work, not v1).
 ///
 /// Tiles are stills: video tiles show their poster with a play badge and open the
 /// reel player on tap (muted autoplay in the grid is follow-up work, not v1).

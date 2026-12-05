@@ -15,6 +15,27 @@ protocol DiscoverRepository: Sendable {
     /// P10 — Explore grid. Falls back to on-device ranking of the dashboard payload
     /// while the server endpoint is not live yet (see `explore`).
     func explore(cursor: String?) async throws -> ExplorePage
+    /// P10 — curated topic feeds (server source of truth, `GET /v1/topics`).
+    /// Falls back to the dashboard's trending topics while the server endpoint
+    /// is not live yet.
+    func topicFeeds() async throws -> [DiscoverTopic]
+    /// P10 — one curated topic feed (`GET /v1/topics/:slug`).
+    func topicFeed(slug: String) async throws -> DiscoverTopic
+    /// P10 — one topic feed's items (`GET /v1/topics/:slug/items`, a `FeedPage`).
+    func topicFeedItems(slug: String, cursor: String?) async throws -> PostsPage
+    /// P10 — hashtag follow (`POST /v1/hashtags/:tag/follow`).
+    func followHashtag(tag: String) async throws -> HashtagFollowState
+    /// P10 — hashtag unfollow (`DELETE /v1/hashtags/:tag/follow`).
+    func unfollowHashtag(tag: String) async throws -> HashtagFollowState
+    /// P10 — hashtags the viewer follows (`GET /v1/hashtags/following`).
+    func followedHashtags() async throws -> [FollowedHashtag]
+    /// P10 — "Your Algorithm" server controls (`GET /v1/me/algorithm/topics`).
+    func algorithmPreferences() async throws -> [String: TopicPreference]
+    /// P10 — set one topic control (`PUT /v1/me/algorithm/topics/:tag`,
+    /// body `{ preference: "more" | "less" | "muted" }`).
+    func setAlgorithmPreference(_ preference: TopicPreference, for tag: String) async throws
+    /// P10 — clear one topic control (`DELETE /v1/me/algorithm/topics/:tag`).
+    func clearAlgorithmPreference(for tag: String) async throws
 }
 
 actor GreenfieldDiscoverRepository: DiscoverRepository {
@@ -73,12 +94,110 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
     }
 
     func topics(cursor _: String?) async throws -> TopicsPage {
-        // Stopgap (speed audit #4): same as people() — serve from the dashboard cache.
-        let dash: DiscoverDashboard
-        if let cached = dashboardCache { dash = cached } else { dash = try await dashboard() }
-        let page = TopicsPage(items: dash.topics, nextCursor: nil)
+        // P10 (server #364, canonical): the Topics tab lists the server's curated
+        // topic feeds (`GET /v1/topics`), not the dashboard's trending topics.
+        // While that route is not registered (404), fall back to the dashboard
+        // cache so the tab still works against an older server build.
+        do {
+            return try await topicFeedsPage()
+        } catch let error as APIError where error.isRouteNotFound {
+            let dash: DiscoverDashboard
+            if let cached = dashboardCache { dash = cached } else { dash = try await dashboard() }
+            let page = TopicsPage(items: dash.topics, nextCursor: nil)
+            topicsCache = page
+            return page
+        }
+    }
+
+    /// P10 — curated topic feeds from the server (`GET /v1/topics`).
+    func topicFeeds() async throws -> [DiscoverTopic] {
+        try await topicFeedsPage().items
+    }
+
+    private func topicFeedsPage() async throws -> TopicsPage {
+        let value = try await client.json("GET", path: "/v1/topics")
+        let page = TopicsPage(items: DiscoverPayloadDecoder.topicFeeds(from: value), nextCursor: nil)
         topicsCache = page
         return page
+    }
+
+    /// P10 — one curated topic feed (`GET /v1/topics/:slug`).
+    func topicFeed(slug: String) async throws -> DiscoverTopic {
+        let value = try await client.json("GET", path: "/v1/topics/\(Self.pathEscaped(slug))")
+        guard let topic = DiscoverPayloadDecoder.topicFeed(value) else { throw APIError.invalidResponse }
+        return topic
+    }
+
+    /// P10 — one topic feed's items (`GET /v1/topics/:slug/items`): a `FeedPage`,
+    /// decoded exactly like the hashtag timeline — `FeedItem.payload` unwrapped.
+    func topicFeedItems(slug: String, cursor: String?) async throws -> PostsPage {
+        var path = "/v1/topics/\(Self.pathEscaped(slug))/items?limit=20"
+        if let cursor, let encoded = Self.queryEscaped(cursor) {
+            path += "&cursor=\(encoded)"
+        }
+        let value = try await client.json("GET", path: path)
+        return DiscoverPayloadDecoder.feedPostsPage(from: value)
+    }
+
+    /// P10 — hashtag follow (`POST /v1/hashtags/:tag/follow`).
+    func followHashtag(tag: String) async throws -> HashtagFollowState {
+        let value: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/hashtags/\(Self.pathEscaped(HashtagTag.normalized(tag)))/follow",
+            body: .object([:])
+        )
+        guard let state = DiscoverPayloadDecoder.hashtagFollowState(from: value) else {
+            throw APIError.invalidResponse
+        }
+        return state
+    }
+
+    /// P10 — hashtag unfollow (`DELETE /v1/hashtags/:tag/follow`).
+    func unfollowHashtag(tag: String) async throws -> HashtagFollowState {
+        let value: JSONValue = try await client.authenticatedJSON(
+            "DELETE",
+            path: "/v1/hashtags/\(Self.pathEscaped(HashtagTag.normalized(tag)))/follow"
+        )
+        guard let state = DiscoverPayloadDecoder.hashtagFollowState(from: value) else {
+            throw APIError.invalidResponse
+        }
+        return state
+    }
+
+    /// P10 — hashtags the viewer follows (`GET /v1/hashtags/following`).
+    func followedHashtags() async throws -> [FollowedHashtag] {
+        let value: JSONValue = try await client.authenticatedJSON("GET", path: "/v1/hashtags/following")
+        return DiscoverPayloadDecoder.followedHashtags(from: value)
+    }
+
+    /// P10 — "Your Algorithm" server controls (`GET /v1/me/algorithm/topics`
+    /// → `{ items: [{ tag, preference: "more" | "less" | "muted", updatedAt }] }`).
+    func algorithmPreferences() async throws -> [String: TopicPreference] {
+        let value: JSONValue = try await client.authenticatedJSON("GET", path: "/v1/me/algorithm/topics")
+        var out: [String: TopicPreference] = [:]
+        for item in value["items"]?.array ?? [] {
+            guard let tag = item["tag"]?.string,
+                  let preference = TopicPreference.fromServerValue(item["preference"]?.string) else { continue }
+            out[HashtagTag.normalized(tag)] = preference
+        }
+        return out
+    }
+
+    /// P10 — set one topic control (`PUT /v1/me/algorithm/topics/:tag`).
+    func setAlgorithmPreference(_ preference: TopicPreference, for tag: String) async throws {
+        let _: JSONValue = try await client.authenticatedJSON(
+            "PUT",
+            path: "/v1/me/algorithm/topics/\(Self.pathEscaped(HashtagTag.normalized(tag)))",
+            body: .object(["preference": .string(preference.serverValue)])
+        )
+    }
+
+    /// P10 — clear one topic control (`DELETE /v1/me/algorithm/topics/:tag`).
+    func clearAlgorithmPreference(for tag: String) async throws {
+        let _: JSONValue = try await client.authenticatedJSON(
+            "DELETE",
+            path: "/v1/me/algorithm/topics/\(Self.pathEscaped(HashtagTag.normalized(tag)))"
+        )
     }
 
     func posts(cursor: String?) async throws -> PostsPage {
@@ -153,15 +272,16 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
     }
 
     /// P10 — hashtag timeline.
-    /// Assumed server contract (built in parallel by the server P10 agent):
-    /// `GET /v1/hashtags/:tag/posts?limit=20&cursor=` → `{ items, nextCursor,
-    /// postCount? }`. While that route is not registered (404), fall back to the
-    /// live post search for `#tag` so the timeline works today against production.
+    /// Canonical server contract (server #364): `GET /v1/hashtags/:tag?limit=20&cursor=`
+    /// → `HashtagTimelinePage` (a `FeedPage` plus `hashtag`, with the count nested
+    /// under `hashtag.postCount`). There is no `/posts` suffix — that route 404s.
+    /// While the route is not registered (404), fall back to the live post search
+    /// for `#tag` so the timeline works today against an older server build.
     /// The fallback is still the right content if the server ever 404s an unknown
     /// tag instead: search returns the posts that carry it.
     func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage {
         let normalized = HashtagTag.normalized(tag)
-        var path = "/v1/hashtags/\(Self.pathEscaped(normalized))/posts?limit=20"
+        var path = "/v1/hashtags/\(Self.pathEscaped(normalized))?limit=20"
         if let cursor, let encoded = Self.queryEscaped(cursor) {
             path += "&cursor=\(encoded)"
         }
@@ -171,16 +291,17 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
         } catch let error as APIError where error.isRouteNotFound {
             let page = try await search(query: "#\(normalized)", entityType: "post", cursor: cursor)
             let posts = PostsPage(items: page.results.compactMap(\.post), nextCursor: page.nextCursor)
-            return HashtagTimelinePage(posts: posts, postCount: nil)
+            return HashtagTimelinePage(posts: posts, hashtag: nil)
         }
     }
 
     /// P10 — Explore grid.
-    /// Assumed server contract (built in parallel by the server P10 agent):
-    /// `GET /v1/discover/explore?limit=24&cursor=` → `{ items, nextCursor }`,
-    /// server-ranked. While that route is not registered (404), rank the dashboard
-    /// payload on device (reels + media posts, engagement then recency). The store
-    /// applies "Your Algorithm" preferences on top of either source.
+    /// Canonical server contract (server #364): `GET /v1/discover/explore?limit=24&cursor=`
+    /// → `ExploreGridPage` of cells, server-ranked (ranking-v1 adjusted by the
+    /// viewer's "Your Algorithm" controls). While that route is not registered (404),
+    /// rank the dashboard payload on device (reels + media posts, engagement then
+    /// recency). The store applies no client-side preference pass on top of the
+    /// server order — the server already enforces it.
     func explore(cursor: String?) async throws -> ExplorePage {
         var path = "/v1/discover/explore?limit=24"
         if let cursor, let encoded = Self.queryEscaped(cursor) {

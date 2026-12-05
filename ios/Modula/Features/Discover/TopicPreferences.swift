@@ -5,15 +5,16 @@ import Foundation
 /// A topic IS a hashtag in Modula (no separate topic store), so preferences are keyed
 /// by the normalised hashtag (lowercased, no leading '#'; see `HashtagTag`).
 ///
-/// Stored on this iPhone only (one AppStorage JSON string, same pattern as
-/// `DiscoverHiddenPeople`). There is no server-side topic-preferences endpoint yet —
-/// the server P10 agent is building the hashtag timeline + Explore ranking in
-/// parallel. When a preferences endpoint lands, this type is the seam: swap
-/// `load()` / `save()` for repository calls and keep the model and the UI untouched.
+/// The server is the source of truth (`GET|PUT|DELETE /v1/me/algorithm/topics`,
+/// server #364): the server enforces the preference in Explore ranking — `more`
+/// boosts, `less` demotes, `muted` excludes the topic from Explore. A muted topic
+/// stays muted until the viewer changes it; a refresh alone never unhides it, and
+/// the controls never affect an explicit hashtag timeline or topic feed.
 ///
-/// Preferences are device-level on purpose (like hidden people): they survive
-/// sign-out / account switch, because they describe what this person wants to see,
-/// not what an account owns.
+/// The on-device store below is ONLY the offline fallback cache: when the fetch
+/// fails the sheet shows these cached preferences marked stale; when it succeeds
+/// the server wins. The cache is cleared on sign-out / account switch so one
+/// account's preferences are never served to the next.
 enum TopicPreference: String, Codable, CaseIterable, Sendable {
     case more
     case less
@@ -29,9 +30,29 @@ enum TopicPreference: String, Codable, CaseIterable, Sendable {
 
     var detail: String {
         switch self {
-        case .more: "Show it first in Explore and Topics"
-        case .less: "Show it last in Explore and Topics"
-        case .hidden: "Never show it in Discover or Explore"
+        case .more: "Show it first in Explore"
+        case .less: "Show it last in Explore"
+        case .hidden: "Never show it in Explore"
+        }
+    }
+
+    /// Server wire value: the server calls `.hidden` "muted".
+    var serverValue: String {
+        switch self {
+        case .more: "more"
+        case .less: "less"
+        case .hidden: "muted"
+        }
+    }
+
+    /// Server wire value → local case. Accepts "muted" (server) and "hidden"
+    /// (older local cache); unknown values are dropped, never stored.
+    static func fromServerValue(_ raw: String?) -> TopicPreference? {
+        switch raw?.lowercased() {
+        case "more": .more
+        case "less": .less
+        case "muted", "hidden": .hidden
+        default: nil
         }
     }
 }
@@ -42,14 +63,18 @@ enum TopicPreferences {
 
     /// Tolerant decode: unknown values and malformed JSON fall back to empty rather
     /// than crashing the sheet (preferences are best-effort, never load-bearing).
+    /// Decodes per value so one unknown preference never drops the rest, and
+    /// accepts both the server "muted" and the older local "hidden" spellings.
     static func decode(_ raw: String) -> [String: TopicPreference] {
         guard let data = raw.data(using: .utf8), !data.isEmpty else { return [:] }
-        do {
-            let decoded = try JSONDecoder().decode([String: TopicPreference].self, from: data)
-            return Dictionary(uniqueKeysWithValues: decoded.map { (HashtagTag.normalized($0.key), $0.value) })
-        } catch {
-            return [:]
+        guard let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        var out: [String: TopicPreference] = [:]
+        for (key, value) in decoded {
+            if let preference = TopicPreference.fromServerValue(value) {
+                out[HashtagTag.normalized(key)] = preference
+            }
         }
+        return out
     }
 
     static func encode(_ prefs: [String: TopicPreference]) -> String {

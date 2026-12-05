@@ -2,8 +2,11 @@ import SwiftUI
 
 /// P10 — "Your Algorithm" topic controls (IG model): tune which topics you see
 /// in Discover and Explore. A topic IS a hashtag in Modula, so each row controls
-/// one hashtag. Preferences live on this iPhone only (see `TopicPreferences`) —
-/// there is no server-side topic-preferences endpoint yet.
+/// one hashtag. Preferences live on the server (`GET|PUT|DELETE
+/// /v1/me/algorithm/topics`, server #364) and the server enforces them in Explore
+/// ranking — a hidden topic stays hidden until the viewer changes it. The
+/// on-device copy is only the offline fallback cache: when the fetch fails the
+/// sheet shows the cached preferences, marked stale.
 struct YourAlgorithmSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -16,6 +19,13 @@ struct YourAlgorithmSheet: View {
             identifier: "discover.algorithm"
         ) {
             let topics = app.discover.topicsForAlgorithm()
+            if app.discover.topicPreferencesStale {
+                Text("Couldn't reach the server — showing your saved preferences. Changes will sync when you're back online.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .accessibilityIdentifier("discover.algorithm.stale")
+            }
             if topics.isEmpty {
                 ModulaEmptyState(
                     title: "No trending topics yet.",
@@ -26,7 +36,7 @@ struct YourAlgorithmSheet: View {
             } else {
                 ModulaGlassSheetSection(
                     title: "Trending topics",
-                    footer: "Hidden topics return the next time Explore refreshes. Saved on this iPhone."
+                    footer: "Hidden topics stay hidden until you change them. Saved to your account on the server."
                 ) {
                     ForEach(Array(topics.enumerated()), id: \.element.id) { index, topic in
                         if index > 0 { ModulaGlassRowDivider() }
@@ -36,12 +46,15 @@ struct YourAlgorithmSheet: View {
             }
             if !app.discover.topicPreferences.isEmpty {
                 Button("Reset all") {
-                    app.discover.resetTopicPreferences()
+                    Task { await app.discover.resetTopicPreferences() }
                     HapticEngine.shared.play(.selection)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityIdentifier("discover.algorithm.reset")
             }
+        }
+        .task {
+            await app.discover.loadAlgorithmPreferencesIfNeeded()
         }
     }
 
@@ -62,22 +75,22 @@ struct YourAlgorithmSheet: View {
             Spacer(minLength: 8)
             Menu {
                 Button {
-                    app.discover.setTopicPreference(.more, for: key)
+                    Task { await app.discover.setTopicPreference(.more, for: key) }
                 } label: {
                     Label(TopicPreference.more.title, systemImage: current == .more ? "checkmark" : "arrow.up")
                 }
                 Button {
-                    app.discover.setTopicPreference(nil, for: key)
+                    Task { await app.discover.setTopicPreference(nil, for: key) }
                 } label: {
                     Label("Show normally", systemImage: current == nil ? "checkmark" : "arrow.counterclockwise")
                 }
                 Button {
-                    app.discover.setTopicPreference(.less, for: key)
+                    Task { await app.discover.setTopicPreference(.less, for: key) }
                 } label: {
                     Label(TopicPreference.less.title, systemImage: current == .less ? "checkmark" : "arrow.down")
                 }
                 Button {
-                    app.discover.setTopicPreference(.hidden, for: key)
+                    Task { await app.discover.setTopicPreference(.hidden, for: key) }
                 } label: {
                     Label(TopicPreference.hidden.title, systemImage: current == .hidden ? "checkmark" : "eye.slash")
                 }

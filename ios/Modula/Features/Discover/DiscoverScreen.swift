@@ -333,9 +333,10 @@ struct DiscoverScreen: View {
 
     @ViewBuilder private var topicsContent: some View {
         let state = app.discover.topics
-        // P10 — "Your Algorithm": hidden topics never render here.
-        let items = app.discover.visibleTopics()
-        let hiddenCount = state.items.count - items.count
+        // P10 — the Topics tab lists the server's curated topic feeds
+        // (`GET /v1/topics`). Algorithm controls never hide these feeds — the
+        // server applies them to Explore ranking only — so every feed shows.
+        let items = state.items
         switch state.loadState {
         case .loading where state.items.isEmpty:
             LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
@@ -346,11 +347,9 @@ struct DiscoverScreen: View {
                 .padding(.top, 40)
         case _ where items.isEmpty:
             ModulaEmptyState(
-                title: hiddenCount > 0 ? "Every trending topic is hidden." : "Nothing trending here yet.",
-                message: hiddenCount > 0 ? "Open Your Algorithm to show topics again." : "Check back soon.",
-                symbol: "number",
-                primaryTitle: hiddenCount > 0 ? "Your Algorithm" : nil,
-                primaryAction: hiddenCount > 0 ? { showingAlgorithm = true } : nil
+                title: "Nothing trending here yet.",
+                message: "Check back soon.",
+                symbol: "number"
             )
             .padding(.top, 28)
         default:
@@ -358,15 +357,9 @@ struct DiscoverScreen: View {
                 algorithmEntry
                 LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { item in
-                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { openTopic(item.element) }
+                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { openTopicFeed(item.element) }
                             .frame(maxWidth: .infinity)
                     }
-                }
-                if hiddenCount > 0 {
-                    ModulaChip(title: "\(hiddenCount) hidden · Your Algorithm", selected: false, symbol: "eye.slash", size: .small) {
-                        showingAlgorithm = true
-                    }
-                    .accessibilityIdentifier("discover.topics.hidden.show")
                 }
             }
         }
@@ -547,8 +540,16 @@ struct DiscoverScreen: View {
     }
 
     private func openTopic(_ topic: DiscoverTopic) {
-        // P10 — a topic IS a hashtag in Modula: tapping one opens its timeline.
+        // P10 — a dashboard trending topic IS a hashtag in Modula: tapping one
+        // opens its timeline.
         app.navigation.open(.hashtag(topic.hashtagTag))
+        HapticEngine.shared.play(.navigation)
+    }
+
+    private func openTopicFeed(_ topic: DiscoverTopic) {
+        // P10 — a curated topic feed (GET /v1/topics) opens its own feed detail
+        // (`GET /v1/topics/:slug/items`), not a hashtag timeline.
+        app.navigation.open(.topicFeed(topic.id))
         HapticEngine.shared.play(.navigation)
     }
 

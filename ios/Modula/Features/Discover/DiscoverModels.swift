@@ -182,11 +182,11 @@ enum HashtagTag {
 }
 
 extension DiscoverTopic {
-    /// Trending topics arrive with a display label ("Profile OS") and a slug-like id
-    /// ("topic-profile-os"); the server has no separate topic store, so the topic's
-    /// hashtag is the id slug when it carries one, else the label with whitespace
-    /// stripped. Assumption (server P10 contract, to confirm): trending-topic ids
-    /// are `topic-<tag>`.
+    /// Dashboard trending topics arrive with a display label ("Profile OS") and a
+    /// slug-like id ("topic-profile-os"); the topic's hashtag is the id slug when
+    /// it carries one, else the label with whitespace stripped. Only for dashboard
+    /// trending topics — curated topic feeds (GET /v1/topics) are keyed by slug
+    /// and open their own feed, not a hashtag timeline.
     var hashtagTag: String {
         if id.hasPrefix("topic-") {
             let slug = String(id.dropFirst("topic-".count))
@@ -204,6 +204,22 @@ struct HashtagTimelineState: Equatable {
     var items: [DiscoverPost] = []
     var nextCursor: String?
     var postCount: Int?
+    /// Follow state from the server timeline (`hashtag.followed`); nil while the
+    /// timeline came from the search fallback, which carries no follow state.
+    var followed: Bool? = nil
+    var followerCount: Int? = nil
+    var loadState: DiscoverLoadState = .idle
+    var lastError: String?
+    var lastRefresh: Date?
+}
+
+/// P10 — one curated topic feed, keyed by slug in `DiscoverStore`.
+struct TopicFeedState: Equatable {
+    /// Server topic-feed slug (e.g. "stem", "local").
+    var slug: String
+    var topic: DiscoverTopic? = nil
+    var items: [DiscoverPost] = []
+    var nextCursor: String?
     var loadState: DiscoverLoadState = .idle
     var lastError: String?
     var lastRefresh: Date?
@@ -281,10 +297,42 @@ enum ExploreItem: Identifiable, Hashable, Sendable {
 
 typealias ExplorePage = DiscoverPage<ExploreItem>
 
-/// P10 — hashtag timeline page: the posts plus the server's total, when it reports one.
+/// P10 — hashtag metadata from the server timeline (`HashtagTimelineDto`).
+/// `postCount` lives here, nested under `hashtag` — never top-level.
+struct HashtagInfo: Sendable, Equatable {
+    var tag: String
+    var postCount: Int
+    var followerCount: Int
+    var followed: Bool
+    var relatedTags: [RelatedTag]
+}
+
+struct RelatedTag: Sendable, Equatable, Hashable {
+    var tag: String
+    var uses: Int
+}
+
+/// P10 — hashtag timeline page: a `FeedPage` of posts plus the server's hashtag
+/// metadata. `postCount` is `hashtag.postCount`, read from the nested object.
 struct HashtagTimelinePage: Sendable {
     var posts: PostsPage
-    var postCount: Int?
+    var hashtag: HashtagInfo?
+
+    var postCount: Int? { hashtag?.postCount }
+}
+
+/// P10 — one hashtag the viewer follows (`GET /v1/hashtags/following`).
+struct FollowedHashtag: Sendable, Equatable, Hashable {
+    var tag: String
+    var followerCount: Int
+    var followedAt: String?
+}
+
+/// P10 — follow state returned by POST/DELETE `/v1/hashtags/:tag/follow`.
+struct HashtagFollowState: Sendable, Equatable {
+    var tag: String
+    var followed: Bool
+    var followerCount: Int
 }
 
 struct ExploreState: Equatable {
@@ -297,11 +345,12 @@ struct ExploreState: Equatable {
 
 /// P10 — Explore ranking.
 ///
-/// The server P10 agent is building server-side Explore ranking in parallel
-/// (`GET /v1/discover/explore`); when it is live the repository returns that order
-/// untouched. `rank` is the on-device fallback for the dashboard payload, and
-/// `applyingPreferences` is applied on top of either source so "Your Algorithm"
-/// works before and after the server endpoint lands.
+/// The server ranks Explore (`GET /v1/discover/explore`, ranking-v1 adjusted by
+/// the viewer's "Your Algorithm" controls) and the store uses that order verbatim.
+/// `rank` is the on-device fallback for the dashboard payload only, and
+/// `applyingPreferences` is an optimistic local pass applied right after the
+/// viewer changes a preference — the next Explore refresh replaces it with the
+/// server order, which already enforces the preference.
 ///
 /// Score: engagement first (likes + 2× replies), recency second (newer wins ties).
 /// Preferences: hidden items are removed, "more" items sort first, "less" items
@@ -473,34 +522,159 @@ enum DiscoverPayloadDecoder {
         return PostsPage(items: items.compactMap(post), nextCursor: cursor)
     }
 
-    /// P10 — hashtag timeline page. Assumed server contract (server P10 agent builds
-    /// `GET /v1/hashtags/:tag/posts` in parallel): `{ items: [post…], nextCursor,
-    /// postCount? }`, posts shaped like `/v1/profiles/:handle/posts` items.
+    /// P10 — one `FeedPage` of posts: the shape `GET /v1/hashtags/:tag` and
+    /// `GET /v1/topics/:slug/items` both return. Items are `FeedItem`s — the post
+    /// lives inside `payload`, never bare. Paging is the `FeedPage` cursor
+    /// (`nextCursor` / `hasMore`), same as every other feed.
+    static func feedPostsPage(from value: JSONValue) -> PostsPage {
+        let items: [JSONValue]
+        if let array = value.array { items = array }
+        else { items = value["items"]?.array ?? value["posts"]?.array ?? [] }
+        let cursor = value["nextCursor"]?.string ?? value["next_cursor"]?.string
+        let posts = items.compactMap { item -> DiscoverPost? in
+            if let payload = item["payload"] { return post(payload) }
+            return post(item)
+        }
+        return PostsPage(items: posts, nextCursor: cursor)
+    }
+
+    /// P10 — hashtag timeline page (server #364, canonical):
+    /// `GET /v1/hashtags/:tag` → `HashtagTimelinePage` = `FeedPage` + `hashtag`.
+    /// Items unwrap `FeedItem.payload` into the existing post model; the count
+    /// comes from the nested `hashtag.postCount`, never a top-level `postCount`.
+    /// There is no `/v1/hashtags/:tag/posts` route — it 404s.
     static func hashtagTimelinePage(from value: JSONValue) -> HashtagTimelinePage {
-        HashtagTimelinePage(
-            posts: postsPage(from: value),
-            postCount: value["postCount"]?.int ?? value["post_count"]?.int ?? value["total"]?.int
+        let hashtagValue = value["hashtag"]
+        let hashtag: HashtagInfo? = hashtagValue.map { hashtag in
+            HashtagInfo(
+                tag: hashtag["tag"]?.string ?? "",
+                postCount: hashtag["postCount"]?.int ?? hashtag["post_count"]?.int ?? 0,
+                followerCount: hashtag["followerCount"]?.int ?? hashtag["follower_count"]?.int ?? 0,
+                followed: hashtag["followed"]?.bool ?? false,
+                relatedTags: (hashtag["relatedTags"]?.array ?? hashtag["related_tags"]?.array ?? []).compactMap { related in
+                    guard let tag = related["tag"]?.string else { return nil }
+                    return RelatedTag(tag: tag, uses: related["uses"]?.int ?? 0)
+                }
+            )
+        }
+        return HashtagTimelinePage(posts: feedPostsPage(from: value), hashtag: hashtag)
+    }
+
+    /// P10 — one hashtag follow state (`POST|DELETE /v1/hashtags/:tag/follow`).
+    static func hashtagFollowState(from value: JSONValue) -> HashtagFollowState? {
+        guard let tag = value["tag"]?.string else { return nil }
+        return HashtagFollowState(
+            tag: tag,
+            followed: value["followed"]?.bool ?? false,
+            followerCount: value["followerCount"]?.int ?? value["follower_count"]?.int ?? 0
         )
     }
 
-    /// P10 — Explore page. Assumed server contract (`GET /v1/discover/explore`):
-    /// `{ items: […], nextCursor }` where an item is a post object, or a reel when
-    /// it carries a `creator` or an embedded `post`. Reels are decoded first only
-    /// on that discriminator — a plain video post must stay a post, not become a reel.
+    /// P10 — followed hashtags (`GET /v1/hashtags/following` → `{ items: [...] }`).
+    static func followedHashtags(from value: JSONValue) -> [FollowedHashtag] {
+        let items = value["items"]?.array ?? value.array ?? []
+        return items.compactMap { item in
+            guard let tag = item["tag"]?.string else { return nil }
+            return FollowedHashtag(
+                tag: tag,
+                followerCount: item["followerCount"]?.int ?? item["follower_count"]?.int ?? 0,
+                followedAt: item["followedAt"]?.string ?? item["followed_at"]?.string
+            )
+        }
+    }
+
+    /// P10 — one curated topic feed (server `TopicFeedDto`, `GET /v1/topics` and
+    /// `GET /v1/topics/:slug`): `{ slug, title, description, icon, kind, tags,
+    /// requiresLocation, sortOrder }`. The slug is the id; the list carries no
+    /// post count, so the detail fetches its items separately.
+    static func topicFeed(_ value: JSONValue) -> DiscoverTopic? {
+        let slug = value["slug"]?.string
+        let title = value["title"]?.string ?? value["label"]?.string ?? value["name"]?.string
+        guard let slug, let title else { return nil }
+        return DiscoverTopic(
+            id: slug,
+            label: title,
+            postCount: nil,
+            summary: value["description"]?.string ?? value["summary"]?.string
+        )
+    }
+
+    /// P10 — topic-feed list (`GET /v1/topics` → `{ items: [TopicFeedDto] }`).
+    static func topicFeeds(from value: JSONValue) -> [DiscoverTopic] {
+        (value["items"]?.array ?? value.array ?? []).compactMap(topicFeed)
+    }
+
+    /// P10 — Explore page (server #364, canonical): `GET /v1/discover/explore`
+    /// returns an `ExploreGridPage` of cells (`{ kind, id, media, post }`).
+    /// The live server sends the cells under `items` (the `CursorPage` shape);
+    /// `cells` is accepted as a tolerance for the documented spelling.
+    ///
+    /// When `cell.kind == 'post'`, the post is unwrapped from `cell.post` and
+    /// the tile is laid out from `cell.media` only — the `post` key is never
+    /// routed into the reel decoder (that misrouting rendered image posts as
+    /// broken reels). The full post is only needed on tap-through, when post
+    /// detail loads it by id. `kind == 'reel'` cells decode as reels.
     static func explorePage(from value: JSONValue) -> ExplorePage {
         let raw: [JSONValue]
         if let array = value.array { raw = array }
-        else { raw = value["items"]?.array ?? value["posts"]?.array ?? [] }
-        let items: [ExploreItem] = raw.compactMap { item in
-            if item["creator"] != nil || item["post"] != nil,
-               let reel = ReelPayloadDecoder.reel(item) {
-                return .reel(reel)
-            }
-            if let post = post(item) { return .post(post) }
-            return nil
-        }
+        else { raw = value["items"]?.array ?? value["cells"]?.array ?? value["posts"]?.array ?? [] }
+        let items: [ExploreItem] = raw.compactMap(exploreCell)
         let cursor = value["nextCursor"]?.string ?? value["next_cursor"]?.string
         return ExplorePage(items: items, nextCursor: cursor)
+    }
+
+    /// P10 — one Explore grid cell, decoded by its `kind` only.
+    static func exploreCell(_ value: JSONValue) -> ExploreItem? {
+        switch value["kind"]?.string?.lowercased() {
+        case "post":
+            guard let postValue = value["post"] else { return nil }
+            return explorePostCell(postValue, mediaValue: value["media"])
+        case "reel":
+            guard let reel = ReelPayloadDecoder.reel(value) else { return nil }
+            return .reel(reel)
+        default:
+            // Tolerant: cells without a kind, and bare post objects (pre-P10 shape).
+            if let postValue = value["post"] {
+                return explorePostCell(postValue, mediaValue: value["media"])
+            }
+            if value["creator"] != nil, let reel = ReelPayloadDecoder.reel(value) {
+                return .reel(reel)
+            }
+            if let post = post(value) { return .post(post) }
+            return nil
+        }
+    }
+
+    /// P10 — a `kind == 'post'` cell: unwrap `cell.post` (a `SocialPostDto`)
+    /// and lay the tile out from `cell.media` (the server's first ready media
+    /// block). The media kind decides image vs video — a video post is still a
+    /// post, never a reel.
+    static func explorePostCell(_ postValue: JSONValue, mediaValue: JSONValue?) -> ExploreItem? {
+        guard var post = post(postValue) else { return nil }
+        if let mediaValue, let summary = exploreCellMedia(mediaValue) {
+            post = DiscoverPost(
+                id: post.id, author: post.author, createdAt: post.createdAt, text: post.text,
+                kind: summary.kind, media: summary.media,
+                likeCount: post.likeCount, replyCount: post.replyCount, audience: post.audience
+            )
+        }
+        return .post(post)
+    }
+
+    /// P10 — one Explore cell media summary (server `ExploreGridMediaDto`):
+    /// `{ id, kind: 'image' | 'video', url, colour, aspectRatio, altText }`.
+    /// Null media means the post has no ready media block — the tile falls back
+    /// to the post's own media, if any.
+    static func exploreCellMedia(_ value: JSONValue) -> (kind: DiscoverPostKind, media: DiscoverPostMedia)? {
+        guard let urlString = value["url"]?.string, let url = URL(string: urlString) else { return nil }
+        let kind: DiscoverPostKind = value["kind"]?.string?.lowercased() == "video" ? .video : .image
+        let media = DiscoverPostMedia(
+            url: url,
+            altText: value["altText"]?.string ?? value["alt_text"]?.string,
+            colour: value["colour"]?.string ?? value["color"]?.string,
+            title: value["altText"]?.string ?? value["alt_text"]?.string
+        )
+        return (kind: kind, media: media)
     }
 
     static func person(_ value: JSONValue) -> DiscoverPerson? {

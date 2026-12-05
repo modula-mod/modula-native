@@ -453,6 +453,7 @@ struct RouteView: View {
         case .discover: DiscoverScreen()
         case .search(let route): SearchScreen(route: route)
         case .hashtag(let tag): HashtagTimelineView(tag: tag)
+        case .topicFeed(let slug): TopicFeedView(slug: slug)
         case .post(let id, let section): PostDetailView(postID: id, section: section)
         case .compose(let route): CreationStudioView(route: route)
         case .activity(let mode): ActivityScreen(mode: mode)
@@ -554,7 +555,7 @@ struct PresentationView: View {
     private var commandContext: CommandContext {
         switch app.navigation.currentRoute {
         case .home: .home
-        case .discover, .search, .hashtag: .discover
+        case .discover, .search, .hashtag, .topicFeed: .discover
         case .productHub, .module: .modules
         case .activity: .activity
         case .profile, .me, .saved, .collections, .drafts: .profile

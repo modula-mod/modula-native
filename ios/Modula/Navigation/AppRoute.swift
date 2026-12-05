@@ -336,6 +336,9 @@ enum AppRoute: Hashable {
     /// P10 — hashtag timeline. The tag is stored raw (no '#'); the canonical path
     /// carries it as `?q=` so unicode tags survive the ASCII-only path validation.
     case hashtag(String)
+    /// P10 — curated topic-feed detail. The slug is the server topic-feed slug
+    /// (e.g. "stem"); the canonical path is `/topics/<slug>`.
+    case topicFeed(String)
     case post(String, PostSection)
     case compose(ComposeRoute)
     case activity(ActivityMode)
@@ -364,7 +367,7 @@ enum AppRoute: Hashable {
     var tab: AppTab? {
         switch self {
         case .home: .home
-        case .discover, .search, .hashtag: .discover
+        case .discover, .search, .hashtag, .topicFeed: .discover
         case .feeds: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
@@ -409,6 +412,10 @@ enum RouteParser {
             // P10 — canonical form is "/hashtag?q=<tag>" (see the serializer).
             guard p.count == 1, let tag = q["q"], HashtagTag.isValid(tag) else { return nil }
             return .hashtag(HashtagTag.normalized(tag))
+        case "topics":
+            // P10 — curated topic-feed detail, canonical form "/topics/<slug>".
+            guard p.count == 2, validID(p[1]) else { return nil }
+            return .topicFeed(p[1])
         case "post":
             guard p.count == 2 || p.count == 3, validID(p[1]) else { return nil }
             let section = p.count == 2 ? PostSection.root : PostSection(rawValue: p[2])
@@ -666,6 +673,7 @@ enum RouteSerializer {
         case .search(let route):
             switch route { case .root(let q): queryPath("/search", q); case .section(let section, let q): queryPath("/search/\(section.rawValue)", q) }
         case .hashtag(let tag): queryPath("/hashtag", HashtagTag.normalized(tag))
+        case .topicFeed(let slug): path("topics", slug)
         case .post(let id, let section): path("post", id, section == .root ? nil : section.rawValue)
         case .compose(let route): path("compose", route.rawValue)
         case .activity(let mode): path("activity", mode.rawValue)
