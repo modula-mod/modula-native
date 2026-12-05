@@ -669,6 +669,11 @@
 		B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802844A3 /* ReelChrome.swift */; };
 		C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */; };
 		B34580D3CE7F4E9799B1B4AA /* LiveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802845AA /* LiveViews.swift */; };
+		A5B000000000000000000001 /* AudioRoomModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A000000000000000000001 /* AudioRoomModels.swift */; };
+		A5B000000000000000000002 /* AudioRoomRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A000000000000000000002 /* AudioRoomRepository.swift */; };
+		A5B000000000000000000003 /* AudioRoomSignalling.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A000000000000000000003 /* AudioRoomSignalling.swift */; };
+		A5B000000000000000000004 /* AudioRoomStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A000000000000000000004 /* AudioRoomStore.swift */; };
+		A5B000000000000000000005 /* AudioRoomViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5A000000000000000000005 /* AudioRoomViews.swift */; };
 		5BCA3A4E4B08D20E4BE533D8 /* ReelSoundPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */; };
 		N50100000000000000000010 /* ProfilePresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000010 /* ProfilePresentation.swift */; };
 		N50100000000000000000011 /* ProfileCustomizationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000011 /* ProfileCustomizationViews.swift */; };
@@ -1416,6 +1421,11 @@
 		A44422B2509D46A6802844A3 /* ReelChrome.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelChrome.swift; path = Features/Reels/ReelChrome.swift; sourceTree = "<group>"; };
 		579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelGestureExtras.swift; path = Features/Reels/ReelGestureExtras.swift; sourceTree = "<group>"; };
 		A44422B2509D46A6802845AA /* LiveViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveViews.swift; path = Features/Reels/LiveViews.swift; sourceTree = "<group>"; };
+		A5A000000000000000000001 /* AudioRoomModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRoomModels.swift; path = Features/AudioRooms/AudioRoomModels.swift; sourceTree = "<group>"; };
+		A5A000000000000000000002 /* AudioRoomRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRoomRepository.swift; path = Features/AudioRooms/AudioRoomRepository.swift; sourceTree = "<group>"; };
+		A5A000000000000000000003 /* AudioRoomSignalling.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRoomSignalling.swift; path = Features/AudioRooms/AudioRoomSignalling.swift; sourceTree = "<group>"; };
+		A5A000000000000000000004 /* AudioRoomStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRoomStore.swift; path = Features/AudioRooms/AudioRoomStore.swift; sourceTree = "<group>"; };
+		A5A000000000000000000005 /* AudioRoomViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRoomViews.swift; path = Features/AudioRooms/AudioRoomViews.swift; sourceTree = "<group>"; };
 		4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelSoundPill.swift; path = Features/Reels/ReelSoundPill.swift; sourceTree = "<group>"; };
 		N40100000000000000000010 /* ProfilePresentation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfilePresentation.swift; path = Features/Profile/Customization/ProfilePresentation.swift; sourceTree = "<group>"; };
 		N40100000000000000000011 /* ProfileCustomizationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileCustomizationViews.swift; path = Features/Profile/Customization/ProfileCustomizationViews.swift; sourceTree = "<group>"; };
@@ -1868,6 +1878,11 @@
 				A44422B2509D46A6802844A3 /* ReelChrome.swift */,
 				579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */,
 				A44422B2509D46A6802845AA /* LiveViews.swift */,
+				A5A000000000000000000001 /* AudioRoomModels.swift */,
+				A5A000000000000000000002 /* AudioRoomRepository.swift */,
+				A5A000000000000000000003 /* AudioRoomSignalling.swift */,
+				A5A000000000000000000004 /* AudioRoomStore.swift */,
+				A5A000000000000000000005 /* AudioRoomViews.swift */,
 				4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */,
 				N40100000000000000000010 /* ProfilePresentation.swift */,
 				N40100000000000000000011 /* ProfileCustomizationViews.swift */,
@@ -2915,6 +2930,11 @@
 				B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */,
 				C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */,
 				B34580D3CE7F4E9799B1B4AA /* LiveViews.swift in Sources */,
+				A5B000000000000000000001 /* AudioRoomModels.swift in Sources */,
+				A5B000000000000000000002 /* AudioRoomRepository.swift in Sources */,
+				A5B000000000000000000003 /* AudioRoomSignalling.swift in Sources */,
+				A5B000000000000000000004 /* AudioRoomStore.swift in Sources */,
+				A5B000000000000000000005 /* AudioRoomViews.swift in Sources */,
 				5BCA3A4E4B08D20E4BE533D8 /* ReelSoundPill.swift in Sources */,
 				N50100000000000000000010 /* ProfilePresentation.swift in Sources */,
 				N50100000000000000000011 /* ProfileCustomizationViews.swift in Sources */,
