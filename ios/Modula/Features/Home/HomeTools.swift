@@ -136,15 +136,23 @@ enum ModulaPlural {
 struct HomeSummarySheet: View {
     @Environment(AppEnvironment.self) private var app
 
-    private var mode: HomeMode {
-        if case .home(let mode) = app.navigation.currentRoute { return mode }
-        return .following
+    /// The selected feed id; the summary aggregates the HomeStore timeline,
+    /// so a server feed falls back to For You (its items live in FeedsStore).
+    private var feedID: String {
+        if case .home(let feedID) = app.navigation.currentRoute { return feedID }
+        return "following"
+    }
+
+    private var mode: HomeMode { HomeMode(rawValue: feedID) ?? .forYou }
+
+    private var feedTitle: String {
+        app.feeds.feed(id: feedID)?.title ?? mode.heroSubtitle
     }
 
     var body: some View {
         let summary = app.home.summary(for: mode)
         ModulaGlassSheetScaffold(
-            title: "\(mode.heroSubtitle) at a glance",
+            title: "\(feedTitle) at a glance",
             subtitle: summary.postCount == 0 ? nil : "Across the \(ModulaPlural.count(summary.postCount, "post")) loaded right now.",
             identifier: "home.summary"
         ) {
@@ -152,7 +160,7 @@ struct HomeSummarySheet: View {
                 VStack(spacing: 10) {
                     Image(systemName: "text.bubble").font(.largeTitle).foregroundStyle(.secondary)
                     Text("Nothing loaded yet").font(.headline)
-                    Text("Pull to refresh \(mode.heroSubtitle), then check back here.")
+                    Text("Pull to refresh \(feedTitle), then check back here.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
@@ -208,41 +216,55 @@ struct HomeFeedsSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    private var mode: HomeMode {
-        if case .home(let mode) = app.navigation.currentRoute { return mode }
-        return .following
+    /// The selected feed id from the current route (`following` / `for-you`
+    /// / `modules`, or a server feed id). The sheet manages every feed, not
+    /// just the three Home modes.
+    private var feedID: String {
+        if case .home(let feedID) = app.navigation.currentRoute { return feedID }
+        return "following"
+    }
+
+    private var mode: HomeMode? { HomeMode(rawValue: feedID) }
+
+    /// Sheet cards: the three Home modes, then pinned feeds in pin order
+    /// (the same list as the switcher). Tapping a card selects the feed
+    /// in Home, in place, and dismisses.
+    private var segments: [HomeFeedSegment] {
+        HomeFeedSegment.allSegments(feeds: app.feeds.myFeeds)
     }
 
     var body: some View {
-        let options = app.home.displayOptions(for: mode)
+        let options = mode.map { app.home.displayOptions(for: $0) } ?? HomeFeedDisplayOptions()
         ModulaGlassSheetScaffold(title: "Feeds", identifier: "home.feeds") {
             ModulaGlassGroup(spacing: 10) {
-                HStack(spacing: 10) {
-                    ForEach(HomeMode.allCases, id: \.self) { feed in feedCard(feed) }
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach(segments) { segment in feedCard(segment) }
                 }
             }
-            ModulaGlassSheetSection(title: "Show in \(mode.heroSubtitle)") {
-                ModulaGlassToggleRow(title: "Media only", detail: "Photos and videos", symbol: "photo.on.rectangle", isOn: Binding(
-                    get: { options.mediaOnly },
-                    set: { value in
-                        var next = options
-                        next.mediaOnly = value
-                        app.home.setDisplayOptions(next, for: mode)
-                        HapticEngine.shared.play(.selection)
-                    }
-                ))
-                .accessibilityIdentifier("home.feeds.media-only")
-                ModulaGlassRowDivider()
-                ModulaGlassToggleRow(title: "Hide module posts", detail: "Only posts from people", symbol: "shippingbox", isOn: Binding(
-                    get: { options.hideModules },
-                    set: { value in
-                        var next = options
-                        next.hideModules = value
-                        app.home.setDisplayOptions(next, for: mode)
-                        HapticEngine.shared.play(.selection)
-                    }
-                ))
-                .accessibilityIdentifier("home.feeds.hide-modules")
+            if let mode {
+                ModulaGlassSheetSection(title: "Show in \(mode.heroSubtitle)") {
+                    ModulaGlassToggleRow(title: "Media only", detail: "Photos and videos", symbol: "photo.on.rectangle", isOn: Binding(
+                        get: { options.mediaOnly },
+                        set: { value in
+                            var next = options
+                            next.mediaOnly = value
+                            app.home.setDisplayOptions(next, for: mode)
+                            HapticEngine.shared.play(.selection)
+                        }
+                    ))
+                    .accessibilityIdentifier("home.feeds.media-only")
+                    ModulaGlassRowDivider()
+                    ModulaGlassToggleRow(title: "Hide module posts", detail: "Only posts from people", symbol: "shippingbox", isOn: Binding(
+                        get: { options.hideModules },
+                        set: { value in
+                            var next = options
+                            next.hideModules = value
+                            app.home.setDisplayOptions(next, for: mode)
+                            HapticEngine.shared.play(.selection)
+                        }
+                    ))
+                    .accessibilityIdentifier("home.feeds.hide-modules")
+                }
             }
             ModulaGlassSheetSection {
                 ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true) {
@@ -279,24 +301,26 @@ struct HomeFeedsSheet: View {
         }
     }
 
-    private func feedCard(_ feed: HomeMode) -> some View {
-        let selected = feed == mode
+    private func feedCard(_ segment: HomeFeedSegment) -> some View {
+        let selected = segment.feedID == feedID
         let accent = app.appearance.liveAccent
+        // Modes carry their blurb; server feeds carry their description.
+        let blurb = segment.mode?.feedBlurb ?? app.feeds.feed(id: segment.feedID)?.description ?? ""
         return Button {
-            app.navigation.replaceContext(with: .home(feed))
+            app.navigation.replaceContext(with: .home(feedID: segment.feedID))
             HapticEngine.shared.play(.navigation)
             dismiss()
         } label: {
             VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: feed.feedSymbol)
+                Image(systemName: segment.symbol)
                     .font(.headline)
                     .foregroundStyle(selected ? .white : accent)
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(selected ? AnyShapeStyle(accent.gradient) : AnyShapeStyle(accent.opacity(0.12))))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(feed.heroSubtitle).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(segment.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
                     // No truncation: the blurb wraps to as many lines as it needs (was cut at two).
-                    Text(feed.feedBlurb).font(.caption2).foregroundStyle(.secondary)
+                    Text(blurb).font(.caption2).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -312,9 +336,9 @@ struct HomeFeedsSheet: View {
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true,
                      tint: selected ? accent.opacity(0.18) : nil)
-        .accessibilityLabel("\(feed.heroSubtitle). \(feed.feedBlurb)")
+        .accessibilityLabel("\(segment.title). \(blurb)")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("home.feeds.\(feed.rawValue)")
+        .accessibilityIdentifier("home.feeds.\(segment.feedID)")
     }
 }
 

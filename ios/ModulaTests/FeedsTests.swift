@@ -287,6 +287,19 @@ final class FeedsStoreTests: XCTestCase {
         var unpinnedIDs: [String] = []
         var likedIDs: [String] = []
         var unlikedIDs: [String] = []
+        var createdFeeds: [ModulaFeed] = []
+        var updatedFeeds: [String: ModulaFeed] = [:]
+        var deletedIDs: [String] = []
+        var deleteError: (any Error)?
+        var followStates: [String: FeedFollowState] = [:]
+        var followedIDs: [String] = []
+        var unfollowedIDs: [String] = []
+        var followError: (any Error)?
+        var featured: [ModulaFeed] = []
+        var featuredError: (any Error)?
+        var discover: [ModulaFeed] = []
+        var discoverError: (any Error)?
+        var resolvedProfiles: [String: ResolvedFeedProfile] = [:]
 
         func myFeeds() async throws -> [ModulaFeed] {
             if let error = myFeedsError { throw error }
@@ -327,6 +340,56 @@ final class FeedsStoreTests: XCTestCase {
 
         func resolveModule(_ featured: DiscoverFeaturedModule) async throws -> CatalogueProduct? {
             nil
+        }
+
+        func createFeed(draft: FeedBuilderDraft) async throws -> ModulaFeed {
+            let feed = ModulaFeed(id: "created-\(createdFeeds.count + 1)", title: draft.trimmedTitle, description: draft.trimmedDescription, icon: draft.icon, kind: .topic, author: "me", likeCount: 0, liked: false, installCount: nil, pinned: false, installed: true, followed: false, followerCount: 0, ownerAccountId: "me", ranking: draft.ranking.rawValue, definition: CustomFeedDefinition(rules: draft.rules, ranking: draft.ranking, filters: draft.filters))
+            createdFeeds.append(feed)
+            return feed
+        }
+
+        func updateFeed(feedID: String, draft: FeedBuilderDraft) async throws -> ModulaFeed {
+            let feed = updatedFeeds[feedID] ?? ModulaFeed(id: feedID, title: draft.trimmedTitle, description: draft.trimmedDescription, icon: draft.icon, kind: .topic, author: "me", likeCount: 0, liked: false, installCount: nil, pinned: false, installed: true, followed: false, followerCount: 0, ownerAccountId: "me", ranking: draft.ranking.rawValue, definition: CustomFeedDefinition(rules: draft.rules, ranking: draft.ranking, filters: draft.filters))
+            updatedFeeds[feedID] = feed
+            return feed
+        }
+
+        func deleteFeed(feedID: String) async throws -> Bool {
+            if let error = deleteError { throw error }
+            deletedIDs.append(feedID)
+            return true
+        }
+
+        func feedDetail(feedID: String) async throws -> ModulaFeed {
+            if let feed = feeds.first(where: { $0.id == feedID }) { return feed }
+            throw APIError.rejected(404, "NOT_FOUND")
+        }
+
+        func follow(feedID: String) async throws -> FeedFollowState {
+            if let error = followError { throw error }
+            followedIDs.append(feedID)
+            return followStates[feedID] ?? FeedFollowState(feedId: feedID, followed: true, followerCount: 1)
+        }
+
+        func unfollow(feedID: String) async throws -> FeedFollowState {
+            if let error = followError { throw error }
+            unfollowedIDs.append(feedID)
+            return followStates[feedID] ?? FeedFollowState(feedId: feedID, followed: false, followerCount: 0)
+        }
+
+        func featuredFeeds() async throws -> [ModulaFeed] {
+            if let error = featuredError { throw error }
+            return featured
+        }
+
+        func discoverFeeds(query: String?) async throws -> [ModulaFeed] {
+            if let error = discoverError { throw error }
+            return discover
+        }
+
+        func resolveProfile(handle: String) async throws -> ResolvedFeedProfile {
+            if let resolved = resolvedProfiles[handle] { return resolved }
+            throw APIError.rejected(404, "NOT_FOUND")
         }
     }
 
@@ -445,6 +508,175 @@ final class FeedsStoreTests: XCTestCase {
         XCTAssertEqual(store.myFeedsState, .idle)
         XCTAssertTrue(store.details.isEmpty)
     }
+
+    private func builderDraft() -> FeedBuilderDraft {
+        var draft = FeedBuilderDraft()
+        draft.title = "Game Dev"
+        draft.rules = [.hashtags(["gamedec"])]
+        return draft
+    }
+
+    func testCreateFeedAppendsAndReturnsCreated() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        let created = await store.createFeed(draft: builderDraft())
+        XCTAssertNotNil(created)
+        XCTAssertEqual(created?.title, "Game Dev")
+        XCTAssertTrue(store.myFeeds.contains(where: { $0.id == created?.id }))
+        let createdCount = await repo.createdFeeds.count
+        XCTAssertEqual(createdCount, 1)
+    }
+
+    func testToggleFollowAppliesServerState() async {
+        let repo = StubFeedsRepository()
+        let custom = ModulaFeed(id: "custom-1", title: "Game Dev", description: "", icon: nil, kind: .topic, author: "andrei", likeCount: 0, liked: false, installCount: nil, pinned: false, installed: true, followed: false, followerCount: 2, ownerAccountId: "other", ranking: "chrono", definition: nil)
+        await repo.setFeeds([custom])
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        await store.toggleFollow(store.feed(id: "custom-1")!)
+        XCTAssertTrue(store.feed(id: "custom-1")!.followed)
+        XCTAssertEqual(store.feed(id: "custom-1")!.followerCount, 1)
+        let followedIDs = await repo.followedIDs
+        XCTAssertEqual(followedIDs, ["custom-1"])
+    }
+
+    func testToggleFollowRevertsOnFailure() async {
+        let repo = StubFeedsRepository()
+        let custom = ModulaFeed(id: "custom-1", title: "Game Dev", description: "", icon: nil, kind: .topic, author: "andrei", likeCount: 0, liked: false, installCount: nil, pinned: false, installed: true, followed: false, followerCount: 2, ownerAccountId: "other", ranking: "chrono", definition: nil)
+        await repo.setFeeds([custom])
+        await repo.setFollowError(StubError())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        await store.toggleFollow(store.feed(id: "custom-1")!)
+        XCTAssertFalse(store.feed(id: "custom-1")!.followed)
+        XCTAssertEqual(store.feed(id: "custom-1")!.followerCount, 2)
+        XCTAssertNotNil(store.actionError)
+    }
+
+    func testDeleteFeedRemovesRowAndTimeline() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeeds(sampleFeeds())
+        let store = FeedsStore(repository: repo)
+        await store.refreshMyFeeds()
+        await store.refreshFeed("video")
+        let deleted = await store.deleteFeed(store.feed(id: "video")!)
+        XCTAssertTrue(deleted)
+        XCTAssertNil(store.feed(id: "video"))
+        XCTAssertNil(store.details["video"])
+        let deletedIDs = await repo.deletedIDs
+        XCTAssertEqual(deletedIDs, ["video"])
+    }
+
+    func testFeatured404MarksSectionUnavailableNotFailed() async {
+        let repo = StubFeedsRepository()
+        await repo.setFeaturedError(APIError.rejected(404, "NOT_FOUND"))
+        let store = FeedsStore(repository: repo)
+        await store.loadFeaturedIfNeeded()
+        XCTAssertTrue(store.featuredUnavailable)
+        XCTAssertTrue(store.featuredFeeds.isEmpty)
+        if case .failed = store.featuredState {
+            XCTFail("A missing phase-2 endpoint is unavailable, not failed")
+        }
+        XCTAssertNil(store.actionError)
+    }
+
+    func testDiscover404MarksSectionUnavailableNotFailed() async {
+        let repo = StubFeedsRepository()
+        await repo.setDiscoverError(APIError.rejected(404, "ROUTE_NOT_FOUND"))
+        let store = FeedsStore(repository: repo)
+        await store.loadDiscoverIfNeeded()
+        XCTAssertTrue(store.discoverUnavailable)
+        XCTAssertTrue(store.discoverFeeds.isEmpty)
+    }
+}
+
+final class FeedBuilderDraftTests: XCTestCase {
+    func testEmptyDraftNeedsNameAndRule() {
+        let draft = FeedBuilderDraft()
+        XCTAssertFalse(draft.isValid)
+        XCTAssertTrue(draft.validationErrors.contains("Give your feed a name."))
+        XCTAssertTrue(draft.validationErrors.contains(where: { $0.contains("at least one rule") }))
+    }
+
+    func testValidDraftBuildsExactServerBody() {
+        var draft = FeedBuilderDraft()
+        draft.title = "  Game Dev  "
+        draft.description = "Games, mods and devlogs."
+        draft.rules = [.hashtags(["GameDev", "gamedec"]), .following, .keywords(["launch"])]
+        draft.ranking = .rankingV1
+        draft.filters.mediaOnly = true
+        XCTAssertTrue(draft.isValid)
+        let body = draft.requestBody
+        XCTAssertEqual(body["title"]?.string, "Game Dev")
+        XCTAssertEqual(body["description"]?.string, "Games, mods and devlogs.")
+        let definition = body["definition"]
+        XCTAssertEqual(definition?["ranking"]?.string, "ranking-v1")
+        XCTAssertEqual(definition?["rules"]?.array?.count, 3)
+        XCTAssertEqual(definition?["filters"]?["mediaOnly"]?.bool, true)
+        // Only the four fields the server accepts are ever sent: ranking
+        // lives inside the definition, never at the top level.
+        XCTAssertNil(body["ranking"])
+        XCTAssertNil(body["icon"])
+    }
+
+    func testDefinitionRoundTripsThroughDecode() {
+        var draft = FeedBuilderDraft()
+        draft.title = "Game Dev"
+        draft.rules = [.hashtags(["gamedec"]), .keywords(["launch"]), .following]
+        draft.ranking = .chrono
+        let body = draft.requestBody
+        let decoded = CustomFeedDefinition.decode(from: body["definition"])
+        XCTAssertNotNil(decoded)
+        XCTAssertEqual(decoded?.rules.count, 3)
+        XCTAssertEqual(decoded?.ranking, .chrono)
+        XCTAssertEqual(decoded?.jsonValue, body["definition"])
+    }
+
+    func testTagValidationMirrorsServer() {
+        XCTAssertTrue(FeedBuilderDraft.isValidTag("gamedec"))
+        XCTAssertTrue(FeedBuilderDraft.isValidTag("#GameDev"))
+        XCTAssertTrue(FeedBuilderDraft.isValidTag("game-dev_2"))
+        XCTAssertFalse(FeedBuilderDraft.isValidTag(""))
+        XCTAssertFalse(FeedBuilderDraft.isValidTag("game dev"))
+        XCTAssertFalse(FeedBuilderDraft.isValidTag("game.dev"))
+        XCTAssertEqual(FeedBuilderDraft.normalizeTag("#GameDev"), "gamedev")
+    }
+
+    func testFollowStateDecodes() {
+        let value: JSONValue = .object([
+            "feedId": .string("custom-1"), "followed": .bool(true), "followerCount": .number(7)
+        ])
+        let state = FeedsPayloadDecoder.followState(from: value)
+        XCTAssertEqual(state?.feedId, "custom-1")
+        XCTAssertEqual(state?.followed, true)
+        XCTAssertEqual(state?.followerCount, 7)
+        XCTAssertNil(FeedsPayloadDecoder.followState(from: .object(["followed": .bool(true)])))
+    }
+
+    func testCustomFeedDecodesOwnerAndFollowState() {
+        let value: JSONValue = .object([
+            "id": .string("custom-1"), "title": .string("Game Dev"), "description": .string(""),
+            "kind": .string("topic"), "author": .string("andrei"),
+            "likeCount": .number(0), "liked": .bool(false),
+            "pinned": .bool(true), "installed": .bool(true),
+            "followed": .bool(true), "followerCount": .number(4),
+            "ownerAccountId": .string("acct-1"), "ranking": .string("chrono"),
+            "definition": .object([
+                "rules": .array([.object(["type": .string("hashtags"), "tags": .array([.string("gamedec")])])]),
+                "ranking": .string("chrono")
+            ])
+        ])
+        let feed = FeedsPayloadDecoder.feed(value)
+        XCTAssertNotNil(feed)
+        XCTAssertTrue(feed!.isCustom)
+        XCTAssertTrue(feed!.followed)
+        XCTAssertEqual(feed!.followerCount, 4)
+        XCTAssertEqual(feed!.ownerAccountId, "acct-1")
+        XCTAssertEqual(feed!.definition?.rules.count, 1)
+        XCTAssertEqual(ModulaShareLink.feed("custom-1").absoluteString, "https://modula.digital/feeds/custom-1")
+    }
 }
 
 private extension FeedsStoreTests.StubFeedsRepository {
@@ -455,4 +687,7 @@ private extension FeedsStoreTests.StubFeedsRepository {
     func setLikeState(_ feedID: String, _ state: FeedLikeState) { self.likeStates[feedID] = state }
     func setFirstPage(_ feedID: String, _ page: FeedPage) { self.firstPages[feedID] = page }
     func setMorePage(_ feedID: String, _ page: FeedPage) { self.morePages[feedID] = page }
+    func setFollowError(_ error: any Error) { self.followError = error }
+    func setFeaturedError(_ error: any Error) { self.featuredError = error }
+    func setDiscoverError(_ error: any Error) { self.discoverError = error }
 }

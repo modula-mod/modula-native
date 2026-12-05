@@ -3,12 +3,22 @@ import SwiftUI
 // One feed timeline (design section 4). Items reuse the cards that exist:
 // PostCard for posts, the Discover rows for topics, modules, people and
 // media, the Reels viewer for video. No new card types in phase 1.
+// The timeline itself lives in FeedTimelineView so Home's feed slot renders
+// the same rows; this view owns the header (like/pin/follow/share/edit).
 struct FeedDetailView: View {
     @Environment(AppEnvironment.self) private var app
     let feedID: String
 
+    @State private var showingBuilder = false
+    @State private var showingDeleteConfirm = false
+
     private var feed: ModulaFeed? { app.feeds.feed(id: feedID) }
-    private var state: FeedDetailState { app.feeds.detailState(for: feedID) }
+    /// The owner is the account that created the feed. Edit/delete are
+    /// owner-only and fail closed when the owner is unknown.
+    private var isOwner: Bool {
+        guard let feed, let owner = feed.ownerAccountId, let account = app.auth.account?.accountId else { return false }
+        return owner == account
+    }
 
     var body: some View {
         ScrollView {
@@ -16,35 +26,7 @@ struct FeedDetailView: View {
                 if let feed {
                     detailHeader(feed)
                 }
-                switch state.loadState {
-                case .loading where state.items.isEmpty:
-                    ProgressView()
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 40)
-                        .accessibilityIdentifier("feeds.detail.loading")
-                case .failed(let message) where state.items.isEmpty:
-                    ModulaErrorState(message: message) {
-                        Task { await app.feeds.refreshFeed(feedID) }
-                    }
-                    .padding(.top, 40)
-                    .accessibilityIdentifier("feeds.detail.error")
-                case _ where state.items.isEmpty:
-                    if app.feeds.myFeedsState == .loaded, feed == nil {
-                        ModulaErrorState(message: "This feed does not exist.") {}
-                            .padding(.top, 40)
-                            .accessibilityIdentifier("feeds.detail.missing")
-                    } else {
-                        ModulaEmptyState(
-                            title: "Nothing here yet.",
-                            message: "New posts will show up here.",
-                            symbol: "rectangle.stack"
-                        )
-                        .padding(.top, 28)
-                        .accessibilityIdentifier("feeds.detail.empty")
-                    }
-                default:
-                    timeline
-                }
+                FeedTimelineView(feedID: feedID)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 24)
@@ -54,13 +36,14 @@ struct FeedDetailView: View {
         .navigationTitle(feed?.title ?? "Feed")
         .task {
             await app.feeds.loadMyFeedsIfNeeded()
+            await app.feeds.loadFeedDetailIfNeeded(feedID)
             await app.feeds.loadFeedIfNeeded(feedID)
         }
         .refreshable {
             await app.feeds.refreshMyFeeds()
             await app.feeds.refreshFeed(feedID)
         }
-        .onChange(of: state.items) { _, items in
+        .onChange(of: app.feeds.detailState(for: feedID).items) { _, items in
             // Keep engagement consistent when returning to a post: the
             // canonical Post Detail reads the same store.
             app.postActions.ingest(items.compactMap { item in
@@ -74,6 +57,29 @@ struct FeedDetailView: View {
                     app.feeds.clearActionError()
                 }
             }
+        }
+        .sheet(isPresented: $showingBuilder) {
+            if let feed {
+                FeedBuilderView(feed: feed)
+                    .modulaSheetStyle()
+            }
+        }
+        .confirmationDialog(
+            "Delete this feed?",
+            isPresented: $showingDeleteConfirm,
+            titleVisibility: .visible,
+            presenting: feed
+        ) { feed in
+            Button("Delete feed", role: .destructive) {
+                Task {
+                    if await app.feeds.deleteFeed(feed) {
+                        app.navigation.close()
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("People following this feed will no longer see it. This cannot be undone.")
         }
         .accessibilityIdentifier("feeds.detail.\(feedID)")
     }
@@ -109,8 +115,103 @@ struct FeedDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if let followerLabel = feed.followerCountLabel {
+                Text(followerLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            actionsRow(feed)
         }
         .padding(.top, 8)
+    }
+
+    /// Follow (custom feeds, non-owners), share (link + QR + preview via
+    /// the universal share sheet), edit/delete (owners). Built-ins cannot
+    /// be followed or edited — the server rejects both, and the buttons
+    /// never appear for them.
+    private func actionsRow(_ feed: ModulaFeed) -> some View {
+        HStack(spacing: 8) {
+            if feed.isCustom, !isOwner {
+                followButton(feed)
+            }
+            shareButton(feed)
+            if isOwner {
+                editButton
+                deleteButton
+            }
+        }
+    }
+
+    private func followButton(_ feed: ModulaFeed) -> some View {
+        Button {
+            guardSignedIn {
+                Task { await app.feeds.toggleFollow(feed) }
+                HapticEngine.shared.play(.selection)
+            }
+        } label: {
+            Label(feed.followed ? "Following" : "Follow", systemImage: feed.followed ? "checkmark" : "plus")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(feed.followed ? Color.primary : Color.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(app.feeds.followBusyID == feed.id)
+        .background(feed.followed ? Color.secondary.opacity(0.12) : app.appearance.liveAccent, in: Capsule())
+        .accessibilityLabel(feed.followed ? "Unfollow \(feed.title)" : "Follow \(feed.title)")
+        .accessibilityIdentifier("feeds.detail.\(feed.id).follow")
+    }
+
+    private func shareButton(_ feed: ModulaFeed) -> some View {
+        Button {
+            // The universal share sheet: copy link, system share, QR code
+            // and a preview — the shared link opens this feed, and
+            // following it from the link is the P3 done-looks-like step.
+            app.navigation.presented = .universalShare(.link(url: ModulaShareLink.feed(feed.id), title: feed.title))
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Label("Share", systemImage: "square.and.arrow.up")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Share \(feed.title)")
+        .accessibilityIdentifier("feeds.detail.\(feed.id).share")
+    }
+
+    private var editButton: some View {
+        Button {
+            showingBuilder = true
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Label("Edit", systemImage: "pencil")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Edit this feed")
+        .accessibilityIdentifier("feeds.detail.\(feedID).edit")
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive) {
+            showingDeleteConfirm = true
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Label("Delete", systemImage: "trash")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.red)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Delete this feed")
+        .accessibilityIdentifier("feeds.detail.\(feedID).delete")
     }
 
     private func likeButton(_ feed: ModulaFeed) -> some View {
@@ -158,24 +259,6 @@ struct FeedDetailView: View {
         } else {
             app.navigation.requestAuthentication(returningTo: .feeds(.feed(feedID)))
             HapticEngine.shared.play(.navigation)
-        }
-    }
-
-    private var timeline: some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
-            ForEach(state.items, id: \.stableID) { item in
-                FeedItemRow(item: item, feedID: feedID)
-                    .onAppear {
-                        if item.stableID == state.items.last?.stableID {
-                            Task { await app.feeds.loadMoreFeed(feedID) }
-                        }
-                    }
-            }
-            if state.loadState == .loadingMore {
-                ProgressView()
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 12)
-            }
         }
     }
 }

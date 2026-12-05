@@ -489,6 +489,9 @@
 		EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */; };
 		3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C10C1790002279D7D437A3 /* FeedsScreen.swift */; };
 		F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */; };
+		E2010000000000000000000B /* FeedBuilderModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000B /* FeedBuilderModels.swift */; };
+		E2010000000000000000000C /* FeedBuilderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000C /* FeedBuilderView.swift */; };
+		E2010000000000000000000D /* FeedTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000D /* FeedTimelineView.swift */; };
 		E20100000000000000000009 /* SearchScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000009 /* SearchScreen.swift */; };
 		ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */; };
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
@@ -1209,6 +1212,9 @@
 		B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsStore.swift; path = Features/Feeds/FeedsStore.swift; sourceTree = "<group>"; };
 		31C10C1790002279D7D437A3 /* FeedsScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsScreen.swift; path = Features/Feeds/FeedsScreen.swift; sourceTree = "<group>"; };
 		98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedDetailView.swift; path = Features/Feeds/FeedDetailView.swift; sourceTree = "<group>"; };
+		E1010000000000000000000B /* FeedBuilderModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedBuilderModels.swift; path = Features/Feeds/FeedBuilderModels.swift; sourceTree = "<group>"; };
+		E1010000000000000000000C /* FeedBuilderView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedBuilderView.swift; path = Features/Feeds/FeedBuilderView.swift; sourceTree = "<group>"; };
+		E1010000000000000000000D /* FeedTimelineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedTimelineView.swift; path = Features/Feeds/FeedTimelineView.swift; sourceTree = "<group>"; };
 		E10100000000000000000009 /* SearchScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchScreen.swift; path = Features/Search/SearchScreen.swift; sourceTree = "<group>"; };
 		B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchResultGroups.swift; path = Features/Search/SearchResultGroups.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
@@ -2231,6 +2237,9 @@
 				B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */,
 				31C10C1790002279D7D437A3 /* FeedsScreen.swift */,
 				98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */,
+				E1010000000000000000000B /* FeedBuilderModels.swift */,
+				E1010000000000000000000C /* FeedBuilderView.swift */,
+				E1010000000000000000000D /* FeedTimelineView.swift */,
 				E10100000000000000000009 /* SearchScreen.swift */,
 				B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */,
 				3907C2A83DF1A9C8AE1CAC40 /* IntelligenceAvailability.swift */,
@@ -3199,6 +3208,9 @@
 				EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */,
 				3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */,
 				F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */,
+				E2010000000000000000000B /* FeedBuilderModels.swift in Sources */,
+				E2010000000000000000000C /* FeedBuilderView.swift in Sources */,
+				E2010000000000000000000D /* FeedTimelineView.swift in Sources */,
 				E20100000000000000000009 /* SearchScreen.swift in Sources */,
 				ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */,
 				D50100000000000000000001 /* PrivateFileStore.swift in Sources */,

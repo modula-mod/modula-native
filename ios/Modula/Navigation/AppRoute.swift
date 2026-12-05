@@ -82,7 +82,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     }
     var defaultRoute: AppRoute {
         switch self {
-        case .home: .home(ModulaPreferences.feedDefaultMode)
+        case .home: .home(feedID: ModulaPreferences.feedDefaultMode.rawValue)
         case .discover: .discover(.trending)
         case .modules: .productHub(.featured)
         case .activity: .activity(.all)
@@ -330,7 +330,14 @@ enum FeedsRoute: Hashable { case list, feed(String) }
 enum AppRoute: Hashable {
     case boot
     case auth(AuthRoute)
-    case home(HomeMode)
+    /// Home, carrying the selected feed id — the three social timelines
+    /// (`following` / `for-you` / `modules`, the `HomeMode` raw values) or
+    /// a server feed id (`video`, `discover`, `week-summary`, a custom
+    /// feed UUID). Home IS the selected feed (SPEC §6): one source of
+    /// truth for "which feed am I on", instead of a mode plus a parallel
+    /// selected-feed state. Old deep links keep working — the ids are
+    /// identical to today's `HomeMode` raw values.
+    case home(feedID: String)
     case discover(DiscoverRoute)
     case search(SearchRoute)
     case post(String, PostSection)
@@ -390,8 +397,8 @@ enum RouteParser {
             return AuthRoute(rawValue: p[1]).map(AppRoute.auth)
         case "home":
             guard p.count <= 2 else { return nil }
-            if p.count == 1 { return .home(.following) }
-            return HomeMode(rawValue: p[1]).map(AppRoute.home)
+            if p.count == 1 { return .home(feedID: "following") }
+            return .home(feedID: p[1])
         case "discover":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .discover(.trending) }
@@ -654,7 +661,7 @@ enum RouteSerializer {
         switch route {
         case .boot: "/"
         case .auth(let r): path("auth", r.rawValue == "root" ? nil : r.rawValue)
-        case .home(let mode): path("home", mode.rawValue)
+        case .home(let feedID): path("home", feedID)
         case .discover(let route): path("discover", route.rawValue)
         case .search(let route):
             switch route { case .root(let q): queryPath("/search", q); case .section(let section, let q): queryPath("/search/\(section.rawValue)", q) }

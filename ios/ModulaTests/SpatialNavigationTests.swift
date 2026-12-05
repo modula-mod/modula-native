@@ -317,7 +317,7 @@ final class SpatialRecentsTests: XCTestCase {
     func testIgnoresUnnamedOrTransientRoutes() {
         SpatialRecents.note(.post("p1", .root), defaults: defaults)
         SpatialRecents.note(.auth(.login), defaults: defaults)
-        SpatialRecents.note(.home(.following), defaults: defaults)
+        SpatialRecents.note(.home(feedID: "following"), defaults: defaults)
         XCTAssertTrue(SpatialRecents.load(defaults: defaults).isEmpty)
     }
 

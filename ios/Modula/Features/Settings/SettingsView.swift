@@ -1678,7 +1678,7 @@ struct AppearancePreviewScreen: View {
                 AppearancePreviewView()
                 ModulaSection(title: "Navigation accessory") {
                     VStack(alignment: .leading, spacing: 8) {
-                        ModulaTabAccessory(route: .home(.following))
+                        ModulaTabAccessory(route: .home(feedID: "following"))
                         Text("The live system tab bar remains visible below and minimizes with this accessory while scrolling.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -1837,7 +1837,7 @@ struct ComponentCatalogView: View {
                 }
                 catalog("Global navigation accessory") {
                     VStack(alignment: .leading, spacing: 8) {
-                        ShellAccessoryDock(route: .home(.following))
+                        ShellAccessoryDock(route: .home(feedID: "following"))
                         Text("The five-item native tab bar is the live shell chrome below this catalog. AI Mode is a pull-from-top action beside Search, Refresh, and Command.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
