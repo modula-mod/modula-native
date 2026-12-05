@@ -73,6 +73,14 @@ struct ReelBackendCapabilities: Sendable, Equatable {
     enum Paths {
         static let seed = "/v1/reels"
         static func reel(_ id: String) -> String { "/v1/reels/\(escape(id))" }
+        /// Proposed P7 contract (sibling server PR, migration 145). Every call
+        /// below treats a 404 as "not live yet" and falls back to on-device
+        /// storage — the client never assumes these routes exist.
+        static let templates = "/v1/reels/templates"
+        static let series = "/v1/reels/series"
+        static func remix(_ id: String) -> String { "/v1/reels/\(escape(id))/remix" }
+        static func trial(_ id: String) -> String { "/v1/reels/\(escape(id))/trial" }
+        static func seriesReels(_ id: String) -> String { "/v1/reels/series/\(escape(id))/reels" }
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
         }
@@ -162,6 +170,92 @@ actor GreenfieldReelRepository {
         memory = page
         return page
     }
+
+    /// P7: fetch one reel by id. The route is env-gated on the server and
+    /// 404s in production while the flag is off (audit, 2026-12-04) — a 404
+    /// returns nil so the caller can fall back to the list, never an error.
+    func reel(id: String) async -> Reel? {
+        do {
+            let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.reel(id))
+            return ReelPayloadDecoder.reel(value["reel"] ?? value)
+        } catch APIError.rejected(let status, _) where status == 404 {
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    /// P7: server-published templates, when the sibling server PR lands.
+    /// Nil means "not live yet" — the caller uses the built-in catalogue.
+    func templates() async -> [ReelTemplate]? {
+        do {
+            let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.templates)
+            let items = value["items"]?.array ?? value["templates"]?.array ?? value.array ?? []
+            let decoded = items.compactMap(ReelTemplate.decode(from:))
+            return decoded.isEmpty ? nil : decoded
+        } catch APIError.rejected(let status, _) where status == 404 {
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    /// P7: link a published video post back to the reel it derives from.
+    /// False means the server does not have the route yet — the draft stays
+    /// local with `serverLinked == false`.
+    func linkRemix(sourceID: String, postID: String, kind: ReelRemixKind) async -> Bool {
+        do {
+            let body: JSONValue = .object(["postId": .string(postID), "kind": .string(kind.rawValue)])
+            _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.remix(sourceID), body: body)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// P7: ask the server to treat a reel as a Trial Reel (non-followers first).
+    func requestTrial(reelID: String) async -> Bool {
+        do {
+            let body: JSONValue = .object(["trial": .bool(true)])
+            _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.trial(reelID), body: body)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// P7: server-side series, when the sibling server PR lands.
+    func series() async -> [ReelSeries]? {
+        do {
+            let value: JSONValue = try await client.authenticatedJSON("GET", path: ReelBackendCapabilities.Paths.series)
+            let items = value["items"]?.array ?? value["series"]?.array ?? value.array ?? []
+            return items.compactMap(ReelSeries.decode(from:))
+        } catch APIError.rejected(let status, _) where status == 404 {
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
+    func createSeries(title: String, detail: String) async -> ReelSeries? {
+        do {
+            let body: JSONValue = .object(["title": .string(title), "description": .string(detail)])
+            let value: JSONValue = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.series, body: body)
+            return ReelSeries.decode(from: value["series"] ?? value)
+        } catch {
+            return nil
+        }
+    }
+
+    func addToSeries(seriesID: String, reelID: String) async -> Bool {
+        do {
+            let body: JSONValue = .object(["reelId": .string(reelID)])
+            _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.seriesReels(seriesID), body: body)
+            return true
+        } catch {
+            return false
+        }
+    }
 }
 
 @MainActor @Observable
@@ -242,6 +336,56 @@ final class ReelStore {
     }
 
     func reel(id: ReelID) -> Reel? { items.first { $0.id == id } }
+
+    /// P7: make sure a deep-linked reel is in the feed. The list is tried
+    /// first; then GET /v1/reels/:id (nil while the server flag is off, so it
+    /// falls back to a list refresh); only then is the reel declared missing.
+    /// Returns true when the reel is present and active afterwards.
+    func ensureDetail(id: ReelID) async -> Bool {
+        if reel(id: id) != nil {
+            activate(id)
+            return true
+        }
+        if let detail = await repository.reel(id: id) {
+            items.removeAll { $0.id == detail.id }
+            items.insert(detail, at: 0)
+            loadState = .loaded
+            activate(id)
+            return true
+        }
+        await refresh()
+        if reel(id: id) != nil {
+            activate(id)
+            return true
+        }
+        return false
+    }
+
+    // MARK: - P7 server sync (best-effort; nil/false = not live yet)
+
+    func fetchServerTemplates() async -> [ReelTemplate]? {
+        await repository.templates()
+    }
+
+    func linkRemix(sourceID: String, postID: String, kind: ReelRemixKind) async -> Bool {
+        await repository.linkRemix(sourceID: sourceID, postID: postID, kind: kind)
+    }
+
+    func requestTrial(reelID: String) async -> Bool {
+        await repository.requestTrial(reelID: reelID)
+    }
+
+    func fetchServerSeries() async -> [ReelSeries]? {
+        await repository.series()
+    }
+
+    func createServerSeries(title: String, detail: String) async -> ReelSeries? {
+        await repository.createSeries(title: title, detail: detail)
+    }
+
+    func addToServerSeries(seriesID: String, reelID: String) async -> Bool {
+        await repository.addToSeries(seriesID: seriesID, reelID: reelID)
+    }
 
     func index(of id: ReelID) -> Int? { items.firstIndex { $0.id == id } }
 
