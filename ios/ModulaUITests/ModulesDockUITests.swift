@@ -93,4 +93,58 @@ final class ModulesDockUITests: XCTestCase {
         XCTAssertGreaterThan(dock.frame.height, dockHeight, "Expanded dock is not taller than half")
         add(XCTAttachment(screenshot: app.screenshot()))
     }
+
+    /// Quick Access (U1): the half peek already shows the Moliboo row and the
+    /// New chat pill; the More grid lives at the expanded detent only; the
+    /// Games tile is always live; tapping a More tile closes the dock and
+    /// navigates. The fixture has no conversations, so the Recent chats
+    /// section is omitted entirely — no empty shell.
+    func testQuickAccessPanel() throws {
+        openDock()
+        XCTAssertTrue(
+            app.buttons["quickaccess.moliboo"].waitForExistence(timeout: 5),
+            "Moliboo row missing at half detent"
+        )
+        XCTAssertTrue(app.buttons["quickaccess.new"].exists, "New chat missing at half detent")
+        XCTAssertFalse(
+            app.buttons["quickaccess.more.games"].exists,
+            "More grid visible at half detent — it is expanded-only"
+        )
+        XCTAssertTrue(app.buttons["accessory.modules.explore"].exists, "Explore banner missing at half detent")
+
+        // Expand via the handle: the More grid appears, Games tile live.
+        app.buttons["spatial.dock.handle"].tap()
+        XCTAssertTrue(
+            app.buttons["quickaccess.more.games"].waitForExistence(timeout: 5),
+            "Games tile missing in expanded dock"
+        )
+        XCTAssertTrue(app.buttons["quickaccess.more.modules"].exists, "Modules tile missing in expanded dock")
+        XCTAssertTrue(app.buttons["quickaccess.more.settings"].exists, "Settings tile missing in expanded dock")
+        XCTAssertFalse(
+            app.staticTexts["quickaccess.recent.title"].exists,
+            "Recent chats section shown with no conversations"
+        )
+        add(XCTAttachment(screenshot: app.screenshot()))
+
+        // Tapping a More tile closes the dock and navigates (GUBIC hub).
+        app.buttons["quickaccess.more.games"].tap()
+        XCTAssertTrue(dock.waitForNonExistence(timeout: 5), "Dock still open after tapping a More tile")
+        add(XCTAttachment(screenshot: app.screenshot()))
+    }
+
+    /// Drag up from the tab bar itself (AccessoryModulesLift lives on
+    /// ModulaTabBar). Dragging from a raw screen coordinate can start on the
+    /// home-indicator strip instead of the bar.
+    private func openDock() {
+        let homeTab = app.buttons["tab.home"]
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 5), "Home tab missing")
+        let start = homeTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        start.press(forDuration: 0.1, thenDragTo: end)
+        if !dock.waitForExistence(timeout: 5) {
+            // Retry once: a slow first drag can settle back to collapsed.
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
+        XCTAssertTrue(dock.waitForExistence(timeout: 10), "Modules dock did not open")
+    }
 }
