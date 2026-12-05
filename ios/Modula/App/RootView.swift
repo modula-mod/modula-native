@@ -503,6 +503,8 @@ struct RouteView: View {
             FeedDetailView(feedID: id)
         case .community(let route):
             CommunityRootView(route: route)
+        case .channel(let route):
+            ChannelRouteView(route: route)
         }
     }
 }

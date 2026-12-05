@@ -315,6 +315,7 @@ extension AppTab {
         case .saved: extra = [("star", "star.fill"), ("folder", "folder.fill")]
         case .drafts: extra = [("square.and.pencil", "square.and.pencil"), ("pencil.line", "pencil.line")]
         case .communities: extra = [("person.2", "person.2.fill"), ("globe", "globe")]
+        case .channels: extra = [("megaphone", "megaphone.fill"), ("speaker.wave.2", "speaker.wave.2.fill")]
         case .teams: extra = [("briefcase", "briefcase.fill"), ("building.2", "building.2.fill")]
         case .phone: extra = [("phone.circle", "phone.circle.fill"), ("phone.bubble", "phone.bubble.fill")]
         case .inMail: extra = [("tray", "tray.fill"), ("envelope.open", "envelope.open.fill")]
