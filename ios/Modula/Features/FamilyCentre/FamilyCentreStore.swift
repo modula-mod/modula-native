@@ -3,12 +3,17 @@ import Observation
 
 /// P17 — Teen Accounts + Family Centre: UI state.
 ///
-/// Owns the teen safety status, the family links and the selected teen's
-/// dashboard. Loads are honest about the server: while the P17 routes
-/// have not shipped, the root reads 404 and `serverAvailable` turns
-/// false, so the views show "not available yet" instead of fake data.
-/// Toggles are optimistic (the row flips immediately and reverts if the
-/// server call fails), following the FeedsStore pin/like pattern.
+/// Owns the capabilities, my age + safety settings, the family links,
+/// the linked children and the selected teen's summary. Loads are honest
+/// about the server: while the P17 routes have not shipped, the root
+/// reads 404 and `serverAvailable` turns false, so the views show "not
+/// available yet" instead of fake data. Toggles are optimistic (the row
+/// flips immediately and reverts if the server call fails), following
+/// the FeedsStore pin/like pattern.
+///
+/// Age is never computed here: `GET /v1/accounts/me/age` is the source
+/// of truth, and the date of birth is set once via
+/// `POST /v1/accounts/me/date-of-birth`.
 @MainActor @Observable
 final class FamilyCentreStore {
     enum LoadState: Equatable {
@@ -22,15 +27,20 @@ final class FamilyCentreStore {
 
     /// nil = not known yet; false = the server has no P17 routes (yet).
     private(set) var serverAvailable: Bool?
-    private(set) var statusState: LoadState = .idle
-    private(set) var status: TeenSafetyStatus?
+    private(set) var capabilitiesState: LoadState = .idle
+    private(set) var capabilities: TeenSafetyCapabilities?
+    private(set) var ageState: LoadState = .idle
+    private(set) var age: TeenAge?
+    private(set) var settingsState: LoadState = .idle
+    private(set) var settings: TeenSafetySettings?
     private(set) var linksState: LoadState = .idle
     private(set) var links: FamilyLinksPage?
-    private(set) var dashboardState: LoadState = .idle
-    private(set) var dashboard: FamilyDashboard?
-    private(set) var dashboardDays = 7
-    /// The link the dashboard / limits pages are showing.
-    private(set) var selectedLinkID: String?
+    private(set) var childrenState: LoadState = .idle
+    private(set) var children: [FamilyChild]?
+    private(set) var summaryState: LoadState = .idle
+    private(set) var summary: FamilyChildSummary?
+    /// The teen actor id the dashboard / limits pages are showing.
+    private(set) var selectedTeenActorId: String?
     private(set) var actionError: String?
     /// Which setting key is mid-save, for row spinners.
     private(set) var savingKey: String?
@@ -45,45 +55,74 @@ final class FamilyCentreStore {
         self.init(repository: GreenfieldFamilyCentreRepository(client: client))
     }
 
-    var selectedLink: FamilyLink? {
-        guard let selectedLinkID else { return nil }
-        return links?.link(id: selectedLinkID)
+    /// Invites waiting on my answer — derived from the `asTeen` list.
+    /// There is no `pendingInvites` field on the wire.
+    var pendingInvites: [FamilyLink] { links?.pendingInvites ?? [] }
+    var linkedTeens: [FamilyChild] { children ?? [] }
+
+    var selectedChild: FamilyChild? {
+        guard let selectedTeenActorId else { return nil }
+        return children?.first { $0.teen.actorId == selectedTeenActorId }
     }
 
-    var pendingInvites: [FamilyLink] { links?.pendingInvites ?? [] }
-    var linkedTeens: [FamilyLink] { links?.asParent ?? [] }
+    var selectedLink: FamilyLink? {
+        guard let selectedTeenActorId else { return nil }
+        return links?.asParent.first { $0.teen.actorId == selectedTeenActorId }
+    }
 
-    func isLocked(_ key: String) -> Bool { status?.isLocked(key) ?? false }
-    func lockReason(_ key: String) -> String? { status?.lockReason(key) }
-
-    // MARK: - Loading
+    /// True when a linked parent manages my limits: the whole limits
+    /// section renders read-only as "Set by your parent".
+    var limitsSetByParent: Bool { settings?.limitsSetByParent == true }
 
     func loadIfNeeded() async {
-        if statusState == .idle || linksState == .idle { await refresh() }
+        if settingsState == .idle || linksState == .idle || childrenState == .idle {
+            await refresh()
+        }
     }
 
     func refresh() async {
         actionError = nil
-        statusState = status == nil ? .loading : statusState
+        settingsState = settings == nil ? .loading : settingsState
         linksState = links == nil ? .loading : linksState
+        childrenState = children == nil ? .loading : childrenState
+        capabilitiesState = capabilities == nil ? .loading : capabilitiesState
+        ageState = age == nil ? .loading : ageState
         do {
-            async let fetchedStatus = repository.teenSafetyStatus()
+            async let fetchedCapabilities = repository.capabilities()
+            async let fetchedAge = repository.age()
+            async let fetchedSettings = repository.teenSafetySettings()
             async let fetchedLinks = repository.familyLinks()
-            let (newStatus, newLinks) = try await (fetchedStatus, fetchedLinks)
-            status = newStatus
+            async let fetchedChildren = repository.children()
+            let (newCapabilities, newAge, newSettings, newLinks, newChildren) = try await (
+                fetchedCapabilities, fetchedAge, fetchedSettings, fetchedLinks, fetchedChildren
+            )
+            capabilities = newCapabilities
+            age = newAge
+            settings = newSettings
             links = newLinks
+            children = newChildren
             serverAvailable = true
-            statusState = .loaded
+            capabilitiesState = .loaded
+            ageState = .loaded
+            settingsState = .loaded
             linksState = .loaded
+            childrenState = .loaded
         } catch {
             if Self.isRouteMissing(error) {
                 serverAvailable = false
-                statusState = .failed("Family Centre isn’t available on the server yet.")
-                linksState = .failed("Family Centre isn’t available on the server yet.")
+                let message = "Family Centre isn’t available on the server yet."
+                capabilitiesState = .failed(message)
+                ageState = .failed(message)
+                settingsState = .failed(message)
+                linksState = .failed(message)
+                childrenState = .failed(message)
             } else {
                 let message = (error as? APIError)?.userFacingMessage ?? "Could not load Family Centre."
-                statusState = .failed(message)
+                capabilitiesState = .failed(message)
+                ageState = .failed(message)
+                settingsState = .failed(message)
                 linksState = .failed(message)
+                childrenState = .failed(message)
             }
         }
     }
@@ -94,84 +133,132 @@ final class FamilyCentreStore {
         return status == 404
     }
 
+    func selectChild(_ child: FamilyChild) {
+        selectedTeenActorId = child.teen.actorId
+        summary = nil
+        summaryState = .idle
+    }
+
     func selectLink(_ link: FamilyLink) {
-        selectedLinkID = link.id
-        dashboard = nil
-        dashboardState = .idle
+        selectedTeenActorId = link.teen.actorId
+        summary = nil
+        summaryState = .idle
     }
 
     func clearSelection() {
-        selectedLinkID = nil
-        dashboard = nil
-        dashboardState = .idle
+        selectedTeenActorId = nil
+        summary = nil
+        summaryState = .idle
+    }
+
+    // MARK: - Date of birth (set once)
+
+    /// Sets the date of birth. Warn the user before calling: the server
+    /// rejects a second set. Returns true on success.
+    func setDateOfBirth(_ date: Date) async -> Bool {
+        actionError = nil
+        let dateString = FamilyCentreFormatting.dateOfBirthString(from: date)
+        do {
+            age = try await repository.setDateOfBirth(dateString)
+            ageState = .loaded
+            // Setting the birthdate flips a new teen's defaults
+            // (private profile, teen settings row), so re-read everything.
+            await refresh()
+            return true
+        } catch {
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not save your date of birth."
+            return false
+        }
     }
 
     // MARK: - Teen settings (my own account)
 
-    func setPrivateByDefault(_ value: Bool) async {
-        guard !isLocked(TeenSafetySettingKey.privateByDefault) else { return }
-        await saveTeenSetting(key: TeenSafetySettingKey.privateByDefault) { patch in
-            patch.privateByDefault = value
-        } optimistic: { status in
-            status.privateByDefault = value
+    func setMessagingMode(_ value: TeenMessagingMode) async {
+        guard !limitsSetByParent else { return }
+        await saveTeenSetting(key: "messagingMode") { patch in
+            patch.messagingMode = value
+        } optimistic: { settings in
+            settings.messagingMode = value
         }
     }
 
-    func setMessaging(_ value: TeenMessagingAudience) async {
-        guard !isLocked(TeenSafetySettingKey.messaging) else { return }
-        await saveTeenSetting(key: TeenSafetySettingKey.messaging) { patch in
-            patch.messaging = value
-        } optimistic: { status in
-            status.messaging = value
+    func setSensitiveContentLimited(_ value: Bool) async {
+        guard !limitsSetByParent else { return }
+        await saveTeenSetting(key: "sensitiveContentLimited") { patch in
+            patch.sensitiveContentLimited = value
+        } optimistic: { settings in
+            settings.sensitiveContentLimited = value
         }
     }
 
-    func setContentLevel(_ value: TeenContentLevel) async {
-        guard !isLocked(TeenSafetySettingKey.contentLevel) else { return }
-        await saveTeenSetting(key: TeenSafetySettingKey.contentLevel) { patch in
-            patch.contentLevel = value
-        } optimistic: { status in
-            status.contentLevel = value
+    func setDownloadsEnabled(_ value: Bool) async {
+        guard !limitsSetByParent else { return }
+        await saveTeenSetting(key: "downloadsEnabled") { patch in
+            patch.downloadsEnabled = value
+        } optimistic: { settings in
+            settings.downloadsEnabled = value
         }
     }
 
-    /// nil clears the limit. Pass `.some(nil)` to clear, `.some(value)` to set.
+    /// nil clears the limit (the server then reports its default).
+    /// Pass `.some(nil)` to clear, `.some(value)` to set.
     func setDailyScreenTime(minutes: Int?) async {
-        guard !isLocked(TeenSafetySettingKey.dailyScreenTimeMinutes) else { return }
-        await saveTeenSetting(key: TeenSafetySettingKey.dailyScreenTimeMinutes) { patch in
+        guard !limitsSetByParent else { return }
+        await saveTeenSetting(key: "dailyScreenTimeMinutes") { patch in
             patch.dailyScreenTimeMinutes = .some(minutes)
-        } optimistic: { status in
-            status.dailyScreenTimeMinutes = minutes
+        } optimistic: { settings in
+            // The server reports its default when no limit is stored, so
+            // a cleared limit reads back as the default after refresh.
+            settings.dailyScreenTimeMinutes = minutes ?? capabilities?.defaultDailyScreenTimeMinutes ?? settings.dailyScreenTimeMinutes
         }
     }
 
-    /// nil clears quiet hours. Pass `.some(nil)` to clear, `.some(value)` to set.
-    func setQuietHours(_ value: TeenQuietHours?) async {
-        guard !isLocked(TeenSafetySettingKey.quietHours) else { return }
-        await saveTeenSetting(key: TeenSafetySettingKey.quietHours) { patch in
-            patch.quietHours = .some(value)
-        } optimistic: { status in
-            status.quietHours = value
+    func setQuietHoursEnabled(_ value: Bool) async {
+        guard !limitsSetByParent else { return }
+        await saveTeenSetting(key: "quietHoursEnabled") { patch in
+            patch.quietHoursEnabled = value
+        } optimistic: { settings in
+            settings.quietHoursEnabled = value
+        }
+    }
+
+    /// Whole-hour numbers, 0–23.
+    func setQuietHoursStart(hour: Int) async {
+        guard !limitsSetByParent else { return }
+        await saveTeenSetting(key: "quietHoursStart") { patch in
+            patch.quietHoursStart = hour
+        } optimistic: { settings in
+            settings.quietHoursStart = hour
+        }
+    }
+
+    /// Whole-hour numbers, 0–23.
+    func setQuietHoursEnd(hour: Int) async {
+        guard !limitsSetByParent else { return }
+        await saveTeenSetting(key: "quietHoursEnd") { patch in
+            patch.quietHoursEnd = hour
+        } optimistic: { settings in
+            settings.quietHoursEnd = hour
         }
     }
 
     private func saveTeenSetting(
         key: String,
-        build: (inout TeenSafetyPatch) -> Void,
-        optimistic: (inout TeenSafetyStatus) -> Void
+        build: (inout TeenSafetySettingsPatch) -> Void,
+        optimistic: (inout TeenSafetySettings) -> Void
     ) async {
-        guard var current = status else { return }
-        var patch = TeenSafetyPatch()
+        guard var current = settings else { return }
+        var patch = TeenSafetySettingsPatch()
         build(&patch)
         optimistic(&current)
-        let previous = status
-        status = current
+        let previous = settings
+        settings = current
         savingKey = key
         actionError = nil
         do {
-            status = try await repository.updateTeenSafety(patch)
+            settings = try await repository.updateTeenSafety(patch)
         } catch {
-            status = previous
+            settings = previous
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not save that setting."
         }
         savingKey = nil
@@ -184,7 +271,7 @@ final class FamilyCentreStore {
         inviteSentHandle = nil
         do {
             let link = try await repository.linkTeen(handle: handle)
-            inviteSentHandle = link.teenHandle
+            inviteSentHandle = link.teen.handle
             await refresh()
             return true
         } catch {
@@ -203,11 +290,11 @@ final class FamilyCentreStore {
         }
     }
 
-    func unlink(linkId: String) async {
+    func revokeLink(linkId: String) async {
         actionError = nil
         do {
-            try await repository.unlink(linkId: linkId)
-            if selectedLinkID == linkId { clearSelection() }
+            _ = try await repository.revokeLink(linkId: linkId)
+            if selectedLink?.id == linkId { clearSelection() }
             await refresh()
         } catch {
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not remove that link."
@@ -216,54 +303,135 @@ final class FamilyCentreStore {
 
     // MARK: - Parent dashboard + limits
 
-    func loadDashboard(linkId: String, days: Int? = nil) async {
-        let period = days ?? dashboardDays
-        dashboardDays = period
-        dashboardState = dashboard == nil ? .loading : dashboardState
+    /// The summary takes no time-range argument and shows today + week
+    /// minutes only — there is no `days` parameter to send.
+    func loadSummary(teenActorId: String) async {
+        summaryState = summary == nil ? .loading : summaryState
         do {
-            dashboard = try await repository.dashboard(linkId: linkId, days: period)
-            dashboardState = .loaded
+            summary = try await repository.childSummary(teenActorId: teenActorId)
+            summaryState = .loaded
         } catch {
-            dashboardState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load the dashboard.")
+            summaryState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load the dashboard.")
         }
     }
 
     /// Applies a parent's limit changes to the linked teen, optimistically.
-    func updateLimits(linkId: String, patch: FamilyLimitsPatch) async {
-        guard var currentLinks = links, let previous = currentLinks.link(id: linkId) else { return }
-        currentLinks.updateLink(id: linkId) { applyLimitsPatch(patch, to: &$0) }
-        links = currentLinks
+    /// The PATCH response is settings, not a link — after a successful
+    /// save the child is refreshed (the summary is re-fetched).
+    func updateLimits(teenActorId: String, patch: TeenSafetySettingsPatch) async {
+        guard var currentChildren = children,
+              let previous = currentChildren.first(where: { $0.teen.actorId == teenActorId }) else { return }
+        applyLimitsPatch(patch, toChild: teenActorId, in: &currentChildren)
+        children = currentChildren
+        if summary?.teen.actorId == teenActorId {
+            applyLimitsPatchToSummary(patch, summary: &summary)
+        }
         actionError = nil
         do {
-            let updated = try await repository.updateLimits(linkId: linkId, patch: patch)
-            var refreshed = links ?? currentLinks
-            refreshed.updateLink(id: linkId) { $0 = updated }
-            links = refreshed
+            let updated = try await repository.updateChildLimits(teenActorId: teenActorId, patch: patch)
+            updateChildSettings(teenActorId: teenActorId, settings: updated)
+            await loadSummary(teenActorId: teenActorId)
         } catch {
-            var reverted = links ?? currentLinks
-            reverted.updateLink(id: linkId) { $0 = previous }
-            links = reverted
+            var reverted = children ?? currentChildren
+            if let at = reverted.firstIndex(where: { $0.teen.actorId == teenActorId }) {
+                reverted[at] = previous
+            }
+            children = reverted
+            if summary?.teen.actorId == teenActorId { await loadSummary(teenActorId: teenActorId) }
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not save those limits."
         }
     }
 
-    private func applyLimitsPatch(_ patch: FamilyLimitsPatch, to link: inout FamilyLink) {
-        if let minutes = patch.dailyScreenTimeMinutes { link.dailyScreenTimeMinutes = minutes }
-        if let hours = patch.quietHours { link.quietHours = hours }
-        if let messaging = patch.messaging { link.messaging = messaging }
-        if let level = patch.contentLevel { link.contentLevel = level }
+    /// The parent's grant toggle — 16–17 only. The server rejects it for
+    /// any other age group, and the toggle is hidden (not disabled) for
+    /// under-16s in the UI.
+    func setAllowPublicProfile(teenActorId: String, allowed: Bool) async {
+        actionError = nil
+        do {
+            let updated = try await repository.setAllowPublicProfile(teenActorId: teenActorId, allowed: allowed)
+            updateChildSettings(teenActorId: teenActorId, settings: updated)
+            await loadSummary(teenActorId: teenActorId)
+        } catch {
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not change the public-profile permission."
+        }
+    }
+
+    private func updateChildSettings(teenActorId: String, settings updated: TeenSafetySettings) {
+        guard var currentChildren = children,
+              let at = currentChildren.firstIndex(where: { $0.teen.actorId == teenActorId }) else { return }
+        currentChildren[at].settings = updated
+        children = currentChildren
+    }
+
+    private func applyLimitsPatch(
+        _ patch: TeenSafetySettingsPatch,
+        toChild teenActorId: String,
+        in list: inout [FamilyChild]
+    ) {
+        guard let at = list.firstIndex(where: { $0.teen.actorId == teenActorId }) else { return }
+        if let minutes = patch.dailyScreenTimeMinutes {
+            list[at].settings.dailyScreenTimeMinutes = minutes ?? list[at].settings.dailyScreenTimeMinutes
+        }
+        if let enabled = patch.quietHoursEnabled { list[at].settings.quietHoursEnabled = enabled }
+        if let start = patch.quietHoursStart { list[at].settings.quietHoursStart = start }
+        if let end = patch.quietHoursEnd { list[at].settings.quietHoursEnd = end }
+        if let mode = patch.messagingMode { list[at].settings.messagingMode = mode }
+        if let limited = patch.sensitiveContentLimited { list[at].settings.sensitiveContentLimited = limited }
+        if let downloads = patch.downloadsEnabled { list[at].settings.downloadsEnabled = downloads }
+    }
+
+    private func applyLimitsPatchToSummary(_ patch: TeenSafetySettingsPatch, summary: inout FamilyChildSummary?) {
+        guard var current = summary else { return }
+        if let minutes = patch.dailyScreenTimeMinutes {
+            current.settings.dailyScreenTimeMinutes = minutes ?? current.settings.dailyScreenTimeMinutes
+        }
+        if let enabled = patch.quietHoursEnabled { current.settings.quietHoursEnabled = enabled }
+        if let start = patch.quietHoursStart { current.settings.quietHoursStart = start }
+        if let end = patch.quietHoursEnd { current.settings.quietHoursEnd = end }
+        if let mode = patch.messagingMode { current.settings.messagingMode = mode }
+        if let limited = patch.sensitiveContentLimited { current.settings.sensitiveContentLimited = limited }
+        if let downloads = patch.downloadsEnabled { current.settings.downloadsEnabled = downloads }
+        summary = current
     }
 
     // MARK: - Report on behalf
 
-    func reportOnBehalf(linkId: String, draft: FamilyReportDraft) async -> Bool {
+    /// Resolves the handle to a profile id first, then files a real
+    /// report (`targetType: "profile"`, `targetId: <profile id>`) with
+    /// `onBehalfOfActorId` set to the teen. Never files against a bare
+    /// handle. Returns false (with `actionError` set) when the handle
+    /// does not resolve or the report fails.
+    func reportOnBehalf(
+        teenActorId: String,
+        targetHandle: String,
+        categoryLabel: String,
+        details: String
+    ) async -> Bool {
         actionError = nil
+        let trimmed = targetHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        guard !trimmed.isEmpty else {
+            actionError = "Add the account involved so the report has a real target."
+            return false
+        }
         do {
-            try await repository.reportOnBehalf(linkId: linkId, draft: draft)
-            if selectedLinkID == linkId { await loadDashboard(linkId: linkId) }
+            let profileId = try await repository.resolveProfileId(handle: trimmed)
+            let draft = FamilyReportDraft(
+                categoryLabel: categoryLabel,
+                details: details,
+                targetType: "profile",
+                targetId: profileId,
+                onBehalfOfActorId: teenActorId
+            )
+            try await repository.fileReport(draft)
+            await loadSummary(teenActorId: teenActorId)
             return true
         } catch {
-            actionError = (error as? APIError)?.userFacingMessage ?? "Could not send that report."
+            if let api = error as? APIError, case .rejected(let status, _) = api, status == 404 {
+                actionError = "Couldn’t find @\(trimmed). Check the handle and try again."
+            } else {
+                actionError = (error as? APIError)?.userFacingMessage ?? "Could not send that report."
+            }
             return false
         }
     }

@@ -2,191 +2,358 @@ import XCTest
 @testable import Modula
 
 // P17 — Teen Accounts + Family Centre: payload decoding and patch
-// encoding. Fixtures use the contract shapes in FamilyCentreModels;
-// the server may answer in camelCase or snake_case, so both spellings
-// are covered.
+// encoding. Fixtures are real server payloads (server PR #370):
+// the capabilities object, TeenAgeDto, TeenSafetySettingsDto (hour
+// numbers, three messaging modes, boolean content flag), link lists
+// with profile objects and `revoked`, the child summary (today + week
+// minutes, three report buckets), and the report request shape
+// (`targetType` + `targetId` + category mapping).
 final class FamilyCentreTests: XCTestCase {
-    private func teenStatusValue() -> JSONValue {
+    private func capabilitiesValue() -> JSONValue {
         .object([
-            "isTeen": .bool(true),
-            "ageBand": .string("13-15"),
-            "privateByDefault": .bool(true),
-            "messaging": .string("friends"),
-            "messagingOptions": .array([.string("followers"), .string("friends"), .string("nobody")]),
-            "contentLevel": .string("strict"),
-            "allowDuetStitch": .bool(false),
-            "allowDownloads": .bool(false),
-            "discoverableInForYou": .bool(false),
-            "pushNotificationsOvernight": .bool(false),
+            "enabled": .bool(true),
+            "teenAge": .number(18),
+            "youngTeenAge": .number(16),
+            "defaultDailyScreenTimeMinutes": .number(60),
+            "quietHours": .object(["start": .number(22), "end": .number(7)]),
+            "maxParentsPerTeen": .number(2),
+            "parentCanSee": .array([.string("time spent"), .string("follows"), .string("reports")]),
+            "parentCannotSee": .array([.string("DM content"), .string("message text"), .string("message counts"), .string("call content")])
+        ])
+    }
+
+    private func teenProfileValue() -> JSONValue {
+        .object([
+            "actorId": .string("actor-teen-1"),
+            "handle": .string("alex.modula"),
+            "displayName": .string("Alex"),
+            "avatarUrl": .string("https://cdn.modula.digital/avatars/alex.png")
+        ])
+    }
+
+    private func parentProfileValue() -> JSONValue {
+        .object([
+            "actorId": .string("actor-parent-1"),
+            "handle": .string("mum.modula"),
+            "displayName": .string("Mum"),
+            "avatarUrl": .null
+        ])
+    }
+
+    private func settingsValue(limitsSetByParent: Bool = true) -> JSONValue {
+        .object([
+            "actorId": .string("actor-teen-1"),
+            "ageGroup": .string("teen"),
             "dailyScreenTimeMinutes": .number(60),
-            "screenTimeOptionsMinutes": .array([.number(30), .number(60), .number(90)]),
-            "quietHours": .object([
-                "enabled": .bool(true), "start": .string("22:00"), "end": .string("07:00")
-            ]),
-            "parentControlled": .array([.string("dailyScreenTimeMinutes")]),
-            "ageLocked": .array([.string("privateByDefault")]),
-            "parentalLink": .object([
-                "id": .string("link-1"), "teenHandle": .string("alex.modula"),
-                "parentHandle": .string("mum.modula"), "status": .string("active")
-            ]),
-            "policyNote": .string("Under-16 accounts are private and can’t loosen messaging without a parent.")
+            "limitsSetByParent": .bool(limitsSetByParent),
+            "quietHoursEnabled": .bool(true),
+            "quietHoursStart": .number(22),
+            "quietHoursEnd": .number(7),
+            "quietHoursTimeZone": .string("Europe/London"),
+            "quietHoursActiveNow": .bool(false),
+            "messagingMode": .string("followed-only"),
+            "sensitiveContentLimited": .bool(true),
+            "downloadsEnabled": .bool(false),
+            "allowPublicProfile": .bool(false),
+            "allowPublicProfileGrantedByActorId": .null,
+            "updatedAt": .string("2026-12-01T09:00:00Z")
+        ])
+    }
+
+    private func linkValue(status: String = "active") -> JSONValue {
+        .object([
+            "id": .string("link-1"),
+            "parent": parentProfileValue(),
+            "teen": teenProfileValue(),
+            "status": .string(status),
+            "requestedBy": .string("parent"),
+            "parentAgeVerified": .bool(true),
+            "createdAt": .string("2026-11-20T10:00:00Z"),
+            "decidedAt": .string("2026-11-21T09:00:00Z"),
+            "revokedAt": .null
         ])
     }
 
     private func linksValue() -> JSONValue {
         .object([
-            "asParent": .array([
-                .object([
-                    "id": .string("link-1"), "teenHandle": .string("alex.modula"),
-                    "teenDisplayName": .string("Alex"),
-                    "parentHandle": .string("mum.modula"), "status": .string("active"),
-                    "createdAt": .string("2026-11-20T10:00:00Z"),
-                    "dailyScreenTimeMinutes": .number(60)
-                ])
-            ]),
-            "asTeen": .array([]),
-            "pendingInvites": .array([])
+            "asParent": .array([linkValue()]),
+            "asTeen": .array([
+                linkValue(status: "pending"),
+                linkValue(status: "revoked")
+            ])
         ])
     }
 
-    private func dashboardValue() -> JSONValue {
+    private func childrenValue() -> JSONValue {
         .object([
-            "teenHandle": .string("alex.modula"),
-            "teenDisplayName": .string("Alex"),
-            "periodDays": .number(7),
-            "timeSpent": .object([
-                "totalMinutes": .number(320),
-                "dailyAverageMinutes": .number(45),
-                "bySurface": .array([
-                    .object(["surface": .string("chat"), "minutes": .number(120)]),
-                    .object(["surface": .string("stories"), "minutes": .number(90)])
-                ])
-            ]),
-            "follows": .object([
-                "count": .number(3),
-                "recent": .array([
-                    .object(["handle": .string("moliboo"), "displayName": .string("Moliboo"), "followedAt": .string("2026-12-01T09:00:00Z")])
-                ])
-            ]),
-            "reports": .object([
-                "count": .number(1),
-                "recent": .array([
-                    .object(["id": .string("rep-1"), "category": .string("Spam or scam"), "status": .string("open"), "createdAt": .string("2026-12-02T09:00:00Z")])
+            "items": .array([
+                .object([
+                    "teen": teenProfileValue(),
+                    "ageGroup": .string("teen"),
+                    "linkId": .string("link-1"),
+                    "linkedSince": .string("2026-11-21T09:00:00Z"),
+                    "settings": settingsValue()
                 ])
             ])
         ])
     }
 
-    // MARK: - Status
-
-    func testDecodesTeenStatus() {
-        let status = FamilyCentrePayloadDecoder.status(from: teenStatusValue())
-        XCTAssertNotNil(status)
-        XCTAssertEqual(status?.isTeen, true)
-        XCTAssertEqual(status?.ageBand, .age13to15)
-        XCTAssertEqual(status?.privateByDefault, true)
-        XCTAssertEqual(status?.messaging, .friends)
-        XCTAssertEqual(status?.messagingOptions, [.followers, .friends, .nobody])
-        XCTAssertEqual(status?.contentLevel, .strict)
-        XCTAssertEqual(status?.dailyScreenTimeMinutes, 60)
-        XCTAssertEqual(status?.screenTimeOptionsMinutes, [30, 60, 90])
-        XCTAssertEqual(status?.quietHours?.display, "22:00 – 07:00")
-        XCTAssertEqual(status?.parentalLink?.id, "link-1")
-        XCTAssertEqual(status?.policyNote?.contains("Under-16"), true)
-    }
-
-    func testLockedKeysAreReportedWithReasons() {
-        let status = FamilyCentrePayloadDecoder.status(from: teenStatusValue())
-        XCTAssertEqual(status?.isLocked("dailyScreenTimeMinutes"), true)
-        XCTAssertEqual(status?.lockReason("dailyScreenTimeMinutes"), "Set by your parent")
-        XCTAssertEqual(status?.isLocked("privateByDefault"), true)
-        XCTAssertEqual(status?.lockReason("privateByDefault"), "Set by your age group")
-        XCTAssertEqual(status?.isLocked("messaging"), false)
-        XCTAssertNil(status?.lockReason("messaging"))
-    }
-
-    func testStatusRequiresATeenFlag() {
-        XCTAssertNil(FamilyCentrePayloadDecoder.status(from: .object(["ageBand": .string("adult")])))
-    }
-
-    func testDecodesSnakeCaseStatus() {
-        let value: JSONValue = .object([
-            "is_teen": .bool(true), "age_band": .string("16-17"),
-            "private_by_default": .bool(true), "messaging": .string("followers"),
-            "content_level": .string("standard"),
-            "daily_screen_time_minutes": .number(90)
+    private func summaryValue() -> JSONValue {
+        .object([
+            "teen": teenProfileValue(),
+            "ageGroup": .string("teen"),
+            "screenTime": .object([
+                "todayMinutes": .number(45),
+                "weekMinutes": .number(320),
+                "dailyLimitMinutes": .number(60),
+                "quietHours": .object([
+                    "enabled": .bool(true), "start": .number(22), "end": .number(7),
+                    "timeZone": .string("Europe/London"), "activeNow": .bool(false)
+                ])
+            ]),
+            "follows": .object([
+                "followingCount": .number(12),
+                "followersCount": .number(8),
+                "recentFollows": .array([
+                    .object(["handle": .string("moliboo"), "displayName": .string("Moliboo"), "followedAt": .string("2026-12-01T09:00:00Z")])
+                ])
+            ]),
+            "reports": .object([
+                "filedByTeen": .object([
+                    "count": .number(1),
+                    "recent": .array([
+                        .object(["id": .string("rep-1"), "targetType": .string("profile"), "category": .string("spam"), "status": .string("open"), "createdAt": .string("2026-12-02T09:00:00Z")])
+                    ])
+                ]),
+                "filedAgainstTeen": .object(["count": .number(0), "recent": .array([])]),
+                "filedOnBehalf": .object([
+                    "count": .number(2),
+                    "recent": .array([
+                        .object(["id": .string("rep-2"), "targetType": .string("post"), "category": .string("harassment"), "status": .string("reviewing"), "createdAt": .string("2026-12-03T09:00:00Z")])
+                    ])
+                ])
+            ]),
+            "settings": settingsValue()
         ])
-        let status = FamilyCentrePayloadDecoder.status(from: value)
-        XCTAssertEqual(status?.ageBand, .age16to17)
-        XCTAssertEqual(status?.messaging, .followers)
-        XCTAssertEqual(status?.contentLevel, .standard)
-        XCTAssertEqual(status?.dailyScreenTimeMinutes, 90)
+    }
+
+    // MARK: - Capabilities
+
+    func testDecodesCapabilities() {
+        let capabilities = FamilyCentrePayloadDecoder.capabilities(from: capabilitiesValue())
+        XCTAssertTrue(capabilities.enabled)
+        XCTAssertEqual(capabilities.teenAge, 18)
+        XCTAssertEqual(capabilities.youngTeenAge, 16)
+        XCTAssertEqual(capabilities.defaultDailyScreenTimeMinutes, 60)
+        XCTAssertEqual(capabilities.quietHoursStart, 22)
+        XCTAssertEqual(capabilities.quietHoursEnd, 7)
+        XCTAssertEqual(capabilities.maxParentsPerTeen, 2)
+        XCTAssertEqual(capabilities.parentCanSee, ["time spent", "follows", "reports"])
+        XCTAssertTrue(capabilities.parentCannotSee.contains("DM content"))
+    }
+
+    // MARK: - Age
+
+    func testDecodesTeenAge() {
+        let value: JSONValue = .object([
+            "ageGroup": .string("young-teen"),
+            "dateOfBirthSet": .bool(true),
+            "dateOfBirth": .string("2011-04-02")
+        ])
+        let age = FamilyCentrePayloadDecoder.age(from: value)
+        XCTAssertEqual(age?.ageGroup, .youngTeen)
+        XCTAssertEqual(age?.dateOfBirthSet, true)
+        XCTAssertEqual(age?.dateOfBirth, "2011-04-02")
+        XCTAssertEqual(age?.ageGroup.isTeen, true)
+    }
+
+    func testDecodesAdultAgeWithoutDateOfBirth() {
+        let value: JSONValue = .object([
+            "ageGroup": .string("adult"),
+            "dateOfBirthSet": .bool(false),
+            "dateOfBirth": .null
+        ])
+        let age = FamilyCentrePayloadDecoder.age(from: value)
+        XCTAssertEqual(age?.ageGroup, .adult)
+        XCTAssertEqual(age?.dateOfBirthSet, false)
+        XCTAssertNil(age?.dateOfBirth)
+        XCTAssertEqual(age?.ageGroup.isTeen, false)
+    }
+
+    // MARK: - Settings
+
+    func testDecodesTeenSafetySettings() {
+        let settings = FamilyCentrePayloadDecoder.settingsValue(settingsValue())
+        XCTAssertNotNil(settings)
+        XCTAssertEqual(settings?.actorId, "actor-teen-1")
+        XCTAssertEqual(settings?.ageGroup, .teen)
+        XCTAssertEqual(settings?.dailyScreenTimeMinutes, 60)
+        XCTAssertEqual(settings?.limitsSetByParent, true)
+        XCTAssertEqual(settings?.quietHoursEnabled, true)
+        XCTAssertEqual(settings?.quietHoursStart, 22)
+        XCTAssertEqual(settings?.quietHoursEnd, 7)
+        XCTAssertEqual(settings?.quietHoursTimeZone, "Europe/London")
+        XCTAssertEqual(settings?.quietHoursActiveNow, false)
+        XCTAssertEqual(settings?.messagingMode, .followedOnly)
+        XCTAssertEqual(settings?.sensitiveContentLimited, true)
+        XCTAssertEqual(settings?.downloadsEnabled, false)
+        XCTAssertEqual(settings?.allowPublicProfile, false)
+        XCTAssertNil(settings?.allowPublicProfileGrantedByActorId)
+        XCTAssertEqual(settings?.quietHours.display, "22:00 – 07:00")
+    }
+
+    func testSettingsRequiresAnActorId() {
+        XCTAssertNil(FamilyCentrePayloadDecoder.settingsValue(.object(["ageGroup": .string("teen")])))
+    }
+
+    func testUnknownAgeGroupDecodesAsUnknown() {
+        var value = settingsValue()
+        if case .object(var fields) = value {
+            fields["ageGroup"] = .string("under13")
+            value = .object(fields)
+        }
+        XCTAssertEqual(FamilyCentrePayloadDecoder.settingsValue(value)?.ageGroup, .unknown)
     }
 
     // MARK: - Links
 
-    func testDecodesLinksSplitByRole() {
+    func testDecodesLinksWithProfileObjects() {
         let page = FamilyCentrePayloadDecoder.links(from: linksValue())
         XCTAssertEqual(page.asParent.count, 1)
-        XCTAssertEqual(page.asTeen.count, 0)
-        XCTAssertEqual(page.pendingInvites.count, 0)
-        XCTAssertEqual(page.asParent.first?.teenTitle, "Alex")
+        XCTAssertEqual(page.asTeen.count, 2)
+        XCTAssertEqual(page.asParent.first?.teen.handle, "alex.modula")
+        XCTAssertEqual(page.asParent.first?.teen.displayName, "Alex")
+        XCTAssertEqual(page.asParent.first?.teen.avatarUrl, "https://cdn.modula.digital/avatars/alex.png")
+        XCTAssertEqual(page.asParent.first?.parent.handle, "mum.modula")
+        XCTAssertEqual(page.asParent.first?.parentAgeVerified, true)
         XCTAssertEqual(page.asParent.first?.status, .active)
-        XCTAssertEqual(page.link(id: "link-1")?.teenHandle, "alex.modula")
+        XCTAssertEqual(page.asParent.first?.teenTitle, "Alex")
+        XCTAssertEqual(page.link(id: "link-1")?.teen.handle, "alex.modula")
         XCTAssertNil(page.link(id: "missing"))
+    }
+
+    func testPendingInvitesDerivedFromAsTeen() {
+        let page = FamilyCentrePayloadDecoder.links(from: linksValue())
+        XCTAssertEqual(page.pendingInvites.count, 1)
+        XCTAssertEqual(page.pendingInvites.first?.status, .pending)
+    }
+
+    func testRevokedLinkDecodes() {
+        let revoked = FamilyCentrePayloadDecoder.linkValue(linkValue(status: "revoked"))
+        XCTAssertEqual(revoked?.status, .revoked)
+        XCTAssertEqual(revoked?.status.title, "Unlinked")
     }
 
     func testLinkUpdateReachesTheRightSide() {
         var page = FamilyCentrePayloadDecoder.links(from: linksValue())
-        XCTAssertTrue(page.updateLink(id: "link-1") { $0.dailyScreenTimeMinutes = 90 })
-        XCTAssertEqual(page.asParent.first?.dailyScreenTimeMinutes, 90)
-        XCTAssertFalse(page.updateLink(id: "missing") { $0.dailyScreenTimeMinutes = 30 })
+        XCTAssertTrue(page.updateLink(id: "link-1") { $0.status = .revoked })
+        XCTAssertEqual(page.asParent.first?.status, .revoked)
+        XCTAssertFalse(page.updateLink(id: "missing") { $0.status = .revoked })
     }
 
-    // MARK: - Dashboard
+    // MARK: - Children
 
-    func testDecodesDashboardWithoutMessageContent() {
-        let dashboard = FamilyCentrePayloadDecoder.dashboard(from: dashboardValue(), linkId: "link-1")
-        XCTAssertNotNil(dashboard)
-        XCTAssertEqual(dashboard?.teenTitle, "Alex")
-        XCTAssertEqual(dashboard?.periodDays, 7)
-        XCTAssertEqual(dashboard?.timeSpentTotalMinutes, 320)
-        XCTAssertEqual(dashboard?.timeSpentDailyAverageMinutes, 45)
-        XCTAssertEqual(dashboard?.timeSpentBySurface.map(\.title), ["Chat", "Stories"])
-        XCTAssertEqual(dashboard?.followsCount, 3)
-        XCTAssertEqual(dashboard?.recentFollows.first?.handle, "moliboo")
-        XCTAssertEqual(dashboard?.reportsCount, 1)
-        XCTAssertEqual(dashboard?.recentReports.first?.statusTitle, "Open")
+    func testDecodesChildrenList() {
+        let children = FamilyCentrePayloadDecoder.children(from: childrenValue())
+        XCTAssertEqual(children.count, 1)
+        XCTAssertEqual(children.first?.teen.handle, "alex.modula")
+        XCTAssertEqual(children.first?.ageGroup, .teen)
+        XCTAssertEqual(children.first?.linkId, "link-1")
+        XCTAssertEqual(children.first?.settings.dailyScreenTimeMinutes, 60)
+        XCTAssertEqual(children.first?.settings.messagingMode, .followedOnly)
     }
 
-    func testDashboardRequiresATeenHandle() {
-        XCTAssertNil(FamilyCentrePayloadDecoder.dashboard(from: .object([:]), linkId: "link-1"))
+    // MARK: - Summary
+
+    func testDecodesChildSummary() {
+        let summary = FamilyCentrePayloadDecoder.summary(from: summaryValue())
+        XCTAssertNotNil(summary)
+        XCTAssertEqual(summary?.teenTitle, "Alex")
+        XCTAssertEqual(summary?.ageGroup, .teen)
+        XCTAssertEqual(summary?.screenTime.todayMinutes, 45)
+        XCTAssertEqual(summary?.screenTime.weekMinutes, 320)
+        XCTAssertEqual(summary?.screenTime.dailyLimitMinutes, 60)
+        XCTAssertEqual(summary?.screenTime.quietHours.startHour, 22)
+        XCTAssertEqual(summary?.screenTime.quietHours.endHour, 7)
+        XCTAssertEqual(summary?.followingCount, 12)
+        XCTAssertEqual(summary?.followersCount, 8)
+        XCTAssertEqual(summary?.recentFollows.first?.handle, "moliboo")
+        XCTAssertEqual(summary?.reportsFiledByTeen.count, 1)
+        XCTAssertEqual(summary?.reportsFiledByTeen.recent.first?.category, "spam")
+        XCTAssertEqual(summary?.reportsFiledAgainstTeen.count, 0)
+        XCTAssertTrue(summary?.reportsFiledAgainstTeen.recent.isEmpty == true)
+        XCTAssertEqual(summary?.reportsFiledOnBehalf.count, 2)
+        XCTAssertEqual(summary?.reportsFiledOnBehalf.recent.first?.category, "harassment")
+        XCTAssertEqual(summary?.reportsFiledOnBehalf.recent.first?.statusTitle, "Reviewing")
+        XCTAssertEqual(summary?.settings.messagingMode, .followedOnly)
+        XCTAssertEqual(summary?.settings.sensitiveContentLimited, true)
     }
 
-    // MARK: - Patches send only changed keys
+    func testSummaryRequiresATeenProfile() {
+        XCTAssertNil(FamilyCentrePayloadDecoder.summary(from: .object([:])))
+    }
 
-    func testTeenPatchEncodesOnlySetFields() {
-        var patch = TeenSafetyPatch()
-        patch.messaging = .friends
+    // MARK: - Patches send only changed keys, flat
+
+    func testSettingsPatchEncodesFlatKeysOnly() {
+        var patch = TeenSafetySettingsPatch()
+        patch.messagingMode = .parentsOnly
+        patch.quietHoursStart = 21
+        patch.quietHoursEnd = 6
         patch.dailyScreenTimeMinutes = .some(nil)
         let json = patch.json
-        XCTAssertEqual(json["messaging"]?.string, "friends")
+        XCTAssertEqual(json["messagingMode"]?.string, "parents-only")
+        XCTAssertEqual(json["quietHoursStart"]?.int, 21)
+        XCTAssertEqual(json["quietHoursEnd"]?.int, 6)
         XCTAssertEqual(json["dailyScreenTimeMinutes"], .null)
-        XCTAssertNil(json["privateByDefault"])
         XCTAssertNil(json["quietHours"])
+        XCTAssertNil(json["messaging"])
+        XCTAssertNil(json["contentLevel"])
+        XCTAssertNil(json["privateByDefault"])
     }
 
-    func testLimitsPatchEncodesQuietHours() {
-        let patch = FamilyLimitsPatch(quietHours: .some(TeenQuietHours(enabled: true, startMinutes: 22 * 60, endMinutes: 7 * 60)))
-        XCTAssertEqual(patch.json["quietHours"]?["start"]?.string, "22:00")
-        XCTAssertEqual(patch.json["quietHours"]?["end"]?.string, "07:00")
-        XCTAssertNil(patch.json["messaging"])
+    func testSettingsPatchEncodesContentFlagAndDownloads() {
+        let patch = TeenSafetySettingsPatch(sensitiveContentLimited: true, downloadsEnabled: false)
+        XCTAssertEqual(patch.json["sensitiveContentLimited"]?.bool, true)
+        XCTAssertEqual(patch.json["downloadsEnabled"]?.bool, false)
+        XCTAssertNil(patch.json["quietHoursEnabled"])
     }
 
-    func testReportDraftEncodesCategoryAndDetails() {
-        let draft = FamilyReportDraft(category: "Spam or scam", details: "Fake giveaway post", targetHandle: "scam.modula")
-        XCTAssertEqual(draft.json["category"]?.string, "Spam or scam")
-        XCTAssertEqual(draft.json["targetHandle"]?.string, "scam.modula")
+    // MARK: - Reports carry a real target
+
+    func testReportCategoryMapping() {
+        XCTAssertEqual(FamilyReportDraft.serverCategory(for: "Bullying or harassment"), "harassment")
+        XCTAssertEqual(FamilyReportDraft.serverCategory(for: "Impersonation"), "impersonation")
+        XCTAssertEqual(FamilyReportDraft.serverCategory(for: "Spam or scam"), "spam")
+        XCTAssertEqual(FamilyReportDraft.serverCategory(for: "Inappropriate content"), "other")
+        XCTAssertEqual(FamilyReportDraft.serverCategory(for: "Self-harm concern"), "other")
+        XCTAssertEqual(FamilyReportDraft.serverCategory(for: "Something else"), "other")
+    }
+
+    func testReportDraftEncodesRealTargetAndOnBehalf() {
+        let draft = FamilyReportDraft(
+            categoryLabel: "Spam or scam",
+            details: "Fake giveaway post",
+            targetType: "profile",
+            targetId: "profile-123",
+            onBehalfOfActorId: "actor-teen-1"
+        )
+        XCTAssertEqual(draft.json["targetType"]?.string, "profile")
+        XCTAssertEqual(draft.json["targetId"]?.string, "profile-123")
+        XCTAssertEqual(draft.json["category"]?.string, "spam")
+        XCTAssertEqual(draft.json["details"]?.string, "Fake giveaway post")
+        XCTAssertEqual(draft.json["onBehalfOfActorId"]?.string, "actor-teen-1")
+        XCTAssertNil(draft.json["targetHandle"])
+    }
+
+    func testProfileResolutionYieldsTheReportTargetId() {
+        let value: JSONValue = .object([
+            "id": .string("profile-123"),
+            "handle": .string("scam.modula"),
+            "displayName": .string("Scam"),
+            "kind": .string("person")
+        ])
+        XCTAssertEqual(FamilyCentrePayloadDecoder.resolvedProfileId(from: value), "profile-123")
     }
 
     // MARK: - Formatting
@@ -197,16 +364,39 @@ final class FamilyCentreTests: XCTestCase {
         XCTAssertEqual(FamilyCentreFormatting.minutes(80), "1 h 20 min")
     }
 
-    func testClockRoundTrip() {
-        XCTAssertEqual(FamilyCentreFormatting.clock(22 * 60), "22:00")
-        XCTAssertEqual(FamilyCentreFormatting.clock(7 * 60 + 30), "07:30")
-        XCTAssertEqual(FamilyCentreFormatting.minutes(fromClock: "22:00"), 22 * 60)
-        XCTAssertNil(FamilyCentreFormatting.minutes(fromClock: "25:00"))
+    func testClockHourFormatting() {
+        XCTAssertEqual(FamilyCentreFormatting.clockHour(22), "22:00")
+        XCTAssertEqual(FamilyCentreFormatting.clockHour(7), "07:00")
+        XCTAssertEqual(FamilyCentreFormatting.clockHour(0), "00:00")
+        XCTAssertEqual(FamilyCentreFormatting.hourOptions.count, 24)
+        XCTAssertEqual(FamilyCentreFormatting.hourOptions.first, 0)
+        XCTAssertEqual(FamilyCentreFormatting.hourOptions.last, 23)
     }
 
-    func testAgeBandTitles() {
-        XCTAssertEqual(TeenAgeBand.age13to15.title, "13 to 15")
-        XCTAssertEqual(TeenAgeBand.adult.isTeen, false)
-        XCTAssertEqual(TeenAgeBand.under13.isTeen, true)
+    func testDateOfBirthStringFormatting() {
+        var components = DateComponents()
+        components.year = 2010
+        components.month = 6
+        components.day = 15
+        components.hour = 12
+        let date = Calendar.current.date(from: components)
+        XCTAssertNotNil(date)
+        XCTAssertEqual(date.map(FamilyCentreFormatting.dateOfBirthString(from:)), "2010-06-15")
+    }
+
+    func testAgeGroupTitles() {
+        XCTAssertEqual(TeenAgeGroup.teen.title, "16 to 17")
+        XCTAssertEqual(TeenAgeGroup.youngTeen.title, "Under 16")
+        XCTAssertEqual(TeenAgeGroup.adult.title, "Adult")
+        XCTAssertEqual(TeenAgeGroup.adult.isTeen, false)
+        XCTAssertEqual(TeenAgeGroup.youngTeen.isTeen, true)
+        XCTAssertEqual(TeenAgeGroup.teen.isTeen, true)
+    }
+
+    func testMessagingModesAreExactlyThree() {
+        XCTAssertEqual(TeenMessagingMode.allCases.count, 3)
+        XCTAssertEqual(TeenMessagingMode.followedOnly.rawValue, "followed-only")
+        XCTAssertEqual(TeenMessagingMode.parentsOnly.rawValue, "parents-only")
+        XCTAssertEqual(TeenMessagingMode.off.rawValue, "off")
     }
 }

@@ -4,9 +4,8 @@ import SwiftUI
 /// screens.
 ///
 /// Two sides, one screen:
-/// - The teen sees their safety settings (private by default, stricter
-///   messaging and content, screen time, quiet hours) and the parent link
-///   that controls them.
+/// - The teen sees their safety settings (messaging, content, screen
+///   time, quiet hours) and the parent link that controls them.
 /// - A linked parent sees each teen's dashboard (time spent, follows,
 ///   reports) and can set that teen's limits.
 ///
@@ -14,13 +13,16 @@ import SwiftUI
 /// footnote: a parent can never read a teen's messages from here, and
 /// this dashboard carries no message content at all.
 ///
-/// Everything here is server-driven. While the P17 routes have not
-/// shipped, the screens say so honestly instead of showing made-up data.
+/// Everything here is server-driven (server PR #370). While the P17
+/// routes have not shipped, the screens say so honestly instead of
+/// showing made-up data. Age is never computed here — the server's
+/// `GET /v1/accounts/me/age` is the source of truth.
 
 // MARK: - Root
 
 struct FamilyCentreView: View {
     @Environment(AppEnvironment.self) private var app
+    @State private var showDateOfBirth = false
 
     var body: some View {
         let store = app.familyCentre
@@ -41,8 +43,8 @@ struct FamilyCentreView: View {
                     }
                     .padding(.vertical, ModulaSpacing.xs)
                 }
-            } else if store.status == nil && store.links == nil {
-                if case .failed(let message) = store.statusState {
+            } else if store.settings == nil && store.links == nil && store.children == nil {
+                if case .failed(let message) = store.settingsState {
                     SettingsGroup(title: "Couldn’t load") {
                         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             Text(message).foregroundStyle(.secondary)
@@ -56,8 +58,11 @@ struct FamilyCentreView: View {
                         .padding(.vertical, ModulaSpacing.lg)
                 }
             } else {
-                if let status = store.status, status.isTeen {
-                    teenSection(status: status, store: store)
+                if let settings = store.settings, settings.ageGroup.isTeen {
+                    teenSection(settings: settings, store: store)
+                }
+                if store.age?.dateOfBirthSet == false {
+                    dateOfBirthSection(store: store)
                 }
                 if !store.pendingInvites.isEmpty {
                     invitesSection(store: store)
@@ -66,7 +71,7 @@ struct FamilyCentreView: View {
                     linkedTeensSection(store: store)
                 }
                 linkTeenSection(store: store)
-                if let status = store.status, !status.isTeen {
+                if let ageGroup = store.settings?.ageGroup ?? store.age?.ageGroup, ageGroup == .adult {
                     SettingsGroup(title: "Teen accounts") {
                         Text("This account isn’t a teen account. Teen accounts are private by default, with stricter messaging and content, screen-time limits and quiet hours. A parent can link a teen’s account from here.")
                             .font(.subheadline)
@@ -85,25 +90,28 @@ struct FamilyCentreView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
         .refreshable { await store.refresh() }
+        .sheet(isPresented: $showDateOfBirth) {
+            FamilyDateOfBirthView()
+        }
     }
 
     // MARK: sections
 
-    private func teenSection(status: TeenSafetyStatus, store: FamilyCentreStore) -> some View {
+    private func teenSection(settings: TeenSafetySettings, store: FamilyCentreStore) -> some View {
         Group {
             SettingsGroup(title: "Your account") {
                 VStack(spacing: 0) {
                     SettingsNavigationRow(
                         title: "Teen account",
-                        subtitle: "Age \(status.ageBand.title) · \(status.privateByDefault ? "Private" : "Public")",
+                        subtitle: "Age \(settings.ageGroup.title) · Private by default",
                         symbol: "person.crop.circle.badge.checkmark"
                     ) {
                         app.navigation.open(.settings(.family(.teenSettings)))
                     }
-                    if let link = status.parentalLink {
+                    if let link = store.links?.asTeen.first(where: { $0.status == .active }) {
                         SettingsDivider()
                         SettingsNavigationRow(
-                            title: "Linked to \(link.parentHandle)",
+                            title: "Linked to \(link.parentTitle)",
                             subtitle: "Your parent can set limits and see activity summaries",
                             symbol: "figure.2.and.child.holdinghands"
                         ) {
@@ -123,9 +131,22 @@ struct FamilyCentreView: View {
                     }
                 }
             }
-            if let note = status.policyNote, !note.isEmpty {
-                SettingsAPIFootnote(text: note)
+            if settings.limitsSetByParent {
+                SettingsAPIFootnote(text: "Your limits are set by your parent.")
             }
+        }
+    }
+
+    private func dateOfBirthSection(store: FamilyCentreStore) -> some View {
+        SettingsGroup(title: "Date of birth") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Text("Add your date of birth so Modula can apply the right safety settings for your age.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Add your date of birth") { showDateOfBirth = true }
+                    .buttonStyle(.modulaPrimary)
+            }
+            .padding(.vertical, ModulaSpacing.xs)
         }
     }
 
@@ -134,16 +155,21 @@ struct FamilyCentreView: View {
             VStack(spacing: 0) {
                 ForEach(store.pendingInvites) { invite in
                     VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                        Text("\(invite.parentHandle) wants to link your account.")
+                        Text("\(invite.parentTitle) wants to link your account.")
                             .font(.headline)
                         Text("Linking lets them see time spent, follows and reports, and set screen-time and quiet-hours limits. They can never read your messages.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        if !invite.parentAgeVerified {
+                            Text("Modula couldn’t verify this parent is 18 or over yet.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                         HStack(spacing: ModulaSpacing.sm) {
                             Button("Accept") {
                                 Task { await store.respondToInvite(linkId: invite.id, accept: true) }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.modulaPrimary)
                             Button("Decline", role: .destructive) {
                                 Task { await store.respondToInvite(linkId: invite.id, accept: false) }
                             }
@@ -160,18 +186,16 @@ struct FamilyCentreView: View {
     private func linkedTeensSection(store: FamilyCentreStore) -> some View {
         SettingsGroup(title: "Linked teens") {
             VStack(spacing: 0) {
-                ForEach(store.linkedTeens) { link in
+                ForEach(store.linkedTeens) { child in
                     SettingsNavigationRow(
-                        title: link.teenTitle,
-                        subtitle: link.status == .active
-                            ? "Linked · tap for the dashboard"
-                            : link.status.title,
+                        title: child.teenTitle,
+                        subtitle: "Age \(child.ageGroup.title) · tap for the dashboard",
                         symbol: "person.crop.circle"
                     ) {
-                        store.selectLink(link)
+                        store.selectChild(child)
                         app.navigation.open(.settings(.family(.dashboard)))
                     }
-                    if link.id != store.linkedTeens.last?.id {
+                    if child.id != store.linkedTeens.last?.id {
                         SettingsDivider()
                     }
                 }
@@ -194,10 +218,88 @@ struct FamilyCentreView: View {
     }
 }
 
+// MARK: - Date of birth (set once)
+
+/// `POST /v1/accounts/me/date-of-birth`. The birthdate is set-once and
+/// immutable — the sheet warns explicitly before submitting, and the
+/// server rejects a second set.
+struct FamilyDateOfBirthView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var birthdate: Date = Calendar.current.date(
+        byAdding: .year, value: -16, to: Date()
+    ) ?? Date()
+    @State private var saving = false
+
+    private var earliest: Date {
+        Calendar.current.date(byAdding: .year, value: -120, to: Date()) ?? Date.distantPast
+    }
+
+    var body: some View {
+        let store = app.familyCentre
+        NavigationStack {
+            SettingsScrollCanvas {
+                SettingsHeroBanner(
+                    title: "Your date of birth",
+                    subtitle: "So Modula can apply the right safety settings for your age.",
+                    symbol: "calendar"
+                )
+                SettingsGroup(title: "Date of birth") {
+                    DatePicker(
+                        "Date of birth",
+                        selection: $birthdate,
+                        in: earliest...Date(),
+                        displayedComponents: .date
+                    )
+                    .datePickerStyle(.graphical)
+                    .disabled(saving)
+                }
+                SettingsGroup(title: "Set once") {
+                    Text("You can only set your date of birth once — you cannot change this later. Make sure it is right before you save.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, ModulaSpacing.xs)
+                }
+                if let error = store.actionError {
+                    Text(error).foregroundStyle(.red).font(.subheadline)
+                }
+                Button {
+                    saving = true
+                    Task {
+                        let saved = await store.setDateOfBirth(birthdate)
+                        saving = false
+                        if saved { dismiss() }
+                    }
+                } label: {
+                    if saving {
+                        ProgressView()
+                    } else {
+                        Text("Save date of birth")
+                    }
+                }
+                .buttonStyle(.modulaPrimary)
+                .disabled(saving)
+                .frame(maxWidth: .infinity)
+                SettingsAPIFootnote(text: "Your date of birth is used only to work out your age group. It is never shown to a linked parent — they only see your age group.")
+            }
+            .modulaSoftScrollEdge()
+            .navigationTitle("Date of birth")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Teen safety settings
 
 struct TeenSafetySettingsView: View {
     @Environment(AppEnvironment.self) private var app
+    @State private var showDateOfBirth = false
 
     var body: some View {
         let store = app.familyCentre
@@ -207,18 +309,23 @@ struct TeenSafetySettingsView: View {
                 subtitle: "Privacy, messaging, content, screen time and quiet hours.",
                 symbol: "shield.checkered"
             )
-            if let status = store.status {
-                privacySection(status: status, store: store)
-                messagingSection(status: status, store: store)
-                contentSection(status: status, store: store)
-                screenTimeSection(status: status, store: store)
-                quietHoursSection(status: status, store: store)
-                ageDefaultsSection(status: status)
+            if let settings = store.settings {
+                if store.age?.dateOfBirthSet == false {
+                    dateOfBirthSection(store: store)
+                }
+                ageSection(settings: settings)
+                if store.limitsSetByParent {
+                    parentSetBanner()
+                }
+                messagingSection(settings: settings, store: store)
+                contentSection(settings: settings, store: store)
+                screenTimeSection(settings: settings, store: store)
+                quietHoursSection(settings: settings, store: store)
                 if let error = store.actionError {
                     Text(error).foregroundStyle(.red).font(.subheadline)
                 }
             } else {
-                if case .failed(let message) = store.statusState {
+                if case .failed(let message) = store.settingsState {
                     SettingsGroup(title: "Couldn’t load") {
                         Text(message).foregroundStyle(.secondary)
                     }
@@ -234,84 +341,114 @@ struct TeenSafetySettingsView: View {
         .navigationTitle("Safety settings")
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
+        .sheet(isPresented: $showDateOfBirth) {
+            FamilyDateOfBirthView()
+        }
     }
 
     // MARK: sections
 
-    private func privacySection(status: TeenSafetyStatus, store: FamilyCentreStore) -> some View {
-        let key = TeenSafetySettingKey.privateByDefault
-        return SettingsGroup(title: "Privacy") {
-            SettingsToggleCard {
-                Toggle("Private account", isOn: Binding(
-                    get: { status.privateByDefault },
-                    set: { newValue in Task { await store.setPrivateByDefault(newValue) } }
-                ))
-                .disabled(store.isLocked(key))
-                if store.savingKey == key { ProgressView().controlSize(.small) }
+    private func dateOfBirthSection(store: FamilyCentreStore) -> some View {
+        SettingsGroup(title: "Date of birth") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Text("Add your date of birth so Modula can apply the right safety settings for your age.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Add your date of birth") { showDateOfBirth = true }
+                    .buttonStyle(.modulaPrimary)
             }
-            lockNote(status: status, key: key)
-            SettingsAPIFootnote(text: "Teen accounts are private by default: only people you approve can follow you and see your posts.")
+            .padding(.vertical, ModulaSpacing.xs)
         }
     }
 
-    private func messagingSection(status: TeenSafetyStatus, store: FamilyCentreStore) -> some View {
-        let key = TeenSafetySettingKey.messaging
-        return SettingsGroup(title: "Messaging") {
+    private func ageSection(settings: TeenSafetySettings) -> some View {
+        SettingsGroup(title: "Your account") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                HStack {
+                    Text("Age group")
+                    Spacer()
+                    Text(settings.ageGroup.title).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text("Privacy")
+                    Spacer()
+                    Text(settings.ageGroup.isTeen ? "Private by default" : "Adult account")
+                        .foregroundStyle(.secondary)
+                }
+                if settings.allowPublicProfile {
+                    HStack {
+                        Text("Public profile")
+                        Spacer()
+                        Text("Allowed by your parent").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .font(.subheadline)
+            .padding(.vertical, ModulaSpacing.xs)
+            SettingsAPIFootnote(text: "Teen accounts are private by default: only people you approve can follow you and see your posts. Under-16 accounts are never public.")
+        }
+    }
+
+    private func parentSetBanner() -> some View {
+        SettingsGroup(title: "Set by your parent") {
+            Text("Your parent set these limits. You can’t change them here — ask them if something needs adjusting.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, ModulaSpacing.xs)
+        }
+    }
+
+    private func messagingSection(settings: TeenSafetySettings, store: FamilyCentreStore) -> some View {
+        SettingsGroup(title: "Messaging") {
             SettingsToggleCard {
                 LabeledContent("Who can message you") {
                     Picker("Who can message you", selection: Binding(
-                        get: { status.messaging },
-                        set: { newValue in Task { await store.setMessaging(newValue) } }
+                        get: { settings.messagingMode },
+                        set: { newValue in Task { await store.setMessagingMode(newValue) } }
                     )) {
-                        ForEach(status.messagingOptions, id: \.self) { option in
+                        ForEach(TeenMessagingMode.allCases, id: \.self) { option in
                             Text(option.title).tag(option)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    .disabled(store.isLocked(key))
+                    .disabled(store.limitsSetByParent)
                 }
-                Text(status.messaging.explainer)
+                Text(settings.messagingMode.explainer)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            lockNote(status: status, key: key)
+            if store.savingKey == "messagingMode" { ProgressView().controlSize(.small) }
         }
     }
 
-    private func contentSection(status: TeenSafetyStatus, store: FamilyCentreStore) -> some View {
-        let key = TeenSafetySettingKey.contentLevel
-        return SettingsGroup(title: "Content") {
+    private func contentSection(settings: TeenSafetySettings, store: FamilyCentreStore) -> some View {
+        SettingsGroup(title: "Content and downloads") {
             SettingsToggleCard {
-                LabeledContent("Sensitive content") {
-                    Picker("Sensitive content", selection: Binding(
-                        get: { status.contentLevel },
-                        set: { newValue in Task { await store.setContentLevel(newValue) } }
-                    )) {
-                        ForEach(TeenContentLevel.allCases, id: \.self) { level in
-                            Text(level.title).tag(level)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .disabled(store.isLocked(key))
-                }
-                Text("Strict hides more sensitive posts and media from your feeds.")
+                Toggle("Limit sensitive content", isOn: Binding(
+                    get: { settings.sensitiveContentLimited },
+                    set: { newValue in Task { await store.setSensitiveContentLimited(newValue) } }
+                ))
+                .disabled(store.limitsSetByParent)
+                Text("Limits how much sensitive content appears in your feeds.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                Toggle("Allow downloads of your videos", isOn: Binding(
+                    get: { settings.downloadsEnabled },
+                    set: { newValue in Task { await store.setDownloadsEnabled(newValue) } }
+                ))
+                .disabled(store.limitsSetByParent)
             }
-            lockNote(status: status, key: key)
         }
     }
 
-    private func screenTimeSection(status: TeenSafetyStatus, store: FamilyCentreStore) -> some View {
-        let key = TeenSafetySettingKey.dailyScreenTimeMinutes
-        let options = screenTimeOptions(status: status)
+    private func screenTimeSection(settings: TeenSafetySettings, store: FamilyCentreStore) -> some View {
+        let options = screenTimeOptions(settings: settings, store: store)
         return SettingsGroup(title: "Screen time") {
             SettingsToggleCard {
                 LabeledContent("Daily limit") {
                     Picker("Daily limit", selection: Binding(
-                        get: { status.dailyScreenTimeMinutes },
+                        get: { Optional(settings.dailyScreenTimeMinutes) },
                         set: { newValue in Task { await store.setDailyScreenTime(minutes: newValue) } }
                     )) {
                         Text("No limit").tag(Optional<Int>.none)
@@ -321,49 +458,33 @@ struct TeenSafetySettingsView: View {
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
-                    .disabled(store.isLocked(key))
+                    .disabled(store.limitsSetByParent)
                 }
                 Text("When the limit is reached, Modula reminds you to take a break.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
-            lockNote(status: status, key: key)
+            if store.savingKey == "dailyScreenTimeMinutes" { ProgressView().controlSize(.small) }
         }
     }
 
-    private func quietHoursSection(status: TeenSafetyStatus, store: FamilyCentreStore) -> some View {
-        let key = TeenSafetySettingKey.quietHours
-        let locked = store.isLocked(key)
+    private func quietHoursSection(settings: TeenSafetySettings, store: FamilyCentreStore) -> some View {
+        let locked = store.limitsSetByParent
         return SettingsGroup(title: "Quiet hours") {
             SettingsToggleCard {
                 Toggle("Quiet hours", isOn: Binding(
-                    get: { status.quietHours?.enabled == true },
-                    set: { newValue in
-                        Task {
-                            if newValue {
-                                // Keep stored start/end when they exist (even if
-                                // quiet hours are currently off); otherwise the
-                                // server default, otherwise 22:00–07:00 to start.
-                                let base = status.quietHours ?? status.quietHoursDefault
-                                    ?? TeenQuietHours(enabled: true, startMinutes: 22 * 60, endMinutes: 7 * 60)
-                                await store.setQuietHours(TeenQuietHours(enabled: true, startMinutes: base.startMinutes, endMinutes: base.endMinutes))
-                            } else {
-                                await store.setQuietHours(nil)
-                            }
-                        }
-                    }
+                    get: { settings.quietHoursEnabled },
+                    set: { newValue in Task { await store.setQuietHoursEnabled(newValue) } }
                 ))
                 .disabled(locked)
-                if let hours = status.quietHours, hours.enabled {
+                if settings.quietHoursEnabled {
                     LabeledContent("Starts") {
                         Picker("Starts", selection: Binding(
-                            get: { hours.startMinutes },
-                            set: { newValue in
-                                Task { await store.setQuietHours(TeenQuietHours(enabled: true, startMinutes: newValue, endMinutes: hours.endMinutes)) }
-                            }
+                            get: { settings.quietHoursStart },
+                            set: { newValue in Task { await store.setQuietHoursStart(hour: newValue) } }
                         )) {
-                            ForEach(FamilyCentreFormatting.clockOptions, id: \.self) { minutes in
-                                Text(FamilyCentreFormatting.clock(minutes)).tag(minutes)
+                            ForEach(FamilyCentreFormatting.hourOptions, id: \.self) { hour in
+                                Text(FamilyCentreFormatting.clockHour(hour)).tag(hour)
                             }
                         }
                         .labelsHidden()
@@ -372,68 +493,47 @@ struct TeenSafetySettingsView: View {
                     }
                     LabeledContent("Ends") {
                         Picker("Ends", selection: Binding(
-                            get: { hours.endMinutes },
-                            set: { newValue in
-                                Task { await store.setQuietHours(TeenQuietHours(enabled: true, startMinutes: hours.startMinutes, endMinutes: newValue)) }
-                            }
+                            get: { settings.quietHoursEnd },
+                            set: { newValue in Task { await store.setQuietHoursEnd(hour: newValue) } }
                         )) {
-                            ForEach(FamilyCentreFormatting.clockOptions, id: \.self) { minutes in
-                                Text(FamilyCentreFormatting.clock(minutes)).tag(minutes)
+                            ForEach(FamilyCentreFormatting.hourOptions, id: \.self) { hour in
+                                Text(FamilyCentreFormatting.clockHour(hour)).tag(hour)
                             }
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .disabled(locked)
                     }
-                    Text("Notifications stay quiet \(hours.display).")
+                    Text("Notifications stay quiet \(settings.quietHours.display).")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    if let timeZone = settings.quietHoursTimeZone, !timeZone.isEmpty {
+                        Text("Time zone: \(timeZone)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if settings.quietHoursActiveNow {
+                        Text("Quiet hours are on right now.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
-            lockNote(status: status, key: key)
-        }
-    }
-
-    private func ageDefaultsSection(status: TeenSafetyStatus) -> some View {
-        SettingsGroup(title: "Set by your age group") {
-            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                ageDefaultRow(title: "Videos in For You", value: status.discoverableInForYou ? "On" : "Off")
-                ageDefaultRow(title: "Others can Duet or Stitch your videos", value: status.allowDuetStitch ? "On" : "Off")
-                ageDefaultRow(title: "Downloads of your videos", value: status.allowDownloads ? "On" : "Off")
-                ageDefaultRow(title: "Push notifications overnight", value: status.pushNotificationsOvernight ? "On" : "Off")
-            }
-            .padding(.vertical, ModulaSpacing.xs)
-            SettingsAPIFootnote(text: "These defaults come with your age group and can’t be loosened from here. Under-16s need a parent’s permission to loosen them.")
         }
     }
 
     // MARK: helpers
 
-    private func ageDefaultRow(title: String, value: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(value).foregroundStyle(.secondary)
+    /// Picker options: the server's default, a neutral list, plus the
+    /// current value when it is not in the list, so the picker never
+    /// loses the stored value.
+    private func screenTimeOptions(settings: TeenSafetySettings, store: FamilyCentreStore) -> [Int] {
+        var options = [30, 60, 90, 120, 180]
+        if let fallback = store.capabilities?.defaultDailyScreenTimeMinutes {
+            options.append(fallback)
         }
-        .font(.subheadline)
-    }
-
-    private func lockNote(status: TeenSafetyStatus, key: String) -> some View {
-        Group {
-            if let reason = status.lockReason(key) {
-                Text(reason).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    /// Picker options: the server's list, plus the current value when it
-    /// is not in the list, so the picker never loses the stored value.
-    private func screenTimeOptions(status: TeenSafetyStatus) -> [Int] {
-        var options = status.screenTimeOptionsMinutes.isEmpty
-            ? [30, 60, 90, 120, 180]
-            : status.screenTimeOptionsMinutes
-        if let current = status.dailyScreenTimeMinutes, !options.contains(current) {
-            options.append(current)
+        if !options.contains(settings.dailyScreenTimeMinutes) {
+            options.append(settings.dailyScreenTimeMinutes)
         }
         return options.sorted()
     }
@@ -464,6 +564,11 @@ struct FamilyLinkTeenView: View {
                 Text("Use the handle they sign in with. You can link more than one teen.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                if let maxParents = store.capabilities?.maxParentsPerTeen {
+                    Text("A teen can link up to \(maxParents) parents.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
             if let sent = store.inviteSentHandle {
                 SettingsGroup(title: "Invite sent") {
@@ -489,7 +594,7 @@ struct FamilyLinkTeenView: View {
                     Text("Send invite")
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.modulaPrimary)
             .disabled(handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             .frame(maxWidth: .infinity)
             SettingsAPIFootnote(text: "Linking never gives you access to your teen’s messages. You’ll see time spent, follows and reports — and you can set screen-time, quiet-hours, messaging and content limits.")
@@ -510,19 +615,19 @@ struct FamilyDashboardView: View {
     var body: some View {
         let store = app.familyCentre
         SettingsScrollCanvas {
-            if let link = store.selectedLink {
+            if let child = store.selectedChild {
                 SettingsHeroBanner(
-                    title: link.teenTitle,
-                    subtitle: "Parent dashboard · linked \(FamilyCentreFormatting.day(link.createdAt))",
+                    title: child.teenTitle,
+                    subtitle: "Parent dashboard · linked \(FamilyCentreFormatting.day(child.linkedSince))",
                     symbol: "chart.bar"
                 )
-                if let dashboard = store.dashboard, dashboard.linkId == link.id {
-                    dashboardContent(dashboard: dashboard, link: link, store: store)
-                } else if case .failed(let message) = store.dashboardState {
+                if let summary = store.summary, summary.teen.actorId == child.teen.actorId {
+                    dashboardContent(summary: summary, child: child, store: store)
+                } else if case .failed(let message) = store.summaryState {
                     SettingsGroup(title: "Couldn’t load") {
                         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             Text(message).foregroundStyle(.secondary)
-                            Button("Try again") { Task { await store.loadDashboard(linkId: link.id) } }
+                            Button("Try again") { Task { await store.loadSummary(teenActorId: child.teen.actorId) } }
                         }
                         .padding(.vertical, ModulaSpacing.xs)
                     }
@@ -582,7 +687,7 @@ struct FamilyDashboardView: View {
         .navigationTitle("Parent dashboard")
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if let link = store.selectedLink { await store.loadDashboard(linkId: link.id) }
+            if let child = store.selectedChild { await store.loadSummary(teenActorId: child.teen.actorId) }
         }
         .confirmationDialog(
             "Unlink this teen?",
@@ -591,7 +696,7 @@ struct FamilyDashboardView: View {
             Button("Unlink", role: .destructive) {
                 if let link = store.selectedLink {
                     Task {
-                        await store.unlink(linkId: link.id)
+                        await store.revokeLink(linkId: link.id)
                         app.navigation.open(.settings(.family(.root)))
                     }
                 }
@@ -601,71 +706,51 @@ struct FamilyDashboardView: View {
             Text("You’ll stop seeing their dashboard and won’t be able to set their limits. They can still use Modula.")
         }
         .sheet(isPresented: $showReportSheet) {
-            if let link = store.selectedLink {
-                FamilyReportSheet(link: link)
+            if let child = store.selectedChild {
+                FamilyReportSheet(child: child)
             }
         }
     }
 
     // MARK: content
 
-    private func dashboardContent(dashboard: FamilyDashboard, link: FamilyLink, store: FamilyCentreStore) -> some View {
+    private func dashboardContent(summary: FamilyChildSummary, child: FamilyChild, store: FamilyCentreStore) -> some View {
         Group {
-            SettingsGroup(title: "Time spent") {
+            SettingsGroup(title: "Time spent · This week") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    Picker("Period", selection: Binding(
-                        get: { store.dashboardDays },
-                        set: { newValue in Task { await store.loadDashboard(linkId: link.id, days: newValue) } }
-                    )) {
-                        Text("Last 7 days").tag(7)
-                        Text("Last 30 days").tag(30)
-                    }
-                    .pickerStyle(.segmented)
                     LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                         SettingsFeatureTile(
-                            title: "Total",
-                            detail: FamilyCentreFormatting.minutes(dashboard.timeSpentTotalMinutes),
+                            title: "Today",
+                            detail: FamilyCentreFormatting.minutes(summary.screenTime.todayMinutes),
                             symbol: "hourglass",
                             tint: app.appearance.liveAccent
                         )
                         SettingsFeatureTile(
-                            title: "Daily average",
-                            detail: FamilyCentreFormatting.minutes(dashboard.timeSpentDailyAverageMinutes),
+                            title: "This week",
+                            detail: FamilyCentreFormatting.minutes(summary.screenTime.weekMinutes),
                             symbol: "chart.bar",
                             tint: app.appearance.liveAccent
                         )
                     }
-                    if dashboard.timeSpentBySurface.isEmpty {
-                        Text("No time broken down by area yet.")
+                    Text("Daily limit: \(FamilyCentreFormatting.minutes(summary.screenTime.dailyLimitMinutes)).")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Text("Quiet hours \(summary.screenTime.quietHours.display)\(summary.screenTime.quietHoursActiveNow ? " — on right now" : "").")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            SettingsGroup(title: "Follows") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    Text("Following \(summary.followingCount) · Followers \(summary.followersCount)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if summary.recentFollows.isEmpty {
+                        Text("No new follows this week.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(dashboard.timeSpentBySurface, id: \.surface) { surface in
-                            HStack {
-                                Text(surface.title)
-                                Spacer()
-                                Text(FamilyCentreFormatting.minutes(surface.minutes))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .font(.subheadline)
-                        }
-                    }
-                    if let limit = link.dailyScreenTimeMinutes {
-                        Text("Daily limit: \(FamilyCentreFormatting.minutes(limit)).")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            SettingsGroup(title: "Follows (\(dashboard.followsCount))") {
-                if dashboard.recentFollows.isEmpty {
-                    Text("No new follows in this period.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, ModulaSpacing.xs)
-                } else {
-                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                        ForEach(dashboard.recentFollows, id: \.handle) { follow in
+                        ForEach(summary.recentFollows, id: \.handle) { follow in
                             HStack {
                                 Text(follow.title)
                                 Spacer()
@@ -675,36 +760,70 @@ struct FamilyDashboardView: View {
                             .font(.subheadline)
                         }
                     }
-                    .padding(.vertical, ModulaSpacing.xs)
                 }
+                .padding(.vertical, ModulaSpacing.xs)
             }
-            SettingsGroup(title: "Reports (\(dashboard.reportsCount))") {
-                if dashboard.recentReports.isEmpty {
-                    Text("No reports in this period.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, ModulaSpacing.xs)
-                } else {
-                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                        ForEach(dashboard.recentReports, id: \.id) { report in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(report.category)
-                                    Text(FamilyCentreFormatting.day(report.createdAt))
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(report.statusTitle)
-                                    .foregroundStyle(.secondary)
-                            }
+            SettingsGroup(title: "Reports") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    reportBucketSection(title: "Filed by your teen", bucket: summary.reportsFiledByTeen)
+                    reportBucketSection(title: "Filed against your teen", bucket: summary.reportsFiledAgainstTeen)
+                    reportBucketSection(title: "Filed on their behalf", bucket: summary.reportsFiledOnBehalf)
+                }
+                .padding(.vertical, ModulaSpacing.xs)
+            }
+            SettingsGroup(title: "Their settings") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    settingsRow(title: "Messaging", value: summary.settings.messagingMode.title)
+                    settingsRow(title: "Sensitive content", value: summary.settings.sensitiveContentLimited ? "Limited" : "Not limited")
+                    settingsRow(title: "Downloads", value: summary.settings.downloadsEnabled ? "On" : "Off")
+                    settingsRow(title: "Daily limit", value: FamilyCentreFormatting.minutes(summary.settings.dailyScreenTimeMinutes))
+                    settingsRow(title: "Quiet hours", value: summary.settings.quietHours.display)
+                    if summary.settings.limitsSetByParent {
+                        Text("Limits set by you.")
                             .font(.subheadline)
-                        }
+                            .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, ModulaSpacing.xs)
+                }
+                .padding(.vertical, ModulaSpacing.xs)
+            }
+        }
+    }
+
+    private func reportBucketSection(title: String, bucket: FamilyReportBucket) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Text("\(title) (\(bucket.count))")
+                .font(.subheadline)
+                .fontWeight(.semibold)
+            if bucket.recent.isEmpty {
+                Text("None.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(bucket.recent, id: \.id) { report in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(report.category)
+                            Text(FamilyCentreFormatting.day(report.createdAt))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(report.statusTitle)
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
                 }
             }
         }
+    }
+
+    private func settingsRow(title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value).foregroundStyle(.secondary)
+        }
+        .font(.subheadline)
     }
 }
 
@@ -716,8 +835,8 @@ struct FamilyLimitsEditorView: View {
     var body: some View {
         let store = app.familyCentre
         SettingsScrollCanvas {
-            if let link = store.selectedLink {
-                limitsContent(link: link, store: store)
+            if let child = store.selectedChild {
+                limitsContent(child: child, store: store)
             } else {
                 SettingsHeroBanner(
                     title: "Limits",
@@ -739,10 +858,12 @@ struct FamilyLimitsEditorView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func limitsContent(link: FamilyLink, store: FamilyCentreStore) -> some View {
-        Group {
+    private func limitsContent(child: FamilyChild, store: FamilyCentreStore) -> some View {
+        let settings = child.settings
+        let teenActorId = child.teen.actorId
+        return Group {
             SettingsHeroBanner(
-                title: "Limits for \(link.teenTitle)",
+                title: "Limits for \(child.teenTitle)",
                 subtitle: "Changes apply to their account on all their devices.",
                 symbol: "slider.horizontal.3"
             )
@@ -750,13 +871,13 @@ struct FamilyLimitsEditorView: View {
                 SettingsToggleCard {
                     LabeledContent("Daily limit") {
                         Picker("Daily limit", selection: Binding(
-                            get: { link.dailyScreenTimeMinutes },
+                            get: { Optional(settings.dailyScreenTimeMinutes) },
                             set: { newValue in
-                                Task { await store.updateLimits(linkId: link.id, patch: FamilyLimitsPatch(dailyScreenTimeMinutes: .some(newValue))) }
+                                Task { await store.updateLimits(teenActorId: teenActorId, patch: TeenSafetySettingsPatch(dailyScreenTimeMinutes: .some(newValue))) }
                             }
                         )) {
                             Text("No limit").tag(Optional<Int>.none)
-                            ForEach(limitOptions(link: link), id: \.self) { minutes in
+                            ForEach(limitOptions(child: child, store: store), id: \.self) { minutes in
                                 Text(FamilyCentreFormatting.minutes(minutes)).tag(Optional(minutes))
                             }
                         }
@@ -771,31 +892,21 @@ struct FamilyLimitsEditorView: View {
             SettingsGroup(title: "Quiet hours") {
                 SettingsToggleCard {
                     Toggle("Quiet hours", isOn: Binding(
-                        get: { link.quietHours?.enabled == true },
+                        get: { settings.quietHoursEnabled },
                         set: { newValue in
-                            Task {
-                                if newValue {
-                                    // Keep stored start/end when they exist (even if
-                                    // quiet hours are currently off); otherwise
-                                    // 22:00–07:00 to start.
-                                    let base = link.quietHours ?? TeenQuietHours(enabled: true, startMinutes: 22 * 60, endMinutes: 7 * 60)
-                                    await store.updateLimits(linkId: link.id, patch: FamilyLimitsPatch(quietHours: .some(TeenQuietHours(enabled: true, startMinutes: base.startMinutes, endMinutes: base.endMinutes))))
-                                } else {
-                                    await store.updateLimits(linkId: link.id, patch: FamilyLimitsPatch(quietHours: .some(nil)))
-                                }
-                            }
+                            Task { await store.updateLimits(teenActorId: teenActorId, patch: TeenSafetySettingsPatch(quietHoursEnabled: newValue)) }
                         }
                     ))
-                    if let hours = link.quietHours, hours.enabled {
+                    if settings.quietHoursEnabled {
                         LabeledContent("Starts") {
                             Picker("Starts", selection: Binding(
-                                get: { hours.startMinutes },
+                                get: { settings.quietHoursStart },
                                 set: { newValue in
-                                    Task { await store.updateLimits(linkId: link.id, patch: FamilyLimitsPatch(quietHours: .some(TeenQuietHours(enabled: true, startMinutes: newValue, endMinutes: hours.endMinutes)))) }
+                                    Task { await store.updateLimits(teenActorId: teenActorId, patch: TeenSafetySettingsPatch(quietHoursStart: newValue)) }
                                 }
                             )) {
-                                ForEach(FamilyCentreFormatting.clockOptions, id: \.self) { minutes in
-                                    Text(FamilyCentreFormatting.clock(minutes)).tag(minutes)
+                                ForEach(FamilyCentreFormatting.hourOptions, id: \.self) { hour in
+                                    Text(FamilyCentreFormatting.clockHour(hour)).tag(hour)
                                 }
                             }
                             .labelsHidden()
@@ -803,21 +914,26 @@ struct FamilyLimitsEditorView: View {
                         }
                         LabeledContent("Ends") {
                             Picker("Ends", selection: Binding(
-                                get: { hours.endMinutes },
+                                get: { settings.quietHoursEnd },
                                 set: { newValue in
-                                    Task { await store.updateLimits(linkId: link.id, patch: FamilyLimitsPatch(quietHours: .some(TeenQuietHours(enabled: true, startMinutes: hours.startMinutes, endMinutes: newValue)))) }
+                                    Task { await store.updateLimits(teenActorId: teenActorId, patch: TeenSafetySettingsPatch(quietHoursEnd: newValue)) }
                                 }
                             )) {
-                                ForEach(FamilyCentreFormatting.clockOptions, id: \.self) { minutes in
-                                    Text(FamilyCentreFormatting.clock(minutes)).tag(minutes)
+                                ForEach(FamilyCentreFormatting.hourOptions, id: \.self) { hour in
+                                    Text(FamilyCentreFormatting.clockHour(hour)).tag(hour)
                                 }
                             }
                             .labelsHidden()
                             .pickerStyle(.menu)
                         }
-                        Text("Notifications stay quiet \(hours.display).")
+                        Text("Notifications stay quiet \(settings.quietHours.display).")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                        if let timeZone = settings.quietHoursTimeZone, !timeZone.isEmpty {
+                            Text("Time zone: \(timeZone)")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -825,12 +941,12 @@ struct FamilyLimitsEditorView: View {
                 SettingsToggleCard {
                     LabeledContent("Who can message them") {
                         Picker("Who can message them", selection: Binding(
-                            get: { link.messaging ?? .friends },
+                            get: { settings.messagingMode },
                             set: { newValue in
-                                Task { await store.updateLimits(linkId: link.id, patch: FamilyLimitsPatch(messaging: newValue)) }
+                                Task { await store.updateLimits(teenActorId: teenActorId, patch: TeenSafetySettingsPatch(messagingMode: newValue)) }
                             }
                         )) {
-                            ForEach(link.messagingOptions, id: \.self) { option in
+                            ForEach(TeenMessagingMode.allCases, id: \.self) { option in
                                 Text(option.title).tag(option)
                             }
                         }
@@ -838,18 +954,37 @@ struct FamilyLimitsEditorView: View {
                         .pickerStyle(.menu)
                     }
                     LabeledContent("Sensitive content") {
-                        Picker("Sensitive content", selection: Binding(
-                            get: { link.contentLevel ?? .strict },
+                        Toggle("Limit sensitive content", isOn: Binding(
+                            get: { settings.sensitiveContentLimited },
                             set: { newValue in
-                                Task { await store.updateLimits(linkId: link.id, patch: FamilyLimitsPatch(contentLevel: newValue)) }
+                                Task { await store.updateLimits(teenActorId: teenActorId, patch: TeenSafetySettingsPatch(sensitiveContentLimited: newValue)) }
                             }
-                        )) {
-                            ForEach(TeenContentLevel.allCases, id: \.self) { level in
-                                Text(level.title).tag(level)
+                        ))
+                    }
+                    LabeledContent("Downloads") {
+                        Toggle("Allow downloads", isOn: Binding(
+                            get: { settings.downloadsEnabled },
+                            set: { newValue in
+                                Task { await store.updateLimits(teenActorId: teenActorId, patch: TeenSafetySettingsPatch(downloadsEnabled: newValue)) }
                             }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
+                        ))
+                    }
+                }
+            }
+            // The grant toggle is shown ONLY for 16–17 teens. Under-16
+            // accounts are never public, so it is hidden, not disabled.
+            if child.ageGroup == .teen {
+                SettingsGroup(title: "Public profile") {
+                    SettingsToggleCard {
+                        Toggle("Allow a public profile", isOn: Binding(
+                            get: { settings.allowPublicProfile },
+                            set: { newValue in
+                                Task { await store.setAllowPublicProfile(teenActorId: teenActorId, allowed: newValue) }
+                            }
+                        ))
+                        Text("With your permission, their profile can be public. Taking it away flips a public profile back to followers-only.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -860,12 +995,13 @@ struct FamilyLimitsEditorView: View {
         }
     }
 
-    private func limitOptions(link: FamilyLink) -> [Int] {
-        var options = link.screenTimeOptionsMinutes.isEmpty
-            ? [30, 60, 90, 120, 180]
-            : link.screenTimeOptionsMinutes
-        if let current = link.dailyScreenTimeMinutes, !options.contains(current) {
-            options.append(current)
+    private func limitOptions(child: FamilyChild, store: FamilyCentreStore) -> [Int] {
+        var options = [30, 60, 90, 120, 180]
+        if let fallback = store.capabilities?.defaultDailyScreenTimeMinutes {
+            options.append(fallback)
+        }
+        if !options.contains(child.settings.dailyScreenTimeMinutes) {
+            options.append(child.settings.dailyScreenTimeMinutes)
         }
         return options.sorted()
     }
@@ -876,7 +1012,7 @@ struct FamilyLimitsEditorView: View {
 struct FamilyReportSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
-    let link: FamilyLink
+    let child: FamilyChild
 
     @State private var category = FamilyReportDraft.categories[0]
     @State private var details = ""
@@ -893,15 +1029,20 @@ struct FamilyReportSheet: View {
                             Text(item).tag(item)
                         }
                     }
-                    TextField("Account or post involved (optional)", text: $targetHandle)
+                    TextField("Account involved (required)", text: $targetHandle)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("What happened? (optional)", text: $details, axis: .vertical)
                         .lineLimit(3...6)
                 } header: {
-                    Text("Report for \(link.teenTitle)")
+                    Text("Report for \(child.teenTitle)")
                 } footer: {
-                    Text("You’re reporting on your teen’s behalf. The safety team reviews it the same way as a report from the teen.")
+                    Text("You’re reporting on your teen’s behalf. The account you name is looked up first, so the report files against a real account — never just a handle. The safety team reviews it the same way as a report from the teen.")
+                }
+                if let error = app.familyCentre.actionError, !sent {
+                    Section {
+                        Text(error).foregroundStyle(.red)
+                    }
                 }
                 if sent {
                     Section {
@@ -923,17 +1064,17 @@ struct FamilyReportSheet: View {
                         } else {
                             sending = true
                             Task {
-                                let draft = FamilyReportDraft(
-                                    category: category,
-                                    details: details,
-                                    targetHandle: targetHandle.isEmpty ? nil : targetHandle
+                                sent = await app.familyCentre.reportOnBehalf(
+                                    teenActorId: child.teen.actorId,
+                                    targetHandle: targetHandle,
+                                    categoryLabel: category,
+                                    details: details
                                 )
-                                sent = await app.familyCentre.reportOnBehalf(linkId: link.id, draft: draft)
                                 sending = false
                             }
                         }
                     }
-                    .disabled(sending)
+                    .disabled(sending || (!sent && targetHandle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
             }
         }
