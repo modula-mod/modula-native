@@ -2,189 +2,241 @@ import Foundation
 
 // MARK: - Creator monetisation (P2)
 //
-// Client contract for the P2 server routes (FEATURES.md section 12, P2;
-// server migration 142, built in parallel by the server agent). The routes
-// did not exist when this client was written, so every call degrades
-// honestly: a 404 from the server means "monetisation isn't live yet" and
-// the UI hides the Subscribe / Tip / Gift affordances instead of faking
-// success. See `MonetisationAvailability.isNotLive`.
+// Client contract for the P2 server routes (server migration 142, PR #367).
+// The server is the money authority: amounts are integer minor units, tiers
+// are fixed server config, and every payment returns a Stripe clientSecret
+// the app confirms with the Stripe SDK (PaymentSheet). The app never touches
+// Stripe directly and holds no payment keys of its own. When the P2 routes
+// are not live yet the server 404s and the UI hides the Subscribe / Tip /
+// Gift affordances instead of faking success. See
+// `MonetisationAvailability.isNotLive`.
 //
-// Contract assumptions (flagged for Andrei and for the server agent):
-//  A1  Amounts are integer minor units (pence/cents) with an ISO currency
-//      code. Subscription bands follow the FEATURES section 12 model,
-//      $0.99-$99.99 a month; the client validates 99...9999 minor units
-//      per tier. The server is the authority on the final price.
-//  A2  Stripe is the payment provider (coordinator decision, 23:31),
-//      behind a server-side abstraction. The app never touches Stripe
-//      directly: a subscribe / tip / gift call either completes on the
-//      server or returns a `checkoutUrl`, which the app opens in the
-//      in-app browser. No payment keys live in the app.
-//  A3  Tips and gifts are money movement, so every send carries an
-//      Idempotency-Key: a retry can never double-charge.
-//  A4  Premium tiers / membership are flag-gated off in production
-//      (`config.premium.enabled`). Creator monetisation is independent of
-//      that flag and is gated only by these P2 routes existing.
-//  A5  The server enforces eligibility (age, payouts, provider account).
-//      The client shows the server's error text, never a local guess.
-//  A6  Payouts reuse the existing ledger (`GET /v1/creator/payouts`);
-//      the dashboard links there. There is no new withdraw action in
-//      the app: payout threshold and schedule are server decisions
-//      (open, P2-2 in the audit).
+// What the server does NOT provide (so the client does not ask for it):
+//  - No per-creator probe: there is no GET /v1/creators/{handle}/monetisation.
+//    Tiers are fixed config, identical for every creator, so the fan reads
+//    them from GET /v1/creator/monetisation (the signed-in user's status).
+//    Whether a creator has monetisation enabled is enforced by the server at
+//    action time (CONFLICT "This creator has not enabled monetisation yet").
+//  - No tier create / edit / pause routes: tiers are fixed server config.
+//  - No earnings breakdown, recent activity or subscriber counts on the
+//    status DTO: the dashboard shows balances, tiers and subscribers only;
+//    earnings detail lives in the payouts ledger.
+//  - No GET /v1/me/subscriptions: the fan's own subscriptions come from
+//    GET /v1/creator/subscriptions (fan perspective, with creatorHandle).
+//  - No publishable key in the status DTO yet: the Stripe SDK needs one to
+//    confirm a payment, so the presenter reads the optional
+//    `publishableKey` field when the server sends it and says so plainly
+//    while it does not. See `StripePaymentPresenter`.
 
-/// A creator's monthly subscription tier.
+/// A creator's monthly subscription tier. Fixed server config: the server
+/// sends the same tiers for every creator, and there is no create, edit or
+/// pause route.
 struct CreatorSubscriptionTier: Decodable, Sendable, Equatable, Identifiable {
     let id: String
     let name: String
     let priceMinor: Int
     let currency: String
-    let description: String?
     let perks: [String]
-    let subscriberCount: Int?
-    let active: Bool?
 
-    var isActive: Bool { active ?? true }
     var formattedPrice: String { SettingsMoney.format(minor: priceMinor, currency: currency) }
 }
 
-/// What a viewer can do for one creator, plus the creator's tiers.
-/// Returned by `GET /v1/creators/{handle}/monetisation`. One probe drives
-/// the Subscribe / Tip / Gift buttons on a profile and on a post.
-struct CreatorMonetisationState: Decodable, Sendable, Equatable {
-    let subscriptionsEnabled: Bool
-    let tipsEnabled: Bool
-    let giftsEnabled: Bool
+/// The signed-in user's creator status (`GET /v1/creator/monetisation`).
+/// This is also where the fan reads the fixed tiers: they are identical for
+/// every creator.
+struct MonetisationStatus: Decodable, Sendable, Equatable {
+    let monetisationEnabled: Bool
+    let provider: String
+    let providerConfigured: Bool
+    let payoutsEnabled: Bool
+    let payoutsReason: String?
+    let creatorEnabled: Bool
+    let payoutAccountConnected: Bool
     let currency: String
+    let creatorShare: Double
+    let tipPlatformFee: Double
+    let payoutThresholdMinor: Int
     let tiers: [CreatorSubscriptionTier]
-    let viewerSubscription: ViewerSubscription?
+    let balances: [MonetisationBalance]
+    /// Stripe publishable key for the SDK, when the server sends one.
+    /// Absent until the server exposes it; payments cannot be confirmed
+    /// in-app without it.
+    let publishableKey: String?
 
-    var activeTiers: [CreatorSubscriptionTier] { tiers.filter(\.isActive) }
+    enum CodingKeys: String, CodingKey {
+        case monetisationEnabled, provider, providerConfigured, payoutsEnabled, payoutsReason
+        case creatorEnabled, payoutAccountConnected, currency, creatorShare, tipPlatformFee
+        case payoutThresholdMinor, tiers, balances, publishableKey
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        monetisationEnabled = try container.decode(Bool.self, forKey: .monetisationEnabled)
+        provider = try container.decode(String.self, forKey: .provider)
+        providerConfigured = try container.decode(Bool.self, forKey: .providerConfigured)
+        payoutsEnabled = try container.decode(Bool.self, forKey: .payoutsEnabled)
+        payoutsReason = try container.decodeIfPresent(String.self, forKey: .payoutsReason)
+        creatorEnabled = try container.decode(Bool.self, forKey: .creatorEnabled)
+        payoutAccountConnected = try container.decode(Bool.self, forKey: .payoutAccountConnected)
+        currency = try container.decode(String.self, forKey: .currency)
+        creatorShare = try container.decode(Double.self, forKey: .creatorShare)
+        tipPlatformFee = try container.decode(Double.self, forKey: .tipPlatformFee)
+        payoutThresholdMinor = try container.decode(Int.self, forKey: .payoutThresholdMinor)
+        tiers = try container.decode([CreatorSubscriptionTier].self, forKey: .tiers)
+        balances = try container.decode([MonetisationBalance].self, forKey: .balances)
+        publishableKey = try container.decodeIfPresent(String.self, forKey: .publishableKey)
+    }
 }
 
-/// The signed-in viewer's subscription to one creator, when there is one.
-struct ViewerSubscription: Decodable, Sendable, Equatable {
-    let tierId: String
-    let tierName: String
-    let priceMinor: Int
+/// One ledger balance on the creator status (the withdrawable balance).
+struct MonetisationBalance: Decodable, Sendable, Equatable {
     let currency: String
-    let renewsAt: String?
-    let status: String
+    let amountMinor: Int
 
-    var formattedPrice: String { SettingsMoney.format(minor: priceMinor, currency: currency) }
+    var formattedAmount: String { SettingsMoney.format(minor: amountMinor, currency: currency) }
 }
 
-/// One gift from the catalogue (`GET /v1/gifts`).
+/// What enabling creator monetisation returns
+/// (`POST /v1/creator/monetisation/enable`).
+struct CreatorEnablement: Decodable, Sendable, Equatable {
+    let enabled: Bool
+    let payoutAccountConnected: Bool
+}
+
+/// One subscription, as the server returns it
+/// (`GET /v1/creator/subscriptions` from the fan side, and
+/// `GET /v1/creator/subscribers` from the creator side). The fan side
+/// carries `creatorHandle`; the creator side carries `fanHandle`.
+struct CreatorSubscription: Decodable, Sendable, Equatable, Identifiable {
+    let subscriptionId: String
+    let fanAccountId: String
+    let creatorAccountId: String
+    let tierId: String
+    let status: String
+    let provider: String
+    let providerReference: String?
+    let currentPeriodStart: String?
+    let currentPeriodEnd: String?
+    let cancelAtPeriodEnd: Bool
+    let createdAt: String
+    let updatedAt: String
+    let creatorHandle: String?
+    let fanHandle: String?
+
+    var id: String { subscriptionId }
+
+    /// Live statuses, matching the server's LIVE_SUBSCRIPTION_STATUSES.
+    var isLive: Bool {
+        status == "pending_payment" || status == "active" || status == "cancelling" || status == "past_due"
+    }
+
+    var renewsDate: Date? {
+        guard let currentPeriodEnd else { return nil }
+        return SettingsISODate.parse(currentPeriodEnd)
+    }
+}
+
+struct CreatorSubscriptionsResponse: Decodable, Sendable, Equatable {
+    let items: [CreatorSubscription]
+}
+
+/// One tip, as the server returns it.
+struct Tip: Decodable, Sendable, Equatable {
+    let tipId: String
+    let creatorAccountId: String
+    let senderAccountId: String
+    let amountMinor: Int
+    let currency: String
+    let message: String?
+    let status: String
+    let provider: String
+    let providerReference: String?
+    let createdAt: String
+    let updatedAt: String
+}
+
+/// One sent gift, as the server returns it.
+struct SentGift: Decodable, Sendable, Equatable {
+    let giftId: String
+    let creatorAccountId: String
+    let senderAccountId: String
+    let catalogueGiftId: String
+    let targetKind: String
+    let targetId: String
+    let quantity: Int
+    let amountMinor: Int
+    let currency: String
+    let status: String
+    let provider: String
+    let providerReference: String?
+    let createdAt: String
+    let updatedAt: String
+}
+
+/// What a subscribe call returns: the subscription plus the Stripe
+/// clientSecret for the first invoice's payment (null when no payment is
+/// needed). The app confirms a non-null clientSecret with the Stripe SDK.
+struct SubscriptionPayment: Decodable, Sendable, Equatable {
+    let subscription: CreatorSubscription
+    let clientSecret: String?
+    let provider: String
+
+    var needsConfirmation: Bool { clientSecret != nil }
+}
+
+/// What a tip call returns, same shape as a subscribe.
+struct TipPayment: Decodable, Sendable, Equatable {
+    let tip: Tip
+    let clientSecret: String?
+    let provider: String
+
+    var needsConfirmation: Bool { clientSecret != nil }
+}
+
+/// What a gift call returns, same shape as a subscribe.
+struct GiftPayment: Decodable, Sendable, Equatable {
+    let gift: SentGift
+    let clientSecret: String?
+    let provider: String
+
+    var needsConfirmation: Bool { clientSecret != nil }
+}
+
+/// One gift from the catalogue (`GET /v1/gifts`). The server sends no
+/// artwork symbol and no description: the cell renders a fixed gift symbol.
 struct GiftCatalogueItem: Decodable, Sendable, Equatable, Identifiable {
-    let id: String
+    let giftId: String
+    let code: String
     let name: String
     let priceMinor: Int
     let currency: String
-    /// SF Symbol name for the gift artwork. The server sends a symbol such
-    /// as "rose" or "gift.fill"; the client falls back to "gift" for any
-    /// unknown value rather than showing nothing.
-    let symbol: String?
-    let description: String?
 
-    var displaySymbol: String {
-        guard let symbol, !symbol.isEmpty else { return "gift" }
-        return symbol
-    }
+    var id: String { giftId }
 
     var formattedPrice: String { SettingsMoney.format(minor: priceMinor, currency: currency) }
 }
 
 struct GiftCatalogueResponse: Decodable, Sendable, Equatable {
-    let items: [GiftCatalogueItem]
-}
-
-/// What a subscribe / tip / gift call returns. Either the payment
-/// completed on the server (`status == "active"` / `"completed"`) or the
-/// fan must finish it in the provider checkout (`checkoutUrl` set).
-struct MonetisationCheckout: Decodable, Sendable, Equatable {
-    let status: String
-    let checkoutUrl: String?
-    let subscriptionId: String?
-    let tipId: String?
-    let giftId: String?
-
-    var needsCheckout: Bool {
-        status == "checkout_required" && checkoutUrl != nil
-    }
-}
-
-/// One entry in the creator's earnings activity.
-struct MonetisationEvent: Decodable, Sendable, Equatable, Identifiable {
-    let id: String
-    /// "subscription", "tip", "gift", "payout" or "fee".
-    let kind: String
-    let amountMinor: Int
     let currency: String
-    let description: String
-    let occurredAt: String
-    let actorHandle: String?
-
-    var formattedAmount: String { SettingsMoney.format(minor: amountMinor, currency: currency) }
+    let gifts: [GiftCatalogueItem]
 }
 
-/// The creator dashboard summary (`GET /v1/creator/monetisation`).
-struct MonetisationSummary: Decodable, Sendable, Equatable {
-    let currency: String
-    let subscriptionEarningsMinor: Int
-    let tipEarningsMinor: Int
-    let giftEarningsMinor: Int
-    let grossMinor: Int
-    let netMinor: Int
-    let payoutBalanceMinor: Int
-    let subscriberCount: Int
-    let activeSubscriptionCount: Int
-    let recent: [MonetisationEvent]
-    let tiers: [CreatorSubscriptionTier]
+/// Tip amount rules, mirroring the server's single-payment bounds. The
+/// server stays the authority; this only fails fast with a clear message.
+enum MonetisationTipRules {
+    /// Server minimum single payment, in minor units.
+    static let minimumMinor = 50
 
-    var formattedNet: String { SettingsMoney.format(minor: netMinor, currency: currency) }
-    var formattedPayoutBalance: String { SettingsMoney.format(minor: payoutBalanceMinor, currency: currency) }
-}
-
-/// One subscriber on the creator dashboard (`GET /v1/creator/subscribers`).
-struct CreatorSubscriber: Decodable, Sendable, Equatable, Identifiable {
-    let id: String
-    let handle: String
-    let displayName: String
-    let avatarUrl: String?
-    let tierId: String
-    let tierName: String
-    let since: String
-    let renewsAt: String?
-}
-
-struct CreatorSubscribersResponse: Decodable, Sendable, Equatable {
-    let items: [CreatorSubscriber]
-}
-
-/// One of the signed-in user's own subscriptions (`GET /v1/me/subscriptions`).
-struct MySubscription: Decodable, Sendable, Equatable, Identifiable {
-    let id: String
-    let creatorHandle: String
-    let creatorDisplayName: String
-    let tierId: String
-    let tierName: String
-    let priceMinor: Int
-    let currency: String
-    let renewsAt: String?
-    let status: String
-
-    var formattedPrice: String { SettingsMoney.format(minor: priceMinor, currency: currency) }
-}
-
-struct MySubscriptionsResponse: Decodable, Sendable, Equatable {
-    let subscriptions: [MySubscription]
+    static func isValidAmount(_ minor: Int) -> Bool { minor >= minimumMinor }
 }
 
 /// Maps a failed monetisation request to what the UI may honestly say.
 enum MonetisationAvailability {
     /// True when the server has no such route yet (P2 not deployed). The
     /// UI treats this as "not live yet", not as an error to retry loudly.
-    /// A 404 can also mean an unknown handle, but every probe here is for
-    /// a handle that already resolved to a real profile or post, so a
-    /// route 404 is the plausible reading.
+    /// A 404 can also mean an unknown handle, but every call here is for a
+    /// route or a handle that already resolved, so a route 404 is the
+    /// plausible reading.
     nonisolated static func isNotLive(_ error: Error) -> Bool {
         if case APIError.rejected(404, _) = error { return true }
         return false

@@ -2,21 +2,23 @@ import SwiftUI
 
 // MARK: - Creator dashboard (P2)
 //
-// The creator's home for monetisation: earnings, subscribers, tiers and
-// recent activity. Reached from Settings → Monetisation → Creator
-// dashboard, and from your own profile. Payouts reuse the existing ledger
-// (`GET /v1/creator/payouts`); this view links there instead of duplicating
-// it. When the P2 routes are not live yet the view says so plainly.
+// The creator's home for monetisation: status, balances, tiers and
+// subscribers. Reached from Settings → Monetisation → Creator dashboard,
+// and from your own profile. Tiers are fixed server config, so the tiers
+// section is read-only: there is no create, edit or pause. Earnings detail
+// lives in the payouts ledger (`GET /v1/creator/payouts`); this view links
+// there instead of duplicating it. When the P2 routes are not live yet the
+// view says so plainly.
 
 struct CreatorDashboardView: View {
     @Environment(AppEnvironment.self) private var app
-    @State private var summary: MonetisationSummary?
-    @State private var subscribers: [CreatorSubscriber]?
-    @State private var mySubscriptions: [MySubscription]?
+    @State private var status: MonetisationStatus?
+    @State private var subscribers: [CreatorSubscription]?
+    @State private var mySubscriptions: [CreatorSubscription]?
     @State private var error: String?
     @State private var notLive = false
-    @State private var tierDraft: TierDraft?
-    @State private var cancellingHandle: String?
+    @State private var isEnabling = false
+    @State private var cancellingSubscription: CreatorSubscription?
 
     private var service: MonetisationService { MonetisationService(client: app.client) }
 
@@ -34,8 +36,8 @@ struct CreatorDashboardView: View {
                     symbol: "heart.circle"
                 )
                 payoutsLink
-            } else if let summary {
-                dashboardContent(summary)
+            } else if let status {
+                dashboardContent(status)
             } else if let error {
                 ModulaEmptyState(title: "Dashboard unavailable", message: error, symbol: "chart.xyaxis.line")
                 payoutsLink
@@ -47,26 +49,17 @@ struct CreatorDashboardView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
-        .sheet(item: $tierDraft) { draft in
-            ModulaSheet(sizing: .form) {
-                TierEditorSheet(draft: draft, currency: summary?.currency ?? "GBP") {
-                    tierDraft = nil
-                    Task { await load() }
-                }
-            }
-            .modulaSheetStyle()
-        }
         .confirmationDialog(
             "Cancel this subscription?",
             isPresented: Binding(
-                get: { cancellingHandle != nil },
-                set: { if !$0 { cancellingHandle = nil } }
+                get: { cancellingSubscription != nil },
+                set: { if !$0 { cancellingSubscription = nil } }
             ),
             titleVisibility: .visible
         ) {
             Button("Cancel subscription", role: .destructive) {
-                if let handle = cancellingHandle {
-                    Task { await cancelSupporting(handle: handle) }
+                if let subscription = cancellingSubscription {
+                    Task { await cancelSupporting(subscription) }
                 }
             }
             Button("Keep it", role: .cancel) {}
@@ -83,18 +76,18 @@ struct CreatorDashboardView: View {
         }
     }
 
-    private func dashboardContent(_ summary: MonetisationSummary) -> some View {
+    private func dashboardContent(_ status: MonetisationStatus) -> some View {
         Group {
             SettingsHeroBanner(
                 title: "Creator dashboard",
                 subtitle: "Subscriptions, tips and gifts in one place.",
                 symbol: "heart.circle"
             )
-            summarySection(summary)
-            tiersSection(summary)
-            subscribersSection
-            recentSection(summary)
-            supportingSection
+            statusSection(status)
+            balancesSection(status)
+            tiersSection(status)
+            subscribersSection(status)
+            supportingSection(status)
             SettingsGroup(title: "Money out") {
                 VStack(spacing: 0) {
                     SettingsNavigationRow(title: "Payouts", subtitle: "Creator balance", symbol: "banknote") {
@@ -110,72 +103,107 @@ struct CreatorDashboardView: View {
         }
     }
 
-    private func summarySection(_ summary: MonetisationSummary) -> some View {
-        SettingsGroup(title: "Earnings") {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(summary.formattedNet)
-                    .font(.largeTitle.weight(.semibold).monospacedDigit())
-                Text("Net earnings · \(SettingsMoney.format(minor: summary.grossMinor, currency: summary.currency)) gross")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    private func statusSection(_ status: MonetisationStatus) -> some View {
+        SettingsGroup(title: "Creator monetisation") {
+            VStack(alignment: .leading, spacing: 8) {
+                if status.creatorEnabled {
+                    Label("Monetisation is on", systemImage: "checkmark.seal.fill")
+                        .font(.subheadline.weight(.semibold))
+                    if status.providerConfigured {
+                        Text("Payments are handled by \(status.provider). Fans can subscribe, tip and send gifts.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("No payment provider is connected yet, so nothing can be earned or paid out.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !status.payoutsEnabled, let reason = status.payoutsReason {
+                        Text(reason)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts. Tips are yours in full.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Label("Monetisation is off", systemImage: "heart.slash")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Turn it on so fans can subscribe, tip and send gifts. You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts; tips are yours in full.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button {
+                        Task { await enable() }
+                    } label: {
+                        if isEnabling {
+                            ProgressView().tint(Color.modulaOnPrimary)
+                        } else {
+                            Text("Turn on creator monetisation")
+                        }
+                    }
+                    .modulaPrimaryCTA()
+                    .disabled(isEnabling)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("monetisation.enable")
+                }
             }
-            LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
-                SettingsStatChip(label: "Subscribers", value: summary.subscriberCount.formatted(), symbol: "person.2")
-                SettingsStatChip(label: "Subscriptions", value: SettingsMoney.format(minor: summary.subscriptionEarningsMinor, currency: summary.currency), symbol: "star")
-                SettingsStatChip(label: "Tips", value: SettingsMoney.format(minor: summary.tipEarningsMinor, currency: summary.currency), symbol: "heart")
-                SettingsStatChip(label: "Gifts", value: SettingsMoney.format(minor: summary.giftEarningsMinor, currency: summary.currency), symbol: "gift")
-                SettingsStatChip(label: "Payout balance", value: summary.formattedPayoutBalance, symbol: "banknote")
-                SettingsStatChip(label: "Active subscriptions", value: summary.activeSubscriptionCount.formatted(), symbol: "checkmark.seal")
-            }
-            .padding(.top, ModulaSpacing.xs)
         }
     }
 
-    private func tiersSection(_ summary: MonetisationSummary) -> some View {
-        SettingsGroup(title: "Subscription tiers", subtitle: "Fans pay monthly for a tier. Prices run $0.99–$99.99 a month.") {
-            if summary.tiers.isEmpty {
-                Text("No tiers yet. Create one and fans can subscribe from your profile.")
+    private func balancesSection(_ status: MonetisationStatus) -> some View {
+        SettingsGroup(title: "Balance") {
+            if status.balances.isEmpty {
+                Text("No balance yet. Earnings will show here as they settle.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(status.balances, id: \.currency) { balance in
+                        HStack {
+                            Text(balance.formattedAmount)
+                                .font(.title3.weight(.semibold).monospacedDigit())
+                            Spacer()
+                            Text("Withdrawable")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Text("Payouts need at least \(SettingsMoney.format(minor: status.payoutThresholdMinor, currency: status.currency)) in the balance.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func tiersSection(_ status: MonetisationStatus) -> some View {
+        SettingsGroup(title: "Subscription tiers", subtitle: "Tiers are set by Modula. Fans pay monthly for a tier.") {
+            if status.tiers.isEmpty {
+                Text("No tiers are available right now.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(summary.tiers.enumerated()), id: \.element.id) { index, tier in
-                        Button {
-                            tierDraft = TierDraft(editing: tier, currency: summary.currency)
-                        } label: {
+                    ForEach(Array(status.tiers.enumerated()), id: \.element.id) { index, tier in
+                        VStack(alignment: .leading, spacing: 2) {
                             HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(tier.name).font(.subheadline.weight(.medium))
-                                    Text("\(tier.formattedPrice) a month\(tier.isActive ? "" : " · paused")")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+                                Text(tier.name).font(.subheadline.weight(.medium))
                                 Spacer()
-                                if let count = tier.subscriberCount {
-                                    Text("\(count) subscriber\(count == 1 ? "" : "s")")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.bold))
+                                Text("\(tier.formattedPrice) a month")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
-                            .padding(.vertical, ModulaSpacing.xs)
-                            .contentShape(Rectangle())
+                            if !tier.perks.isEmpty {
+                                Text(tier.perks.joined(separator: " · "))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        if index < summary.tiers.count - 1 { Divider() }
+                        .padding(.vertical, ModulaSpacing.xs)
+                        if index < status.tiers.count - 1 { Divider() }
                     }
                 }
             }
-            Button {
-                tierDraft = TierDraft(currency: summary.currency)
-            } label: {
-                Label("Create a tier", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
-            }
-            .padding(.top, ModulaSpacing.xs)
-            .accessibilityIdentifier("monetisation.tier.create")
         }
     }
 
@@ -183,29 +211,34 @@ struct CreatorDashboardView: View {
     private var subscribersSection: some View {
         SettingsGroup(title: "Subscribers") {
             if let subscribers {
-                if subscribers.isEmpty {
+                let live = subscribers.filter(\.isLive)
+                if live.isEmpty {
                     Text("No subscribers yet. When someone subscribes, they'll show up here.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(subscribers.prefix(20).enumerated()), id: \.element.id) { index, subscriber in
+                        Text("\(live.count) subscriber\(live.count == 1 ? "" : "s") · \(live.filter { $0.status == "active" }.count) active")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, ModulaSpacing.xs)
+                        ForEach(Array(live.prefix(20).enumerated()), id: \.element.id) { index, subscriber in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(subscriber.displayName).font(.subheadline.weight(.medium))
-                                    Text("@\(subscriber.handle) · \(subscriber.tierName)")
+                                    Text("@\(subscriber.fanHandle ?? "unknown")").font(.subheadline.weight(.medium))
+                                    Text(tierName(for: subscriber.tierId) ?? subscriber.tierId)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if let since = SettingsISODate.parse(subscriber.since) {
+                                if let since = SettingsISODate.parse(subscriber.createdAt) {
                                     Text("since \(since.formatted(date: .abbreviated, time: .omitted))")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
                             .padding(.vertical, ModulaSpacing.xs)
-                            if index < min(subscribers.count, 20) - 1 { Divider() }
+                            if index < min(live.count, 20) - 1 { Divider() }
                         }
                     }
                 }
@@ -215,61 +248,46 @@ struct CreatorDashboardView: View {
         }
     }
 
-    private func recentSection(_ summary: MonetisationSummary) -> some View {
-        SettingsGroup(title: "Recent activity") {
-            if summary.recent.isEmpty {
-                Text("Nothing yet. Subscriptions, tips and gifts will be listed here as they happen.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(summary.recent.prefix(20).enumerated()), id: \.element.id) { index, event in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(event.description).font(.subheadline)
-                                Text(SettingsISODate.parse(event.occurredAt)?.formatted(date: .abbreviated, time: .omitted) ?? "")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+    @ViewBuilder
+    private func supportingSection(_ status: MonetisationStatus) -> some View {
+        if let mySubscriptions {
+            let live = mySubscriptions.filter(\.isLive)
+            if !live.isEmpty {
+                SettingsGroup(title: "Supporting") {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(live.enumerated()), id: \.element.id) { index, subscription in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("@\(subscription.creatorHandle ?? "unknown")").font(.subheadline.weight(.medium))
+                                    Text(supportingSubtitle(for: subscription, status: status))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Cancel", role: .destructive) {
+                                    cancellingSubscription = subscription
+                                }
+                                .font(.subheadline)
                             }
-                            Spacer()
-                            Text(event.formattedAmount)
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(event.amountMinor < 0 ? Color.secondary : Color.primary)
+                            .padding(.vertical, ModulaSpacing.xs)
+                            if index < live.count - 1 { Divider() }
                         }
-                        .padding(.vertical, ModulaSpacing.xs)
-                        .accessibilityElement(children: .combine)
-                        if index < min(summary.recent.count, 20) - 1 { Divider() }
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var supportingSection: some View {
-        if let mySubscriptions, !mySubscriptions.isEmpty {
-            SettingsGroup(title: "Supporting") {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(mySubscriptions.enumerated()), id: \.element.id) { index, subscription in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(subscription.creatorDisplayName).font(.subheadline.weight(.medium))
-                                Text("\(subscription.tierName) · \(subscription.formattedPrice) a month")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("Cancel", role: .destructive) {
-                                cancellingHandle = subscription.creatorHandle
-                            }
-                            .font(.subheadline)
-                        }
-                        .padding(.vertical, ModulaSpacing.xs)
-                        if index < mySubscriptions.count - 1 { Divider() }
-                    }
-                }
-            }
+    private func tierName(for tierId: String) -> String? {
+        status?.tiers.first { $0.id == tierId }?.name
+    }
+
+    private func supportingSubtitle(for subscription: CreatorSubscription, status: MonetisationStatus) -> String {
+        let name = tierName(for: subscription.tierId) ?? subscription.tierId
+        if let price = status.tiers.first(where: { $0.id == subscription.tierId })?.formattedPrice {
+            return "\(name) · \(price) a month"
         }
+        return name
     }
 
     private func load() async {
@@ -278,11 +296,11 @@ struct CreatorDashboardView: View {
             return
         }
         do {
-            async let summaryValue = service.dashboard()
+            async let statusValue = service.status()
             async let subscribersValue = service.subscribers()
             async let mineValue = service.mySubscriptions()
-            let loaded = try await (summaryValue, subscribersValue, mineValue)
-            summary = loaded.0
+            let loaded = try await (statusValue, subscribersValue, mineValue)
+            status = loaded.0
             subscribers = loaded.1
             mySubscriptions = loaded.2
             error = nil
@@ -291,172 +309,33 @@ struct CreatorDashboardView: View {
             if MonetisationAvailability.isNotLive(error) {
                 notLive = true
                 self.error = nil
-            } else if summary == nil {
+            } else if status == nil {
                 self.error = "Couldn't load the dashboard. Pull to try again."
             }
         }
     }
 
-    private func cancelSupporting(handle: String) async {
-        cancellingHandle = nil
+    private func enable() async {
+        guard !isEnabling else { return }
+        isEnabling = true
         do {
-            try await service.cancelSubscription(handle: handle)
+            _ = try await service.enableCreator()
+            app.navigation.flash("Creator monetisation is on", symbol: "checkmark")
+            await load()
+        } catch {
+            app.navigation.flash("Couldn't turn it on. Try again.", symbol: "exclamationmark.triangle")
+        }
+        isEnabling = false
+    }
+
+    private func cancelSupporting(_ subscription: CreatorSubscription) async {
+        cancellingSubscription = nil
+        do {
+            _ = try await service.cancelSubscription(subscriptionId: subscription.subscriptionId)
             app.navigation.flash("Subscription cancelled", symbol: "star.slash")
             await load()
         } catch {
             app.navigation.flash("Couldn't cancel. Try again.", symbol: "exclamationmark.triangle")
         }
-    }
-}
-
-// MARK: - Tier editor
-
-/// Draft for creating or editing a subscription tier. Identifiable so the
-/// dashboard can present the editor as a sheet item.
-struct TierDraft: Identifiable, Equatable {
-    var id: String { editing?.id ?? "new" }
-    var editing: CreatorSubscriptionTier?
-    var currency: String
-    var name: String
-    var priceMajor: String
-    var description: String
-    var perksText: String
-    var active: Bool
-
-    init(editing: CreatorSubscriptionTier? = nil, currency: String) {
-        self.editing = editing
-        self.currency = currency
-        name = editing?.name ?? ""
-        if let priceMinor = editing?.priceMinor {
-            priceMajor = String(format: "%.2f", Double(priceMinor) / 100)
-        } else {
-            priceMajor = ""
-        }
-        description = editing?.description ?? ""
-        perksText = (editing?.perks ?? []).joined(separator: ", ")
-        active = editing?.isActive ?? true
-    }
-
-    /// Price in minor units, or nil when the entered price is not a valid
-    /// amount in the $0.99-$99.99 band.
-    var priceMinor: Int? {
-        let cleaned = priceMajor.replacingOccurrences(of: ",", with: ".")
-        guard let major = Decimal(string: cleaned), major >= Decimal(99) / 100, major <= Decimal(9999) / 100 else {
-            return nil
-        }
-        var rounded = Decimal()
-        var value = major * 100
-        NSDecimalRound(&rounded, &value, 0, .plain)
-        return (rounded as NSDecimalNumber).intValue
-    }
-
-    var perks: [String] {
-        perksText
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
-    var isValid: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && name.count <= 40
-            && priceMinor != nil
-    }
-}
-
-private struct TierEditorSheet: View {
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State var draft: TierDraft
-    let currency: String
-    var onSaved: () -> Void = {}
-
-    @State private var isBusy = false
-    @State private var error: String?
-
-    private var service: MonetisationService { MonetisationService(client: app.client) }
-    private var isEditing: Bool { draft.editing != nil }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(isEditing ? "Edit tier" : "Create a tier")
-                .font(.title3.weight(.semibold))
-            TextField("Tier name", text: $draft.name)
-                .textFieldStyle(.roundedBorder)
-            HStack {
-                TextField("Price per month", text: $draft.priceMajor)
-                    .keyboardType(.decimalPad)
-                    .textFieldStyle(.roundedBorder)
-                Text(currency)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Text("Between 0.99 and 99.99 a month.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("What subscribers get (optional)", text: $draft.description, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...3)
-            TextField("Perks, separated by commas (optional)", text: $draft.perksText, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(1...3)
-            if isEditing {
-                Toggle("Tier active", isOn: $draft.active)
-            }
-            if let error {
-                Text(error).font(.footnote).foregroundStyle(.red)
-            }
-            Button {
-                Task { await save() }
-            } label: {
-                if isBusy {
-                    ProgressView().tint(.white)
-                } else {
-                    Text(isEditing ? "Save tier" : "Create tier")
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!draft.isValid || isBusy)
-            .frame(maxWidth: .infinity)
-            .accessibilityIdentifier("monetisation.tier.save")
-        }
-        .padding()
-    }
-
-    private func save() async {
-        guard let priceMinor = draft.priceMinor, !isBusy else { return }
-        isBusy = true
-        error = nil
-        do {
-            if let editing = draft.editing {
-                _ = try await service.updateTier(
-                    tierId: editing.id,
-                    name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                    priceMinor: priceMinor,
-                    description: draft.description.trimmingCharacters(in: .whitespacesAndNewlines),
-                    perks: draft.perks,
-                    active: draft.active
-                )
-                app.navigation.flash("Tier saved", symbol: "checkmark")
-            } else {
-                _ = try await service.createTier(
-                    name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                    priceMinor: priceMinor,
-                    currency: currency,
-                    description: draft.description.trimmingCharacters(in: .whitespacesAndNewlines),
-                    perks: draft.perks
-                )
-                app.navigation.flash("Tier created", symbol: "checkmark")
-            }
-            onSaved()
-            dismiss()
-        } catch {
-            if MonetisationAvailability.isNotLive(error) {
-                self.error = "Creator monetisation isn't live yet."
-            } else {
-                self.error = SettingsRemoteError.message(error, fallback: "Couldn't save the tier. Try again.")
-            }
-        }
-        isBusy = false
     }
 }

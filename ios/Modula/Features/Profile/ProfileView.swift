@@ -29,7 +29,8 @@ struct ProfileView: View {
     @State private var mediaAction: ProfileMediaWorkspaceAction?
     @State private var showsShareSheet = false
     @State private var showsModulaCode = false
-    @State private var monetisationState: CreatorMonetisationState?
+    @State private var monetisationStatus: MonetisationStatus?
+    @State private var myMonetisationSubscription: CreatorSubscription?
     @State private var monetisationSheet: ProfileMonetisationSheet?
     @State private var followBusy = false
     /// People-list rows with a follow/unfollow request in flight.
@@ -183,19 +184,19 @@ struct ProfileView: View {
         .sheet(item: $monetisationSheet) { sheet in
             Group {
                 switch sheet {
-                case .subscribe(let state):
+                case .subscribe(let tiers, let viewerSubscription, let currency):
                     if let profile {
                         ModulaSheet(sizing: .form) {
-                            SubscribeSheet(handle: profile.handle, displayName: profile.displayName, state: state) {
+                            SubscribeSheet(handle: profile.handle, displayName: profile.displayName, tiers: tiers, viewerSubscription: viewerSubscription, currency: currency) {
                                 monetisationSheet = nil
                                 Task { await loadMonetisationState(for: profile) }
                             }
                         }
                     }
-                case .tip(let state):
+                case .tip(let currency):
                     if let profile {
                         ModulaSheet(sizing: .form) {
-                            TipSheet(handle: profile.handle, displayName: profile.displayName, currency: state.currency) {
+                            TipSheet(handle: profile.handle, displayName: profile.displayName, currency: currency) {
                                 monetisationSheet = nil
                             }
                         }
@@ -817,8 +818,11 @@ struct ProfileView: View {
     // MARK: - Creator monetisation (P2)
 
     /// Subscribe / Tip row on other people's profiles; a dashboard link on
-    /// your own. Hidden until the server answers the P2 probe — a 404 means
+    /// your own. Hidden until the creator status loads — a 404 means
     /// monetisation isn't live yet, so the buttons stay out of the way.
+    /// Tiers are fixed server config, so Subscribe shows whenever the
+    /// status returns tiers; whether this creator has monetisation enabled
+    /// is enforced by the server when the fan acts.
     @ViewBuilder
     private func monetisationSupportRow(_ profile: ModulaProfile) -> some View {
         Group {
@@ -843,54 +847,59 @@ struct ProfileView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("profile.monetisation.dashboard")
-            } else if let state = monetisationState,
-                      state.subscriptionsEnabled || state.tipsEnabled {
+            } else if let status = monetisationStatus {
                 HStack(spacing: 10) {
-                    if state.subscriptionsEnabled, !state.activeTiers.isEmpty {
+                    if !status.tiers.isEmpty {
                         Button {
-                            monetisationSheet = .subscribe(state)
+                            monetisationSheet = .subscribe(tiers: status.tiers, viewerSubscription: myMonetisationSubscription, currency: status.currency)
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Label(
-                                state.viewerSubscription == nil ? "Subscribe" : "Subscribed",
-                                systemImage: state.viewerSubscription == nil ? "star" : "star.fill"
+                                myMonetisationSubscription == nil ? "Subscribe" : "Subscribed",
+                                systemImage: myMonetisationSubscription == nil ? "star" : "star.fill"
                             )
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: 44)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .modulaPrimaryCTA()
                         .accessibilityIdentifier("profile.subscribe.cta")
                     }
-                    if state.tipsEnabled {
-                        Button {
-                            monetisationSheet = .tip(state)
-                            HapticEngine.shared.play(.selection)
-                        } label: {
-                            Label("Send a tip", systemImage: "heart")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                                .frame(minHeight: 44)
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("profile.tip.cta")
+                    Button {
+                        monetisationSheet = .tip(currency: status.currency)
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Label("Send a tip", systemImage: "heart")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
                     }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("profile.tip.cta")
                 }
             }
         }
         .task(id: profile.handle) {
-            monetisationState = nil
+            monetisationStatus = nil
+            myMonetisationSubscription = nil
             await loadMonetisationState(for: profile)
         }
     }
 
     private func loadMonetisationState(for profile: ModulaProfile) async {
-        guard !profile.handle.isEmpty else { return }
+        guard app.auth.isSignedIn, !profile.handle.isEmpty else { return }
         do {
-            monetisationState = try await MonetisationService(client: app.client).creatorState(handle: profile.handle)
+            async let statusValue = MonetisationService(client: app.client).status()
+            async let mineValue = MonetisationService(client: app.client).mySubscriptions()
+            let loaded = try await (statusValue, mineValue)
+            monetisationStatus = loaded.0
+            myMonetisationSubscription = loaded.1
+                .filter(\.isLive)
+                .first { $0.creatorHandle == profile.handle }
         } catch {
             // 404 = P2 not live yet; any other failure also hides the row.
-            monetisationState = nil
+            monetisationStatus = nil
+            myMonetisationSubscription = nil
         }
     }
 

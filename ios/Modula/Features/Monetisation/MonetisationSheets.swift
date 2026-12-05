@@ -1,25 +1,62 @@
 import SwiftUI
+import StripePaymentSheet
+import StripePayments
 
 // MARK: - Creator monetisation sheets (P2)
 //
 // Subscribe / tip / gift sheets. Hosts present them inside
 // `ModulaSheet(sizing: .form) { ... }.modulaSheetStyle()`, as ProfileView
 // and PostDetailView do. Every send is idempotency-keyed on the server
-// side; a checkout URL opens in the in-app browser when the server asks
-// for one. When the P2 routes are not live yet the sheet says so plainly
-// instead of pretending the payment went through.
+// side. When the server answers with a Stripe clientSecret, the payment is
+// confirmed with the Stripe SDK (`StripePaymentPresenter`); a null
+// clientSecret means no payment was needed. When the P2 routes are not
+// live yet the sheet says so plainly instead of pretending the payment
+// went through.
 
-/// Subscribe to a creator's monthly tier.
+/// Presents the Stripe PaymentSheet for a server-issued clientSecret.
+/// The publishable key comes from the server status (`GET
+/// /v1/creator/monetisation`): the SDK needs it to confirm the payment,
+/// and the server is the only place that knows which environment the app
+/// is talking to. While the server does not send a key, `present` returns
+/// false and the caller says so plainly instead of opening a sheet that
+/// cannot complete.
+@MainActor @Observable
+final class StripePaymentPresenter {
+    var paymentSheet: PaymentSheet?
+    var isPresented = false
+
+    /// Returns true when the sheet was presented. Returns false when the
+    /// server has not sent a publishable key yet. Throws on transport
+    /// failures loading the status.
+    func present(clientSecret: String, service: MonetisationService) async throws -> Bool {
+        let status = try await service.status()
+        guard let key = status.publishableKey, !key.isEmpty else { return false }
+        STPAPIClient.shared.publishableKey = key
+        var configuration = PaymentSheet.Configuration()
+        configuration.merchantDisplayName = "Modula"
+        configuration.returnURL = "modula://stripe-redirect"
+        paymentSheet = PaymentSheet(paymentIntentClientSecret: clientSecret, configuration: configuration)
+        isPresented = true
+        return true
+    }
+}
+
+/// Subscribe to a creator's monthly tier. Tiers are fixed server config:
+/// the host passes the tiers from the creator status, plus the viewer's
+/// current subscription to this creator (if any).
 struct SubscribeSheet: View {
     let handle: String
     let displayName: String
-    let state: CreatorMonetisationState
-    /// Called after a subscription completes, so the host can refresh.
+    let tiers: [CreatorSubscriptionTier]
+    let viewerSubscription: CreatorSubscription?
+    let currency: String
+    /// Called after a subscription completes or is cancelled, so the host
+    /// can refresh.
     var onSubscribed: () -> Void = {}
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @State private var paymentPresenter = StripePaymentPresenter()
     @State private var selectedTierId: String?
     @State private var isBusy = false
     @State private var error: String?
@@ -27,7 +64,15 @@ struct SubscribeSheet: View {
 
     private var service: MonetisationService { MonetisationService(client: app.client) }
     private var selectedTier: CreatorSubscriptionTier? {
-        state.activeTiers.first { $0.id == selectedTierId }
+        tiers.first { $0.id == selectedTierId }
+    }
+    private var currentTier: CreatorSubscriptionTier? {
+        guard let viewerSubscription else { return nil }
+        return tiers.first { $0.id == viewerSubscription.tierId }
+    }
+    private var selectedIsCurrent: Bool {
+        guard let selectedTier, let viewerSubscription else { return false }
+        return selectedTier.id == viewerSubscription.tierId && viewerSubscription.isLive
     }
 
     var body: some View {
@@ -37,17 +82,17 @@ struct SubscribeSheet: View {
             Text("A monthly subscription supports \(displayName) directly. Cancel anytime; access runs to the end of the paid month.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            if let current = state.viewerSubscription {
-                currentSubscriptionRow(current)
+            if let viewerSubscription, let currentTier {
+                currentSubscriptionRow(viewerSubscription, tier: currentTier)
             }
-            if state.activeTiers.isEmpty {
+            if tiers.isEmpty {
                 ContentUnavailableView(
                     "No tiers yet",
                     systemImage: "star.slash",
-                    description: Text("\(displayName) hasn't set up subscription tiers yet.")
+                    description: Text("Subscription tiers aren't available right now.")
                 )
             } else {
-                ForEach(state.activeTiers) { tier in
+                ForEach(tiers) { tier in
                     tierRow(tier)
                 }
             }
@@ -60,13 +105,13 @@ struct SubscribeSheet: View {
                 Task { await subscribe() }
             } label: {
                 if isBusy {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(Color.modulaOnPrimary)
                 } else {
                     Text(subscribeLabel)
                 }
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(selectedTier == nil || isBusy)
+            .modulaPrimaryCTA()
+            .disabled(selectedTier == nil || selectedIsCurrent || isBusy)
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("monetisation.subscribe.confirm")
             Text("Payments are handled securely by Modula's payment provider. Prices include any fees the provider charges at checkout.")
@@ -76,7 +121,7 @@ struct SubscribeSheet: View {
         .padding()
         .onAppear {
             if selectedTierId == nil {
-                selectedTierId = state.viewerSubscription?.tierId ?? state.activeTiers.first?.id
+                selectedTierId = viewerSubscription?.tierId ?? tiers.first?.id
             }
         }
         .confirmationDialog("Cancel your subscription?", isPresented: $confirmsCancel, titleVisibility: .visible) {
@@ -87,25 +132,28 @@ struct SubscribeSheet: View {
         } message: {
             Text("You'll keep access until the end of the paid month.")
         }
+        .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
+            finishPayment(result)
+        }
     }
 
     private var subscribeLabel: String {
         guard let tier = selectedTier else { return "Subscribe" }
-        if state.viewerSubscription?.tierId == tier.id { return "You're subscribed" }
+        if selectedIsCurrent { return "You're subscribed" }
         return "Subscribe for \(tier.formattedPrice) a month"
     }
 
     @ViewBuilder
-    private func currentSubscriptionRow(_ current: ViewerSubscription) -> some View {
+    private func currentSubscriptionRow(_ current: CreatorSubscription, tier: CreatorSubscriptionTier) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("You're subscribed to \(current.tierName)", systemImage: "checkmark.seal.fill")
+            Label("You're subscribed to \(tier.name)", systemImage: "checkmark.seal.fill")
                 .font(.subheadline.weight(.semibold))
             HStack {
-                Text("\(current.formattedPrice) a month")
+                Text("\(tier.formattedPrice) a month")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                if let renewsAt = current.renewsAt, let date = SettingsISODate.parse(renewsAt) {
-                    Text("· renews \(date.formatted(date: .abbreviated, time: .omitted))")
+                if let renews = current.renewsDate {
+                    Text("· renews \(renews.formatted(date: .abbreviated, time: .omitted))")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -136,20 +184,12 @@ struct SubscribeSheet: View {
                             .font(.subheadline.weight(.semibold))
                             .monospacedDigit()
                     }
-                    if let description = tier.description, !description.isEmpty {
-                        Text(description).font(.subheadline).foregroundStyle(.secondary)
-                    }
                     if !tier.perks.isEmpty {
                         ForEach(tier.perks, id: \.self) { perk in
                             Label(perk, systemImage: "checkmark")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                    if let count = tier.subscriberCount {
-                        Text("\(count) subscriber\(count == 1 ? "" : "s")")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
@@ -173,32 +213,53 @@ struct SubscribeSheet: View {
         isBusy = true
         error = nil
         do {
-            let checkout = try await service.subscribe(handle: handle, tierId: tier.id)
-            if let url = MonetisationCheckoutFlow.checkoutURL(checkout) {
-                openURL(url)
-                app.navigation.flash("Complete payment in the browser to finish subscribing", symbol: "creditcard")
-                dismiss()
-            } else {
-                app.navigation.flash("Subscribed to \(displayName)", symbol: "star.fill")
-                onSubscribed()
-                dismiss()
+            let payment = try await service.subscribe(creatorHandle: handle, tierId: tier.id)
+            if payment.needsConfirmation, let clientSecret = payment.clientSecret {
+                // Hand off to the PaymentSheet; its result finishes the flow.
+                let presented = try await paymentPresenter.present(clientSecret: clientSecret, service: service)
+                if !presented {
+                    error = "Payments can't be completed yet — Modula hasn't sent the payment key to the app. Try again once creator monetisation is fully switched on."
+                    isBusy = false
+                }
+                return
             }
+            finishSubscribed()
         } catch {
             if MonetisationAvailability.isNotLive(error) {
                 self.error = "Subscriptions aren't live yet. Try again once creator monetisation is switched on."
             } else {
                 self.error = SettingsRemoteError.message(error, fallback: "Couldn't subscribe. Try again.")
             }
+            isBusy = false
         }
+    }
+
+    private func finishPayment(_ result: PaymentSheetResult) {
+        switch result {
+        case .completed:
+            finishSubscribed()
+        case .canceled:
+            error = "Payment wasn't completed — your subscription wasn't started."
+            isBusy = false
+        case .failed(let failure):
+            error = SettingsRemoteError.message(failure, fallback: "Payment couldn't be completed. Try again.")
+            isBusy = false
+        }
+    }
+
+    private func finishSubscribed() {
+        app.navigation.flash("Subscribed to \(displayName)", symbol: "star.fill")
+        onSubscribed()
         isBusy = false
+        dismiss()
     }
 
     private func cancel() async {
-        guard !isBusy else { return }
+        guard let viewerSubscription, !isBusy else { return }
         isBusy = true
         error = nil
         do {
-            try await service.cancelSubscription(handle: handle)
+            _ = try await service.cancelSubscription(subscriptionId: viewerSubscription.subscriptionId)
             app.navigation.flash("Subscription cancelled", symbol: "star.slash")
             onSubscribed()
             dismiss()
@@ -209,17 +270,16 @@ struct SubscribeSheet: View {
     }
 }
 
-/// One-time tip to a creator. `postId` is set when tipping from a post.
+/// One-time tip to a creator.
 struct TipSheet: View {
     let handle: String
     let displayName: String
     let currency: String
-    var postId: String? = nil
     var onSent: () -> Void = {}
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @State private var paymentPresenter = StripePaymentPresenter()
     @State private var selectedAmountMinor: Int? = 500
     @State private var customAmount = ""
     @State private var message = ""
@@ -240,6 +300,16 @@ struct TipSheet: View {
             return (rounded as NSDecimalNumber).intValue
         }
         return selectedAmountMinor
+    }
+
+    private var isBelowMinimum: Bool {
+        guard let amount = amountMinor else { return false }
+        return !MonetisationTipRules.isValidAmount(amount)
+    }
+
+    private var canSend: Bool {
+        guard let amount = amountMinor else { return false }
+        return MonetisationTipRules.isValidAmount(amount) && !isBusy
     }
 
     var body: some View {
@@ -283,6 +353,11 @@ struct TipSheet: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                if isBelowMinimum {
+                    Text("Minimum tip is \(SettingsMoney.format(minor: MonetisationTipRules.minimumMinor, currency: currency)).")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
                 TextField("Add a message (optional)", text: $message, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...3)
@@ -293,18 +368,21 @@ struct TipSheet: View {
                     Task { await send() }
                 } label: {
                     if isBusy {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Color.modulaOnPrimary)
                     } else {
                         Text(sendLabel)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(amountMinor == nil || isBusy)
+                .modulaPrimaryCTA()
+                .disabled(!canSend)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("monetisation.tip.confirm")
             }
         }
         .padding()
+        .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
+            finishPayment(result)
+        }
     }
 
     private var sendLabel: String {
@@ -313,7 +391,7 @@ struct TipSheet: View {
     }
 
     private func send() async {
-        guard let amount = amountMinor, !isBusy else { return }
+        guard let amount = amountMinor, MonetisationTipRules.isValidAmount(amount), !isBusy else { return }
         guard app.auth.isSignedIn else {
             error = "Sign in to send a tip."
             return
@@ -321,29 +399,49 @@ struct TipSheet: View {
         isBusy = true
         error = nil
         do {
-            let checkout = try await service.sendTip(
-                handle: handle,
+            let payment = try await service.sendTip(
+                creatorHandle: handle,
                 amountMinor: amount,
                 currency: currency,
-                message: message.trimmingCharacters(in: .whitespacesAndNewlines),
-                postId: postId
+                message: message.trimmingCharacters(in: .whitespacesAndNewlines)
             )
-            if let url = MonetisationCheckoutFlow.checkoutURL(checkout) {
-                openURL(url)
-                app.navigation.flash("Complete payment in the browser to finish your tip", symbol: "creditcard")
-                dismiss()
-            } else {
-                isSent = true
-                HapticEngine.shared.play(.lightImpact)
-                onSent()
+            if payment.needsConfirmation, let clientSecret = payment.clientSecret {
+                // Hand off to the PaymentSheet; its result finishes the flow.
+                let presented = try await paymentPresenter.present(clientSecret: clientSecret, service: service)
+                if !presented {
+                    error = "Payments can't be completed yet — Modula hasn't sent the payment key to the app. Try again once creator monetisation is fully switched on."
+                    isBusy = false
+                }
+                return
             }
+            finishSent()
         } catch {
             if MonetisationAvailability.isNotLive(error) {
                 self.error = "Tips aren't live yet. Try again once creator monetisation is switched on."
             } else {
                 self.error = SettingsRemoteError.message(error, fallback: "Couldn't send the tip. Try again.")
             }
+            isBusy = false
         }
+    }
+
+    private func finishPayment(_ result: PaymentSheetResult) {
+        switch result {
+        case .completed:
+            finishSent()
+        case .canceled:
+            error = "Payment wasn't completed — your tip wasn't sent."
+            isBusy = false
+        case .failed(let failure):
+            error = SettingsRemoteError.message(failure, fallback: "Payment couldn't be completed. Try again.")
+            isBusy = false
+        }
+    }
+
+    private func finishSent() {
+        isSent = true
+        HapticEngine.shared.play(.lightImpact)
+        onSent()
         isBusy = false
     }
 }
@@ -364,7 +462,7 @@ struct GiftPickerSheet: View {
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @State private var paymentPresenter = StripePaymentPresenter()
     @State private var items: [GiftCatalogueItem]?
     @State private var selectedGiftId: String?
     @State private var quantity = 1
@@ -374,7 +472,7 @@ struct GiftPickerSheet: View {
     @State private var notLive = false
 
     private var service: MonetisationService { MonetisationService(client: app.client) }
-    private var selectedGift: GiftCatalogueItem? { items?.first { $0.id == selectedGiftId } }
+    private var selectedGift: GiftCatalogueItem? { items?.first { $0.giftId == selectedGiftId } }
 
     private var recipientName: String {
         switch target {
@@ -424,12 +522,12 @@ struct GiftPickerSheet: View {
                             Task { await send(gift) }
                         } label: {
                             if isBusy {
-                                ProgressView().tint(.white)
+                                ProgressView().tint(Color.modulaOnPrimary)
                             } else {
                                 Text("Send \(quantity == 1 ? "gift" : "\(quantity) gifts") · \(SettingsMoney.format(minor: gift.priceMinor * quantity, currency: gift.currency))")
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .modulaPrimaryCTA()
                         .disabled(isBusy)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("monetisation.gift.confirm")
@@ -447,15 +545,18 @@ struct GiftPickerSheet: View {
         }
         .padding()
         .task { await load() }
+        .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
+            finishPayment(result)
+        }
     }
 
     private func giftCell(_ gift: GiftCatalogueItem) -> some View {
         Button {
-            selectedGiftId = gift.id
+            selectedGiftId = gift.giftId
             HapticEngine.shared.play(.selection)
         } label: {
             VStack(spacing: 6) {
-                Image(systemName: gift.displaySymbol)
+                Image(systemName: "gift")
                     .font(.title2)
                 Text(gift.name)
                     .font(.footnote.weight(.semibold))
@@ -472,16 +573,16 @@ struct GiftPickerSheet: View {
         .buttonStyle(.plain)
         .background(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(selectedGiftId == gift.id ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 1)
+                .stroke(selectedGiftId == gift.giftId ? Color.accentColor : Color.primary.opacity(0.15), lineWidth: 1)
         )
-        .accessibilityIdentifier("monetisation.gift.\(gift.id)")
+        .accessibilityIdentifier("monetisation.gift.\(gift.giftId)")
     }
 
     private func load() async {
         do {
             let catalogue = try await service.giftCatalogue()
             items = catalogue
-            selectedGiftId = catalogue.first?.id
+            selectedGiftId = catalogue.first?.giftId
         } catch {
             if MonetisationAvailability.isNotLive(error) {
                 notLive = true
@@ -500,37 +601,60 @@ struct GiftPickerSheet: View {
         isBusy = true
         error = nil
         do {
-            let checkout: MonetisationCheckout
+            let payment: GiftPayment
             switch target {
             case .post(let postId, _, _):
-                checkout = try await service.sendGift(postId: postId, giftId: gift.id, quantity: quantity)
+                payment = try await service.sendGift(postId: postId, giftId: gift.giftId, quantity: quantity)
             case .live(let streamId, _, _):
-                checkout = try await service.sendLiveGift(streamId: streamId, giftId: gift.id, quantity: quantity)
+                payment = try await service.sendLiveGift(streamId: streamId, giftId: gift.giftId, quantity: quantity)
             }
-            if let url = MonetisationCheckoutFlow.checkoutURL(checkout) {
-                openURL(url)
-                app.navigation.flash("Complete payment in the browser to finish your gift", symbol: "creditcard")
-                dismiss()
-            } else {
-                isSent = true
-                HapticEngine.shared.play(.lightImpact)
-                onSent()
+            if payment.needsConfirmation, let clientSecret = payment.clientSecret {
+                // Hand off to the PaymentSheet; its result finishes the flow.
+                let presented = try await paymentPresenter.present(clientSecret: clientSecret, service: service)
+                if !presented {
+                    error = "Payments can't be completed yet — Modula hasn't sent the payment key to the app. Try again once creator monetisation is fully switched on."
+                    isBusy = false
+                }
+                return
             }
+            finishSent()
         } catch {
             if MonetisationAvailability.isNotLive(error) {
                 notLive = true
             } else {
                 self.error = SettingsRemoteError.message(error, fallback: "Couldn't send the gift. Try again.")
             }
+            isBusy = false
         }
+    }
+
+    private func finishPayment(_ result: PaymentSheetResult) {
+        switch result {
+        case .completed:
+            finishSent()
+        case .canceled:
+            error = "Payment wasn't completed — your gift wasn't sent."
+            isBusy = false
+        case .failed(let failure):
+            error = SettingsRemoteError.message(failure, fallback: "Payment couldn't be completed. Try again.")
+            isBusy = false
+        }
+    }
+
+    private func finishSent() {
+        isSent = true
+        HapticEngine.shared.play(.lightImpact)
+        onSent()
         isBusy = false
     }
 }
 
-/// Which monetisation sheet a profile is presenting.
+/// Which monetisation sheet a profile is presenting. The tiers and the
+/// viewer's subscription come from the creator status and the viewer's own
+/// subscriptions, loaded by the profile before presenting.
 enum ProfileMonetisationSheet: Identifiable, Equatable {
-    case subscribe(CreatorMonetisationState)
-    case tip(CreatorMonetisationState)
+    case subscribe(tiers: [CreatorSubscriptionTier], viewerSubscription: CreatorSubscription?, currency: String)
+    case tip(currency: String)
 
     var id: String {
         switch self {

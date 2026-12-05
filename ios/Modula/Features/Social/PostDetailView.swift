@@ -16,7 +16,7 @@ struct PostDetailView: View {
     @State private var showsShareSheet = false
     @State private var attachmentViewerItem: ModulaAttachment?
     @State private var confirmDelete = false
-    @State private var giftState: CreatorMonetisationState?
+    @State private var giftsLive = false
     @State private var showsGiftSheet = false
     @State private var editText = ""
     @State private var moreFrame: CGRect = .zero
@@ -317,12 +317,14 @@ struct PostDetailView: View {
         }
     }
 
-    /// Send-a-gift row for other people's posts. Shown only when the P2
-    /// probe says gifts are on for the author; hidden while the routes are
-    /// not live yet.
+    /// Send-a-gift row for other people's posts. Shown only once the gift
+    /// catalogue loads — a 404 means monetisation isn't live yet, so the
+    /// row stays out of the way. Gifts go to the post's author; whether
+    /// that author has monetisation enabled is enforced by the server
+    /// when the gift is sent.
     @ViewBuilder
     private func giftRow(_ post: SocialPost) -> some View {
-        if !isOwn, app.auth.isSignedIn, let state = giftState, state.giftsEnabled, let author = post.author {
+        if !isOwn, app.auth.isSignedIn, giftsLive, let author = post.author {
             Button {
                 showsGiftSheet = true
                 HapticEngine.shared.play(.selection)
@@ -352,9 +354,10 @@ struct PostDetailView: View {
     private func loadGiftState() async {
         guard let handle = post?.author?.handle, !handle.isEmpty else { return }
         do {
-            giftState = try await MonetisationService(client: app.client).creatorState(handle: handle)
+            let catalogue = try await MonetisationService(client: app.client).giftCatalogue()
+            giftsLive = !catalogue.isEmpty
         } catch {
-            giftState = nil
+            giftsLive = false
         }
     }
 
