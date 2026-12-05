@@ -666,6 +666,8 @@
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
 		N5010000000000000000000F /* ReelViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000F /* ReelViewer.swift */; };
+		N50100000000000000000013 /* ReelRemixModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000013 /* ReelRemixModels.swift */; };
+		N50100000000000000000014 /* ReelRemixEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000014 /* ReelRemixEditor.swift */; };
 		B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802844A3 /* ReelChrome.swift */; };
 		C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */; };
 		B34580D3CE7F4E9799B1B4AA /* LiveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802845AA /* LiveViews.swift */; };
@@ -1413,6 +1415,8 @@
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
 		N4010000000000000000000F /* ReelViewer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelViewer.swift; path = Features/Reels/ReelViewer.swift; sourceTree = "<group>"; };
+		N40100000000000000000013 /* ReelRemixModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelRemixModels.swift; path = Features/Reels/ReelRemixModels.swift; sourceTree = "<group>"; };
+		N40100000000000000000014 /* ReelRemixEditor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelRemixEditor.swift; path = Features/Reels/ReelRemixEditor.swift; sourceTree = "<group>"; };
 		A44422B2509D46A6802844A3 /* ReelChrome.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelChrome.swift; path = Features/Reels/ReelChrome.swift; sourceTree = "<group>"; };
 		579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelGestureExtras.swift; path = Features/Reels/ReelGestureExtras.swift; sourceTree = "<group>"; };
 		A44422B2509D46A6802845AA /* LiveViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveViews.swift; path = Features/Reels/LiveViews.swift; sourceTree = "<group>"; };
@@ -1864,6 +1868,8 @@
 				N40100000000000000000FFD /* StoryCamera.swift */,
 				N4010000000000000000000E /* ReelModels.swift */,
 				N4010000000000000000000F /* ReelViewer.swift */,
+				N40100000000000000000013 /* ReelRemixModels.swift */,
+				N40100000000000000000014 /* ReelRemixEditor.swift */,
 
 				A44422B2509D46A6802844A3 /* ReelChrome.swift */,
 				579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */,
@@ -2911,6 +2917,8 @@
 				N50100000000000000000FFD /* StoryCamera.swift in Sources */,
 				N5010000000000000000000E /* ReelModels.swift in Sources */,
 				N5010000000000000000000F /* ReelViewer.swift in Sources */,
+				N50100000000000000000013 /* ReelRemixModels.swift in Sources */,
+				N50100000000000000000014 /* ReelRemixEditor.swift in Sources */,
 
 				B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */,
 				C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */,
