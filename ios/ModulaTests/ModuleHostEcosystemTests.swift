@@ -693,6 +693,50 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertNotNil(runtime.lastError)
     }
 
+    func testSettingsDraftsSeedFromLoadedValues() throws {
+        let json = """
+        {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","productId":"digital.modula.vault-notes","releaseVersion":"2.0.2","mode":"declarative","entry":"settings","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/settings","viewId":"settings"}],"views":[{"id":"settings","kind":"settings","title":"Settings","bindings":[{"id":"preferences","source":"settings","settingsKey":"vaultNotes.preferences"}],"root":{"type":"section","children":[{"type":"field","field":{"id":"showWordCount","type":"boolean"}},{"type":"field","field":{"id":"defaultSort","type":"singleSelect"}},{"type":"field","field":{"id":"defaultFolderId","type":"recordReference"}}]},"states":{}}],"actions":[{"id":"saveSettings","family":"settings.update","label":"Save settings","settingsKey":"vaultNotes.preferences"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+        """
+        let document = try ProductUIDocument.parse(data: Data(json.utf8), productId: "digital.modula.vault-notes", version: "2.0.2")
+        let runtime = ProductUIRuntime(document: document, session: ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.0.2"), environment: environment), initialPath: "/settings")
+        runtime.settingsValues = ["showWordCount": .bool(true), "defaultSort": .string("title")]
+        runtime.settingsDefaults = ["showWordCount": .bool(false), "defaultSort": .string("updatedAt"), "defaultFolderId": .string("")]
+        runtime.refresh()
+        XCTAssertEqual(runtime.drafts["showWordCount"], "true")
+        XCTAssertEqual(runtime.drafts["defaultSort"], "title")
+        XCTAssertEqual(runtime.drafts["defaultFolderId"], "")
+    }
+
+    func testSettingsPatchCoercesBySchemaDefaults() {
+        let values = ProductUIRecords.settingsPatch(
+            drafts: ["showWordCount": "true", "defaultSort": "title", "autosaveDelayMs": "1200", "unknownKey": "x"],
+            fieldIds: ["showWordCount", "defaultSort", "autosaveDelayMs"],
+            defaults: ["showWordCount": .bool(false), "defaultSort": .string("updatedAt"), "autosaveDelayMs": .number(500)]
+        )
+        XCTAssertEqual(values["showWordCount"], .bool(true))
+        XCTAssertEqual(values["defaultSort"], .string("title"))
+        XCTAssertEqual(values["autosaveDelayMs"], .number(1200))
+        XCTAssertNil(values["unknownKey"])
+    }
+
+    func testSettingsUpdateQueuesTypedPatchAndErrorsOffline() throws {
+        let json = """
+        {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","productId":"digital.modula.vault-notes","releaseVersion":"2.0.2","mode":"declarative","entry":"settings","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/settings","viewId":"settings"}],"views":[{"id":"settings","kind":"settings","title":"Settings","bindings":[{"id":"preferences","source":"settings","settingsKey":"vaultNotes.preferences"}],"root":{"type":"section","children":[{"type":"field","field":{"id":"showWordCount","type":"boolean"}}]},"states":{}}],"actions":[{"id":"saveSettings","family":"settings.update","label":"Save settings","settingsKey":"vaultNotes.preferences"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+        """
+        let document = try ProductUIDocument.parse(data: Data(json.utf8), productId: "digital.modula.vault-notes", version: "2.0.2")
+        let runtime = ProductUIRuntime(document: document, session: ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.0.2"), environment: environment), initialPath: "/settings")
+        runtime.settingsDefaults = ["showWordCount": .bool(false)]
+        runtime.drafts["showWordCount"] = "true"
+        runtime.perform(actionId: "saveSettings")
+        XCTAssertEqual(runtime.pendingSettingsPatch, ["showWordCount": .bool(true)])
+        XCTAssertNil(runtime.lastError)
+        runtime.pendingSettingsPatch = nil
+        runtime.online = false
+        runtime.perform(actionId: "saveSettings")
+        XCTAssertNil(runtime.pendingSettingsPatch)
+        XCTAssertNotNil(runtime.lastError)
+    }
+
     private static func fixture(_ name: String) throws -> Data {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
