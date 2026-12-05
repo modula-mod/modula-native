@@ -108,15 +108,15 @@ final class PostComposerSchedulingTests: XCTestCase {
 
     // MARK: - Request body
 
-    func testPostBodyIncludesScheduledAtOnlyWhenSet() {
+    func testPostBodyIncludesScheduledAtOnlyWhenSet() throws {
         let scheduled = scheduledDraft(at: Date().addingTimeInterval(3_600))
         let body = CreationPayloadEncoder.postBody(from: scheduled)
         XCTAssertTrue(CreationPayloadEncoder.keys(in: body).contains("scheduledAt"))
         let raw = body["scheduledAt"]?.string
         XCTAssertNotNil(raw)
-        XCTAssertNotNil(ModulaISODate.parse(raw ?? ""))
+        let parsed = try XCTUnwrap(ModulaISODate.parse(raw ?? ""))
         XCTAssertEqual(
-            ModulaISODate.parse(raw ?? "")?.timeIntervalSinceReferenceDate,
+            parsed.timeIntervalSinceReferenceDate,
             scheduled.scheduledAt?.timeIntervalSinceReferenceDate ?? 0,
             accuracy: 1
         )
