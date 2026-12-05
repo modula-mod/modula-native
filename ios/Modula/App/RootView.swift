@@ -448,7 +448,7 @@ struct RouteView: View {
         switch route {
         case .boot: BootSplashView()
         case .auth(let route): AuthRouteView(route: route)
-        case .home(let mode): HomeView(mode: mode)
+        case .home(let feedID): HomeView(feedID: feedID)
         case .discover: DiscoverScreen()
         case .search(let route): SearchScreen(route: route)
         case .post(let id, let section): PostDetailView(postID: id, section: section)
