@@ -4,10 +4,13 @@ import Foundation
 //
 // Thin client over the P2 contract in MonetisationModels.swift. Every
 // money-moving call (subscribe / tip / gift) sends an Idempotency-Key so a
-// retry can never double-charge. Payment completion is server-driven: the
-// server answers with a Stripe `clientSecret`, which the app confirms with
-// the Stripe SDK (see `StripePaymentPresenter`); there is no checkout URL
-// and no browser step. A null clientSecret means no payment was needed.
+// retry can never double-charge. The caller holds a stable key per logical
+// action (the sheets keep one in @State and rotate it whenever the action
+// changes); the service generates a fresh key only when the caller does
+// not supply one. Payment completion is server-driven: the server answers
+// with a Stripe `clientSecret`, which the app confirms with the Stripe SDK
+// (see `StripePaymentPresenter`); there is no checkout URL and no browser
+// step. A null clientSecret means no payment was needed.
 
 struct MonetisationService {
     let client: GreenfieldClient
@@ -60,14 +63,17 @@ struct MonetisationService {
 
     /// Subscribe to a creator tier. Returns the subscription plus a
     /// clientSecret when the first invoice needs the fan to complete
-    /// payment with the Stripe SDK.
-    func subscribe(creatorHandle: String, tierId: String) async throws -> SubscriptionPayment {
+    /// payment with the Stripe SDK. Pass a stable `idempotencyKey` per
+    /// logical subscribe action so a tap-again retry after a lost
+    /// response reuses the key instead of charging twice; nil generates
+    /// a fresh key for this one call.
+    func subscribe(creatorHandle: String, tierId: String, idempotencyKey: String? = nil) async throws -> SubscriptionPayment {
         try await decoded(
             SubscriptionPayment.self,
             method: "POST",
             path: "/v1/creator/subscriptions",
             body: .object(["creatorHandle": .string(creatorHandle), "tierId": .string(tierId)]),
-            idempotencyKey: UUID().uuidString
+            idempotencyKey: idempotencyKey ?? UUID().uuidString
         )
     }
 
@@ -91,12 +97,15 @@ struct MonetisationService {
     }
 
     /// One-time tip to a creator. The server takes no post link: a tip
-    /// from a post is still just a tip to that post's author.
+    /// from a post is still just a tip to that post's author. Pass a
+    /// stable `idempotencyKey` per logical tip action; nil generates a
+    /// fresh key for this one call.
     func sendTip(
         creatorHandle: String,
         amountMinor: Int,
         currency: String,
-        message: String?
+        message: String?,
+        idempotencyKey: String? = nil
     ) async throws -> TipPayment {
         var fields: [String: JSONValue] = [
             "creatorHandle": .string(creatorHandle),
@@ -109,12 +118,14 @@ struct MonetisationService {
             method: "POST",
             path: "/v1/creator/tips",
             body: .object(fields),
-            idempotencyKey: UUID().uuidString
+            idempotencyKey: idempotencyKey ?? UUID().uuidString
         )
     }
 
-    /// Send a catalogue gift on a post.
-    func sendGift(postId: String, giftId: String, quantity: Int) async throws -> GiftPayment {
+    /// Send a catalogue gift on a post. Pass a stable `idempotencyKey`
+    /// per logical gift action; nil generates a fresh key for this one
+    /// call.
+    func sendGift(postId: String, giftId: String, quantity: Int, idempotencyKey: String? = nil) async throws -> GiftPayment {
         try await decoded(
             GiftPayment.self,
             method: "POST",
@@ -123,14 +134,16 @@ struct MonetisationService {
                 "giftId": .string(giftId),
                 "quantity": .number(Double(max(1, quantity))),
             ]),
-            idempotencyKey: UUID().uuidString
+            idempotencyKey: idempotencyKey ?? UUID().uuidString
         )
     }
 
     /// Send a catalogue gift on a live stream. Entry point for the P1 live
     /// viewer: the live room calls this, the preview in LiveViews does not
-    /// (it runs on labelled local preview data, never real money).
-    func sendLiveGift(streamId: String, giftId: String, quantity: Int) async throws -> GiftPayment {
+    /// (it runs on labelled local preview data, never real money). Pass a
+    /// stable `idempotencyKey` per logical gift action; nil generates a
+    /// fresh key for this one call.
+    func sendLiveGift(streamId: String, giftId: String, quantity: Int, idempotencyKey: String? = nil) async throws -> GiftPayment {
         try await decoded(
             GiftPayment.self,
             method: "POST",
@@ -139,7 +152,7 @@ struct MonetisationService {
                 "giftId": .string(giftId),
                 "quantity": .number(Double(max(1, quantity))),
             ]),
-            idempotencyKey: UUID().uuidString
+            idempotencyKey: idempotencyKey ?? UUID().uuidString
         )
     }
 

@@ -7,11 +7,14 @@ import StripePayments
 // Subscribe / tip / gift sheets. Hosts present them inside
 // `ModulaSheet(sizing: .form) { ... }.modulaSheetStyle()`, as ProfileView
 // and PostDetailView do. Every send is idempotency-keyed on the server
-// side. When the server answers with a Stripe clientSecret, the payment is
-// confirmed with the Stripe SDK (`StripePaymentPresenter`); a null
-// clientSecret means no payment was needed. When the P2 routes are not
-// live yet the sheet says so plainly instead of pretending the payment
-// went through.
+// side: each sheet holds one stable key per logical action in @State and
+// rotates it whenever the action changes (tier, amount, message, gift,
+// quantity), so a tap-again retry after a lost response reuses the same
+// key instead of charging twice. When the server answers with a Stripe
+// clientSecret, the payment is confirmed with the Stripe SDK
+// (`StripePaymentPresenter`); a null clientSecret means no payment was
+// needed. When the P2 routes are not live yet the sheet says so plainly
+// instead of pretending the payment went through.
 
 /// Presents the Stripe PaymentSheet for a server-issued clientSecret.
 /// The publishable key comes from the server status (`GET
@@ -61,6 +64,10 @@ struct SubscribeSheet: View {
     @State private var isBusy = false
     @State private var error: String?
     @State private var confirmsCancel = false
+    /// Stable idempotency key for this subscribe action. Rotated whenever
+    /// the selected tier changes, so a retry after a failed attempt with
+    /// a different tier never replays the first tier's charge.
+    @State private var idempotencyKey = UUID().uuidString
 
     private var service: MonetisationService { MonetisationService(client: app.client) }
     private var selectedTier: CreatorSubscriptionTier? {
@@ -123,6 +130,9 @@ struct SubscribeSheet: View {
             if selectedTierId == nil {
                 selectedTierId = viewerSubscription?.tierId ?? tiers.first?.id
             }
+        }
+        .onChange(of: selectedTierId) { _, _ in
+            idempotencyKey = UUID().uuidString
         }
         .confirmationDialog("Cancel your subscription?", isPresented: $confirmsCancel, titleVisibility: .visible) {
             Button("Cancel subscription", role: .destructive) {
@@ -213,7 +223,7 @@ struct SubscribeSheet: View {
         isBusy = true
         error = nil
         do {
-            let payment = try await service.subscribe(creatorHandle: handle, tierId: tier.id)
+            let payment = try await service.subscribe(creatorHandle: handle, tierId: tier.id, idempotencyKey: idempotencyKey)
             if payment.needsConfirmation, let clientSecret = payment.clientSecret {
                 // Hand off to the PaymentSheet; its result finishes the flow.
                 let presented = try await paymentPresenter.present(clientSecret: clientSecret, service: service)
@@ -286,6 +296,10 @@ struct TipSheet: View {
     @State private var isBusy = false
     @State private var isSent = false
     @State private var error: String?
+    /// Stable idempotency key for this tip action. Rotated whenever the
+    /// amount or message changes, so a retry after a failed attempt with
+    /// a different amount never replays the first tip's charge.
+    @State private var idempotencyKey = UUID().uuidString
 
     private var service: MonetisationService { MonetisationService(client: app.client) }
     private let presetsMinor = [100, 300, 500, 1000]
@@ -380,6 +394,9 @@ struct TipSheet: View {
             }
         }
         .padding()
+        .onChange(of: selectedAmountMinor) { _, _ in idempotencyKey = UUID().uuidString }
+        .onChange(of: customAmount) { _, _ in idempotencyKey = UUID().uuidString }
+        .onChange(of: message) { _, _ in idempotencyKey = UUID().uuidString }
         .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
             finishPayment(result)
         }
@@ -403,7 +420,8 @@ struct TipSheet: View {
                 creatorHandle: handle,
                 amountMinor: amount,
                 currency: currency,
-                message: message.trimmingCharacters(in: .whitespacesAndNewlines)
+                message: message.trimmingCharacters(in: .whitespacesAndNewlines),
+                idempotencyKey: idempotencyKey
             )
             if payment.needsConfirmation, let clientSecret = payment.clientSecret {
                 // Hand off to the PaymentSheet; its result finishes the flow.
@@ -470,6 +488,11 @@ struct GiftPickerSheet: View {
     @State private var isSent = false
     @State private var error: String?
     @State private var notLive = false
+    /// Stable idempotency key for this gift action. Rotated whenever the
+    /// selected gift or quantity changes, so a retry after a failed
+    /// attempt with a different gift never replays the first gift's
+    /// charge.
+    @State private var idempotencyKey = UUID().uuidString
 
     private var service: MonetisationService { MonetisationService(client: app.client) }
     private var selectedGift: GiftCatalogueItem? { items?.first { $0.giftId == selectedGiftId } }
@@ -545,6 +568,8 @@ struct GiftPickerSheet: View {
         }
         .padding()
         .task { await load() }
+        .onChange(of: selectedGiftId) { _, _ in idempotencyKey = UUID().uuidString }
+        .onChange(of: quantity) { _, _ in idempotencyKey = UUID().uuidString }
         .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
             finishPayment(result)
         }
@@ -604,9 +629,9 @@ struct GiftPickerSheet: View {
             let payment: GiftPayment
             switch target {
             case .post(let postId, _, _):
-                payment = try await service.sendGift(postId: postId, giftId: gift.giftId, quantity: quantity)
+                payment = try await service.sendGift(postId: postId, giftId: gift.giftId, quantity: quantity, idempotencyKey: idempotencyKey)
             case .live(let streamId, _, _):
-                payment = try await service.sendLiveGift(streamId: streamId, giftId: gift.giftId, quantity: quantity)
+                payment = try await service.sendLiveGift(streamId: streamId, giftId: gift.giftId, quantity: quantity, idempotencyKey: idempotencyKey)
             }
             if payment.needsConfirmation, let clientSecret = payment.clientSecret {
                 // Hand off to the PaymentSheet; its result finishes the flow.
