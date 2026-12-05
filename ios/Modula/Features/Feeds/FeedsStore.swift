@@ -30,6 +30,19 @@ final class FeedsStore {
     private(set) var actionError: String?
     var pinBusyID: String?
     var likeBusyID: String?
+    /// Featured (server phase 2) and Discover (server phase 4) do not
+    /// exist on the server yet. A 404 marks the section unavailable and
+    /// the screen hides it — no error banner, no fake content. Any other
+    /// failure keeps the section visible with a retryable error.
+    private(set) var featuredFeeds: [ModulaFeed] = []
+    private(set) var featuredState: FeedsLoadState = .idle
+    private(set) var featuredUnavailable = false
+    private(set) var discoverFeeds: [ModulaFeed] = []
+    private(set) var discoverState: FeedsLoadState = .idle
+    private(set) var discoverUnavailable = false
+    var createBusy = false
+    var deleteBusyID: String?
+    var followBusyID: String?
 
     init(repository: any FeedsRepository) {
         self.repository = repository
@@ -152,6 +165,163 @@ final class FeedsStore {
         }
     }
 
+    /// Create a custom feed from a builder draft. Returns the created feed
+    /// (with its server id) so the builder can open it; nil + actionError
+    /// when the server refuses (e.g. the 20-feeds-per-account cap).
+    func createFeed(draft: FeedBuilderDraft) async -> ModulaFeed? {
+        guard !createBusy else { return nil }
+        createBusy = true
+        defer { createBusy = false }
+        do {
+            let created = try await repository.createFeed(draft: draft)
+            myFeeds.append(created)
+            sortMyFeedsByPinOrder()
+            return created
+        } catch {
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not create this feed."
+            return nil
+        }
+    }
+
+    /// Update an owned custom feed. Returns true on success; the list row
+    /// is replaced with the server's updated feed.
+    func updateFeed(_ feed: ModulaFeed, draft: FeedBuilderDraft) async -> Bool {
+        guard !createBusy else { return false }
+        createBusy = true
+        defer { createBusy = false }
+        do {
+            let updated = try await repository.updateFeed(feedID: feed.id, draft: draft)
+            if let index = myFeeds.firstIndex(where: { $0.id == feed.id }) {
+                myFeeds[index] = updated
+            }
+            return true
+        } catch {
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not save this feed."
+            return false
+        }
+    }
+
+    /// Delete an owned custom feed. The row and its cached timeline are
+    /// dropped locally on success.
+    func deleteFeed(_ feed: ModulaFeed) async -> Bool {
+        guard deleteBusyID == nil else { return false }
+        deleteBusyID = feed.id
+        defer { deleteBusyID = nil }
+        do {
+            _ = try await repository.deleteFeed(feedID: feed.id)
+            myFeeds.removeAll { $0.id == feed.id }
+            details.removeValue(forKey: feed.id)
+            return true
+        } catch {
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not delete this feed."
+            return false
+        }
+    }
+
+    /// Load one feed's detail (the shared-link target) when it is not in
+    /// My Feeds yet, so a followed feed renders without a refresh.
+    func loadFeedDetailIfNeeded(_ feedID: String) async {
+        guard feed(id: feedID) == nil else { return }
+        do {
+            let feed = try await repository.feedDetail(feedID: feedID)
+            myFeeds.append(feed)
+            sortMyFeedsByPinOrder()
+        } catch {
+            // Missing or unreachable: the detail view shows its own
+            // "does not exist" / error state from the items load.
+        }
+    }
+
+    /// Follow/unfollow a custom feed (shared-link flow). Optimistic like
+    /// pin/like: the row flips immediately and reverts on failure.
+    /// Built-ins cannot be followed — the server rejects it, and the
+    /// detail view never shows the button for them.
+    func toggleFollow(_ feed: ModulaFeed) async {
+        guard followBusyID == nil else { return }
+        followBusyID = feed.id
+        defer { followBusyID = nil }
+        let wasFollowed = feed.followed
+        let wasCount = feed.followerCount ?? 0
+        applyFollow(feed.id, followed: !wasFollowed, followerCount: max(0, wasCount + (wasFollowed ? -1 : 1)))
+        do {
+            let state = try await wasFollowed ? repository.unfollow(feedID: feed.id) : repository.follow(feedID: feed.id)
+            applyFollow(feed.id, followed: state.followed, followerCount: state.followerCount)
+        } catch {
+            applyFollow(feed.id, followed: wasFollowed, followerCount: wasCount)
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not change the follow."
+        }
+    }
+
+    /// Resolve a `@handle` to the actor id a `profiles` rule needs.
+    /// Returns nil + actionError when the profile cannot be found.
+    func resolveProfile(handle: String) async -> ResolvedFeedProfile? {
+        do {
+            return try await repository.resolveProfile(handle: handle)
+        } catch {
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not find that profile."
+            return nil
+        }
+    }
+
+    func loadFeaturedIfNeeded() async {
+        if !featuredFeeds.isEmpty || featuredUnavailable || featuredState == .loading { return }
+        featuredState = .loading
+        do {
+            featuredFeeds = try await repository.featuredFeeds()
+            featuredState = .loaded
+        } catch {
+            if Self.isNotFound(error) {
+                featuredUnavailable = true
+                featuredState = .loaded
+            } else {
+                featuredState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load featured feeds.")
+            }
+        }
+    }
+
+    func loadDiscoverIfNeeded(query: String? = nil) async {
+        if !discoverFeeds.isEmpty || discoverUnavailable || discoverState == .loading { return }
+        discoverState = .loading
+        do {
+            discoverFeeds = try await repository.discoverFeeds(query: query)
+            discoverState = .loaded
+        } catch {
+            if Self.isNotFound(error) {
+                discoverUnavailable = true
+                discoverState = .loaded
+            } else {
+                discoverState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load new feeds.")
+            }
+        }
+    }
+
+    func refreshDiscover(query: String? = nil) async {
+        discoverState = .loading
+        do {
+            discoverFeeds = try await repository.discoverFeeds(query: query)
+            discoverState = .loaded
+            discoverUnavailable = false
+        } catch {
+            if Self.isNotFound(error) {
+                discoverUnavailable = true
+                discoverState = .loaded
+            } else {
+                discoverState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load new feeds.")
+            }
+        }
+    }
+
+    /// The server answers a route 404 as `APIError.rejected(404, ...)`
+    /// (or NOT_FOUND) when the phase-2/phase-4 endpoint does not exist
+    /// yet. That is "not shipped", not a failure to show.
+    private static func isNotFound(_ error: any Error) -> Bool {
+        guard let api = error as? APIError else { return false }
+        if case .rejected(let status, let code) = api {
+            return status == 404 || code == "NOT_FOUND" || code == "ROUTE_NOT_FOUND"
+        }
+        return false
+    }
+
     func clearActionError() {
         actionError = nil
     }
@@ -166,11 +336,26 @@ final class FeedsStore {
         actionError = nil
         pinBusyID = nil
         likeBusyID = nil
+        featuredFeeds = []
+        featuredState = .idle
+        featuredUnavailable = false
+        discoverFeeds = []
+        discoverState = .idle
+        discoverUnavailable = false
+        createBusy = false
+        deleteBusyID = nil
+        followBusyID = nil
         Task {
             if let repo = repository as? GreenfieldFeedsRepository {
                 await repo.clearCaches()
             }
         }
+    }
+
+    private func applyFollow(_ feedID: String, followed: Bool, followerCount: Int) {
+        guard let index = myFeeds.firstIndex(where: { $0.id == feedID }) else { return }
+        myFeeds[index].followed = followed
+        myFeeds[index].followerCount = followerCount
     }
 
     private func applyPin(_ feedID: String, pinned: Bool) {

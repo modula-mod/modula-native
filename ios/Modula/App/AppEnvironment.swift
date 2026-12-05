@@ -439,7 +439,7 @@ final class AppEnvironment {
             navigation.home()
         }
         if gate.state == .ready, let pending = gate.takePendingDestination() {
-            navigation.open(pending == .boot ? .home(.following) : pending)
+            navigation.open(pending == .boot ? .home(feedID: "following") : pending)
         }
         refreshQuickActions()
     }
@@ -464,7 +464,7 @@ final class AppEnvironment {
     }
 
     func openRouted(_ route: AppRoute) {
-        let resolved = route == .boot ? AppRoute.home(.following) : route
+        let resolved = route == .boot ? AppRoute.home(feedID: "following") : route
         if gate.state != .ready {
             if resolved.isPreAuthSurface {
                 navigation.open(resolved)

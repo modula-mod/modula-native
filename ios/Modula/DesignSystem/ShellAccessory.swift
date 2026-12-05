@@ -119,8 +119,8 @@ enum ShellQuickTab: String, CaseIterable, Identifiable {
 
     static func current(_ route: AppRoute) -> ShellQuickTab? {
         switch route {
-        case .home(.following): .following
-        case .home(.forYou): .forYou
+        case .home(feedID: "following"): .following
+        case .home(feedID: "for-you"): .forYou
         case .discover: .discover
         case .productHub: .modules
         default: nil
@@ -133,7 +133,7 @@ enum ShellQuickTab: String, CaseIterable, Identifiable {
         case .following, .forYou:
             navigation.select(.home)
             navigation.binding(for: .home).wrappedValue = []
-            navigation.replaceContext(with: .home(self == .following ? .following : .forYou))
+            navigation.replaceContext(with: .home(feedID: self == .following ? "following" : "for-you"))
         case .discover:
             navigation.select(.discover)
         case .modules:
@@ -877,9 +877,13 @@ struct ShellAccessoryHost: View {
                     await app.discover.refresh(scope)
                     HapticEngine.shared.play(.confirmation)
                 }
-            } else if case .home(let mode) = route {
+            } else if case .home(let feedID) = route {
                 Task {
-                    await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                    if let mode = HomeMode(rawValue: feedID) {
+                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                    } else {
+                        await app.feeds.refreshFeed(feedID)
+                    }
                     HapticEngine.shared.play(.confirmation)
                 }
             }

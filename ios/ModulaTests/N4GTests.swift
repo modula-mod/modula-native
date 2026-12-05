@@ -66,7 +66,7 @@ final class ModulaSurfaceSystemTests: XCTestCase {
 
 final class N4GChromeContractTests: XCTestCase {
     func testHomeKeepsContextRailWithoutDuplicateTabs() {
-        XCTAssertTrue(ShellChromePolicy.policy(for: .home(.following)).contextRailVisible)
+        XCTAssertTrue(ShellChromePolicy.policy(for: .home(feedID: "following")).contextRailVisible)
         XCTAssertFalse(ShellChromePolicy.policy(for: .activity(.all)).contextRailVisible)
         XCTAssertFalse(ShellChromePolicy.policy(for: .me(.overview)).contextRailVisible)
         XCTAssertFalse(ShellChromePolicy.policy(for: .discover(.trending)).contextRailVisible)

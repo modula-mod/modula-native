@@ -86,8 +86,8 @@ enum DebugSettingsHarness {
     /// over a plain canvas, for screenshots (discover-* sets the Discover scope the sheet reads).
     static var sheetPresentation: (AppPresentation, AppRoute?)? {
         switch value(after: "--debug-sheet") {
-        case "feeds": (.homeFeeds, .home(.following))
-        case "summary": (.homeSummary, .home(.following))
+        case "feeds": (.homeFeeds, .home(feedID: "following"))
+        case "summary": (.homeSummary, .home(feedID: "following"))
         case "discover-people": (.discoverFilter, .discover(.people))
         case "discover-posts": (.discoverFilter, .discover(.posts))
         case "discover-modules": (.discoverFilter, .discover(.modules))

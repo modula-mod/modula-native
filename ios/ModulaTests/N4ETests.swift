@@ -79,7 +79,7 @@ final class AppGateTests: XCTestCase {
 
     func testBootRouteIsNotHome() {
         XCTAssertEqual(RouteParser.parse("/"), .boot)
-        XCTAssertNotEqual(RouteParser.parse("/"), .home(.following))
+        XCTAssertNotEqual(RouteParser.parse("/"), .home(feedID: "following"))
     }
 }
 
@@ -95,7 +95,7 @@ final class OnboardingTests: XCTestCase {
     func testOnboardingIsNotAuthentication() {
         XCTAssertTrue(AppRoute.auth(.welcome).isPreAuthSurface)
         XCTAssertTrue(AppRoute.auth(.login).isPreAuthSurface)
-        XCTAssertTrue(AppRoute.home(.following).requiresAuthenticatedShell)
+        XCTAssertTrue(AppRoute.home(feedID: "following").requiresAuthenticatedShell)
     }
 }
 

@@ -2,7 +2,22 @@ import SwiftUI
 import UIKit
 
 struct HomeView: View {
-    let mode: HomeMode
+    /// The selected feed id — the three social timelines (`following` /
+    /// `for-you` / `modules`) or a server feed id (`video`, `discover`,
+    /// `week-summary`, a custom feed UUID). Home IS the selected feed.
+    let feedID: String
+    /// The Home mode behind this feed, when it is one of the three social
+    /// timelines; nil for a server feed, whose items come from FeedsStore.
+    private var mode: HomeMode? { HomeMode(rawValue: feedID) }
+    /// HomeStore calls need a mode; a server feed falls back to For You.
+    /// Its state is loaded but never rendered — the feed slot shows the
+    /// server feed instead (see `feedContent`).
+    private var homeMode: HomeMode { mode ?? .forYou }
+    /// The server feed behind this Home, when the feed is not a mode.
+    private var selectedFeed: ModulaFeed? { mode == nil ? app.feeds.feed(id: feedID) : nil }
+    /// What the switcher, pill and Stories caption call this feed.
+    private var feedTitle: String { selectedFeed?.title ?? homeMode.heroSubtitle }
+    private var feedHeroTitle: String { selectedFeed.map { "\($0.title) feed" } ?? homeMode.heroTitle }
     @Environment(AppEnvironment.self) private var app
     @Environment(\.trailingInteractionInset) private var trailingInteractionInset
     @Environment(\.leadingInteractionInset) private var leadingInteractionInset
@@ -53,7 +68,7 @@ struct HomeView: View {
     @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
 
     var body: some View {
-        let state = app.home.state(for: mode)
+        let state = app.home.state(for: homeMode)
         // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
         let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
         ZStack(alignment: .top) {
@@ -87,10 +102,18 @@ struct HomeView: View {
                                 .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
                         }
 
-                        feedFilterChips
-                            .padding(.bottom, ModulaSpacing.xxs)
+                        // Filter chips belong to the three social timelines;
+                        // a server feed is the filter, so it shows none.
+                        if mode != nil {
+                            feedFilterChips
+                                .padding(.bottom, ModulaSpacing.xxs)
+                        }
 
-                        feedContent(state)
+                        if mode == nil {
+                            serverFeedContent
+                        } else {
+                            feedContent(state)
+                        }
                     }
                     .padding(.top, ModulaSpacing.xxs)
                     .padding(.bottom, shellChromeMetrics.contentBottomInset)
@@ -142,13 +165,13 @@ struct HomeView: View {
                 ModulaScrollActivity.shared.set(phase.isScrolling)
             }
             .modulaShellPullActions {
-                await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                await refreshCurrentFeed()
                 await app.stories.refresh()
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
             }
 
-            if state.newerAvailable {
+            if mode != nil, state.newerAvailable {
                 newerPill(state.newer)
                     .padding(.top, 56)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -183,9 +206,16 @@ struct HomeView: View {
         }
         // Back online: a feed that failed (or is showing the offline warm page) refreshes itself.
         .onReceive(NotificationCenter.default.publisher(for: .modulaConnectivityRestored)) { _ in
-            let failed: Bool = { if case .failed = app.home.state(for: mode).loadState { return true }; return false }()
+            let failed: Bool = {
+                if mode == nil {
+                    if case .failed = app.feeds.detailState(for: feedID).loadState { return true }
+                    return false
+                }
+                if case .failed = app.home.state(for: homeMode).loadState { return true }
+                return false
+            }()
             guard failed || app.home.isOfflineHint else { return }
-            Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+            Task { await refreshCurrentFeed() }
         }
         .background { HomeAmbientLayer(model: ambient, update: updateAmbient) }
         .modulaCanvas()
@@ -257,13 +287,18 @@ struct HomeView: View {
                 }
             }
         }
-        .task(id: mode) {
-            await app.home.loadIfNeeded(mode, signedIn: app.auth.isSignedIn)
+        .task(id: feedID) {
+            if mode == nil {
+                await app.feeds.loadMyFeedsIfNeeded()
+                await app.feeds.loadFeedIfNeeded(feedID)
+            } else {
+                await app.home.loadIfNeeded(homeMode, signedIn: app.auth.isSignedIn)
+            }
             await app.stories.loadIfNeeded()
         }
         .onChange(of: app.auth.account?.accountId) { _, _ in
             Task {
-                await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                await refreshCurrentFeed()
                 await app.stories.refresh()
             }
         }
@@ -318,7 +353,7 @@ struct HomeView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("native.home")
-        .accessibilityValue(RouteSerializer.serialize(.home(mode)))
+        .accessibilityValue(RouteSerializer.serialize(.home(feedID: feedID)))
     }
 
     private var messagesAccessibilityLabel: String {
@@ -344,12 +379,12 @@ struct HomeView: View {
                                         // One header row: Stories + the feed caption ("Following").
                                         Text("Stories")
                                             .font(.headline)
-                                        Text(mode.heroSubtitle)
+                                        Text(feedTitle)
                                             .font(.caption.weight(.semibold))
                                             .foregroundStyle(Color.primary.opacity(0.72))
                                             .lineLimit(1)
                                             .accessibilityIdentifier("home.hero")
-                                            .accessibilityLabel(mode.heroTitle)
+                                            .accessibilityLabel(feedHeroTitle)
                                         Spacer(minLength: 8)
                                         Button {
                                             app.navigation.push(.reels(.feed))
@@ -636,22 +671,26 @@ struct HomeView: View {
     }
 
     /// Which feed, pinned under the Home header (same pinned-bar pattern as
-    /// Drafts/Activity). The binding reads the current route's mode, so the
-    /// control also follows the edge-loop swipe and the Feeds sheet; tapping
-    /// a segment navigates to `.home(mode)`, like the Feeds sheet does.
-    /// Segments come from `HomeFeedSegment.all`, never hardcoded here.
+    /// Drafts/Activity). The binding reads the current route's feed id, so
+    /// the control also follows the edge-loop swipe and the Feeds sheet;
+    /// tapping a segment navigates to `.home(feedID)`, like the Feeds sheet
+    /// does. Segments come from `HomeFeedSegment.allSegments(feeds:)` —
+    /// the three Home modes first, then pinned feeds — never hardcoded here.
     private var homeFeedSwitcher: some View {
-        ModulaSegmentedControl(
+        let segments = HomeFeedSegment.allSegments(feeds: app.feeds.myFeeds)
+        let current = segments.first(where: { $0.feedID == feedID })
+            ?? HomeFeedSegment(feedID: feedID, title: feedTitle, symbol: selectedFeed?.symbol ?? homeMode.feedSymbol)
+        return ModulaSegmentedControl(
             "Home feed",
             selection: Binding(
-                get: { HomeFeedSegment(mode: mode) },
+                get: { current },
                 set: { segment in
-                    guard segment.mode != mode else { return }
-                    app.navigation.replaceContext(with: .home(segment.mode))
+                    guard segment.feedID != feedID else { return }
+                    app.navigation.replaceContext(with: .home(feedID: segment.feedID))
                     HapticEngine.shared.play(.navigation)
                 }
             ),
-            options: HomeFeedSegment.all,
+            options: segments,
             symbol: { $0.symbol },
             identifier: { "home.feed.\($0.id)" }
         ) { $0.title }
@@ -667,7 +706,9 @@ struct HomeView: View {
     /// threshold as the accessory edge-loop swipe). Scrolling back to the top
     /// brings the full switcher back.
     private var feedSwitcherPill: some View {
-        let segment = HomeFeedSegment(mode: mode)
+        let segments = HomeFeedSegment.allSegments(feeds: app.feeds.myFeeds)
+        let segment = segments.first(where: { $0.feedID == feedID })
+            ?? HomeFeedSegment(feedID: feedID, title: feedTitle, symbol: selectedFeed?.symbol ?? homeMode.feedSymbol)
         return ModulaFloatingPill(title: segment.title, symbol: segment.symbol, identifier: "home.feed.pill") {
             PresentationCoordinator.present(.homeFeeds, in: app.navigation)
             HapticEngine.shared.play(.navigation)
@@ -675,17 +716,17 @@ struct HomeView: View {
         .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
             guard abs(value.translation.width) > abs(value.translation.height) * 1.4,
                   abs(value.translation.width) > 44,
-                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1) else { return }
-            guard next.mode != mode else { return }
-            app.navigation.replaceContext(with: .home(next.mode))
+                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1, in: segments) else { return }
+            guard next.feedID != feedID else { return }
+            app.navigation.replaceContext(with: .home(feedID: next.feedID))
             HapticEngine.shared.play(.navigation)
         })
         .accessibilityLabel("Current feed: \(segment.title)")
         .accessibilityHint("Tap for all feeds, swipe left or right to change feed")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: if let next = segment.neighbour(1) { app.navigation.replaceContext(with: .home(next.mode)) }
-            case .decrement: if let next = segment.neighbour(-1) { app.navigation.replaceContext(with: .home(next.mode)) }
+            case .increment: if let next = segment.neighbour(1, in: segments) { app.navigation.replaceContext(with: .home(feedID: next.feedID)) }
+            case .decrement: if let next = segment.neighbour(-1, in: segments) { app.navigation.replaceContext(with: .home(feedID: next.feedID)) }
             @unknown default: break
             }
         }
@@ -701,7 +742,7 @@ struct HomeView: View {
             // instead of being clipped at the right padding.
             .scrollInset(ModulaLayout.contentInset + leadingInteractionInset)
             .contextMenu {
-                let count = app.home.visiblePosts(for: mode).filter(feedFilter.matches).count
+                let count = app.home.visiblePosts(for: homeMode).filter(feedFilter.matches).count
                 Text("\(count) loaded \(count == 1 ? "post" : "posts")")
                 if defaultFeedFilterRaw == feedFilter.rawValue {
                     Button("Default filter", systemImage: "checkmark") {}
@@ -724,14 +765,14 @@ struct HomeView: View {
     }
 
     private var modeCaption: some View {
-        Text(mode.heroSubtitle)
+        Text(feedTitle)
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 4)
             .padding(.bottom, 2)
             .accessibilityIdentifier("home.hero")
-            .accessibilityLabel(mode.heroTitle)
+            .accessibilityLabel(feedHeroTitle)
     }
 
     private var offlineBanner: some View {
@@ -750,12 +791,12 @@ struct HomeView: View {
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
             ModulaTabReselect.post(.home)
             HapticEngine.shared.play(.lightImpact)
-            Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+            Task { await refreshCurrentFeed() }
         })
         .accessibilityHint("Long-press to also refresh")
         .accessibilityAction(named: "Back to top and refresh") {
             ModulaTabReselect.post(.home)
-            Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+            Task { await refreshCurrentFeed() }
         }
     }
 
@@ -765,7 +806,7 @@ struct HomeView: View {
     private func newerPill(_ summary: HomeNewerSummary?) -> some View {
         let summary = summary ?? HomeNewerSummary(count: nil, authors: [])
         return ModulaFloatingPill(title: summary.title, symbol: summary.authors.isEmpty ? "arrow.up" : nil, identifier: "home.newer") {
-            app.home.acknowledgeNewer(mode)
+            app.home.acknowledgeNewer(homeMode)
             ModulaTabReselect.post(.home)
         } leading: {
             if !summary.authors.isEmpty {
@@ -782,9 +823,34 @@ struct HomeView: View {
         .accessibilityHint("Scrolls to the top")
     }
 
+    /// Refresh whatever feed Home is showing: the server feed through
+    /// FeedsStore, or the social timeline through HomeStore.
+    private func refreshCurrentFeed() async {
+        if mode == nil {
+            await app.feeds.refreshFeed(feedID)
+        } else {
+            await app.home.refresh(homeMode, signedIn: app.auth.isSignedIn)
+        }
+    }
+
+    /// The feed slot for a server feed (Video, Discover, Week Summary, a
+    /// custom feed): the same timeline rows the pushed detail view uses,
+    /// with the sections above it untouched. The feed's own header does
+    /// not repeat here — the segment (and the pill, when collapsed) already
+    /// says which feed you are on.
+    private var serverFeedContent: some View {
+        FeedTimelineView(feedID: feedID)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 8)
+            .task {
+                await app.feeds.loadMyFeedsIfNeeded()
+                await app.feeds.loadFeedIfNeeded(feedID)
+            }
+    }
+
     @ViewBuilder
     private func feedContent(_ state: HomeModeState) -> some View {
-        if mode.requiresAuth && !app.auth.isSignedIn {
+        if homeMode.requiresAuth && !app.auth.isSignedIn {
             signedOutFollowing
         } else {
             switch state.loadState {
@@ -793,12 +859,12 @@ struct HomeView: View {
                     .padding(.horizontal, ModulaLayout.contentInset)
             case .failed(let message) where state.items.isEmpty:
                 ModulaErrorState(message: message) {
-                    Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+                    Task { await app.home.refresh(homeMode, signedIn: app.auth.isSignedIn) }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, 28)
                 .accessibilityIdentifier("home.error")
-            case _ where app.home.visiblePosts(for: mode).isEmpty:
+            case _ where app.home.visiblePosts(for: homeMode).isEmpty:
                 Group {
                     if state.items.isEmpty {
                         emptyState
@@ -815,8 +881,8 @@ struct HomeView: View {
             default:
                 // Perf: filter + resolve the feed once per body pass instead of three times.
                 let visiblePosts = HomeFeedOrdering.friendsFirst(
-                    app.home.visiblePosts(for: mode).filter(feedFilter.matches),
-                    friendIDs: mode == .following ? [] : app.home.followingAuthorIDs(),
+                    app.home.visiblePosts(for: homeMode).filter(feedFilter.matches),
+                    friendIDs: homeMode == .following ? [] : app.home.followingAuthorIDs(),
                     ownID: app.auth.account?.accountId
                 )
                 if visiblePosts.isEmpty {
@@ -829,7 +895,7 @@ struct HomeView: View {
                 let rowIndex = Dictionary(visiblePosts.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
                 // Round 42: one scan per pass for the "Since your last visit" divider (Following only:
                 // For You is ranked, not chronological).
-                let lastVisitID = mode == .following
+                let lastVisitID = homeMode == .following
                     ? HomeLastVisit.dividerID(in: visiblePosts.map { (id: $0.id, createdAt: $0.createdAt) }, cutoff: lastVisitCutoff)
                     : nil
                 ForEach(visiblePosts) { post in
@@ -839,7 +905,7 @@ struct HomeView: View {
                     let resolved = app.posts.resolved(post)
                     // Speed: the card's body only re-runs when this row's inputs change (post state,
                     // ownership, mode) — not on every unrelated feed body pass (ambient, chips, pills).
-                    ModulaEquatableRow(key: HomeFeedRowKey(post: resolved, mode: mode, ownID: app.auth.account?.accountId)) {
+                    ModulaEquatableRow(key: HomeFeedRowKey(post: resolved, mode: homeMode, ownID: app.auth.account?.accountId)) {
                         PostCard(
                             post: resolved,
                             showsActionRail: ModulaPostMapper.map(resolved).isMediaFirst,
@@ -848,18 +914,18 @@ struct HomeView: View {
                             onOpenAuthor: { openAuthor(resolved) },
                             onLike: {
                                 if !resolved.liked { ModulaMascotEvent.post(.like) }
-                                Task { await app.home.toggleLike(resolved, mode: mode) }
+                                Task { await app.home.toggleLike(resolved, mode: homeMode) }
                             },
                             onComment: {
                                 openComments(resolved)
                             },
                             onRepost: {
                                 ModulaMascotEvent.post(.repost)
-                                Task { await app.home.toggleRepost(resolved, mode: mode) }
+                                Task { await app.home.toggleRepost(resolved, mode: homeMode) }
                             },
                             onSave: {
                                 if !resolved.saved { ModulaMascotEvent.post(.save) }
-                                Task { await app.home.toggleSave(resolved, mode: mode) }
+                                Task { await app.home.toggleSave(resolved, mode: homeMode) }
                             },
                             onShare: {
                                 // Send button: always a sheet (Settings → Sharing picks Modula or iOS).
@@ -888,7 +954,7 @@ struct HomeView: View {
                         accent: app.appearance.liveAccent,
                         onSave: {
                             if !resolved.saved { ModulaMascotEvent.post(.save) }
-                            Task { await app.home.toggleSave(resolved, mode: mode) }
+                            Task { await app.home.toggleSave(resolved, mode: homeMode) }
                             app.navigation.flash(resolved.saved ? "Removed from Bookmarks" : "Saved to Bookmarks", symbol: resolved.saved ? "bookmark.slash" : "bookmark.fill")
                         },
                         onShare: {
@@ -909,11 +975,11 @@ struct HomeView: View {
                         // with a filter on they could be hidden and `loadMore`
                         // never fired at the end of the feed.
                         if post.id == visiblePosts.suffix(3).first?.id || post.id == visiblePosts.last?.id {
-                            Task { await app.home.loadMore(mode) }
+                            Task { await app.home.loadMore(homeMode) }
                         }
                     }
                 }
-                if mode != .forYou, state.loadState == .loaded, visiblePosts.count < 3 {
+                if homeMode != .forYou, state.loadState == .loaded, visiblePosts.count < 3 {
                     HomeCatchUpSection(
                         excluding: Set(visiblePosts.map(\.id)),
                         onOpen: { openPost($0) }
@@ -925,7 +991,7 @@ struct HomeView: View {
                 if state.loadState == .loaded, !state.hasMore, state.nextCursor == nil,
                    state.loadMoreError == nil, visiblePosts.count >= 3 {
                     HomeCaughtUpMarker(updated: state.lastRefresh) {
-                        Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+                        Task { await app.home.refresh(homeMode, signedIn: app.auth.isSignedIn) }
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 20)
@@ -950,7 +1016,7 @@ struct HomeView: View {
                             .multilineTextAlignment(.center)
                         Button {
                             HapticEngine.shared.play(.selection)
-                            Task { await app.home.loadMore(mode) }
+                            Task { await app.home.loadMore(homeMode) }
                         } label: {
                             Label("Retry", systemImage: "arrow.clockwise")
                                 .font(.subheadline.weight(.semibold))
@@ -975,7 +1041,7 @@ struct HomeView: View {
             Text("Posts from people you follow appear here after you sign in.")
         } actions: {
             Button("Sign In") {
-                app.navigation.requestAuthentication(returningTo: .home(.following))
+                app.navigation.requestAuthentication(returningTo: .home(feedID: "following"))
                 HapticEngine.shared.play(.navigation)
             }
             .buttonStyle(.modulaPrimary)
@@ -988,7 +1054,7 @@ struct HomeView: View {
 
     private var emptyState: some View {
         Group {
-            if mode == .following && app.auth.isSignedIn {
+            if homeMode == .following && app.auth.isSignedIn {
                 ContentUnavailableView {
                     Label("Your feed is quiet", systemImage: "moon.zzz")
                 } description: {
@@ -1011,11 +1077,11 @@ struct HomeView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .accessibilityIdentifier("home.empty.\(mode.rawValue)")
+        .accessibilityIdentifier("home.empty.\(homeMode.rawValue)")
     }
 
     private var emptyTitle: String {
-        switch mode {
+        switch homeMode {
         case .following: "Your feed is quiet"
         case .forYou: "Nothing ranked yet"
         case .modules: "No module posts yet"
@@ -1023,7 +1089,7 @@ struct HomeView: View {
     }
 
     private var emptyMessage: String {
-        switch mode {
+        switch homeMode {
         case .following: "Follow people to fill your Following feed."
         case .forYou: "Public posts will show up here as ranking fills in."
         case .modules: "Module updates and announcements appear in this stream."
@@ -1031,7 +1097,7 @@ struct HomeView: View {
     }
 
     private var emptySymbol: String {
-        switch mode {
+        switch homeMode {
         case .following: "moon.zzz"
         case .forYou: "safari"
         case .modules: "shippingbox"
@@ -1159,7 +1225,7 @@ struct HomeView: View {
 
     private func updateAmbient() async {
         guard !ModulaEffectGate.reduceMotion(reduceMotion), let id = ambient.postID,
-              let post = app.home.visiblePosts(for: mode).first(where: { $0.id == id }) else { return }
+              let post = app.home.visiblePosts(for: homeMode).first(where: { $0.id == id }) else { return }
         // Debounce flings: only settle on posts that stay on screen.
         try? await Task.sleep(for: .milliseconds(220))
         guard !Task.isCancelled else { return }
@@ -1213,7 +1279,7 @@ struct HomeView: View {
     private func handlePostContext(_ action: ModulaContextAction, post: SocialPost) {
         switch action.id {
         case "save":
-            Task { await app.home.toggleSave(post, mode: mode) }
+            Task { await app.home.toggleSave(post, mode: homeMode) }
         case "save-collection":
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)

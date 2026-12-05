@@ -55,7 +55,7 @@ final class N4DRouteTests: XCTestCase {
 
     func testSidebarDestinationsStayOffTheTabBar() {
         let tabRoots: Set<AppRoute> = [
-            .home(.following),
+            .home(feedID: "following"),
             .discover(.trending),
             .productHub(.featured),
             .activity(.all),
@@ -392,7 +392,7 @@ final class CommandExecutionTests: XCTestCase {
         let present: (AppPresentation) -> Void = { presented = $0 }
 
         XCTAssertEqual(
-            CommandExecutor.perform(.routeOpen(.home(.following)), navigation: navigation, present: present),
+            CommandExecutor.perform(.routeOpen(.home(feedID: "following")), navigation: navigation, present: present),
             .executed
         )
         XCTAssertEqual(navigation.selectedTab, .home)
@@ -446,7 +446,7 @@ final class CommandRecentsTests: XCTestCase {
     func testDedupBoundedAndPrivacy() {
         let store = CommandRecentsStore(limit: 3, store: PrivateFileStore(domain: .commands))
         store.clear()
-        let a = ModulaCommand(id: "a", title: "Open Home", icon: .init("house"), category: .navigate, action: .routeOpen(.home(.following)))
+        let a = ModulaCommand(id: "a", title: "Open Home", icon: .init("house"), category: .navigate, action: .routeOpen(.home(feedID: "following")))
         let b = ModulaCommand(id: "b", title: "Open Discover", icon: .init("safari"), category: .navigate, action: .routeOpen(.discover(.trending)))
         let c = ModulaCommand(id: "c", title: "Open Activity", icon: .init("bell"), category: .navigate, action: .routeOpen(.activity(.all)))
         let d = ModulaCommand(id: "d", title: "Open Settings", icon: .init("gearshape"), category: .manage, action: .settingsOpen(.root))

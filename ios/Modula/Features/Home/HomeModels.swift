@@ -80,25 +80,77 @@ extension HomeMode {
     var requiresAuth: Bool { self == .following }
 }
 
-/// Home feed switcher segments, derived from `HomeMode` (single source).
-/// v1 is the three Home modes, in Home order, keyed by their feed ids
+/// Home feed switcher segments, derived from feeds (single source).
+/// v1 was the three Home modes, in Home order, keyed by their feed ids
 /// (`following` / `for-you` / `modules` — the `HomeMode` raw values).
-/// Pinned feeds from FeedsStore join this list later; the switcher renders
+/// P3: pinned feeds from FeedsStore join this list — the switcher renders
 /// whatever this list holds, so no call site hardcodes the three modes.
+/// A segment's identity is its feed id (the server id); its title and
+/// symbol come from the feed, or from the Home mode for the three built-in
+/// timelines. `all` is the three modes (the fallback when no feeds have
+/// loaded); `allSegments(feeds:)` is the live list.
 struct HomeFeedSegment: Identifiable, Hashable, Sendable {
-    let mode: HomeMode
-    /// Feed id: `following`, `for-you` or `modules`.
-    var id: String { mode.rawValue }
-    var title: String { mode.heroSubtitle }
-    var symbol: String { mode.feedSymbol }
+    /// Feed id: `following`, `for-you`, `modules`, a built-in id
+    /// (`video`, `discover`, `week-summary`) or a custom-feed UUID.
+    let feedID: String
+    var id: String { feedID }
+    var title: String
+    var symbol: String
+
+    /// The Home mode behind this segment, when it is one of the three
+    /// social timelines; nil for a server feed (Video, Discover, custom).
+    var mode: HomeMode? { HomeMode(rawValue: feedID) }
+
+    init(mode: HomeMode) {
+        self.feedID = mode.rawValue
+        self.title = mode.heroSubtitle
+        self.symbol = mode.feedSymbol
+    }
+
+    init(feed: ModulaFeed) {
+        self.feedID = feed.id
+        self.title = feed.title
+        self.symbol = feed.symbol
+    }
+
+    init(feedID: String, title: String, symbol: String) {
+        self.feedID = feedID
+        self.title = title
+        self.symbol = symbol
+    }
+
     static let all: [HomeFeedSegment] = HomeMode.allCases.map { HomeFeedSegment(mode: $0) }
+
+    /// The switcher list: the three Home modes first, then pinned feeds in
+    /// pin order (Video, Discover, Week Summary, custom feeds), then Video
+    /// when it is in My Feeds but unpinned — Video is the fourth launch
+    /// segment (SPEC Q1), so it shows by default rather than hiding in
+    /// the sheet. Unpinned feeds stay out of the bar; they live in the
+    /// Feeds sheet and list until pinned.
+    static func allSegments(feeds: [ModulaFeed]) -> [HomeFeedSegment] {
+        var segments = HomeMode.allCases.map { HomeFeedSegment(mode: $0) }
+        var seen = Set(segments.map(\.feedID))
+        let pinned = feeds.filter(\.pinned)
+        for feed in pinned where !seen.contains(feed.id) {
+            segments.append(HomeFeedSegment(feed: feed))
+            seen.insert(feed.id)
+        }
+        if let video = feeds.first(where: { $0.id == "video" }), !seen.contains(video.id) {
+            segments.append(HomeFeedSegment(feed: video))
+            seen.insert(video.id)
+        }
+        return segments
+    }
 
     /// Next / previous segment in Home order (no wrap-around). The collapsed
     /// feed pill's swipe uses this, mirroring `ShellQuickTab.neighbour`.
-    func neighbour(_ step: Int) -> HomeFeedSegment? {
-        guard let index = Self.all.firstIndex(of: self) else { return nil }
+    /// Defaults to the three-mode list; pass the live list when the pill
+    /// must step through pinned feeds too.
+    func neighbour(_ step: Int, in list: [HomeFeedSegment]? = nil) -> HomeFeedSegment? {
+        let segments = list ?? Self.all
+        guard let index = segments.firstIndex(of: self) else { return nil }
         let target = index + step
-        return Self.all.indices.contains(target) ? Self.all[target] : nil
+        return segments.indices.contains(target) ? segments[target] : nil
     }
 }
 
