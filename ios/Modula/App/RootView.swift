@@ -501,6 +501,14 @@ struct RouteView: View {
             FeedsScreen()
         case .feeds(.feed(let id)):
             FeedDetailView(feedID: id)
+        case .starterPack(.list):
+            StarterPacksScreen()
+        case .starterPack(.detail(let id)):
+            StarterPackDetailView(packID: id)
+        case .starterPack(.create):
+            StarterPackCreateView { pack in
+                app.navigation.push(.starterPack(.detail(pack.id)))
+            }
         case .community(let route):
             CommunityRootView(route: route)
         }
