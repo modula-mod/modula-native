@@ -229,7 +229,7 @@ struct PostScheduleSheet: View {
         }
         if let monday = calendar.nextDate(
             after: now,
-            matching: DateComponents(weekday: 2, hour: 9, minute: 0),
+            matching: DateComponents(hour: 9, minute: 0, weekday: 2),
             matchingPolicy: .nextTime
         ) {
             result.append(Preset(title: "Next Monday, 09:00", date: monday))
