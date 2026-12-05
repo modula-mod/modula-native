@@ -86,7 +86,7 @@ struct CreatorDashboardView: View {
             statusSection(status)
             balancesSection(status)
             tiersSection(status)
-            subscribersSection(status)
+            subscribersSection
             supportingSection(status)
             SettingsGroup(title: "Money out") {
                 VStack(spacing: 0) {
