@@ -58,6 +58,8 @@ struct SettingsDestinationHost: View {
             IntelligenceSettingsHost(route: nested)
         case .moliboo:
             MolibooWorldView()
+        case .verification:
+            VerificationSettingsView()
         case .premium(let nested):
             PremiumDestination(route: nested)
         case .chats(let nested):

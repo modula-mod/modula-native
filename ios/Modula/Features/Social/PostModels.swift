@@ -90,6 +90,13 @@ struct SocialAuthor: Identifiable, Hashable, Sendable {
     let displayName: String
     let avatarURL: URL?
     var isVerified = false
+    var verification = VerificationBadge.unverified
+
+    /// The badge to render. The server's `verification` object wins; a legacy
+    /// `isVerified: true` author falls back to the standard blue seal.
+    var effectiveBadge: VerificationBadge {
+        verification.isVerified ? verification : (isVerified ? .legacyVerified : .unverified)
+    }
 
     var initials: String {
         let parts = displayName.split(separator: " ")
@@ -579,12 +586,14 @@ enum SocialPayloadDecoder {
         guard let id else { return nil }
         let handle = value["handle"]?.string ?? value["primaryHandle"]?.string ?? id
         let display = value["displayName"]?.string ?? value["name"]?.string ?? handle
+        let badge = VerificationBadge.from(payload: value)
         return SocialAuthor(
             id: id,
             handle: handle,
             displayName: display,
             avatarURL: (value["avatarUri"]?.string ?? value["avatarUrl"]?.string ?? value["avatar"]?.string).flatMap(URL.init(string:)),
-            isVerified: value["verified"]?.bool ?? value["isVerified"]?.bool ?? value["is_verified"]?.bool ?? false
+            isVerified: badge.isVerified,
+            verification: badge
         )
     }
 

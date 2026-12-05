@@ -546,6 +546,7 @@ struct ProfileIdentityBlock: View {
     @State private var premiumStore = PremiumEntitlementStore.shared
     /// Round 31: tap the handle to copy; it reads "Copied" for a moment.
     @State private var handleCopied = false
+    @State private var showsBadgeExplainer = false
 
     private var bioIsLong: Bool { profile.bio.count > 160 || profile.bio.contains("\n") }
     private var accent: Color { profileAccent ?? app.appearance.liveAccent }
@@ -571,12 +572,29 @@ struct ProfileIdentityBlock: View {
                 if showsOwnPremiumBadge {
                     PremiumProfileBadge(plan: premiumStore.plan)
                 }
-                if profile.isVerified {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.title3)
-                        .foregroundStyle(accent)
-                        .symbolRenderingMode(.hierarchical)
-                        .accessibilityLabel("Verified account")
+                if profile.effectiveBadge.isVerified {
+                    Button {
+                        showsBadgeExplainer = true
+                    } label: {
+                        VerificationBadgeView(badge: profile.effectiveBadge, size: 20)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(profile.effectiveBadge.accessibilityLabel)
+                    .accessibilityHint("Shows what this badge means")
+                    .sheet(isPresented: $showsBadgeExplainer) {
+                        NavigationStack {
+                            VerificationBadgeExplainerView(badge: profile.effectiveBadge)
+                                .padding()
+                                .navigationTitle("Verification")
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .cancellationAction) {
+                                        Button("Done") { showsBadgeExplainer = false }
+                                    }
+                                }
+                        }
+                        .presentationDetents([.medium])
+                    }
                 }
                 if showsFollowsYou && profile.followsViewer {
                     Text("Follows you")
@@ -1621,11 +1639,8 @@ struct ProfilePeopleRow: View {
                             Text(person.displayName)
                                 .font(.body.weight(.semibold))
                                 .lineLimit(1)
-                            if person.isVerified {
-                                Image(systemName: "checkmark.seal.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.primary)
-                                    .accessibilityLabel("Verified")
+                            if person.effectiveBadge.isVerified {
+                                VerificationBadgeView(badge: person.effectiveBadge, size: 12)
                             }
                         }
                         Text("@\(person.handle)")
