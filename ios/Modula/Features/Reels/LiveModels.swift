@@ -130,7 +130,10 @@ enum LiveError: Error, LocalizedError, Equatable {
     case notEligible(String)
     case alreadyActive
     case streamEnded
+    case invalidState
     case chatForbidden
+    case chatOff
+    case chatSlowMode
     case notFound
     case rateLimited
     case missingLiveKitURL
@@ -144,10 +147,14 @@ enum LiveError: Error, LocalizedError, Equatable {
             "Live isn't available yet. The streaming service is still being set up."
         case .notEligible(let code):
             switch code {
-            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_NOT_ELIGIBLE":
+            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_NOT_ELIGIBLE":
                 "You need 1,000 followers to go live."
             case "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE":
                 "You must be 18 or over to go live."
+            case "LIVE_AGE_DECLARATION_REQUIRED":
+                "Confirm your date of birth to go live."
+            case "LIVE_AGE_DECLARATION_EXISTS":
+                "Your date of birth is already set on your account and can't be changed."
             case "LIVE_ACCOUNT_NOT_PUBLIC":
                 "Only public accounts can go live."
             default:
@@ -157,8 +164,14 @@ enum LiveError: Error, LocalizedError, Equatable {
             "You're already live. End your current live before starting another."
         case .streamEnded:
             "This live has ended."
+        case .invalidState:
+            "This live can't be changed right now."
         case .chatForbidden:
             "You can't send messages in this live."
+        case .chatOff:
+            "Comments are off for this live."
+        case .chatSlowMode:
+            "Slow mode is on — wait a moment before sending again."
         case .notFound:
             "This live couldn't be found. It may have ended."
         case .rateLimited:
@@ -178,10 +191,14 @@ enum LiveError: Error, LocalizedError, Equatable {
             switch code {
             case "CAPABILITY_UNAVAILABLE": return .capabilityUnavailable
             case "LIVE_ALREADY_ACTIVE": return .alreadyActive
-            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE",
+            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE",
+                 "LIVE_AGE_DECLARATION_REQUIRED", "LIVE_AGE_DECLARATION_EXISTS",
                  "LIVE_NOT_ELIGIBLE", "LIVE_ACCOUNT_NOT_PUBLIC": return .notEligible(code)
             case "LIVE_STREAM_ENDED": return .streamEnded
+            case "LIVE_INVALID_STATE": return .invalidState
             case "LIVE_CHAT_FORBIDDEN": return .chatForbidden
+            case "LIVE_CHAT_OFF": return .chatOff
+            case "LIVE_CHAT_SLOW_MODE": return .chatSlowMode
             case "RATE_LIMITED", "TOO_MANY_REQUESTS": return .rateLimited
             case "NOT_FOUND": return .notFound
             default:
@@ -293,7 +310,10 @@ enum LivePayloadDecoder {
         let enabled = live?["enabled"]?.bool ?? value?["liveEnabled"]?.bool ?? false
         let url = live?["livekitUrl"]?.string ?? live?["liveKitUrl"]?.string
             ?? live?["url"]?.string ?? value?["livekitUrl"]?.string
-        let maxDuration = live?["maxDurationSeconds"]?.int ?? live?["maxDuration"]?.int ?? 4 * 3600
+        // Server reports minutes (LiveCapabilitiesDto.maxDurationMinutes);
+        // seconds is kept as a fallback alias.
+        let maxDuration = live?["maxDurationMinutes"]?.int.map { $0 * 60 }
+            ?? live?["maxDurationSeconds"]?.int ?? live?["maxDuration"]?.int ?? 4 * 3600
         let maxCoHosts = live?["maxCoHosts"]?.int ?? 0
         return LiveCapabilities(enabled: enabled, liveKitURL: url, maxDurationSeconds: maxDuration, maxCoHosts: maxCoHosts)
     }
@@ -320,13 +340,17 @@ enum LivePayloadDecoder {
     static func chatMessage(from value: JSONValue?) -> LiveChatMessage? {
         guard let value,
               let id = value["id"]?.string ?? value["messageId"]?.string else { return nil }
-        let author = value["author"] ?? value
+        // Server shape (server/p1-live-streaming, LiveChatMessageDto): the
+        // author rides under "actor" ({actorId, handle, displayName,
+        // avatarUrl}). Flat/author shapes are kept only as a fallback for
+        // older payloads — actor wins when present.
+        let actor = value["actor"] ?? value["author"]
         return LiveChatMessage(
             id: id,
             streamId: value["streamId"]?.string ?? "",
-            actorId: value["actorId"]?.string ?? author["actorId"]?.string ?? "",
-            authorHandle: author["handle"]?.string ?? value["authorHandle"]?.string ?? "",
-            authorDisplayName: author["displayName"]?.string ?? value["authorDisplayName"]?.string,
+            actorId: actor?["actorId"]?.string ?? value["actorId"]?.string ?? "",
+            authorHandle: actor?["handle"]?.string ?? value["authorHandle"]?.string ?? "",
+            authorDisplayName: actor?["displayName"]?.string ?? value["authorDisplayName"]?.string,
             body: value["body"]?.string ?? value["text"]?.string ?? "",
             createdAt: date(from: value["createdAt"]),
             deletedAt: date(from: value["deletedAt"]),

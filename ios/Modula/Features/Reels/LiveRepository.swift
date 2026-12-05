@@ -38,10 +38,14 @@ actor LiveRepository {
         static func reactions(_ id: String) -> String { "/v1/live/streams/\(escape(id))/reactions" }
         static func mute(_ id: String) -> String { "/v1/live/streams/\(escape(id))/mute" }
         static func ban(_ id: String) -> String { "/v1/live/streams/\(escape(id))/ban" }
+        static func report(_ id: String) -> String { "/v1/live/streams/\(escape(id))/report" }
         static func followProfile(_ actorId: String) -> String { "/v1/profiles/\(escape(actorId))/follow" }
 
-        static func list(cursor: String?, limit: Int = 30) -> String {
+        static func list(status: LiveStreamStatus? = nil, cursor: String?, limit: Int = 30) -> String {
             var items = [URLQueryItem(name: "limit", value: String(limit))]
+            // The server defaults status=live when omitted; scheduled
+            // streams need an explicit status=scheduled call.
+            if let status { items.append(URLQueryItem(name: "status", value: status.rawValue)) }
             if let cursor { items.append(URLQueryItem(name: "cursor", value: cursor)) }
             var components = URLComponents()
             components.path = streams
@@ -80,18 +84,16 @@ actor LiveRepository {
 
     // MARK: - Lifecycle
 
-    func createStream(title: String, scheduledFor: Date? = nil, dateOfBirth: Date? = nil) async throws -> LiveStream {
+    func createStream(title: String, scheduledFor: Date? = nil) async throws -> LiveStream {
         var body: [String: JSONValue] = ["title": .string(title)]
         if let scheduledFor {
             body["scheduledFor"] = .string(ISO8601DateFormatter().string(from: scheduledFor))
         }
-        // Self-declared birthdate at first go-live (DESIGN.md §3, v1 option a).
-        // Sent only when the host confirms it in the setup sheet; the server
-        // stores it and enforces 18+ on the honour system until verified age
-        // is a launch decision.
-        if let dateOfBirth {
-            body["dateOfBirth"] = .string(LivePayloadDecoder.birthdateString(from: dateOfBirth))
-        }
+        // NOTE: create takes no birthdate and no chatMode — the server
+        // ignores both (chat_mode is always 'open' at create). The
+        // birthdate is declared at first go-live (goLive below, DESIGN.md
+        // D3) and the chat mode is applied with updateStream right after
+        // create (see LiveBroadcasterView.startLive).
         do {
             let value: JSONValue = try await client.authenticatedJSON(
                 "POST", path: Paths.streams, body: .object(body), idempotencyKey: LiveIdempotency.key()
@@ -113,9 +115,9 @@ actor LiveRepository {
         }
     }
 
-    func listStreams(cursor: String? = nil) async throws -> (streams: [LiveStream], nextCursor: String?) {
+    func listStreams(status: LiveStreamStatus? = nil, cursor: String? = nil) async throws -> (streams: [LiveStream], nextCursor: String?) {
         do {
-            let value: JSONValue = try await client.json("GET", path: Paths.list(cursor: cursor))
+            let value: JSONValue = try await client.json("GET", path: Paths.list(status: status, cursor: cursor))
             return LivePayloadDecoder.streamsPage(from: value)
         } catch {
             throw LiveError.from(error)
@@ -135,7 +137,39 @@ actor LiveRepository {
         }
     }
 
-    func goLive(id: String) async throws -> LiveStream {
+    /// Go live. The self-declared birthdate (DESIGN.md §3, v1 option a)
+    /// belongs HERE, at first go-live — the server requires `birthdate`
+    /// (yyyy-MM-dd) in this body when no declaration is on file for the
+    /// account (400 LIVE_AGE_DECLARATION_REQUIRED) and stores it
+    /// immutably; there is no separate age-declaration route. Pass the
+    /// host's confirmed birthdate on the first go-live; on later go-lives
+    /// the server uses the declaration on file, so it may be omitted.
+    /// If the account already carries a declaration (e.g. declared from
+    /// another device) that differs from the one sent, the server answers
+    /// 409 LIVE_AGE_DECLARATION_EXISTS — retry once without a birthdate so
+    /// the on-file declaration is used instead of failing the go-live.
+    func goLive(id: String, birthdate: Date? = nil) async throws -> LiveStream {
+        var body: [String: JSONValue] = [:]
+        if let birthdate {
+            body["birthdate"] = .string(LivePayloadDecoder.birthdateString(from: birthdate))
+        }
+        do {
+            let value: JSONValue = try await client.authenticatedJSON(
+                "POST", path: Paths.goLive(id), body: .object(body), idempotencyKey: LiveIdempotency.key()
+            )
+            guard let stream = LivePayloadDecoder.stream(from: value) else { throw APIError.invalidResponse }
+            return stream
+        } catch let error as APIError {
+            if case .rejected(_, "LIVE_AGE_DECLARATION_EXISTS") = error, birthdate != nil {
+                return try await goLiveWithoutBirthdate(id: id)
+            }
+            throw LiveError.from(error)
+        } catch {
+            throw LiveError.from(error)
+        }
+    }
+
+    private func goLiveWithoutBirthdate(id: String) async throws -> LiveStream {
         do {
             let value: JSONValue = try await client.authenticatedJSON(
                 "POST", path: Paths.goLive(id), body: .object([:]), idempotencyKey: LiveIdempotency.key()
@@ -257,11 +291,13 @@ actor LiveRepository {
 
     // MARK: - Host moderation
 
-    func muteViewer(id: String, actorId: String, durationSeconds: Int = 600) async throws {
+    /// Mute a viewer. The server reads `minutes` (default 10, max 1440);
+    /// a `durationSeconds` field would be silently ignored.
+    func muteViewer(id: String, actorId: String, durationMinutes: Int = 10) async throws {
         do {
             let _: JSONValue = try await client.authenticatedJSON(
                 "POST", path: Paths.mute(id),
-                body: .object(["actorId": .string(actorId), "durationSeconds": .number(Double(durationSeconds))])
+                body: .object(["actorId": .string(actorId), "minutes": .number(Double(durationMinutes))])
             )
         } catch {
             throw LiveError.from(error)
@@ -302,19 +338,17 @@ actor LiveRepository {
         }
     }
 
-    /// Reports the stream through the app-wide moderation route. The server
-    /// maps targetType "live_stream" onto the moderation repository
-    /// (DESIGN.md §5); a dedicated live report route can replace this later
-    /// without changing the viewer UI.
+    /// Reports the stream through the dedicated live report route
+    /// (DESIGN.md §5). The app-wide /v1/reports route is NOT used: it
+    /// accepts targetType "live-stream" (hyphen) and only the categories
+    /// {spam, harassment, impersonation, illegal-content, privacy, other}.
     func reportStream(id: String, category: String, details: String? = nil) async throws {
         var body: [String: JSONValue] = [
-            "targetType": .string("live_stream"),
-            "targetId": .string(id),
             "category": .string(category),
         ]
         if let details { body["details"] = .string(details) }
         do {
-            let _: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/reports", body: .object(body))
+            let _: JSONValue = try await client.authenticatedJSON("POST", path: Paths.report(id), body: .object(body))
         } catch {
             throw LiveError.from(error)
         }

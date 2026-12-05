@@ -399,8 +399,11 @@ struct LiveViewerView: View {
     }
 }
 
+/// Report categories accepted by the server (moderation repository
+/// REPORT_CATEGORIES; the dedicated POST /v1/live/streams/:id/report
+/// forwards them verbatim). "inappropriate" is NOT a server category.
 enum LiveReportCategory: String, CaseIterable, Identifiable {
-    case spam, harassment, inappropriate, other
+    case spam, harassment, impersonation, illegalContent = "illegal-content", privacy, other
 
     var id: String { rawValue }
 
@@ -408,7 +411,9 @@ enum LiveReportCategory: String, CaseIterable, Identifiable {
         switch self {
         case .spam: "Spam or scam"
         case .harassment: "Harassment or bullying"
-        case .inappropriate: "Inappropriate content"
+        case .impersonation: "Impersonation"
+        case .illegalContent: "Illegal content"
+        case .privacy: "Privacy concern"
         case .other: "Something else"
         }
     }

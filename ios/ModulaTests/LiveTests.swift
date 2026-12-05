@@ -99,11 +99,12 @@ final class LiveTests: XCTestCase {
 
     func testCapabilitiesNestedAndRootShapes() {
         let nested = LivePayloadDecoder.capabilities(from: json("""
-        { "live": { "enabled": true, "livekitUrl": "wss://live.modula.digital", "maxDurationSeconds": 14400 } }
+        { "live": { "enabled": true, "livekitUrl": "wss://live.modula.digital", "maxDurationMinutes": 240 } }
         """))
         XCTAssertTrue(nested.enabled)
         XCTAssertEqual(nested.liveKitURL, "wss://live.modula.digital")
-        XCTAssertEqual(nested.maxDurationSeconds, 14400)
+        // Server reports minutes; the client stores seconds.
+        XCTAssertEqual(nested.maxDurationSeconds, 240 * 60)
 
         let root = LivePayloadDecoder.capabilities(from: json("{ \"enabled\": false }"))
         XCTAssertFalse(root.enabled)
@@ -137,18 +138,38 @@ final class LiveTests: XCTestCase {
     // MARK: - Chat
 
     func testChatPageDecodesMessages() {
+        // Server shape (LiveChatMessageDto): the author rides under "actor".
         let page = LivePayloadDecoder.chatPage(from: json("""
         { "messages": [
-          { "id": "m1", "streamId": "s", "actorId": "a1", "author": { "handle": "ana" }, "body": "hello", "createdAt": "2026-12-04T23:00:01Z" },
-          { "id": "m2", "streamId": "s", "actorId": "a2", "authorHandle": "ben", "body": "hi" }
+          { "id": "m1", "streamId": "s", "actor": { "actorId": "a1", "handle": "ana", "displayName": "Ana" }, "body": "hello", "createdAt": "2026-12-04T23:00:01Z" },
+          { "id": "m2", "streamId": "s", "actor": { "actorId": "a2", "handle": "ben" }, "body": "hi" }
         ], "nextCursor": "n1" }
         """))
         XCTAssertEqual(page.messages.count, 2)
+        XCTAssertEqual(page.messages[0].actorId, "a1")
         XCTAssertEqual(page.messages[0].authorHandle, "ana")
+        XCTAssertEqual(page.messages[0].authorDisplayName, "Ana")
         XCTAssertEqual(page.messages[0].body, "hello")
         XCTAssertNotNil(page.messages[0].createdAt)
+        XCTAssertEqual(page.messages[1].actorId, "a2")
         XCTAssertEqual(page.messages[1].authorHandle, "ben")
         XCTAssertEqual(page.nextCursor, "n1")
+    }
+
+    func testChatMessageActorWinsOverLegacyAuthorShape() {
+        // The legacy "author" shape is still accepted as a fallback, but
+        // "actor" wins when both are present — otherwise host mute/ban
+        // would target the wrong (empty) actorId.
+        let actorFirst = LivePayloadDecoder.chatMessage(from: json("""
+        { "id": "m1", "streamId": "s", "actor": { "actorId": "a1", "handle": "ana" }, "author": { "actorId": "wrong", "handle": "mallory" }, "body": "hi" }
+        """))
+        XCTAssertEqual(actorFirst?.actorId, "a1")
+        XCTAssertEqual(actorFirst?.authorHandle, "ana")
+        let legacy = LivePayloadDecoder.chatMessage(from: json("""
+        { "id": "m2", "streamId": "s", "actorId": "a2", "author": { "handle": "ben" }, "body": "hi" }
+        """))
+        XCTAssertEqual(legacy?.actorId, "a2")
+        XCTAssertEqual(legacy?.authorHandle, "ben")
     }
 
     func testChatMessageRequiresId() {
@@ -302,6 +323,31 @@ final class LiveTests: XCTestCase {
             LiveError.from(APIError.rejected(403, "LIVE_UNDERAGE")).userFacingMessage,
             "You must be 18 or over to go live."
         )
+        // Server codes the first review found unmapped (server #371).
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(403, "LIVE_MIN_FOLLOWERS")).userFacingMessage,
+            "You need 1,000 followers to go live."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(409, "LIVE_INVALID_STATE")).userFacingMessage,
+            "This live can't be changed right now."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(403, "LIVE_CHAT_OFF")).userFacingMessage,
+            "Comments are off for this live."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(429, "LIVE_CHAT_SLOW_MODE")).userFacingMessage,
+            "Slow mode is on — wait a moment before sending again."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(400, "LIVE_AGE_DECLARATION_REQUIRED")).userFacingMessage,
+            "Confirm your date of birth to go live."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(409, "LIVE_AGE_DECLARATION_EXISTS")).userFacingMessage,
+            "Your date of birth is already set on your account and can't be changed."
+        )
         // Status fallbacks when the code is unknown.
         XCTAssertEqual(
             LiveError.from(APIError.rejected(404, "SOME_CODE")).userFacingMessage,
@@ -316,5 +362,29 @@ final class LiveTests: XCTestCase {
         } else {
             XCTFail("Non-API errors should stay as the underlying error")
         }
+    }
+
+    // MARK: - Contract pins (server #371)
+
+    func testReportCategoriesMatchServerAllowlist() {
+        // The server accepts exactly {spam, harassment, impersonation,
+        // illegal-content, privacy, other}; "inappropriate" is rejected.
+        let serverCategories: Set<String> = ["spam", "harassment", "impersonation", "illegal-content", "privacy", "other"]
+        XCTAssertEqual(Set(LiveReportCategory.allCases.map(\.rawValue)), serverCategories)
+    }
+
+    func testListPathIncludesStatusWhenGiven() {
+        let scheduled = LiveRepository.Paths.list(status: .scheduled, cursor: nil)
+        XCTAssertTrue(scheduled.contains("status=scheduled"), scheduled)
+        let live = LiveRepository.Paths.list(status: .live, cursor: "c1")
+        XCTAssertTrue(live.contains("status=live"), live)
+        XCTAssertTrue(live.contains("cursor=c1"), live)
+        let unfiltered = LiveRepository.Paths.list(status: nil, cursor: nil)
+        XCTAssertFalse(unfiltered.contains("status="), unfiltered)
+    }
+
+    func testReportPathIsDedicatedLiveRoute() {
+        XCTAssertEqual(LiveRepository.Paths.report("abc"), "/v1/live/streams/abc/report")
+        XCTAssertEqual(LiveRepository.Paths.goLive("abc"), "/v1/live/streams/abc/go-live")
     }
 }

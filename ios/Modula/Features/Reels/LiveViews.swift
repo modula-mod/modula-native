@@ -5,15 +5,12 @@ import SwiftUI
 //
 // The dev-preview local data is gone. `LiveHostFlow` now opens the real
 // broadcaster (camera -> LiveKit Swift SDK, `LiveBroadcasterView`) and
-// `LiveViewerView` is the real subscriber. Everything still sits behind the
-// `dev.live` flag — keep it until the server API lands and the capability
-// endpoint reports `live.enabled` (DESIGN.md §3). The flag gates the entries
-// in Command Center and the Reels create menu; the capability check itself
-// lives in LiveRepository.capabilities().
-//
-// The server API is built in parallel (branch server/p1-live-streaming).
-// Until it lands, going live fails at stream creation with a plain message
-// ("Live isn't available yet") and nothing is broadcast.
+// `LiveViewerView` is the real subscriber. Discovery (`LiveNowView`) is
+// gated on the server capability endpoint — it hides Live with a plain
+// message when `live.enabled` is false. The host entry points (Command
+// Center, Reels create menu) still sit behind the `dev.live` flag until the
+// server API lands; once it does, a failed create surfaces the capability
+// message instead of broadcasting anything.
 
 enum LiveFeatureFlags {
     static let key = "dev.live"

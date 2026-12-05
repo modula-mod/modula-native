@@ -92,13 +92,24 @@ struct LiveBroadcasterView: View {
                 confirmedBirthdate = birthdate
             }
             created = try await repository.createStream(
-                title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                dateOfBirth: confirmedBirthdate
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines)
             )
             guard let created else { return }
+            // Create ignores chatMode (server always starts 'open'), so the
+            // setup picker's choice is applied here with PATCH before going
+            // live — otherwise "Comments off" would leave the server open.
+            if chatMode != .open {
+                _ = try await repository.updateStream(id: created.id, chatMode: chatMode)
+            }
+            // Go live BEFORE publishing: the self-declared birthdate is
+            // declared at first go-live (server requires `birthdate` in the
+            // go-live body when no declaration is on file, DESIGN.md D3),
+            // and go-live also enforces the follower threshold and rate
+            // limits. Validating first means a rejection cancels the stream
+            // before the host has published anything to LiveKit.
+            let live = try await repository.goLive(id: created.id, birthdate: confirmedBirthdate)
             let token = try await repository.token(id: created.id, role: "publisher")
             try await engine.connect(url: token.url, token: token.token, publish: true)
-            let live = try await repository.goLive(id: created.id)
             stream = live
             stats.startedAt = Date()
             withAnimation { phase = .live }

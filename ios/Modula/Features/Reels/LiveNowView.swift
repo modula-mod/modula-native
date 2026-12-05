@@ -27,9 +27,25 @@ final class LiveNowStore {
         loadState = .loading
         errorMessage = nil
         do {
-            let page = try await repository.listStreams()
-            liveStreams = page.streams.filter { $0.status == .live }
-            scheduledStreams = page.streams.filter { $0.status == .scheduled }
+            // Graceful degradation: the capability endpoint is the source
+            // of truth for whether Live is actually available. Without it
+            // the list would fail with a bare 404 once the server is up
+            // but the flag is off, or show an empty state while the server
+            // isn't deployed at all.
+            let capabilities = await repository.capabilities()
+            guard capabilities.enabled else {
+                loadState = .failed
+                errorMessage = "Live isn't available yet. The streaming service is still being set up."
+                return
+            }
+            // The server defaults status=live when omitted, so scheduled
+            // streams need their own status=scheduled call — one call can
+            // never populate both sections.
+            async let livePage = repository.listStreams(status: .live)
+            async let scheduledPage = repository.listStreams(status: .scheduled)
+            let (live, scheduled) = try await (livePage, scheduledPage)
+            liveStreams = live.streams
+            scheduledStreams = scheduled.streams
             loadState = .loaded
         } catch {
             loadState = .failed
