@@ -1,29 +1,34 @@
 import SwiftUI
 
-/// Creator Studio home — a place of engagement, not a dashboard.
-/// One scroll, in the order a creator works:
-/// Create → Needs your reply → Your top posts → Analytics → Monetisation → LIVE.
+/// Creator Studio home — a workbench, not a dashboard (UI inspiration pack §3.1).
+/// Order a creator works: Next up → Your best post → Ask your Moliboo →
+/// Performance → Monetisation → LIVE.
 /// Every number is real or absent; nothing is seeded, estimated or faked.
-/// Inspiration (seeded trending topics + news) was deliberately removed:
-/// trending is not real yet, and news already lives in Discover/Feeds.
+/// If a section has no data it does not appear; it is never shown as a zero
+/// with an apology. Inspiration (seeded trending topics + news) was
+/// deliberately removed: trending is not real yet, and news already lives
+/// in Discover/Feeds.
 struct CreatorStudioView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var insights: CreatorInsightsResponse?
+    @State private var weekInsights: CreatorInsightsResponse?
     @State private var error: String?
-    @State private var replies: [ActivityEvent]?
+    @State private var replies: CreatorStudioEngagement.LoadedReplies?
     @State private var repliesError: String?
     @State private var payouts: PayoutsLedgerResponse?
     @State private var payoutsError: String?
 
-    /// Home window is fixed at 28 days; the detail screen offers 7 / 28 / 90.
+    /// Home window is fixed at 28 days; the best-post window is 7 days.
+    /// The detail screen offers 7 / 28 / 90.
     private let window = 28
+    private let weekWindow = 7
 
     var body: some View {
         SettingsScrollCanvas {
-            createCard
-            replyCard
-            topPostsCard
-            analyticsCard
+            nextUpCard
+            bestPostCard
+            molibooCard
+            performanceCard
             monetisationCard
             liveCard
         }
@@ -33,10 +38,10 @@ struct CreatorStudioView: View {
         .refreshable { await load() }
     }
 
-    // MARK: - Create
+    // MARK: - Next up
 
-    private var createCard: some View {
-        SettingsGroup(title: "Create", subtitle: "Start something worth measuring") {
+    private var nextUpCard: some View {
+        SettingsGroup(title: "Next up", subtitle: nextUpSubtitle) {
             VStack(spacing: 0) {
                 SettingsNavigationRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil") {
                     app.navigation.open(.compose(.post))
@@ -48,29 +53,18 @@ struct CreatorStudioView: View {
                     }
                 }
             }
-        }
-    }
-
-    private var draftCount: Int {
-        app.drafts.posts.count + app.drafts.stories.count
-    }
-
-    // MARK: - Needs your reply
-
-    @ViewBuilder
-    private var replyCard: some View {
-        SettingsGroup(title: "Needs your reply", subtitle: "Comments and mentions on your posts") {
+            SettingsDivider()
             if let repliesError {
                 Text(repliesError).font(.subheadline).foregroundStyle(.secondary)
             } else if let replies {
-                if replies.isEmpty {
+                if replies.items.isEmpty {
                     Text("No replies waiting. When someone comments on your posts or mentions you, it'll show up here.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(replies.enumerated()), id: \.element.id) { index, event in
+                        ForEach(Array(replies.items.enumerated()), id: \.element.id) { index, event in
                             replyRow(event)
-                            if index < replies.count - 1 { Divider() }
+                            if index < replies.items.count - 1 { Divider() }
                         }
                     }
                     SettingsDivider()
@@ -82,6 +76,17 @@ struct CreatorStudioView: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
         }
+    }
+
+    private var nextUpSubtitle: String {
+        guard let replies else { return "Create, reply, grow" }
+        if replies.waiting == 0 { return "Nothing waiting — create something" }
+        let count = replies.hasMore ? "\(replies.waiting)+" : "\(replies.waiting)"
+        return "\(count) \(replies.waiting == 1 ? "reply" : "replies") waiting"
+    }
+
+    private var draftCount: Int {
+        app.drafts.posts.count + app.drafts.stories.count
     }
 
     private func replyRow(_ event: ActivityEvent) -> some View {
@@ -125,86 +130,113 @@ struct CreatorStudioView: View {
         }
     }
 
-    // MARK: - Your top posts
+    // MARK: - Your best post this week
 
+    /// The single best post of the last 7 days, with why it worked and one
+    /// suggested action. Hidden entirely when there is no post with any
+    /// interaction this week — a best post with zero interactions is not
+    /// a best post.
     @ViewBuilder
-    private var topPostsCard: some View {
-        if let insights {
-            let tracked = insights.viewTrackingSince != nil
-            SettingsGroup(title: "Your top posts", subtitle: "What's landing, last \(window) days") {
-                let top = insights.topPosts.sorted { $0.interactions > $1.interactions }.prefix(3)
-                if top.isEmpty {
-                    if insights.totals.posts == 0 {
-                        Text("You haven't posted yet.")
-                            .font(.subheadline.weight(.medium))
-                        Text("Your best posts will show up here once you publish.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        SettingsNavigationRow(title: "Create your first post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil") {
-                            app.navigation.open(.compose(.post))
+    private var bestPostCard: some View {
+        if let best = bestPostThisWeek {
+            SettingsGroup(title: "Your best post", subtitle: "This week — what's landing") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Button {
+                        app.navigation.open(.post(best.postId, .root))
+                    } label: {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                            Text(best.excerpt.isEmpty ? "Media post" : best.excerpt)
+                                .font(.subheadline.weight(.medium)).lineLimit(2).foregroundStyle(.primary)
+                            Text(bestPostMeta(best)).font(.caption).foregroundStyle(.secondary)
                         }
-                    } else {
-                        Text("No top posts yet.")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(top.enumerated()), id: \.element.id) { index, post in
-                            topPostRow(post, tracked: tracked)
-                            if index < top.count - 1 { Divider() }
+                    .buttonStyle(.plain)
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Button {
+                            Task { await reshare(best) }
+                        } label: {
+                            Label("Reshare", systemImage: "square.and.arrow.up")
                         }
+                        .buttonStyle(.bordered)
+                        Button {
+                            app.navigation.open(.post(best.postId, .root))
+                        } label: {
+                            Label("Reply", systemImage: "bubble.left")
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
             }
         }
     }
 
-    private func topPostRow(_ post: CreatorInsightsResponse.TopPost, tracked: Bool) -> some View {
-        Button {
-            app.navigation.open(.post(post.postId, .root))
-        } label: {
-            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                Text(post.excerpt).font(.subheadline.weight(.medium)).lineLimit(2).foregroundStyle(.primary)
-                Text(topPostMeta(post, tracked: tracked)).font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, ModulaSpacing.xs)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    private var bestPostThisWeek: CreatorInsightsResponse.TopPost? {
+        guard let weekInsights else { return nil }
+        let best = weekInsights.topPosts.sorted { $0.interactions > $1.interactions }.first
+        guard let best, best.interactions > 0 else { return nil }
+        return best
     }
 
-    private func topPostMeta(_ post: CreatorInsightsResponse.TopPost, tracked: Bool) -> String {
+    /// Why it worked, in numbers: only the parts that actually happened.
+    private func bestPostMeta(_ post: CreatorInsightsResponse.TopPost) -> String {
         var parts: [String] = []
-        if tracked {
-            parts.append("\(post.views.formatted()) views")
-        }
-        parts.append("\(post.likes + post.reactions) likes")
-        parts.append("\(post.replies) replies")
+        if post.shares > 0 { parts.append("\(post.shares.formatted()) shares") }
+        if post.saves > 0 { parts.append("\(post.saves.formatted()) saves") }
+        if post.replies > 0 { parts.append("\(post.replies.formatted()) replies") }
+        if post.likes + post.reactions > 0 { parts.append("\((post.likes + post.reactions).formatted()) likes") }
+        if post.views > 0 { parts.append("\(post.views.formatted()) views") }
         return parts.joined(separator: " · ")
     }
 
-    // MARK: - Analytics
+    private func reshare(_ post: CreatorInsightsResponse.TopPost) async {
+        do {
+            let full = try await GreenfieldPostRepository(client: app.client).post(id: post.postId)
+            PostSharing.share(full, app: app)
+        } catch {
+            app.navigation.flash("Couldn't load that post", symbol: "exclamationmark.triangle")
+        }
+    }
 
+    // MARK: - Ask your Moliboo
+
+    private var molibooCard: some View {
+        SettingsGroup(title: "Ask your Moliboo", subtitle: "Your Moliboo chats with you — ask it for a post idea") {
+            SettingsNavigationRow(title: "Open your Moliboo world", subtitle: "Double-tap your Moliboo to chat", symbol: "pawprint") {
+                app.navigation.open(.settings(.moliboo))
+            }
+        }
+    }
+
+    // MARK: - Performance
+
+    /// One honest strip, not a grid of zeros: only metrics the app actually
+    /// measures. Post views, reach and profile views appear only once view
+    /// tracking has started (viewTrackingSince); before that they are
+    /// absent, not zero, and there is no "not tracked yet" apology copy.
+    /// Trends use the existing first-half vs second-half helper, labelled
+    /// as such — a previous-28-days comparison needs a server offset
+    /// parameter that does not exist yet.
     @ViewBuilder
-    private var analyticsCard: some View {
+    private var performanceCard: some View {
         if let insights {
-            SettingsGroup(title: "Analytics", subtitle: analyticsSubtitle(insights)) {
+            SettingsGroup(title: "Performance", subtitle: "Last \(window) days") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    viewReachRow(insights)
-                    let columns = ModulaGrid.columns(2, spacing: ModulaSpacing.gutter)
-                    LazyVGrid(columns: columns, spacing: ModulaSpacing.gutter) {
-                        SettingsStatChip(label: "Likes & reactions", value: (insights.totals.likes + insights.totals.reactions).formatted(), symbol: "heart")
-                        SettingsStatChip(label: "Comments", value: insights.totals.comments.formatted(), symbol: "bubble.left")
-                        SettingsStatChip(label: "Shares & saves", value: (insights.totals.shares + insights.totals.saves).formatted(), symbol: "square.and.arrow.up")
-                        SettingsStatChip(label: "New followers", value: "+\(insights.totals.newFollowers.formatted())", symbol: "person.badge.plus")
-                        SettingsStatChip(label: "Posts", value: insights.totals.posts.formatted(), symbol: "square.and.pencil")
-                        SettingsStatChip(label: "Story views", value: insights.totals.storyViews.formatted(), symbol: "play.rectangle")
+                    HStack(spacing: ModulaSpacing.gutter) {
+                        headlineStat(label: "Posts", value: insights.totals.posts.formatted(), trend: trendShort(insights.series.map(\.posts)))
+                        headlineStat(label: "Interactions", value: insights.totals.engagement.formatted(), trend: trendShort(insights.series.map(\.engagement)))
+                        headlineStat(label: "New followers", value: "+\(insights.totals.newFollowers.formatted())", trend: trendShort(insights.series.map(\.newFollowers)))
+                    }
+                    if insights.viewTrackingSince != nil {
+                        HStack(spacing: ModulaSpacing.gutter) {
+                            headlineStat(label: "Post views", value: insights.totals.postViews.formatted(), trend: trendShort(insights.series.map(\.postViews)))
+                            headlineStat(label: "Reach", value: insights.totals.reach.formatted(), trend: trendShort(insights.series.map(\.reach)))
+                            headlineStat(label: "Profile views", value: insights.totals.profileViews.formatted(), trend: trendShort(insights.series.map(\.profileViews)))
+                        }
                     }
                     SettingsNavigationRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis") {
                         app.navigation.open(.settings(.creator(.insights)))
-                    }
-                    if !insights.notTracked.isEmpty {
-                        SettingsAPIFootnote(text: "Modula doesn’t track \(CreatorInsightsView.untrackedLabel(insights.notTracked)), so they aren’t shown or estimated.")
                     }
                 }
             }
@@ -215,68 +247,59 @@ struct CreatorStudioView: View {
         }
     }
 
-    /// Post views, profile views and reach are real now (deduped, one viewer
-    /// per post/profile per day) — but only from the first recorded view
-    /// (viewTrackingSince). Before that the server returns zeros for the
-    /// untracked period, so show "Not tracked yet" instead of 0.
-    @ViewBuilder
-    private func viewReachRow(_ insights: CreatorInsightsResponse) -> some View {
-        if insights.viewTrackingSince == nil {
-            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                Text("Post views, profile views and reach aren’t tracked yet.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                Text("They’ll appear here once someone views your posts or profile.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        } else {
-            HStack(spacing: ModulaSpacing.gutter) {
-                headlineStat(label: "Post views", value: insights.totals.postViews.formatted())
-                headlineStat(label: "Profile views", value: insights.totals.profileViews.formatted())
-                headlineStat(label: "Reach", value: insights.totals.reach.formatted())
-            }
-            if let since = SettingsISODate.parse(insights.viewTrackingSince) {
-                Text("Tracked since \(since.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func headlineStat(label: String, value: String) -> some View {
+    private func headlineStat(label: String, value: String, trend: String?) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(value).font(.title2.weight(.semibold).monospacedDigit())
             Text(label).font(.caption).foregroundStyle(.secondary)
+            if let trend {
+                Text(trend).font(.caption2).foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label): \(value)")
+        .accessibilityLabel("\(label): \(value)\(trend.map { ", \($0)" } ?? "")")
     }
 
-    private func analyticsSubtitle(_ insights: CreatorInsightsResponse) -> String {
-        let postViewTrend = CreatorInsightsResponse.trend(insights.series.map(\.postViews))
-        if let postViewTrend, insights.viewTrackingSince != nil {
-            return CreatorInsightsView.trendLabel(postViewTrend)
-        }
-        let engagementTrend = CreatorInsightsResponse.trend(insights.series.map(\.engagement))
-        if let engagementTrend {
-            return CreatorInsightsView.trendLabel(engagementTrend)
-        }
-        return "Last \(window) days"
+    private func trendShort(_ values: [Int]) -> String? {
+        guard let change = CreatorInsightsResponse.trend(values) else { return nil }
+        let percent = Int((change * 100).rounded())
+        if percent == 0 { return "Flat vs first half" }
+        return "\(percent > 0 ? "Up" : "Down") \(abs(percent))% vs first half"
     }
 
     // MARK: - Monetisation
 
+    /// Eligibility as a checklist with real state, not a dead end: payouts
+    /// on/off with the server's reason verbatim while disabled, provider
+    /// status, and the real balance. Each locked item's next step is the
+    /// Payouts page below.
     private var monetisationCard: some View {
         SettingsGroup(title: "Monetisation", subtitle: "Earnings and payouts") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 if let payouts {
-                    if payouts.payoutsEnabled {
-                        Text("Payouts are enabled\(payouts.provider.map { " via \($0)" } ?? "").")
-                            .font(.subheadline.weight(.medium))
+                    checklistRow(
+                        title: "Payouts",
+                        subtitle: payouts.payoutsEnabled
+                            ? (payouts.provider.map { "Enabled via \($0)" } ?? "Enabled")
+                            : (payouts.reason ?? "Not available yet"),
+                        symbol: "banknote",
+                        ok: payouts.payoutsEnabled
+                    )
+                    if let provider = payouts.provider {
+                        checklistRow(title: "Provider", subtitle: provider, symbol: "creditcard", ok: true)
                     } else {
-                        Text(payouts.reason ?? "Payouts aren’t available yet.")
-                            .font(.subheadline.weight(.medium))
-                        Text("There’s no payment provider connected yet, so earnings can’t be paid out.")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                        checklistRow(title: "Provider", subtitle: "No provider connected", symbol: "creditcard", ok: false)
+                    }
+                    ForEach(payouts.balances) { balance in
+                        HStack(spacing: ModulaSpacing.sm) {
+                            Image(systemName: "banknote").foregroundStyle(.secondary).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Balance (\(balance.currency))").font(.subheadline.weight(.medium))
+                                Text(SettingsMoney.format(minor: balance.amountMinor, currency: balance.currency))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
                     }
                 } else if let payoutsError {
                     Text(payoutsError).font(.subheadline).foregroundStyle(.secondary)
@@ -291,6 +314,21 @@ struct CreatorStudioView: View {
                 }
             }
         }
+    }
+
+    private func checklistRow(title: String, subtitle: String, symbol: String, ok: Bool) -> some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.medium))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: ok ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(ok ? app.appearance.liveAccent : .tertiary)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(subtitle)")
     }
 
     // MARK: - LIVE
@@ -319,6 +357,12 @@ struct CreatorStudioView: View {
             error = nil
         } catch {
             if insights == nil { self.error = "Couldn’t load insights. Pull to try again." }
+        }
+        do {
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/insights?days=\(weekWindow)")
+            weekInsights = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
+        } catch {
+            weekInsights = nil
         }
         do {
             replies = try await CreatorStudioEngagement.loadReplies(client: app.client)
