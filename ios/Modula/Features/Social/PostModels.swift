@@ -196,6 +196,10 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     let author: SocialAuthor?
     let createdAt: Date
     let editedAt: Date?
+    /// P13: how many times this post has been edited, when the API sends it.
+    /// Nil means unknown (older payloads) — the client treats unknown as 0 edits
+    /// and lets the server enforce the limit.
+    var editCount: Int? = nil
     let feed: String?
     let text: String?
     let kind: SocialPostKind
@@ -259,6 +263,16 @@ struct SocialPost: Identifiable, Hashable, Sendable {
         return abs(editedAt.timeIntervalSince(createdAt)) > 1
     }
 
+    /// P13: the edit window closes 1 hour after the post was created.
+    var editWindowEndsAt: Date {
+        createdAt.addingTimeInterval(PostEditPolicy.editWindowSeconds)
+    }
+
+    /// P13: edits left under the 5-edit limit (unknown count counts as 0 used).
+    var editsRemaining: Int {
+        max(0, PostEditPolicy.maxEdits - (editCount ?? 0))
+    }
+
     var shareURL: URL {
         ModulaShareLink.post(id)
     }
@@ -298,6 +312,36 @@ struct SocialPost: Identifiable, Hashable, Sendable {
         var copy = self
         copy.engagement = other.engagement
         return copy
+    }
+}
+
+/// P13 — post edit rules (X Premium model, Modula free): a post can be edited
+/// within 1 hour of creation, at most 5 times. The server is authoritative
+/// (PATCH /v1/posts/:id enforces the same rules); this is the client-side
+/// mirror so the UI never offers an edit that cannot succeed.
+enum PostEditPolicy {
+    /// Editing closes this long after the post was created.
+    static let editWindowSeconds: TimeInterval = 3_600
+    /// Maximum edits per post.
+    static let maxEdits = 5
+
+    enum Availability: Equatable {
+        case available(editsRemaining: Int)
+        case windowClosed
+        case limitReached
+    }
+
+    static func availability(createdAt: Date, editCount: Int?, now: Date = Date()) -> Availability {
+        if (editCount ?? 0) >= maxEdits { return .limitReached }
+        if now.timeIntervalSince(createdAt) > editWindowSeconds { return .windowClosed }
+        return .available(editsRemaining: max(0, maxEdits - (editCount ?? 0)))
+    }
+
+    static func canEdit(createdAt: Date, editCount: Int?, now: Date = Date()) -> Bool {
+        if case .available = availability(createdAt: createdAt, editCount: editCount, now: now) {
+            return true
+        }
+        return false
     }
 }
 
@@ -485,6 +529,7 @@ enum SocialPayloadDecoder {
         let reactionRaw = value["viewerReaction"]?.string ?? value["viewer_reaction"]?.string
         let createdAt = decodeDate(value["createdAt"]?.string ?? value["created_at"]?.string) ?? Date()
         let editedAt = decodeDate(value["editedAt"]?.string ?? value["edited_at"]?.string ?? value["updatedAt"]?.string)
+        let editCount = value["editCount"]?.int ?? value["edit_count"]?.int
         let audience = value["audience"]?.string
         let kind = SocialPostKind(parsing: value["kind"]?.string ?? value["type"]?.string)
         let resolvedKind: SocialPostKind = {
@@ -496,6 +541,7 @@ enum SocialPayloadDecoder {
             author: author,
             createdAt: createdAt,
             editedAt: editedAt,
+            editCount: editCount,
             feed: value["feed"]?.string,
             text: emptyToNil(value["text"]?.string ?? value["caption"]?.string),
             kind: resolvedKind,
