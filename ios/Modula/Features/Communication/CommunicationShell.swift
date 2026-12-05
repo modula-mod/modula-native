@@ -297,14 +297,22 @@ struct CommunicationShell<Content: View>: View {
             if dockState.page == .recents, isHub { CommunicationUnread.markMissedCallsSeen(app: app) }
         }
         .sheet(isPresented: $dockState.showNewChat) {
-            NavigationStack { NewConversationView(presentedAsSheet: true) }
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { NewConversationView(presentedAsSheet: true) }
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $dockState.showNewGroup) {
-            NavigationStack { NewGroupView(presentedAsSheet: true) }
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { NewGroupView(presentedAsSheet: true) }
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $dockState.showManageFolders) {
             ManageChatFoldersSheet()

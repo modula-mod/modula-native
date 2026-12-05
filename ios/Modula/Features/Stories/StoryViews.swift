@@ -966,7 +966,10 @@ struct StoryViewer: View {
         }) {
             Group {
                 if let item = currentItem, item.isOwn {
-                    StoryViewersSheet(itemID: item.id)
+                    // Shared-sheet step 4b: viewers list, so .form.
+                    ModulaSheet(sizing: .form) {
+                        StoryViewersSheet(itemID: item.id)
+                    }
                 }
             }
             .modulaSheetStyle()
@@ -2859,11 +2862,15 @@ struct StoryCreateView: View {
         .onChange(of: filterIntensity) { _, _ in refilter() }
         .onChange(of: fx) { _, _ in refilter() }
         .sheet(isPresented: $showsDrafts) {
-            StoryDraftsGallery(currentID: draftID) { id in
-                showsDrafts = false
-                openDraft(id)
+            Group {
+                // Shared-sheet step 4b: a media gallery, so .full.
+                ModulaSheet(sizing: .full) {
+                    StoryDraftsGallery(currentID: draftID) { id in
+                        showsDrafts = false
+                        openDraft(id)
+                    }
+                }
             }
-            .presentationDetents([.medium, .large])
             .modulaSheetStyle()
         }
         .onDisappear {
@@ -2879,11 +2886,19 @@ struct StoryCreateView: View {
             }
         }
         .sheet(item: $sheet) { item in
-            sheetContent(item)
-                .presentationDetents(item == .stickers ? [.medium, .large] : [.height(item == .poll || item == .countdown ? 340 : 240)])
-                .modulaSheetStyle()
-                .presentationContentInteraction(.resizes)
-                .modulaGlassPresentation(fallback: .ultraThinMaterial)
+            Group {
+                // Shared-sheet step 4b: the fixed .height(340/240) detents
+                // go. The form sheets are plain VStacks, so they measure
+                // truly (.content()); the stickers sheet holds a 420 pt
+                // media panel, so it is scrollable (.form).
+                ModulaSheet(sizing: item == .stickers ? .form : .content(),
+                            contentScrolls: item == .stickers) {
+                    sheetContent(item)
+                        .presentationContentInteraction(.resizes)
+                        .modulaGlassPresentation(fallback: .ultraThinMaterial)
+                }
+            }
+            .modulaSheetStyle()
         }
         .accessibilityIdentifier("story.create")
         .accessibilityValue(RouteSerializer.serialize(.stories(.create)))
@@ -5165,8 +5180,6 @@ struct StoryViewersSheet: View {
                 await refreshLive()
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("story.viewers")
     }
 

@@ -480,6 +480,7 @@ struct ChatsSettingsHost: View {
     @AppStorage("settings.chats.readReceiptsDisplay") private var readReceiptsDisplay = true
     @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
     @State private var showsQuickReplies = false
+    @State private var showsBrowserExtensions = false
     @State private var browserExtensions = ModulaBrowserExtensions.shared
 
     var body: some View {
@@ -566,6 +567,15 @@ struct ChatsSettingsHost: View {
                             // this button is a link there, not a second home.
                             Button("Browser extensions") { app.navigation.open(.settings(.modules(.root))) }
                                 .accessibilityIdentifier("settings.links.extensions")
+                                .sheet(isPresented: $showsBrowserExtensions) {
+                                    Group {
+                                        // Shared-sheet step 5.
+                                        ModulaSheet(sizing: .form) {
+                                            ModulaBrowserExtensionsView()
+                                        }
+                                    }
+                                    .modulaSheetStyle()
+                                }
                         }
                         Button("Clear browsing data", role: .destructive) {
                             Task {

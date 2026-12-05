@@ -83,7 +83,9 @@ struct ShellAccessoryConfiguration: Equatable {
     }
 }
 
-/// Quick tabs hosted by the bottom accessory (replaces the old "Tools" title row).
+/// Quick tabs: the minimised accessory pill's location (which feed / destination
+/// you are on) and its edge-loop swipe. The expanded accessory no longer hosts
+/// a quick-tabs page — feeds switch from the Home segmented control.
 enum ShellQuickTab: String, CaseIterable, Identifiable {
     case following, forYou, discover, modules
 
@@ -586,17 +588,21 @@ struct ShellAccessoryHost: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var iconPulse: [String: Int] = [:]
-    /// Swipeable contexts: 0 = quick tabs (Following / For You / Discover / Modules),
-    /// 1 = this route's tools, 2 = Modules, 3 = Quick actions.
+    /// Swipeable contexts: 0 = this route's tools, 1 = Modules, 2 = Quick actions.
+    /// The quick-tabs page (Following / For You / Discover / Modules) was removed:
+    /// feeds switch from the Home segmented control now, so the accessory no
+    /// longer duplicates it. The minimised pill still names the current feed
+    /// and its swipe still switches feeds (edge loop, `ShellQuickTab`).
     @State private var page = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var quickTabSpace
-    private static let pageTitles = ["Tabs", "Tools", "Modules", "Quick"]
+    /// Internal (not private) so tests can pin the page list.
+    static let pageTitles = ["Tools", "Modules", "Quick"]
 
-    /// Feed-like routes open on the quick tabs; elsewhere (Activity, Profile…) the route's
-    /// own tools come first so e.g. Mark All Read stays one tap away.
+    /// Every route opens on its tools: the quick-tabs page is gone, so there is
+    /// no feed page to default to. Kept as a function (rather than a literal 0
+    /// at the call sites) so a future page can pick its own default again.
     static func defaultPage(for route: AppRoute) -> Int {
-        ShellQuickTab.current(route) == nil ? 1 : 0
+        0
     }
 
     var body: some View {
@@ -607,8 +613,7 @@ struct ShellAccessoryHost: View {
         )
         HStack(spacing: ModulaSpacing.xs) {
             switch page {
-            case 0: quickTabsRow
-            case 1: toolsRow(config)
+            case 0: toolsRow(config)
             default: contextRow(page)
             }
             pageDots
@@ -620,6 +625,10 @@ struct ShellAccessoryHost: View {
             nativeHosted: nativeHosted,
             opaque: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
         )
+        // Quick Access (U1): the pull-up cue — a small grabber at the top
+        // centre of the bar, marking the swipe-up that opens the Modules
+        // Dock. Visual only; the gesture keeps ownership.
+        .overlay(alignment: .top) { QuickAccessBarGrabber() }
         .dynamicTypeSize(...DynamicTypeSize.large)
         .contentTransition(.interpolate)
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: page)
@@ -654,19 +663,6 @@ struct ShellAccessoryHost: View {
         .onAppear { page = Self.defaultPage(for: route) }
     }
 
-    /// Quick tabs: one tap between the main feeds without reaching for the tab bar.
-    private var quickTabsRow: some View {
-        let current = ShellQuickTab.current(route)
-        // Optional ID: off-feed routes show no thumb instead of a wrong one.
-        return ModulaSegmentedControl("Feeds", selection: Binding<ShellQuickTab?>(get: { current }, set: { $0?.open(in: app.navigation) }),
-                                      options: ShellQuickTab.allCases.map { Optional($0) }, compact: true,
-                                      identifier: { "accessory.quick.\($0?.rawValue ?? "none")" }) { $0?.title ?? "" }
-            // Keep the rail inside the accessory: it used to scroll out under the page dots
-            // and past the platter edge ("Modules" overlapping the dots).
-            .frame(maxWidth: .infinity)
-            .clipShape(Capsule())
-    }
-
     private var pageDots: some View {
         HStack(spacing: ModulaSpacing.xxs) {
             ForEach(0..<Self.pageTitles.count, id: \.self) { i in
@@ -684,7 +680,7 @@ struct ShellAccessoryHost: View {
     private struct ContextItem: Identifiable { let id: String; let title: String; let symbol: String; let run: () -> Void }
 
     private func contextItems(_ page: Int) -> [ContextItem] {
-        if page == 2 {
+        if page == 1 {
             return [
                 ContextItem(id: "hub", title: "Product Hub", symbol: "shippingbox") { app.navigation.open(.productHub(.featured)) },
                 ContextItem(id: "installed", title: app.navigation.spatialEnabled ? "Modules Dock" : "Installed",
@@ -1372,6 +1368,10 @@ struct InstalledModulesPanel: View {
                         if app.auth.isSignedIn, installed.count > 0 { chipRow }
                     }
                     content
+                    if !isHalfDock {
+                        QuickAccessRecentChats(closePanel: closePanel)
+                        QuickAccessMoreGrid(closePanel: closePanel)
+                    }
                     if !isHalfDock, app.auth.isSignedIn {
                         ConnectDockTile {
                             closePanel()
@@ -1437,15 +1437,23 @@ struct InstalledModulesPanel: View {
     /// Shared-sheet step 2: one close button, no bare "+" circle — the explore
     /// banner below is the labelled add path at every detent. Sort is restored
     /// in the expanded dock header (the toolbar sort is hidden while dock-hosted).
+    /// Quick Access (U1): the header gains the Teal New chat pill in the
+    /// trailing, next to the close button, and the Moliboo row underneath —
+    /// both at every detent, so the peek already answers "who am I chatting
+    /// with, and how do I start".
     private var header: some View {
-        ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
-            if dockState != nil {
-                ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
-                                  identifier: "spatial.dock.close") { closePanel() }
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
+                QuickAccessNewChatButton(closePanel: closePanel)
+                if dockState != nil {
+                    ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
+                                      identifier: "spatial.dock.close") { closePanel() }
+                }
+                if dockState == .expanded {
+                    sortMenu
+                }
             }
-            if dockState == .expanded {
-                sortMenu
-            }
+            QuickAccessMolibooRow(closePanel: closePanel)
         }
     }
 
@@ -1536,10 +1544,43 @@ struct InstalledModulesPanel: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Loading modules")
         } else if shown.isEmpty {
-            Text("No modules match “\(query)”.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 120)
+            // Quick Access (U1): module search stays module search, but a
+            // no-match offers the everything-search as a link, not a second
+            // search engine.
+            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                Text("No modules match “\(query)”.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                Button {
+                    closePanel()
+                    app.navigation.open(.search(.root(needle)))
+                    HapticEngine.shared.play(.navigation)
+                } label: {
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(app.appearance.liveAccent)
+                        Text("Search everything for “\(needle)”")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(ModulaSpacing.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search everything for \(needle)")
+                .accessibilityIdentifier("accessory.modules.searchEverything")
+            }
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4), spacing: 18) {
                 ForEach(shown) { product in

@@ -103,11 +103,15 @@ struct MolibooMarketplaceView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .sheet(item: $detail) { character in
-                NavigationStack {
-                    MolibooMarketplaceDetail(character: character, family: registry?.family(id: character.familyId))
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { detail = nil } } }
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .full) {
+                        NavigationStack {
+                            MolibooMarketplaceDetail(character: character, family: registry?.family(id: character.familyId))
+                                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { detail = nil } } }
+                        }
+                    }
                 }
-                .presentationDetents([.large])
                 .modulaSheetStyle()
             }
         }

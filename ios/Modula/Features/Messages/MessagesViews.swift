@@ -346,14 +346,17 @@ struct ConversationListView: View {
                 set: { infoSheetID = $0?.ids.first }
             )) { wrapper in
                 Group {
-                    if let id = wrapper.ids.first {
-                        ChatInfoSheet(conversationID: id) { _ in
-                            infoSheetID = nil
-                            app.navigation.push(.messages(.conversation(id)))
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .full) {
+                        if let id = wrapper.ids.first {
+                            ChatInfoSheet(conversationID: id) { _ in
+                                infoSheetID = nil
+                                app.navigation.push(.messages(.conversation(id)))
+                            }
+                            .messageLinkInspector()
                         }
-                        .messageLinkInspector()
                     }
-                }
+                    }
                 .modulaSheetStyle()
             }
             .confirmationDialog(moreFor.map { app.messaging.title(for: $0) } ?? "Chat",
@@ -387,7 +390,15 @@ struct ConversationListView: View {
                 await app.messaging.loadFolders()
                 await app.messaging.prefetchInboxThreads(app.messaging.visibleConversations.map(\.id))
             }
-            .sheet(isPresented: $managingFolders) { ManageChatFoldersSheet().modulaSheetStyle() }
+            .sheet(isPresented: $managingFolders) {
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        ManageChatFoldersSheet()
+                    }
+                }
+                .modulaSheetStyle()
+            }
             .background { inboxKeyboardShortcuts }
             .task(id: app.messaging.conversationQuery) {
                 guard app.messaging.capabilities.historySearch else { return }
@@ -418,22 +429,33 @@ struct ConversationListView: View {
                 await app.messaging.refreshRequests()
             }
             .sheet(isPresented: $showCompose) {
-                NavigationStack { NewConversationView(presentedAsSheet: true) }
-                    .presentationDetents([.large])
-                    .modulaSheetStyle()
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .full) {
+                        NavigationStack { NewConversationView(presentedAsSheet: true) }
+                    }
+                }
+                .modulaSheetStyle()
             }
             .sheet(isPresented: $showNewGroup) {
-                NavigationStack { NewGroupView(presentedAsSheet: true) }
-                    .presentationDetents([.large])
-                    .modulaSheetStyle()
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .full) {
+                        NavigationStack { NewGroupView(presentedAsSheet: true) }
+                    }
+                }
+                .modulaSheetStyle()
             }
             .sheet(item: Binding(
                 get: { folderSheetIDs.map { IdentifiedIDList(ids: $0) } },
                 set: { folderSheetIDs = $0?.ids }
             )) { wrapper in
                 Group {
-                    MoveToFolderSheet(ids: wrapper.ids)
-                }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MoveToFolderSheet(ids: wrapper.ids)
+                    }
+                    }
                 .modulaSheetStyle()
             }
             .sheet(item: Binding(
@@ -441,8 +463,11 @@ struct ConversationListView: View {
                 set: { muteSheetIDs = $0?.ids }
             )) { wrapper in
                 Group {
-                    TimedMuteSheet(ids: wrapper.ids)
-                }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        TimedMuteSheet(ids: wrapper.ids)
+                    }
+                    }
                 .modulaSheetStyle()
             }
             .navigationDestination(item: $inboxDestination) { destination in
@@ -552,7 +577,15 @@ struct ConversationListView: View {
             Spacer(minLength: 0)
         }
         .sheet(isPresented: $showsModulaNumber) { ModulaNumberSheet() }
-        .sheet(isPresented: $showsQuickReactions) { QuickReactionsEditor() }
+        .sheet(isPresented: $showsQuickReactions) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    QuickReactionsEditor()
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 
     private func titleFilterButton(_ item: InboxFilter) -> some View {
@@ -1930,14 +1963,18 @@ struct ConversationView: View {
                 }
             }
             .sheet(isPresented: $showsJumpToDate) {
-                ConversationJumpToDateSheet(
-                    messages: app.messaging.messages(for: conversationID),
-                    date: $jumpDate
-                ) { id in
-                    showsJumpToDate = false
-                    jumpTarget = id
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        ConversationJumpToDateSheet(
+                            messages: app.messaging.messages(for: conversationID),
+                            date: $jumpDate
+                        ) { id in
+                            showsJumpToDate = false
+                            jumpTarget = id
+                        }
+                    }
                 }
-                .presentationDetents([.medium, .large])
                 .modulaSheetStyle()
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -1993,19 +2030,26 @@ struct ConversationView: View {
             }
             .sheet(item: $forwarding) { message in
                 Group {
-                    let f4 = app.messaging.capabilities.features4
-                    if f4.forwarding, f4.forwardingKinds.contains(message.kind.rawValue), !message.id.hasPrefix("local-") {
-                        MultiForwardSheet(message: message, excluding: conversationID)
-                    } else {
-                        ForwardMessageSheet(message: message, excluding: conversationID)
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        let f4 = app.messaging.capabilities.features4
+                        if f4.forwarding, f4.forwardingKinds.contains(message.kind.rawValue), !message.id.hasPrefix("local-") {
+                            MultiForwardSheet(message: message, excluding: conversationID)
+                        } else {
+                            ForwardMessageSheet(message: message, excluding: conversationID)
+                        }
                     }
-                }
+                    }
                 .modulaSheetStyle()
             }
             .sheet(item: $editHistoryFor) { message in
-                MessageEditHistorySheet(message: message)
-                    .presentationDetents([.medium, .large])
-                    .modulaSheetStyle()
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MessageEditHistorySheet(message: message)
+                    }
+                }
+                .modulaSheetStyle()
             }
             // Hold to react: full-screen, transparent, presented without the slide-up animation so
             // the bubble appears to lift in place over a blurred thread.
@@ -2027,33 +2071,46 @@ struct ConversationView: View {
                 .presentationBackground(.clear)
             }
             .sheet(item: $reactionGridFor) { message in
-                MessageReactionPickerSheet { emoji in
-                    reactionGridFor = nil
-                    MessageRecentTokenStore.rememberReaction(emoji)
-                    handle(.init(id: "react:\(emoji)", title: emoji), message: message)
-                }
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
-            }
-            .sheet(item: $reactorsFor) { message in
                 Group {
-                    MessageReactorsSheet(message: message) { emoji in
-                        handle(.init(id: "react:\(emoji)", title: emoji), message: message)
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MessageReactionPickerSheet { emoji in
+                            reactionGridFor = nil
+                            MessageRecentTokenStore.rememberReaction(emoji)
+                            handle(.init(id: "react:\(emoji)", title: emoji), message: message)
+                        }
                     }
                 }
                 .modulaSheetStyle()
             }
+            .sheet(item: $reactorsFor) { message in
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MessageReactorsSheet(message: message) { emoji in
+                            handle(.init(id: "react:\(emoji)", title: emoji), message: message)
+                        }
+                    }
+                    }
+                .modulaSheetStyle()
+            }
             .sheet(item: $receiptsFor) { message in
                 Group {
-                    MessageReceiptsSheet(message: message)
-                }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        MessageReceiptsSheet(message: message)
+                    }
+                    }
                 .modulaSheetStyle()
             }
             .sheet(isPresented: $showInfo) {
                 Group {
-                    ChatInfoSheet(conversationID: conversationID) { id in jumpTarget = id }
-                        .messageLinkInspector()
-                }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .full) {
+                        ChatInfoSheet(conversationID: conversationID) { id in jumpTarget = id }
+                            .messageLinkInspector()
+                    }
+                    }
                 .modulaSheetStyle()
             }
             // Roadmap #14: links in this chat (bubbles and Chat info) open an inspector first,
@@ -2598,8 +2655,11 @@ struct ConversationView: View {
                     set: { replyStackFor = $0?.id }
                 )) { wrapper in
                     Group {
-                        replyStackSheet(id: wrapper.id, items: items)
-                    }
+                        // Shared-sheet step 5.
+                        ModulaSheet(sizing: .form) {
+                            replyStackSheet(id: wrapper.id, items: items)
+                        }
+                        }
                     .modulaSheetStyle()
                 }
             }
@@ -3253,8 +3313,6 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { replyStackFor = nil } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }
 
@@ -3382,22 +3440,28 @@ struct ConversationComposerDock: View {
         }
         .sheet(item: Binding(get: { schedulingText.map(ScheduleDraft.init) }, set: { schedulingText = $0?.text })) { draft in
             Group {
-                ScheduleMessageSheet(text: draft.text, features: f4) { date in
-                    Task {
-                        if await app.messaging.schedule(draft.text, in: conversationID, at: date) {
-                            text = ""
-                            pendingStickers = []
-                            app.messaging.drafts[conversationID] = ""
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ScheduleMessageSheet(text: draft.text, features: f4) { date in
+                        Task {
+                            if await app.messaging.schedule(draft.text, in: conversationID, at: date) {
+                                text = ""
+                                pendingStickers = []
+                                app.messaging.drafts[conversationID] = ""
+                            }
                         }
                     }
                 }
-            }
+                }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsScheduled) {
             Group {
-                ScheduledMessagesSheet(conversationID: conversationID)
-            }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ScheduledMessagesSheet(conversationID: conversationID)
+                }
+                }
             .modulaSheetStyle()
         }
         .onChange(of: conversationID) { _, _ in
@@ -4828,10 +4892,12 @@ struct MessagePersonRow: View {
 // MARK: - Messages v2 chrome
 
 /// Shimmering skeleton rows used while a list loads.
+/// A10: the placeholder rows sweep with the shared `modulaShimmer`
+/// instead of pulsing as a block — the same shimmer the skeleton kit
+/// uses. Static under Reduce Motion (the shimmer gates itself via
+/// `ModulaEffectGate`).
 struct MessagesSkeletonList: View {
     var label: String
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pulse = false
 
     var body: some View {
         VStack(spacing: 18) {
@@ -4852,11 +4918,7 @@ struct MessagesSkeletonList: View {
             Spacer()
         }
         .padding(.top, 14)
-        .opacity(pulse ? 0.55 : 1)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
-        }
+        .modulaShimmer()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
@@ -4886,12 +4948,44 @@ struct MessagesFriendlyEmpty: View {
         return (title ?? scoped.title, message ?? scoped.message, scoped.symbol)
     }
 
+    /// The empty state's primary action: start a chat for the inbox, write
+    /// a mail for In-Mail (A16). Other scopes have no primary action.
     private var startAction: (() -> Void)? {
-        guard scope == .inbox else { return nil }
-        return {
-            // Round 59: the hello composer is a sheet over the hub (the push overlapped its header).
-            if let hub { hub.showNewChat = true } else { app.navigation.push(.messages(.new)) }
-            HapticEngine.shared.play(.navigation)
+        switch scope {
+        case .inbox:
+            return {
+                // Round 59: the hello composer is a sheet over the hub (the push overlapped its header).
+                if let hub { hub.showNewChat = true } else { app.navigation.push(.messages(.new)) }
+                HapticEngine.shared.play(.navigation)
+            }
+        case .inMail:
+            return {
+                // A16: the empty state opens the composer directly — the
+                // same route the hub's "+" create button pushes.
+                app.navigation.push(.messages(.inMail(.compose)))
+                HapticEngine.shared.play(.navigation)
+            }
+        default:
+            return nil
+        }
+    }
+
+    /// A16: In-Mail's empty state gets a compose CTA ("Compose"), following
+    /// the inbox's "Start a chat" pattern; other scopes keep no button.
+    private var primaryButtonTitle: String? {
+        switch scope {
+        case .inbox: "Start a chat"
+        case .inMail: "Compose"
+        default: nil
+        }
+    }
+
+    /// New identifiers follow the `inmail.*` scheme; the inbox keeps its own.
+    private var primaryButtonIdentifier: String? {
+        switch scope {
+        case .inbox: "messages.empty.start"
+        case .inMail: "inmail.empty.compose"
+        default: nil
         }
     }
 
@@ -4907,11 +5001,11 @@ struct MessagesFriendlyEmpty: View {
                 title: copy.title,
                 message: copy.message,
                 symbol: copy.symbol,
-                primaryTitle: scope == .inbox ? "Start a chat" : nil,
+                primaryTitle: primaryButtonTitle,
                 primarySymbol: "square.and.pencil",
                 primaryAction: startAction,
                 mood: scope == .inbox ? .wave : nil,
-                primaryIdentifier: "messages.empty.start"
+                primaryIdentifier: primaryButtonIdentifier
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -5526,8 +5620,6 @@ struct ForwardMessageSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("messages.forward")
     }
 }
@@ -5751,14 +5843,29 @@ struct ChatInfoSheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
         // Translucent sheet (same precedent as ModulaMascotHost): the thread shows
         // through blurred instead of a solid white slab. The info sections are
         // already glass, so they stay readable over it.
         .presentationBackground(.thinMaterial)
-        .sheet(isPresented: $showSchedule) { ChatScheduleSheet(conversationID: conversationID) }
-        .sheet(isPresented: $showsWallpaper) { ChatWallpaperPickerSheet(conversationID: conversationID) }
+        .sheet(isPresented: $showSchedule) {
+            Group {
+                // Shared-sheet step 5: no detents anywhere, so it opened
+                // full height for a short form — .form now.
+                ModulaSheet(sizing: .form) {
+                    ChatScheduleSheet(conversationID: conversationID)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsWallpaper) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    ChatWallpaperPickerSheet(conversationID: conversationID)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .onAppear { nickname = app.messaging.nicknames[conversationID] ?? "" }
         .onDisappear { app.messaging.setNickname(nickname, for: conversationID) }
         .accessibilityIdentifier("messages.info")
@@ -6738,8 +6845,6 @@ struct ChatWallpaperPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
         .onAppear {
             let style = store.wallpaperStyle(key: key)
             dim = style.dim
@@ -6881,7 +6986,15 @@ struct ChatWallpaperSettingsRow: View {
         }
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .sheet(isPresented: $showsPicker) { ChatWallpaperPickerSheet(conversationID: nil) }
+        .sheet(isPresented: $showsPicker) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    ChatWallpaperPickerSheet(conversationID: nil)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityHint("Default background for your chats")
         .accessibilityIdentifier("appearance.chat-wallpaper")
     }
@@ -7097,8 +7210,6 @@ struct ScheduleMessageSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .onAppear {
             let start = initialDate ?? Date().addingTimeInterval(3600)
             date = min(max(start, window.lowerBound), window.upperBound)
@@ -7180,16 +7291,17 @@ struct ScheduledMessagesSheet: View {
             }
             .sheet(item: $retiming) { item in
                 Group {
-                    ScheduleMessageSheet(text: item.text, features: app.messaging.capabilities.features4,
-                                         initialDate: item.sendAt, title: "Change Time") { date in
-                        Task { await app.messaging.updateScheduled(item, text: nil, sendAt: date) }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        ScheduleMessageSheet(text: item.text, features: app.messaging.capabilities.features4,
+                                             initialDate: item.sendAt, title: "Change Time") { date in
+                            Task { await app.messaging.updateScheduled(item, text: nil, sendAt: date) }
+                        }
                     }
-                }
+                    }
                 .modulaSheetStyle()
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .task { await app.messaging.loadScheduled(conversationID) }
         .accessibilityIdentifier("messages.scheduled")
     }
@@ -7407,8 +7519,6 @@ struct MultiForwardSheet: View {
                 ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("messages.forward.multi")
     }
 
@@ -7512,8 +7622,6 @@ struct ManageChatFoldersSheet: View {
             }
             .navigationDestination(item: $choosingChats) { folder in FolderChatsPicker(folder: folder) }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .task { await app.messaging.loadFolders() }
         .accessibilityIdentifier("messages.folders")
     }
@@ -7593,13 +7701,16 @@ struct QuickRepliesManageSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
             .sheet(isPresented: Binding(get: { adding || editing != nil }, set: { if !$0 { adding = false; editing = nil } })) {
                 Group {
-                    QuickReplyEditor(shortcut: $shortcut, text: $text, isNew: editing == nil) {
-                        let id = editing?.id, s = shortcut, t = text
-                        Task {
-                            if await app.messaging.saveQuickReply(id: id, shortcut: s, text: t) { adding = false; editing = nil }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        QuickReplyEditor(shortcut: $shortcut, text: $text, isNew: editing == nil) {
+                            let id = editing?.id, s = shortcut, t = text
+                            Task {
+                                if await app.messaging.saveQuickReply(id: id, shortcut: s, text: t) { adding = false; editing = nil }
+                            }
                         }
                     }
-                }
+                    }
                 .modulaSheetStyle()
             }
         }
@@ -7649,8 +7760,6 @@ private struct QuickReplyEditor: View {
                 }
             }
         }
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
     }
 }
 

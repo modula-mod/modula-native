@@ -291,25 +291,8 @@ struct FeedItemRow: View {
             DiscoverMediaPreview(media: media)
                 .accessibilityIdentifier("feeds.item.\(item.stableID)")
         case .news(let news):
-            Button {
-                openURL(news.url)
-            } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(news.title).font(.body.weight(.semibold)).lineLimit(2)
-                        if let source = news.sourceName, !source.isEmpty {
-                            Text(source).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                .padding(.vertical, 10)
-                .padding(.horizontal, 12)
-            }
-            .buttonStyle(.plain)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
-            .accessibilityIdentifier("feeds.item.\(item.stableID)")
+            NewsCard(news: news)
+                .accessibilityIdentifier("feeds.item.\(item.stableID)")
         }
     }
 
@@ -382,6 +365,62 @@ struct FeedReelRow: View {
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+    }
+}
+
+/// One Week Summary story: title, plain-text RSS summary, source name +
+/// relative time, thumbnail when the feed sends one. Tap opens the story
+/// in Modula's in-app browser via the app-wide openURL action
+/// (ModulaLinkRouter) — the same route post links use.
+struct NewsCard: View {
+    @Environment(\.openURL) private var openURL
+    let news: NewsItem
+
+    var body: some View {
+        Button {
+            openURL(news.url)
+            HapticEngine.shared.play(.navigation)
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                if let imageURL = news.imageURL {
+                    ModulaDownsampledImage(url: imageURL, pointSize: 192)
+                        .frame(width: 96, height: 72)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(news.title)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(3)
+                    if let summary = news.summary, !summary.isEmpty {
+                        Text(summary)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                    }
+                    HStack(spacing: 4) {
+                        if !news.sourceName.isEmpty {
+                            Text(news.sourceName)
+                        }
+                        if let publishedAt = news.publishedAt {
+                            if !news.sourceName.isEmpty {
+                                Text("·")
+                            }
+                            Text(publishedAt, style: .relative)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 12)

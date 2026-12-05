@@ -257,8 +257,6 @@ struct MoveToFolderSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
         }
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
         .accessibilityIdentifier("messages.folder.sheet")
     }
 
@@ -290,8 +288,6 @@ struct TimedMuteSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
         }
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
         .accessibilityIdentifier("messages.mute.sheet")
     }
 }
@@ -460,8 +456,6 @@ struct MessageReactionPickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("messages.reaction.picker")
     }
 
@@ -806,7 +800,5 @@ struct QuickReactionsEditor: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }

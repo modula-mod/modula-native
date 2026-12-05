@@ -1508,8 +1508,24 @@ struct CallsRecentsList: View {
                 }
             }
         }
-        .sheet(item: $detail) { contact in CallsContactCard(contact: contact) }
-        .sheet(item: $callDetail) { group in CallDetailSheet(records: group.records) }
+        .sheet(item: $detail) { contact in 
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    CallsContactCard(contact: contact)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(item: $callDetail) { group in 
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallDetailSheet(records: group.records)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .alert("Call Note", isPresented: Binding(get: { noteFor != nil }, set: { if !$0 { noteFor = nil } }), presenting: noteFor) { record in
             TextField("What was it about?", text: $noteText, axis: .vertical)
             Button("Save") {
@@ -1923,7 +1939,15 @@ struct CallsContactsList: View {
                 }
             }
         }
-        .sheet(item: $detail) { contact in CallsContactCard(contact: contact) }
+        .sheet(item: $detail) { contact in 
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    CallsContactCard(contact: contact)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $importing) { CallsDeviceContactsSheet() }
     }
 
@@ -2059,9 +2083,21 @@ struct CallsMyCard: View {
         .padding(.vertical, 10)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
         .sheet(isPresented: $showsQR) {
-            if let link { CallsMyCardQRSheet(name: name, handle: handle, callID: app.calls.myCallID, link: link) }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                if let link { CallsMyCardQRSheet(name: name, handle: handle, callID: app.calls.myCallID, link: link) }
+                }
+            .modulaSheetStyle()
         }
-        .sheet(isPresented: $showsNumber) { ModulaNumberSheet() }
+        .sheet(isPresented: $showsNumber) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    ModulaNumberSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .task { await app.calls.loadMyCallID() }
         .accessibilityIdentifier("calls.contacts.myCard")
     }
@@ -2112,8 +2148,6 @@ struct CallsMyCardQRSheet: View {
                 }
             }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
     }
 
     @ViewBuilder private var qrCard: some View {
@@ -2203,8 +2237,6 @@ struct CallsContactCard: View {
                 }
             } message: { Text("They won't be able to message or call you.") }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("calls.contact.card")
     }
 
@@ -2628,8 +2660,24 @@ struct CallsKeypad: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { topBarItems }
         }
-        .sheet(item: $speedDialDigit) { CallsSpeedDialPicker(digit: $0.id) }
-        .sheet(isPresented: $showsPreferences) { CallsPreferencesSheet() }
+        .sheet(item: $speedDialDigit) { item in 
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallsSpeedDialPicker(digit: item.id)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsPreferences) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallsPreferencesSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: handleMode)
         .animation(reduceMotion ? nil : .snappy(duration: 0.15), value: entry.isEmpty)
         .accessibilityIdentifier("calls.keypad")
@@ -2722,7 +2770,15 @@ struct CallsKeypad: View {
             .padding(.horizontal, 12).frame(minHeight: 36)
             .modulaGlass(in: Capsule(), interactive: false)
             .padding(.top, 6)
-            .sheet(isPresented: $showsAllMatches) { allMatches(matches) }
+            .sheet(isPresented: $showsAllMatches) {
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        allMatches(matches)
+                    }
+                }
+                .modulaSheetStyle()
+            }
         } else {
             Color.clear.frame(height: 44)
         }
@@ -2767,8 +2823,6 @@ struct CallsKeypad: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { showsAllMatches = false } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 
     private var grid: some View {
@@ -3029,7 +3083,15 @@ struct CallIDSettingsRow: View {
         }
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .sheet(isPresented: $showsSheet) { CallIDClaimSheet() }
+        .sheet(isPresented: $showsSheet) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallIDClaimSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .task { await app.calls.loadMyCallID() }
         .accessibilityIdentifier("settings.calls.callID")
     }
@@ -3094,8 +3156,6 @@ struct CallIDClaimSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }
 
@@ -3712,8 +3772,6 @@ struct CallsSpeedDialPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }
 
@@ -3739,7 +3797,15 @@ struct CallsPreferencesRow: View {
         }
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
-        .sheet(isPresented: $open) { CallsPreferencesSheet() }
+        .sheet(isPresented: $open) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallsPreferencesSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityIdentifier("settings.calls.preferences")
     }
 }
@@ -3860,11 +3926,25 @@ struct CallsPreferencesSheet: View {
             .navigationTitle("Calls")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
-            .sheet(isPresented: $pickingBlock) { CallsBlockPicker() }
-            .sheet(item: $speedDigit) { CallsSpeedDialPicker(digit: $0.id) }
+            .sheet(isPresented: $pickingBlock) {
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        CallsBlockPicker()
+                    }
+                }
+                .modulaSheetStyle()
+            }
+            .sheet(item: $speedDigit) { item in 
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        CallsSpeedDialPicker(digit: item.id)
+                    }
+                }
+                .modulaSheetStyle()
+            }
         }
-        .presentationDetents([.large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("calls.preferences")
     }
 }
@@ -3901,8 +3981,6 @@ private struct CallsBlockPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }
 
@@ -4099,7 +4177,15 @@ struct ModulaNumberSettingsRow: View {
         }
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
-        .sheet(isPresented: $open) { ModulaNumberSheet() }
+        .sheet(isPresented: $open) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    ModulaNumberSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityIdentifier("settings.modulaNumber")
     }
 }
@@ -4168,10 +4254,14 @@ struct ModulaNumberSheet: View {
                 }
             }
             .sheet(isPresented: $refreshing) {
-                ModulaNumberRefreshSheet(old: store.number) { new in
-                    refreshing = false
-                    adopt(new)
-                }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .card) {
+                    ModulaNumberRefreshSheet(old: store.number) { new in
+                        refreshing = false
+                        adopt(new)
+                    }
+                    }
+                .modulaSheetStyle()
             }
             .confirmationDialog("Block everyone who used your number and get a new one?", isPresented: $confirmBlockRefresh, titleVisibility: .visible) {
                 Button("Block & Get New Number", role: .destructive) {
@@ -4179,12 +4269,18 @@ struct ModulaNumberSheet: View {
                     app.navigation.flash("Old number retired", symbol: "hand.raised")
                 }
             } message: { Text("Anyone who only had your old number can't reach you any more.") }
-            .sheet(isPresented: $showsQR) { qrSheet }
+            .sheet(isPresented: $showsQR) {
+                Group {
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        qrSheet
+                    }
+                }
+                .modulaSheetStyle()
+            }
         }
         // Self-contained: never pick up a List/Form style or tint from whoever presented it.
         .listStyle(.insetGrouped)
-        .presentationDetents([.large])
-        .modulaSheetStyle()
         .accessibilityIdentifier("modulaNumber.sheet")
     }
 
@@ -4514,8 +4610,6 @@ struct ModulaNumberSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
     }
 }
 
@@ -4730,8 +4824,6 @@ struct ModulaNumberRefreshSheet: View {
             }
         }
         .padding(20)
-        .presentationDetents([.medium])
-        .modulaSheetStyle()
         .accessibilityIdentifier("modulaNumber.refresh")
     }
 

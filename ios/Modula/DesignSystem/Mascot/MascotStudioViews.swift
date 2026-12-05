@@ -215,16 +215,23 @@ struct MascotStudioView: View {
         }
         .sheet(item: $detailItem) { item in
             Group {
-                MascotItemDetailSheet(item: item, selection: selection) { equipped in
-                    if equipped { celebrateEquip() }
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MascotItemDetailSheet(item: item, selection: selection) { equipped in
+                        if equipped { celebrateEquip() }
+                    }
                 }
-            }
+                }
             .modulaSheetStyle()
         }
         .sheet(item: $shareImage) { img in
-            MascotActivitySheet(items: [img.image])
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    MascotActivitySheet(items: [img.image])
+                }
+            }
+            .modulaSheetStyle()
         }
         .alert("Save outfit", isPresented: $naming) {
             TextField("Name", text: $presetName)
@@ -1086,8 +1093,6 @@ struct MascotItemDetailSheet: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 20)
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .modulaGlassPresentation()
         .onAppear {
             if wardrobe.outfit.contains(item) { dye = wardrobe.outfit.dye(for: item.slot) }
@@ -1164,15 +1169,6 @@ struct MascotItemDetailSheet: View {
 }
 
 /// Kept for callers of the old premium sheet: shows the detail sheet for the current mascot.
-struct MascotWardrobePremiumSheet: View {
-    let item: MascotWardrobeItem
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
-
-    var body: some View {
-        MascotItemDetailSheet(item: item, selection: MascotSelection.resolve(raw: kindRaw))
-    }
-}
-
 // MARK: - Sparkle burst on try-on
 
 struct SparkleBurst: View {

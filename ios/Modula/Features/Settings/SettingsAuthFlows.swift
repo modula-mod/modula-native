@@ -102,7 +102,10 @@ struct TOTPSetupSheet: View {
             }
             .sheet(isPresented: $needsStepUp) {
                 Group {
-                    PasswordStepUpSheet(reason: "Confirm your password to set up two-factor authentication.") { Task { await enroll() } }
+                    // Shared-sheet step 5.
+                    ModulaSheet(sizing: .form) {
+                        PasswordStepUpSheet(reason: "Confirm your password to set up two-factor authentication.") { Task { await enroll() } }
+                    }
                 }
                 .modulaSheetStyle()
             }

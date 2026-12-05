@@ -610,6 +610,24 @@ actor GreenfieldClient {
         return hosted
     }
 
+    /// Module installation settings values (`GET /v1/modules/:id/settings`).
+    func moduleSettings(_ moduleID: String) async throws -> JSONValue {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        return try await authenticated("GET", path: "/v1/modules/\(path)/settings")
+    }
+
+    /// Module installation settings schema and defaults (`GET /v1/modules/:id/settings-schema`).
+    func moduleSettingsSchema(_ moduleID: String) async throws -> JSONValue {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        return try await authenticated("GET", path: "/v1/modules/\(path)/settings-schema")
+    }
+
+    /// Save module installation settings (`PATCH /v1/modules/:id/settings`).
+    func patchModuleSettings(_ moduleID: String, values: JSONValue) async throws -> JSONValue {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        return try await authenticated("PATCH", path: "/v1/modules/\(path)/settings", body: values)
+    }
+
     /// The immutable distribution descriptor carries installation-scoped game
     /// artifact digests for the exact release selected by Product Hub.
     func gameReleaseDescriptor(_ releaseID: String) async throws -> JSONValue {

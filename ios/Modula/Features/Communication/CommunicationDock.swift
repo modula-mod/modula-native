@@ -122,6 +122,11 @@ struct CommunicationDock: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        // A10: the selected pill fades in with the dock's snappy timing
+        // instead of snapping — and stays instant under Reduce Motion.
+        // (This is the use for the `reduceMotion` this view already
+        // declared but never read.)
+        .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.22), value: on)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityLabel(item.accessibilityLabel(app: app))
         .accessibilityIdentifier("communication.dock.\(item.rawValue)")

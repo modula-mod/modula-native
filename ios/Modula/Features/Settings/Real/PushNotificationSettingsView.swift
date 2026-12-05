@@ -171,8 +171,6 @@ struct PushPrePromptSheet: View {
         .padding(.horizontal, ModulaSpacing.lg)
         .padding(.top, ModulaSpacing.xl)
         .padding(.bottom, ModulaSpacing.md)
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
         .interactiveDismissDisabled(false)
         .onAppear {
             withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.7)) { appeared = true }

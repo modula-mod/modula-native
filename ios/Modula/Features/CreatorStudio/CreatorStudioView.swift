@@ -10,7 +10,7 @@ struct CreatorStudioView: View {
     @State private var insights: CreatorInsightsResponse?
     @State private var error: String?
     @State private var topics: [DiscoverTopic] = []
-    @State private var news: [StudioNewsItem] = []
+    @State private var news: [NewsItem] = []
     @State private var payouts: PayoutsLedgerResponse?
     @State private var payoutsError: String?
 
@@ -214,14 +214,14 @@ struct CreatorStudioView: View {
                         .buttonStyle(.plain)
                     }
                     if !topics.isEmpty && !news.isEmpty { Divider() }
-                    ForEach(news.prefix(3)) { item in
+                    ForEach(news.prefix(3), id: \.url) { item in
                         Button {
                             openURL(item.url)
                         } label: {
                             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                                 Text(item.title).font(.subheadline.weight(.medium)).lineLimit(2).foregroundStyle(.primary)
-                                if let source = item.sourceName, !source.isEmpty {
-                                    Text(source).font(.caption).foregroundStyle(.secondary)
+                                if !item.sourceName.isEmpty {
+                                    Text(item.sourceName).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)

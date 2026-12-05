@@ -8,7 +8,7 @@ struct CreatorStudioInspirationView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.openURL) private var openURL
     @State private var topics: [DiscoverTopic] = []
-    @State private var news: [StudioNewsItem] = []
+    @State private var news: [NewsItem] = []
     @State private var error: String?
     @State private var loaded = false
 
@@ -70,7 +70,7 @@ struct CreatorStudioInspirationView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(news.enumerated()), id: \.element.id) { index, item in
+                    ForEach(Array(news.enumerated()), id: \.element.url) { index, item in
                         newsRow(item)
                         if index < news.count - 1 { Divider() }
                     }
@@ -79,7 +79,7 @@ struct CreatorStudioInspirationView: View {
         }
     }
 
-    private func newsRow(_ item: StudioNewsItem) -> some View {
+    private func newsRow(_ item: NewsItem) -> some View {
         Button {
             openURL(item.url)
         } label: {
@@ -100,9 +100,9 @@ struct CreatorStudioInspirationView: View {
         .buttonStyle(.plain)
     }
 
-    private func newsByline(_ item: StudioNewsItem) -> String {
+    private func newsByline(_ item: NewsItem) -> String {
         var parts: [String] = []
-        if let source = item.sourceName, !source.isEmpty { parts.append(source) }
+        if !item.sourceName.isEmpty { parts.append(item.sourceName) }
         if let date = item.publishedAt { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
         return parts.joined(separator: " · ")
     }

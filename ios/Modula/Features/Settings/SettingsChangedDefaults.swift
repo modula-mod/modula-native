@@ -177,8 +177,6 @@ struct SettingsChangedDefaultsSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 
     private func row(_ entry: SettingsChangedDefaults.Entry) -> some View {

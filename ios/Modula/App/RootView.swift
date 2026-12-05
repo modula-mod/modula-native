@@ -47,7 +47,7 @@ struct RootView: View {
         .overlay { ModulaVideoDockHost() }
         .sheet(item: $navigation.presented) { presentation in
             Group {
-                ModulaSheet(detents: presentation.sheetDetents) { PresentationView(presentation: presentation) }
+                ModulaSheet(sizing: presentation.sheetSizing) { PresentationView(presentation: presentation) }
             }
             .modulaSheetStyle()
         }
@@ -525,13 +525,12 @@ struct PresentationView: View {
         case .composer(let route): CreationStudioView(route: route)
         case .share(let route):
             // Straight to the system share sheet (was a lone "Share" button in an empty sheet).
+            // No detents/chrome here: the outer ModulaSheet owns them (shared-sheet step 3).
             ModulaActivityShareView(items: [shareURL(for: route)]) { app.navigation.presented = nil }
                 .ignoresSafeArea()
-                .presentationDetents([.medium, .large])
-                .modulaSheetStyle()
                 .accessibilityIdentifier("share.sheet")
-        case .filters: DevelopmentRouteView(title: "Filters", symbol: "line.3.horizontal.decrease.circle")
-        case .modulePermissions: DevelopmentRouteView(title: "Module Permissions", symbol: "hand.raised")
+        case .filters: DevelopmentRouteView(title: "Filters", symbol: "line.3.horizontal.decrease.circle", fillsHeight: false)
+        case .modulePermissions: DevelopmentRouteView(title: "Module Permissions", symbol: "hand.raised", fillsHeight: false)
         case .appearancePicker(let route): AppearanceSettingsView(focus: route)
         case .activitySummary: ActivitySummarySheet()
         case .activityFilter: ActivityFilterSheet()
@@ -575,8 +574,11 @@ struct PresentationView: View {
 
 struct DevelopmentRouteView: View {
     var title: String; var symbol: String
+    /// False when the view is a sheet: the empty state hugs its content so the
+    /// sheet can measure it (true keeps the centred full-height state for pushed pages).
+    var fillsHeight = true
     var body: some View {
-        ModulaEmptyState(title: title, message: "This destination isn’t part of the current product surface.", symbol: symbol)
+        ModulaEmptyState(title: title, message: "This destination isn’t part of the current product surface.", symbol: symbol, fillsHeight: fillsHeight)
             .modulaSoftScrollEdge()
             .navigationTitle(title)
     }
@@ -602,13 +604,30 @@ private struct SystemTabBarHidden: ViewModifier {
 }
 
 extension AppPresentation {
-    /// Share sheets open at half height and pull up; everything else stays full height.
-    var sheetDetents: [ModulaSheetDetent] {
+    /// One sizing per central presentation (shared-sheet step 3). The rule:
+    /// content that fits is measured (`.content` / `.card`); scrollable lists
+    /// open at half and pull up (`.form`); destinations you work in stay full
+    /// (`.full`). Greedy content (a `ScrollView` / `List`) cannot be measured —
+    /// `ModulaSheet` ignores it and falls back to half — so greedy sheets use
+    /// `.form`, never `.content`.
+    var sheetSizing: ModulaSheetSizing {
         switch self {
-        case .universalShare, .share: [.medium, .large]
-        // Short option sheets open at half height instead of a mostly empty full-height page.
-        case .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter: [.medium, .large]
-        default: [.large]
+        // Measured: a short prompt (~180 pt) and two empty states that hug
+        // their content (fillsHeight: false above).
+        case .draftRestore: .card
+        case .filters, .modulePermissions: .content()
+        // Scrollable lists and option sheets: open at half, pull to full.
+        // (`.installedModules` is the step-2 panel: a greedy ScrollView, so
+        // `.content()` would fall back to half with no large option — `.form`
+        // is the honest sizing for a launcher whose content runs 200–2000 pt.)
+        case .share, .universalShare,
+             .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
+             .activitySummary, .activityFilter,
+             .installedModules, .commandCenter, .collectionPicker, .createPicker: .form
+        // Destinations: full editors, chat, and long settings pages.
+        // Exhaustive on purpose (no `default:`): a future case must get an
+        // explicit sizing instead of silently falling back to `.full`.
+        case .composer, .appearancePicker, .intelligenceChat, .intelligenceMissions: .full
         }
     }
 }

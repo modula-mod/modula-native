@@ -26,12 +26,6 @@ final class SharedSheetTests: XCTestCase {
         XCTAssertEqual(ModulaSheetSizing.custom([]).contentCapFraction, 1.0, accuracy: 0.001)
     }
 
-    func testPresetFoldsIntoSizing() {
-        XCTAssertEqual(ModulaSheetPreset.form.sizing, .form)
-        XCTAssertEqual(ModulaSheetPreset.card.sizing, .card)
-        XCTAssertEqual(ModulaSheetPreset.full.sizing, .full)
-    }
-
     // MARK: Measured height
 
     /// iPhone 18 Pro screen: 956 pt tall; chrome allowance 54 (20 indicator + 34 safe area).

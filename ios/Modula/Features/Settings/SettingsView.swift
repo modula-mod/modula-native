@@ -436,13 +436,21 @@ struct SettingsView: View {
             // No toolbar search icon: the pinned search bar is the one search affordance.
         }
         .sheet(isPresented: $showsChanged, onDismiss: refreshChangedCount) {
-            SettingsChangedDefaultsSheet()
+            // Shared-sheet step 5.
+            ModulaSheet(sizing: .form) {
+                SettingsChangedDefaultsSheet()
+            }
+            .modulaSheetStyle()
         }
         .onAppear(perform: refreshChangedCount)
         .sheet(isPresented: $showsPrivacyDashboard) {
-            SettingsPrivacyDashboard()
-                .presentationDetents([.large])
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    SettingsPrivacyDashboard()
+                }
+            }
+            .modulaSheetStyle()
         }
         .fullScreenCover(isPresented: $showsQR) {
             SettingsQRModal { showsQR = false }
@@ -975,44 +983,6 @@ struct SettingsCompactIdentity: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(displayName)
         .accessibilityIdentifier("settings.identity.compact")
-    }
-}
-
-enum SettingsQuickPane: String, Identifiable {
-    case gestures, keyboard, sharing, digests
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .gestures: "Gestures"
-        case .keyboard: "Keyboard"
-        case .sharing: "Sharing"
-        case .digests: "Digests"
-        }
-    }
-}
-
-private struct SettingsQuickSheet: View {
-    let pane: SettingsQuickPane
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                switch pane {
-                case .gestures: GesturesSettingsHost(route: .root)
-                case .keyboard: KeyboardSettingsHost(route: .root)
-                case .sharing: SharingSettingsHost(route: .root)
-                case .digests: DigestsSettingsHost(route: .root)
-                }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .modulaSheetStyle()
     }
 }
 
@@ -2336,7 +2306,11 @@ struct CustomNavigationSettingsView: View {
         .navigationTitle("Custom navigation")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editingTab) { tab in
-            TabAppearanceSheet(tab: tab).modulaSheetStyle()
+            // Shared-sheet step 5.
+            ModulaSheet(sizing: .form) {
+                TabAppearanceSheet(tab: tab)
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -2670,7 +2644,6 @@ private struct TabAppearanceSheet: View {
                 ToolbarItem(placement: .topBarTrailing) { MessagesDoneButton { dismiss() } }
             }
         }
-        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder private func swatch(_ option: TabIconTint) -> some View {

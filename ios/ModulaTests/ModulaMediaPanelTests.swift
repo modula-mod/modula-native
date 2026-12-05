@@ -62,6 +62,32 @@ final class ModulaMediaPanelTests: XCTestCase {
         XCTAssertEqual(a, b)
         XCTAssertEqual(a.hashValue, b.hashValue)
     }
+
+    func testSegmentedControlDefaultsToGlassTrack() {
+        let control = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")])
+        XCTAssertTrue(control.showsTrack, "The glass track is the default for every existing caller")
+    }
+
+    func testTracklessRemovesTheGlassTrack() {
+        let control = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")]).trackless()
+        XCTAssertFalse(control.showsTrack)
+    }
+
+    func testTracklessKeepsSegmentsSelectionAndCompact() {
+        let control = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")], compact: true).trackless()
+        XCTAssertEqual(control.segments.map(\.id), ["a", "b"])
+        XCTAssertEqual(control.selection, "a")
+        XCTAssertTrue(control.compact)
+    }
+
+    func testSectionHeaderBlurCoversTheTextRowAndFadesBelow() {
+        // The header text row is ~30 pt: the solid hold must cover it, with ~20 pt of fade below.
+        let height = ModulaEmojiGrid.sectionHeaderBlurHeight
+        let solid = ModulaEmojiGrid.sectionHeaderBlurSolid
+        XCTAssertEqual(solid * height, 30, accuracy: 0.001)
+        XCTAssertEqual(height - solid * height, 20, accuracy: 0.001)
+        XCTAssertGreaterThan(height, 30)
+    }
 }
 
 
