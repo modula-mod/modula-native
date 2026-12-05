@@ -15,6 +15,11 @@ protocol PostRepository: Sendable {
     func deleteComment(commentID: SocialCommentID) async throws
     func editPost(postID: SocialPostID, text: String) async throws -> SocialPost
     func deletePost(postID: SocialPostID) async throws
+    func communityNotes(postID: SocialPostID) async throws -> [CommunityNote]
+    func displayNote(postID: SocialPostID) async throws -> CommunityNote?
+    func communityNoteEligibility() async throws -> CommunityNoteEligibility
+    func rateCommunityNote(noteID: String, rating: CommunityNoteRating) async throws -> CommunityNote
+    func createCommunityNote(postID: SocialPostID, text: String, sources: [URL]) async throws -> CommunityNote
 }
 
 actor GreenfieldPostRepository: PostRepository {
@@ -175,6 +180,68 @@ actor GreenfieldPostRepository: PostRepository {
         )
         guard let post = SocialPayloadDecoder.post(value["post"] ?? value) else { throw APIError.invalidResponse }
         return post
+    }
+
+    /// P15: notes on a post (all statuses; the card renders only the shown one).
+    /// The list endpoint returns `{ data: [Note] }`.
+    func communityNotes(postID: SocialPostID) async throws -> [CommunityNote] {
+        let value: JSONValue = try await client.json("GET", path: PostBackendCapabilities.CommunityNotePaths.list(postID: postID))
+        let root = value["data"] ?? value
+        if let items = root.array {
+            return items.compactMap(CommunityNote.init(json:))
+        }
+        // Display shape `{ note: {...} }` is also accepted.
+        if let single = root["note"].flatMap(CommunityNote.init(json:)) {
+            return [single]
+        }
+        let items = root["notes"]?.array ?? root["items"]?.array ?? []
+        return items.compactMap(CommunityNote.init(json:))
+    }
+
+    /// P15: the single shown note for a post (`{ data: { note, summary } }`),
+    /// or nil when no note is shown yet.
+    func displayNote(postID: SocialPostID) async throws -> CommunityNote? {
+        let value: JSONValue = try await client.json("GET", path: PostBackendCapabilities.CommunityNotePaths.display(postID: postID))
+        let root = value["data"] ?? value
+        return root["note"].flatMap(CommunityNote.init(json:))
+    }
+
+    /// P15: whether this account may write notes (`{ data: {...} }`).
+    func communityNoteEligibility() async throws -> CommunityNoteEligibility {
+        let value: JSONValue = try await client.authenticatedJSON("GET", path: PostBackendCapabilities.CommunityNotePaths.eligibility())
+        let root = value["data"] ?? value
+        guard let eligibility = CommunityNoteEligibility(json: root) else { throw APIError.invalidResponse }
+        return eligibility
+    }
+
+    /// P15: rate a note; returns the note with fresh counts and `viewerRating`.
+    /// Only called when `capabilities.communityNotesRate` is on.
+    func rateCommunityNote(noteID: String, rating: CommunityNoteRating) async throws -> CommunityNote {
+        let value: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: PostBackendCapabilities.CommunityNotePaths.rate(noteID: noteID),
+            body: .object(["rating": .string(rating.wireValue)])
+        )
+        let payload = value["data"] ?? value["note"] ?? value
+        guard let note = CommunityNote(json: payload) else { throw APIError.invalidResponse }
+        return note
+    }
+
+    /// P15: write a note on a post; returns the created note (usually not shown
+    /// yet — it needs more ratings first). Only called when
+    /// `capabilities.communityNotesCreate` is on.
+    func createCommunityNote(postID: SocialPostID, text: String, sources: [URL]) async throws -> CommunityNote {
+        let value: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: PostBackendCapabilities.CommunityNotePaths.create(postID: postID),
+            body: .object([
+                "body": .string(text),
+                "sources": .array(sources.map { .string($0.absoluteString) }),
+            ])
+        )
+        let payload = value["data"] ?? value["note"] ?? value
+        guard let note = CommunityNote(json: payload) else { throw APIError.invalidResponse }
+        return note
     }
 
     /// Vote (or clear with nil) on a comment poll; returns the comment with fresh tallies.
