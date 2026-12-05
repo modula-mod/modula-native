@@ -34,18 +34,26 @@ struct ModulaCodeSubject: Equatable {
     var avatarURL: URL?
     var initials: String
     var isVerified = false
+    var verification = VerificationBadge.unverified
     var kind: String = "Profile"
+
+    /// The badge to render. The server's `verification` object wins; a legacy
+    /// `isVerified: true` subject falls back to the standard blue seal.
+    var effectiveBadge: VerificationBadge {
+        verification.isVerified ? verification : (isVerified ? .legacyVerified : .unverified)
+    }
     /// Round 11: profile card extras on the exported image — short bio and public counts.
     var detail: String? = nil
     var stats: String? = nil
 
-    init(title: String, subtitle: String?, url: URL, avatarURL: URL? = nil, initials: String, isVerified: Bool = false, kind: String = "Profile") {
+    init(title: String, subtitle: String?, url: URL, avatarURL: URL? = nil, initials: String, isVerified: Bool = false, verification: VerificationBadge = .unverified, kind: String = "Profile") {
         self.title = title
         self.subtitle = subtitle
         self.url = url
         self.avatarURL = avatarURL
         self.initials = initials
         self.isVerified = isVerified
+        self.verification = verification
         self.kind = kind
     }
 
@@ -57,6 +65,7 @@ struct ModulaCodeSubject: Equatable {
             avatarURL: profile.avatarURL,
             initials: profile.initials,
             isVerified: profile.isVerified,
+            verification: profile.verification,
             kind: "Profile"
         )
         let bio = (profile.headline ?? profile.bio).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -510,10 +519,8 @@ struct ModulaCodeView: View {
                         .font(.title3.weight(.bold))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
-                    if subject.isVerified {
-                        Image(systemName: "checkmark.seal.fill")
-                            .foregroundStyle(accent)
-                            .accessibilityLabel("Verified account")
+                    if subject.effectiveBadge.isVerified {
+                        VerificationBadgeView(badge: subject.effectiveBadge, size: 18)
                     }
                 }
                 if let subtitle = subject.subtitle {
