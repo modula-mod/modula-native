@@ -500,24 +500,28 @@ struct StoryCaptureStage: View {
             }
         }
         .sheet(isPresented: $showsLibrary) {
-            NavigationStack {
-                ModulaPhotoGrid(
-                    model: library,
-                    selection: $librarySelection,
-                    maxSelection: 1,
-                    accent: accent,
-                    showsCameraTile: false,
-                    allowsVideo: canVideo,
-                    onVideoBlocked: { app.navigation.flash("Video stories are coming soon — pick a photo", symbol: "video.slash") },
-                    onAdd: { pickLibrary() }
-                )
-                .padding(.horizontal, 2)
-                .navigationTitle("Library")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showsLibrary = false } } }
-                .overlay { if loadingLibrary { ProgressView() } }
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        ModulaPhotoGrid(
+                            model: library,
+                            selection: $librarySelection,
+                            maxSelection: 1,
+                            accent: accent,
+                            showsCameraTile: false,
+                            allowsVideo: canVideo,
+                            onVideoBlocked: { app.navigation.flash("Video stories are coming soon — pick a photo", symbol: "video.slash") },
+                            onAdd: { pickLibrary() }
+                        )
+                        .padding(.horizontal, 2)
+                        .navigationTitle("Library")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { showsLibrary = false } } }
+                        .overlay { if loadingLibrary { ProgressView() } }
+                    }
+                }
             }
-            .presentationDetents([.large])
             .modulaSheetStyle()
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: showsEffects)
