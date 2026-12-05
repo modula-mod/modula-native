@@ -377,6 +377,10 @@ enum StoryStickerCodec {
 
     /// Decodes the nested server DTO. A sticker whose payload cannot be decoded
     /// is dropped, never rendered as an empty shell.
+    /// The `id` and top-level x/y fallbacks are inert tolerance: decode only
+    /// ever runs on server responses, and server data always carries
+    /// `stickerId` and a nested `position`, so a malformed server sticker
+    /// still fails the guard and is dropped.
     static func decode(_ value: JSONValue) -> StorySticker? {
         guard let id = value["stickerId"]?.string ?? value["id"]?.string,
               let kind = StoryStickerKind(parsing: value["kind"]?.string),
@@ -1496,7 +1500,12 @@ struct CloseFriendsSheet: View {
             saving = false
             memberErrors = errors
             if errors.isEmpty {
-                serverMembers = members
+                // Re-fetch so the local list is server truth (spec 1l), not
+                // just the edited list. Best-effort: the sheet reloads from
+                // the server on next open either way.
+                let fetched = await app.stories.closeFriends()
+                members = fetched
+                serverMembers = fetched
                 HapticEngine.shared.play(.success)
                 app.navigation.flash("Close Friends updated", symbol: "checkmark")
                 dismiss()
