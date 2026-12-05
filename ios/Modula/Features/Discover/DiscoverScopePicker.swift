@@ -18,6 +18,7 @@ struct DiscoverScopePicker: View {
     private func title(_ route: DiscoverRoute) -> String {
         switch route {
         case .trending: "Trending"
+        case .explore: "Explore"
         case .people: "People"
         case .topics: "Topics"
         case .posts: "Posts"
@@ -28,6 +29,7 @@ struct DiscoverScopePicker: View {
     private func symbol(_ route: DiscoverRoute) -> String {
         switch route {
         case .trending: "flame.fill"
+        case .explore: "square.grid.2x2.fill"
         case .people: "person.fill"
         case .topics: "number"
         case .posts: "doc.text.fill"

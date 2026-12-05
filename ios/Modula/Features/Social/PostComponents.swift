@@ -531,7 +531,7 @@ enum PostTextLinks {
               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "value" })?.value,
               !value.isEmpty else { return nil }
         switch url.host {
-        case "hashtag": return .search(.section(.posts, "#\(value)"))
+        case "hashtag": return .hashtag(value)  // P10 — hashtag taps open the timeline.
         case "mention": return .profile(value, .overview)
         default: return nil
         }

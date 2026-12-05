@@ -92,6 +92,18 @@ enum APIError: Error, LocalizedError, Equatable {
         }
     }
 
+    /// P10: a 404 on a GET list endpoint means the route is not registered on this
+    /// server build yet (the P10 hashtag-timeline / Explore / topic-feed endpoints
+    /// ship with server #364). Callers fall back to already-live data instead of
+    /// failing the screen — the fallbacks are pre-deploy safety nets only: once
+    /// the server routes answer, the server shapes are used verbatim. A 404 can
+    /// also mean "unknown tag" if the server implements the timeline that way —
+    /// the search fallback still returns the right content.
+    var isRouteNotFound: Bool {
+        if case .rejected(let status, _) = self, status == 404 { return true }
+        return false
+    }
+
     /// `401 STEP_UP_REQUIRED` means the session is still valid; the action needs a
     /// recent password / passkey / Apple confirmation. It must not be treated as a
     /// revoked token (refresh + sign-out).

@@ -63,6 +63,26 @@ final class DiscoverStore {
     private(set) var posts = DiscoverPostsState()
     private(set) var modules = DiscoverModulesState()
     private(set) var search = DiscoverSearchState()
+    /// P10 — hashtag timelines, keyed by normalised tag.
+    private(set) var hashtagTimelines: [String: HashtagTimelineState] = [:]
+    /// P10 — curated topic feeds, keyed by slug.
+    private(set) var topicFeeds: [String: TopicFeedState] = [:]
+    /// P10 — Explore grid.
+    private(set) var explore = ExploreState()
+    /// P10 — hashtags the viewer follows (`GET /v1/hashtags/following`).
+    private(set) var followedHashtags: [FollowedHashtag] = []
+    private(set) var followedHashtagsLoaded = false
+    /// P10 — "Your Algorithm" preferences, keyed by normalised hashtag.
+    /// The server is the source of truth (`GET|PUT|DELETE /v1/me/algorithm/topics`);
+    /// this map is seeded from the offline fallback cache below and replaced by
+    /// the server on load. `topicPreferencesStale` is true while the shown
+    /// preferences are the cache (fetch failed or signed out).
+    private(set) var topicPreferences: [String: TopicPreference] = [:]
+    private(set) var topicPreferencesStale = false
+    /// P10 — trending hashtags for the "Your Algorithm" sheet (dashboard trending
+    /// topics — the sheet tunes hashtags, while the Topics tab lists curated
+    /// topic feeds, a different server object).
+    private(set) var algorithmTopics: [DiscoverTopic] = []
     private(set) var actionError: String?
     private(set) var visitedScopes: Set<DiscoverRoute> = [.trending]
     var followBusyID: String?
@@ -73,6 +93,12 @@ final class DiscoverStore {
 
     init(client: GreenfieldClient) {
         self.repository = GreenfieldDiscoverRepository(client: client)
+        // P10 — seed from the offline fallback cache only; the server load
+        // (`loadAlgorithmPreferencesIfNeeded`, from the "Your Algorithm" sheet)
+        // replaces these with the server's preferences when it succeeds.
+        self.topicPreferences = TopicPreferences.decode(
+            UserDefaults.standard.string(forKey: TopicPreferences.storageKey) ?? ""
+        )
     }
 
     func markVisited(_ scope: DiscoverRoute) {
@@ -83,6 +109,8 @@ final class DiscoverStore {
         switch scope {
         case .trending:
             if trending.dashboard == nil { await refresh(.trending) }
+        case .explore:
+            if explore.items.isEmpty { await refresh(.explore) }
         case .people:
             if people.items.isEmpty { await refresh(.people) }
         case .topics:
@@ -97,6 +125,7 @@ final class DiscoverStore {
     func refresh(_ scope: DiscoverRoute) async {
         switch scope {
         case .trending: await refreshTrending()
+        case .explore: await refreshExplore()
         case .people: await refreshPeople()
         case .topics: await refreshTopics()
         case .posts: await refreshPosts()
@@ -106,6 +135,21 @@ final class DiscoverStore {
 
     func loadMore(_ scope: DiscoverRoute) async {
         switch scope {
+        case .explore:
+            guard let cursor = explore.nextCursor, explore.loadState == .loaded else { return }
+            explore.loadState = .loadingMore
+            do {
+                let page = try await repository.explore(cursor: cursor)
+                let existing = Set(explore.items.map(\.id))
+                // P10 — server order verbatim: the server already enforces the
+                // viewer's "Your Algorithm" controls in Explore ranking.
+                explore.items.append(contentsOf: page.items.filter { !existing.contains($0.id) })
+                explore.nextCursor = page.nextCursor
+                explore.loadState = .loaded
+            } catch {
+                explore.loadState = .loaded
+                actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more."
+            }
         case .posts:
             guard let cursor = posts.nextCursor, posts.loadState == .loaded else { return }
             posts.loadState = .loadingMore
@@ -135,6 +179,285 @@ final class DiscoverStore {
         default:
             break
         }
+    }
+
+    // MARK: - P10 — hashtag timelines
+
+    func hashtagTimeline(for tag: String) -> HashtagTimelineState {
+        hashtagTimelines[HashtagTag.normalized(tag)]
+            ?? HashtagTimelineState(tag: HashtagTag.normalized(tag))
+    }
+
+    func loadHashtagIfNeeded(_ tag: String) async {
+        let normalized = HashtagTag.normalized(tag)
+        guard hashtagTimelines[normalized]?.items.isEmpty != false else { return }
+        await refreshHashtag(normalized)
+    }
+
+    func refreshHashtag(_ tag: String) async {
+        let normalized = HashtagTag.normalized(tag)
+        var state = hashtagTimelines[normalized] ?? HashtagTimelineState(tag: normalized)
+        let hasContent = !state.items.isEmpty
+        state.loadState = hasContent ? .refreshing : .loading
+        state.lastError = nil
+        hashtagTimelines[normalized] = state
+        do {
+            let page = try await repository.hashtagPosts(tag: normalized, cursor: nil)
+            state.items = page.posts.items
+            state.nextCursor = page.posts.nextCursor
+            state.postCount = page.postCount
+            // P10 — follow state comes from the server timeline (`hashtag.followed`),
+            // never inferred locally. The search fallback carries no hashtag object,
+            // so a previous follow state survives a fallback refresh.
+            if let hashtag = page.hashtag {
+                state.followed = hashtag.followed
+                state.followerCount = hashtag.followerCount
+            }
+            state.loadState = .loaded
+            state.lastRefresh = Date()
+            hashtagTimelines[normalized] = state
+            actionError = nil
+        } catch let api as APIError {
+            state.loadState = hasContent ? .loaded : .failed(api.userFacingMessage)
+            state.lastError = api.userFacingMessage
+            hashtagTimelines[normalized] = state
+            if !hasContent { actionError = api.userFacingMessage }
+        } catch {
+            state.loadState = hasContent ? .loaded : .failed("Unable to load this hashtag.")
+            state.lastError = "Unable to load this hashtag."
+            hashtagTimelines[normalized] = state
+        }
+    }
+
+    func loadMoreHashtag(_ tag: String) async {
+        let normalized = HashtagTag.normalized(tag)
+        guard var state = hashtagTimelines[normalized],
+              let cursor = state.nextCursor, state.loadState == .loaded else { return }
+        state.loadState = .loadingMore
+        hashtagTimelines[normalized] = state
+        do {
+            let page = try await repository.hashtagPosts(tag: normalized, cursor: cursor)
+            let existing = Set(state.items.map(\.id))
+            state.items.append(contentsOf: page.posts.items.filter { !existing.contains($0.id) })
+            state.nextCursor = page.posts.nextCursor
+            state.postCount = page.postCount ?? state.postCount
+            if let hashtag = page.hashtag {
+                state.followed = hashtag.followed
+                state.followerCount = hashtag.followerCount
+            }
+            state.loadState = .loaded
+            hashtagTimelines[normalized] = state
+        } catch {
+            state.loadState = .loaded
+            hashtagTimelines[normalized] = state
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more posts."
+        }
+    }
+
+    // MARK: - P10 — curated topic feeds
+
+    func topicFeed(for slug: String) -> TopicFeedState {
+        topicFeeds[slug] ?? TopicFeedState(slug: slug)
+    }
+
+    func loadTopicFeedIfNeeded(_ slug: String) async {
+        guard topicFeeds[slug]?.items.isEmpty != false else { return }
+        await refreshTopicFeed(slug)
+    }
+
+    func refreshTopicFeed(_ slug: String) async {
+        var state = topicFeeds[slug] ?? TopicFeedState(slug: slug)
+        let hasContent = !state.items.isEmpty
+        state.loadState = hasContent ? .refreshing : .loading
+        state.lastError = nil
+        topicFeeds[slug] = state
+        do {
+            async let topic = repository.topicFeed(slug: slug)
+            async let page = repository.topicFeedItems(slug: slug, cursor: nil)
+            state.topic = try await topic
+            let items = try await page
+            state.items = items.items
+            state.nextCursor = items.nextCursor
+            state.loadState = .loaded
+            state.lastRefresh = Date()
+            topicFeeds[slug] = state
+            actionError = nil
+        } catch let api as APIError {
+            state.loadState = hasContent ? .loaded : .failed(api.userFacingMessage)
+            state.lastError = api.userFacingMessage
+            topicFeeds[slug] = state
+            if !hasContent { actionError = api.userFacingMessage }
+        } catch {
+            state.loadState = hasContent ? .loaded : .failed("Unable to load this topic.")
+            state.lastError = "Unable to load this topic."
+            topicFeeds[slug] = state
+        }
+    }
+
+    func loadMoreTopicFeed(_ slug: String) async {
+        guard var state = topicFeeds[slug],
+              let cursor = state.nextCursor, state.loadState == .loaded else { return }
+        state.loadState = .loadingMore
+        topicFeeds[slug] = state
+        do {
+            let page = try await repository.topicFeedItems(slug: slug, cursor: cursor)
+            let existing = Set(state.items.map(\.id))
+            state.items.append(contentsOf: page.items.filter { !existing.contains($0.id) })
+            state.nextCursor = page.nextCursor
+            state.loadState = .loaded
+            topicFeeds[slug] = state
+        } catch {
+            state.loadState = .loaded
+            topicFeeds[slug] = state
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more posts."
+        }
+    }
+
+    // MARK: - P10 — hashtag follow
+
+    /// Follow state for a tag, from the server timeline or the followed list —
+    /// never inferred locally.
+    func isFollowingHashtag(_ tag: String) -> Bool {
+        let normalized = HashtagTag.normalized(tag)
+        if let followed = hashtagTimelines[normalized]?.followed { return followed }
+        return followedHashtags.contains { $0.tag == normalized }
+    }
+
+    func loadFollowedHashtagsIfNeeded() async {
+        guard !followedHashtagsLoaded else { return }
+        await refreshFollowedHashtags()
+    }
+
+    func refreshFollowedHashtags() async {
+        do {
+            followedHashtags = try await repository.followedHashtags()
+            followedHashtagsLoaded = true
+        } catch {
+            followedHashtagsLoaded = false
+        }
+    }
+
+    /// Optimistic follow/unfollow with rollback on failure; the follow state
+    /// and follower count come from the follow call's response.
+    func setHashtagFollow(_ follow: Bool, for tag: String) async {
+        let normalized = HashtagTag.normalized(tag)
+        guard var state = hashtagTimelines[normalized] else { return }
+        let previousFollowed = state.followed
+        let previousCount = state.followerCount
+        state.followed = follow
+        if let count = state.followerCount {
+            state.followerCount = max(0, count + (follow ? 1 : -1))
+        }
+        hashtagTimelines[normalized] = state
+        HapticEngine.shared.play(.selection)
+        do {
+            let result = follow
+                ? try await repository.followHashtag(tag: normalized)
+                : try await repository.unfollowHashtag(tag: normalized)
+            state.followed = result.followed
+            state.followerCount = result.followerCount
+            hashtagTimelines[normalized] = state
+            if follow {
+                if !followedHashtags.contains(where: { $0.tag == normalized }) {
+                    followedHashtags.append(FollowedHashtag(tag: normalized, followerCount: result.followerCount, followedAt: nil))
+                }
+            } else {
+                followedHashtags.removeAll { $0.tag == normalized }
+            }
+        } catch {
+            state.followed = previousFollowed
+            state.followerCount = previousCount
+            hashtagTimelines[normalized] = state
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not update follow."
+            HapticEngine.shared.play(.failure)
+        }
+    }
+
+    // MARK: - P10 — "Your Algorithm" topic controls
+
+    func topicPreference(for key: String) -> TopicPreference? {
+        TopicPreferences.preference(for: key, in: topicPreferences)
+    }
+
+    /// Loads the server preferences once per store lifetime. On success the
+    /// server wins and the local cache is refreshed; on failure the cached
+    /// preferences stay on screen, marked stale.
+    func loadAlgorithmPreferencesIfNeeded() async {
+        guard !algorithmPreferencesLoaded else { return }
+        await refreshAlgorithmPreferences()
+    }
+
+    func refreshAlgorithmPreferences() async {
+        do {
+            topicPreferences = try await repository.algorithmPreferences()
+            topicPreferencesStale = false
+            algorithmPreferencesLoaded = true
+            persistTopicPreferences()
+        } catch {
+            // Offline or signed out: keep the cached preferences, marked stale.
+            // The loaded flag stays false so a later visit retries the server.
+            topicPreferencesStale = true
+        }
+    }
+
+    /// Applies the preference locally at once (optimistic, so the effect is
+    /// visible immediately) and sends it to the server. Hidden topics leave the
+    /// loaded Explore list now and stay hidden until the viewer changes them —
+    /// the server enforces the preference in Explore ranking, so a refresh alone
+    /// never brings them back. If the server call fails, the local change stays
+    /// as the offline cache, marked stale; the next successful load lets the
+    /// server win.
+    func setTopicPreference(_ preference: TopicPreference?, for key: String) async {
+        let normalized = HashtagTag.normalized(key)
+        guard !normalized.isEmpty else { return }
+        topicPreferences = TopicPreferences.setting(preference, for: normalized, in: topicPreferences)
+        persistTopicPreferences()
+        explore.items = ExploreRanking.applyingPreferences(explore.items, preferences: topicPreferences)
+        HapticEngine.shared.play(.selection)
+        do {
+            if let preference {
+                try await repository.setAlgorithmPreference(preference, for: normalized)
+            } else {
+                try await repository.clearAlgorithmPreference(for: normalized)
+            }
+            topicPreferencesStale = false
+        } catch {
+            topicPreferencesStale = true
+        }
+    }
+
+    /// Clears every preference: one server DELETE per topic, best-effort.
+    func resetTopicPreferences() async {
+        let keys = Array(topicPreferences.keys)
+        topicPreferences = [:]
+        persistTopicPreferences()
+        HapticEngine.shared.play(.selection)
+        var failed = false
+        for key in keys {
+            do {
+                try await repository.clearAlgorithmPreference(for: key)
+            } catch {
+                failed = true
+            }
+        }
+        topicPreferencesStale = failed
+    }
+
+    /// Topics after "Your Algorithm": the Topics tab lists curated server feeds,
+    /// which algorithm controls never hide (the server applies controls to
+    /// Explore ranking only) — so every feed shows.
+    func visibleTopics() -> [DiscoverTopic] {
+        topics.items
+    }
+
+    /// Trending hashtags for the "Your Algorithm" sheet (dashboard trending
+    /// topics — the sheet tunes hashtags, not curated feeds).
+    func topicsForAlgorithm() -> [DiscoverTopic] { algorithmTopics }
+
+    private var algorithmPreferencesLoaded = false
+
+    private func persistTopicPreferences() {
+        UserDefaults.standard.set(TopicPreferences.encode(topicPreferences), forKey: TopicPreferences.storageKey)
     }
 
     func setPeopleFilter(_ filter: PeopleFilters) {
@@ -281,10 +604,23 @@ final class DiscoverStore {
         posts = DiscoverPostsState()
         modules = DiscoverModulesState()
         search = DiscoverSearchState()
+        hashtagTimelines = [:]
+        topicFeeds = [:]
+        explore = ExploreState()
+        followedHashtags = []
+        followedHashtagsLoaded = false
+        // P10 — algorithm preferences belong to the account (server source of
+        // truth), so they are cleared with it, including the offline cache —
+        // the next account must never be served the previous account's prefs.
+        topicPreferences = [:]
+        topicPreferencesStale = false
+        algorithmPreferencesLoaded = false
+        algorithmTopics = []
         visitedScopes = [.trending]
         followBusyID = nil
         actionError = nil
         searchGeneration = 0
+        UserDefaults.standard.removeObject(forKey: TopicPreferences.storageKey)
         // Drop the repository's cached pages (dashboard, search) so the next account is
         // never served the previous account's data. Unstructured Task matches the
         // AppEnvironment pattern for async work from this sync reset path; it runs
@@ -314,9 +650,10 @@ final class DiscoverStore {
             people.items = dash.people.sorted { $0.usefulness > $1.usefulness }
             people.loadState = .loaded
             people.lastRefresh = Date()
-            topics.items = dash.topics
-            topics.loadState = .loaded
-            topics.lastRefresh = Date()
+            // P10 — the dashboard's trending topics feed the "Your Algorithm" sheet
+            // (hashtags to tune). The Topics tab no longer reads them: it lists the
+            // server's curated topic feeds (`GET /v1/topics`, see refreshTopics).
+            algorithmTopics = dash.topics
             if posts.items.isEmpty {
                 await hydratePreviewPosts()
             } else {
@@ -340,6 +677,26 @@ final class DiscoverStore {
             trending.previewPosts = Array(page.items.prefix(2))
         } catch {
             trending.previewPosts = []
+        }
+    }
+
+    private func refreshExplore() async {
+        let hasContent = !explore.items.isEmpty
+        explore.loadState = hasContent ? .refreshing : .loading
+        explore.lastError = nil
+        do {
+            let page = try await repository.explore(cursor: nil)
+            // P10 — server order verbatim: the server already enforces the viewer's
+            // "Your Algorithm" controls in Explore ranking.
+            explore.items = page.items
+            explore.nextCursor = page.nextCursor
+            explore.loadState = .loaded
+            explore.lastRefresh = Date()
+            actionError = nil
+        } catch let api as APIError {
+            failExplore(api.userFacingMessage, keep: hasContent)
+        } catch {
+            failExplore("Unable to load Explore.", keep: hasContent)
         }
     }
 
@@ -370,8 +727,9 @@ final class DiscoverStore {
         topics.loadState = hasContent ? .refreshing : .loading
         topics.lastError = nil
         do {
-            // Same as refreshPeople: one fresh dashboard fetch, then serve from its cache.
-            _ = try await repository.dashboard()
+            // P10 — the Topics tab lists the server's curated topic feeds
+            // (`GET /v1/topics`); no dashboard fetch — the repository falls back
+            // to trending topics itself while the route is not registered.
             let page = try await repository.topics(cursor: nil)
             topics.items = page.items
             topics.nextCursor = page.nextCursor
@@ -455,6 +813,11 @@ final class DiscoverStore {
             trending.loadState = .failed(message)
             trending.lastError = message
         }
+    }
+
+    private func failExplore(_ message: String, keep: Bool) {
+        if keep { explore.loadState = .loaded; explore.lastError = message; actionError = message }
+        else { explore.loadState = .failed(message); explore.lastError = message }
     }
 
     private func failPeople(_ message: String, keep: Bool) {
