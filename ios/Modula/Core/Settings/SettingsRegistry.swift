@@ -258,7 +258,7 @@ enum SettingsRegistry {
             item(.passkeys(.root), "Passkeys", "Passkeys on your account", "person.badge.key", .implemented, terms: ["passkey", "webauthn", "face id sign in", "passwordless"]),
             item(.translate(.root), "Translate", "Translation hints for posts", "character.book.closed", .implemented, terms: ["translate", "language detect"]),
             item(.qrCode(.root), "Modula Code", "Profile QR and scanner", "qrcode", .implemented, terms: ["qr", "modula code"]),
-            item(.family(.root), "Family", "Shared plans and parental controls", "figure.2.and.child.holdinghands", .capabilityUnavailable, terms: ["family", "parental"], reason: "Family controls aren’t available yet."),
+            item(.family(.root), "Family Centre", "Teen accounts, parental controls and screen time", "figure.2.and.child.holdinghands", .implemented, terms: ["family", "family centre", "parental", "teen", "teen account", "screen time", "quiet hours", "parent dashboard"]),
             item(.timeUnits(.root), "Time & Units", "Clocks and measurement", "clock", .implemented, terms: ["time", "units", "metric", "24-hour"]),
             item(.keyboard(.root), "Keyboard", "Typing shortcuts in Modula", "keyboard", .implemented, terms: ["keyboard", "typing"]),
             item(.connectors(.root), "Connectors", "Services Modula can connect to", "link", .implemented, terms: ["connectors", "oauth", "link account"]),

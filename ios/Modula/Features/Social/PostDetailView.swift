@@ -299,6 +299,13 @@ struct PostDetailView: View {
             post = loaded
             editText = loaded.text ?? ""
             isLoading = false
+            // P15: the shown note arrives via the display endpoint, not the post
+            // payload — fetch it without blocking the post itself.
+            Task {
+                if await app.postActions.refreshCommunityNote(loaded) != nil {
+                    post = app.postActions.cachedPost(id: postID) ?? loaded
+                }
+            }
         } catch let api as APIError {
             if api == .invalidResponse || api.code == nil {
                 loadError = "This post isn't available."

@@ -7,8 +7,10 @@ struct PostExtras: View {
     let post: SocialPost
 
     var body: some View {
-        if post.poll != nil || post.quoted != nil {
+        if post.poll != nil || post.quoted != nil || post.communityNote?.isShown == true {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                // P15: the shown community note sits above the poll / quote.
+                if let note = post.communityNote, note.isShown { CommunityNoteCard(post: post, note: note) }
                 if let poll = post.poll { PostPollCard(post: post, poll: poll) }
                 if let quoted = post.quoted { PostQuoteCard(quoted: quoted) }
             }

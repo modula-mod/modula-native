@@ -32,6 +32,12 @@ struct PostBackendCapabilities: Sendable, Equatable {
     /// Round 11: creating quote posts (`quotedPostId` on POST /v1/posts). Quotes the API sends
     /// always render; only the composer entry point waits on this.
     var quotePostCreate = false
+    /// P15: Community Notes. Display decodes tolerantly and lights up the moment Greenfield
+    /// sends a shown note; rating + creation wait on the server
+    /// (docs/server-needs/p15-community-notes.md, migration 152).
+    var communityNotesRead = true
+    var communityNotesRate = false
+    var communityNotesCreate = false
 
     /// Production defaults from repository contracts (N3C/N4A docs). Live VPS re-audit may widen.
     static let production = PostBackendCapabilities()
@@ -48,6 +54,33 @@ struct PostBackendCapabilities: Sendable, Equatable {
 
         static func delete(commentID: String) -> String {
             "/v1/comments/\(escape(commentID))"
+        }
+
+        private static func escape(_ value: String) -> String {
+            value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
+        }
+    }
+
+    /// P15: Community Notes endpoints (docs/server-needs/p15-community-notes.md).
+    enum CommunityNotePaths {
+        static func list(postID: String) -> String {
+            "/v1/posts/\(escape(postID))/community-notes"
+        }
+
+        static func create(postID: String) -> String {
+            "/v1/posts/\(escape(postID))/community-notes"
+        }
+
+        static func rate(noteID: String) -> String {
+            "/v1/community-notes/\(escape(noteID))/ratings"
+        }
+
+        static func display(postID: String) -> String {
+            "/v1/posts/\(escape(postID))/community-notes/display"
+        }
+
+        static func eligibility() -> String {
+            "/v1/community-notes/eligibility"
         }
 
         private static func escape(_ value: String) -> String {
