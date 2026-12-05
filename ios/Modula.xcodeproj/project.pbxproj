@@ -251,6 +251,10 @@
 		20DD2162957F75B8920F2E80 /* ModulaDesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADB419E3CAE3BA05CB1C1E59 /* ModulaDesignSystem.swift */; };
 		0E9D561405790E254CDC441C /* ModulaLayoutTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 176452AD0E9D561405790E25 /* ModulaLayoutTokens.swift */; };
 		21638B169590129BA65823F1 /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 003916B967E1900F61DFB206 /* SettingsStore.swift */; };
+		AEB2238EFBE74854828B6CA4 /* FamilyCentreModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0C0C17E166A407AAFABCD87 /* FamilyCentreModels.swift */; };
+		CE14E22AC09E4B34984DBC0C /* FamilyCentreRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 977FA9E9372F470F9E29F3B6 /* FamilyCentreRepository.swift */; };
+		2535C5859F1E4DF89E9DB6AA /* FamilyCentreStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75E9C73F6CF1447F848DEA44 /* FamilyCentreStore.swift */; };
+		3724F3781D7842ECA9E588AD /* FamilyCentreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C5683CD3D8C40C8B154FB19 /* FamilyCentreViews.swift */; };
 		22CC6AB6F1DCAECE01085714 /* ActivityScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0D5A04B04831431C46FFA /* ActivityScreen.swift */; };
 		2EB8E6563046CB7FD4D651AD /* ModulaHostBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 11C7225BC261899B6AA2414A /* ModulaHostBridge.mm */; };
 		2EEAA0F73DFB8DA7C4592A74 /* LI02IntelligenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 834A240ED776595650758ACA /* LI02IntelligenceTests.swift */; };
@@ -492,6 +496,7 @@
 		ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */; };
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
 		96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9C588C6426638EC06E1C7 /* FeedsTests.swift */; };
+		0A7B1F007B134DEEA27C8B64 /* FamilyCentreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EA4A06EC9644DF9903AFABC /* FamilyCentreTests.swift */; };
 		703FAB9AF59340ADA494A53A /* ModulaMediaPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */; };
 		5753CE4E207B4135A631006E /* ChatOpenBugsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3805C05B69DE47C4B395618C /* ChatOpenBugsTests.swift */; };
 		8A4B0D2E5F6C5931B2C3D4E5 /* ProfileFramesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F3A9C1D4E5B4820A1B2C3D4 /* ProfileFramesTests.swift */; };
@@ -950,6 +955,10 @@
 		A03100000000000000000005 /* PostContentRenderer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostContentRenderer.swift; path = Features/Social/PostContentRenderer.swift; sourceTree = "<group>"; };
 		A03100000000000000000006 /* ContentPostCatalogView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ContentPostCatalogView.swift; path = Features/Settings/ContentPostCatalogView.swift; sourceTree = "<group>"; };
 		003916B967E1900F61DFB206 /* SettingsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsStore.swift; path = Features/Settings/SettingsStore.swift; sourceTree = "<group>"; };
+		E0C0C17E166A407AAFABCD87 /* FamilyCentreModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FamilyCentreModels.swift; path = Features/FamilyCentre/FamilyCentreModels.swift; sourceTree = "<group>"; };
+		977FA9E9372F470F9E29F3B6 /* FamilyCentreRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FamilyCentreRepository.swift; path = Features/FamilyCentre/FamilyCentreRepository.swift; sourceTree = "<group>"; };
+		75E9C73F6CF1447F848DEA44 /* FamilyCentreStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FamilyCentreStore.swift; path = Features/FamilyCentre/FamilyCentreStore.swift; sourceTree = "<group>"; };
+		0C5683CD3D8C40C8B154FB19 /* FamilyCentreViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FamilyCentreViews.swift; path = Features/FamilyCentre/FamilyCentreViews.swift; sourceTree = "<group>"; };
 		007CD230CBDABCF2514B4866 /* RuntimeDiagnosticsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RuntimeDiagnosticsView.swift; path = ModuleRuntime/RuntimeDiagnosticsView.swift; sourceTree = "<group>"; };
 		00C3046A71D34C45B14E30AE /* IntelligenceDiagnosticsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceDiagnosticsView.swift; path = Features/Developer/IntelligenceDiagnosticsView.swift; sourceTree = "<group>"; };
 		03112C0E692C6AF64E25BDB0 /* NodusConversationEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusConversationEngine.swift; path = Core/Intelligence/Nodus/Conversation/NodusConversationEngine.swift; sourceTree = "<group>"; };
@@ -1211,6 +1220,7 @@
 		B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchResultGroups.swift; path = Features/Search/SearchResultGroups.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
 		84F9C588C6426638EC06E1C7 /* FeedsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsTests.swift; sourceTree = "<group>"; };
+		0EA4A06EC9644DF9903AFABC /* FamilyCentreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FamilyCentreTests.swift; sourceTree = "<group>"; };
 		F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaMediaPanelTests.swift; sourceTree = "<group>"; };
 		3805C05B69DE47C4B395618C /* ChatOpenBugsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChatOpenBugsTests.swift; sourceTree = "<group>"; };
 		7F3A9C1D4E5B4820A1B2C3D4 /* ProfileFramesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileFramesTests.swift; sourceTree = "<group>"; };
@@ -1654,6 +1664,7 @@
 				2C93B691F063193F45B27F87 /* Round27Tests.swift */,
 				E1010000000000000000000A /* DiscoverTests.swift */,
 				84F9C588C6426638EC06E1C7 /* FeedsTests.swift */,
+				0EA4A06EC9644DF9903AFABC /* FamilyCentreTests.swift */,
 				F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */,
 				3805C05B69DE47C4B395618C /* ChatOpenBugsTests.swift */,
 				7F3A9C1D4E5B4820A1B2C3D4 /* ProfileFramesTests.swift */,
@@ -2121,6 +2132,10 @@
 				F00100000000000000000008 /* ProfileShareViews.swift */,
 				F00100000000000000000009 /* ProfileMediaViews.swift */,
 				003916B967E1900F61DFB206 /* SettingsStore.swift */,
+				E0C0C17E166A407AAFABCD87 /* FamilyCentreModels.swift */,
+				977FA9E9372F470F9E29F3B6 /* FamilyCentreRepository.swift */,
+				75E9C73F6CF1447F848DEA44 /* FamilyCentreStore.swift */,
+				0C5683CD3D8C40C8B154FB19 /* FamilyCentreViews.swift */,
 				8E9539623085AAA12077638F /* SettingsView.swift */,
 				175A04E3AD8B8D1A67765427 /* LayoutSettingsRows.swift */,
 				5F7DC2CD708605BE414A8461 /* SettingsSecurityCenter.swift */,
@@ -2723,6 +2738,7 @@
 				F063193F45B27F8759AEDB07 /* Round27Tests.swift in Sources */,
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
 				96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */,
+				0A7B1F007B134DEEA27C8B64 /* FamilyCentreTests.swift in Sources */,
 				703FAB9AF59340ADA494A53A /* ModulaMediaPanelTests.swift in Sources */,
 				5753CE4E207B4135A631006E /* ChatOpenBugsTests.swift in Sources */,
 				8A4B0D2E5F6C5931B2C3D4E5 /* ProfileFramesTests.swift in Sources */,
@@ -3111,6 +3127,10 @@
 				F8020000000000000000000A /* AdvancedInteractionCollectionCatalog.swift in Sources */,
 				F8020000000000000000000B /* AdvancedInteractionMediaCatalog.swift in Sources */,
 				21638B169590129BA65823F1 /* SettingsStore.swift in Sources */,
+				AEB2238EFBE74854828B6CA4 /* FamilyCentreModels.swift in Sources */,
+				CE14E22AC09E4B34984DBC0C /* FamilyCentreRepository.swift in Sources */,
+				2535C5859F1E4DF89E9DB6AA /* FamilyCentreStore.swift in Sources */,
+				3724F3781D7842ECA9E588AD /* FamilyCentreViews.swift in Sources */,
 				0139D48F433333A6C105C394 /* SettingsView.swift in Sources */,
 				AD8B8D1A67765427C26829F8 /* LayoutSettingsRows.swift in Sources */,
 				5BC2CD708605BE414A846142 /* SettingsSecurityCenter.swift in Sources */,

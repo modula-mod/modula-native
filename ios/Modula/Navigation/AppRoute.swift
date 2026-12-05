@@ -235,7 +235,7 @@ enum FocusSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum PasskeysSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum TranslateSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum QRCodeSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
-enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root }
+enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root, teenSettings = "teen-settings", linkTeen = "link-teen", dashboard, limits }
 enum TimeUnitsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum KeyboardSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about }

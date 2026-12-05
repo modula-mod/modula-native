@@ -270,6 +270,9 @@ struct SettingsView: View {
                         TelegramRow(title: "Security Center", symbol: "lock.shield.fill", tint: .indigo) { app.navigation.open(.settings(.privacy(.security))) }
                             .accessibilityIdentifier("settings.security-center.open")
                         TelegramDivider()
+                        TelegramRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands", tint: .orange) { app.navigation.open(.settings(.family(.root))) }
+                            .accessibilityIdentifier("settings.family-centre.open")
+                        TelegramDivider()
                         TelegramRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill", tint: .indigo) { showsPrivacyDashboard = true }
                             .accessibilityIdentifier("settings.privacy-dashboard.open")
                     }
@@ -355,8 +358,6 @@ struct SettingsView: View {
                         tinted("Connectors & Integrations (preview)", "link.circle.fill", .blue, .connectors(.root))
                         SettingsDivider()
                         tinted("Monetisation (preview)", "creditcard.fill", .green, .monetisation(.root))
-                        SettingsDivider()
-                        tinted("Family (preview)", "figure.2.and.child.holdinghands", .orange, .family(.root))
                         SettingsDivider()
                         tinted("Widgets & Location (preview)", "location.square.fill", .purple, .widgets(.root))
                     }
