@@ -486,6 +486,10 @@
 		E20100000000000000000008 /* DiscoverScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000008 /* DiscoverScreen.swift */; };
 		00FE6BF556E8A73369522336 /* FeedsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D078107B56C97A70B243CAB3 /* FeedsModels.swift */; };
 		3EBDD266EFC9027DF212AF7B /* FeedsRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */; };
+		0FC5D106CC066B6558DFB007 /* RecapModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26E833E8556C8D6929A0AB67 /* RecapModels.swift */; };
+		7D76A1A1175DFE7C5268C0A4 /* RecapRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D30DCB0374669B4688A5BA1 /* RecapRepository.swift */; };
+		81A739AAE3747DBC955BFB03 /* RecapStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47FC929A6EA2DDD064340A6F /* RecapStore.swift */; };
+		4E33AFF473500628B1DA1FF0 /* RecapViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D12C653F7DE35B817E6F1A5 /* RecapViews.swift */; };
 		EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */; };
 		3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C10C1790002279D7D437A3 /* FeedsScreen.swift */; };
 		F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */; };
@@ -1209,6 +1213,10 @@
 		B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsStore.swift; path = Features/Feeds/FeedsStore.swift; sourceTree = "<group>"; };
 		31C10C1790002279D7D437A3 /* FeedsScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsScreen.swift; path = Features/Feeds/FeedsScreen.swift; sourceTree = "<group>"; };
 		98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedDetailView.swift; path = Features/Feeds/FeedDetailView.swift; sourceTree = "<group>"; };
+		26E833E8556C8D6929A0AB67 /* RecapModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecapModels.swift; path = Features/Recap/RecapModels.swift; sourceTree = "<group>"; };
+		1D30DCB0374669B4688A5BA1 /* RecapRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecapRepository.swift; path = Features/Recap/RecapRepository.swift; sourceTree = "<group>"; };
+		47FC929A6EA2DDD064340A6F /* RecapStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecapStore.swift; path = Features/Recap/RecapStore.swift; sourceTree = "<group>"; };
+		8D12C653F7DE35B817E6F1A5 /* RecapViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecapViews.swift; path = Features/Recap/RecapViews.swift; sourceTree = "<group>"; };
 		E10100000000000000000009 /* SearchScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchScreen.swift; path = Features/Search/SearchScreen.swift; sourceTree = "<group>"; };
 		B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchResultGroups.swift; path = Features/Search/SearchResultGroups.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
@@ -2231,6 +2239,10 @@
 				B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */,
 				31C10C1790002279D7D437A3 /* FeedsScreen.swift */,
 				98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */,
+				26E833E8556C8D6929A0AB67 /* RecapModels.swift */,
+				1D30DCB0374669B4688A5BA1 /* RecapRepository.swift */,
+				47FC929A6EA2DDD064340A6F /* RecapStore.swift */,
+				8D12C653F7DE35B817E6F1A5 /* RecapViews.swift */,
 				E10100000000000000000009 /* SearchScreen.swift */,
 				B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */,
 				3907C2A83DF1A9C8AE1CAC40 /* IntelligenceAvailability.swift */,
@@ -3196,6 +3208,10 @@
 				E20100000000000000000008 /* DiscoverScreen.swift in Sources */,
 				00FE6BF556E8A73369522336 /* FeedsModels.swift in Sources */,
 				3EBDD266EFC9027DF212AF7B /* FeedsRepository.swift in Sources */,
+				0FC5D106CC066B6558DFB007 /* RecapModels.swift in Sources */,
+				7D76A1A1175DFE7C5268C0A4 /* RecapRepository.swift in Sources */,
+				81A739AAE3747DBC955BFB03 /* RecapStore.swift in Sources */,
+				4E33AFF473500628B1DA1FF0 /* RecapViews.swift in Sources */,
 				EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */,
 				3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */,
 				F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */,
