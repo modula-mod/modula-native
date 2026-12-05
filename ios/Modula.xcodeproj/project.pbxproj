@@ -17,10 +17,12 @@
 		6582F0AC09E2AC0FDCF9C95E /* CallsFrequentStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31749BA46582F0AC09E2AC0F /* CallsFrequentStrip.swift */; };
 		484376FAF7AC4AE690742862 /* CallPiPController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CA63F46E0574836B1A632F5 /* CallPiPController.swift */; };
 		CA1200000000000000000100 /* CallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1100000000000000000100 /* CallTests.swift */; };
+		CA1700000000000000000041 /* LiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000031 /* LiveTests.swift */; };
 		21609441AC37AC7B36E25219 /* Round24Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4BA321B21609441AC37AC7B /* Round24Tests.swift */; };
 		9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */; };
 		DBD045E4E1E499E45944C18B /* Round26Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */; };
 		CA1400000000000000000001 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = CA1500000000000000000001 /* WebRTC */; };
+		CA1700000000000000000003 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = CA1700000000000000000002 /* LiveKit */; };
 		96DA263BD3723355FEFE450F /* MolibooItems.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 871415A14FBB877B8C0CA458 /* MolibooItems.xcassets */; };
 		C10D00000000000000000001 /* ModulaPremium.storekit in Resources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000002 /* ModulaPremium.storekit */; };
 		F5003DD59FBC27DF486453CF /* MolibooGameViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE96EEAB00C7A774D48A9B7D /* MolibooGameViews.swift */; };
@@ -669,6 +671,12 @@
 		B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802844A3 /* ReelChrome.swift */; };
 		C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */; };
 		B34580D3CE7F4E9799B1B4AA /* LiveViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A44422B2509D46A6802845AA /* LiveViews.swift */; };
+		CA1700000000000000000021 /* LiveModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000011 /* LiveModels.swift */; };
+		CA1700000000000000000022 /* LiveRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000012 /* LiveRepository.swift */; };
+		CA1700000000000000000023 /* LiveRoomEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000013 /* LiveRoomEngine.swift */; };
+		CA1700000000000000000024 /* LiveBroadcasterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000014 /* LiveBroadcasterView.swift */; };
+		CA1700000000000000000025 /* LiveViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000015 /* LiveViewerView.swift */; };
+		CA1700000000000000000026 /* LiveNowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000016 /* LiveNowView.swift */; };
 		5BCA3A4E4B08D20E4BE533D8 /* ReelSoundPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */; };
 		N50100000000000000000010 /* ProfilePresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000010 /* ProfilePresentation.swift */; };
 		N50100000000000000000011 /* ProfileCustomizationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000011 /* ProfileCustomizationViews.swift */; };
@@ -761,6 +769,7 @@
 		31749BA46582F0AC09E2AC0F /* CallsFrequentStrip.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallsFrequentStrip.swift; path = Features/Calls/CallsFrequentStrip.swift; sourceTree = "<group>"; };
 		3CA63F46E0574836B1A632F5 /* CallPiPController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CallPiPController.swift; path = Features/Calls/CallPiPController.swift; sourceTree = "<group>"; };
 		CA1100000000000000000100 /* CallTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CallTests.swift; sourceTree = "<group>"; };
+		CA1700000000000000000031 /* LiveTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveTests.swift; sourceTree = "<group>"; };
 		E4BA321B21609441AC37AC7B /* Round24Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round24Tests.swift; path = Round24Tests.swift; sourceTree = "<group>"; };
 		F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessagingExtrasTests.swift; sourceTree = "<group>"; };
 		A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round26Tests.swift; path = Round26Tests.swift; sourceTree = "<group>"; };
@@ -1416,6 +1425,12 @@
 		A44422B2509D46A6802844A3 /* ReelChrome.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelChrome.swift; path = Features/Reels/ReelChrome.swift; sourceTree = "<group>"; };
 		579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelGestureExtras.swift; path = Features/Reels/ReelGestureExtras.swift; sourceTree = "<group>"; };
 		A44422B2509D46A6802845AA /* LiveViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveViews.swift; path = Features/Reels/LiveViews.swift; sourceTree = "<group>"; };
+		CA1700000000000000000011 /* LiveModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveModels.swift; path = Features/Reels/LiveModels.swift; sourceTree = "<group>"; };
+		CA1700000000000000000012 /* LiveRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveRepository.swift; path = Features/Reels/LiveRepository.swift; sourceTree = "<group>"; };
+		CA1700000000000000000013 /* LiveRoomEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveRoomEngine.swift; path = Features/Reels/LiveRoomEngine.swift; sourceTree = "<group>"; };
+		CA1700000000000000000014 /* LiveBroadcasterView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveBroadcasterView.swift; path = Features/Reels/LiveBroadcasterView.swift; sourceTree = "<group>"; };
+		CA1700000000000000000015 /* LiveViewerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveViewerView.swift; path = Features/Reels/LiveViewerView.swift; sourceTree = "<group>"; };
+		CA1700000000000000000016 /* LiveNowView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiveNowView.swift; path = Features/Reels/LiveNowView.swift; sourceTree = "<group>"; };
 		4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelSoundPill.swift; path = Features/Reels/ReelSoundPill.swift; sourceTree = "<group>"; };
 		N40100000000000000000010 /* ProfilePresentation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfilePresentation.swift; path = Features/Profile/Customization/ProfilePresentation.swift; sourceTree = "<group>"; };
 		N40100000000000000000011 /* ProfileCustomizationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileCustomizationViews.swift; path = Features/Profile/Customization/ProfileCustomizationViews.swift; sourceTree = "<group>"; };
@@ -1503,6 +1518,7 @@
 				A80100000000000000000004 /* HuggingFace in Frameworks */,
 				A80100000000000000000005 /* Tokenizers in Frameworks */,
 				CA1400000000000000000001 /* WebRTC in Frameworks */,
+				CA1700000000000000000003 /* LiveKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1622,6 +1638,7 @@
 				A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */,
 				AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */,
 				CA1100000000000000000100 /* CallTests.swift */,
+				CA1700000000000000000031 /* LiveTests.swift */,
 				E4BA321B21609441AC37AC7B /* Round24Tests.swift */,
 				F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */,
 				A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */,
@@ -1868,6 +1885,12 @@
 				A44422B2509D46A6802844A3 /* ReelChrome.swift */,
 				579CCE61C2339E2500FAEB96 /* ReelGestureExtras.swift */,
 				A44422B2509D46A6802845AA /* LiveViews.swift */,
+				CA1700000000000000000011 /* LiveModels.swift */,
+				CA1700000000000000000012 /* LiveRepository.swift */,
+				CA1700000000000000000013 /* LiveRoomEngine.swift */,
+				CA1700000000000000000014 /* LiveBroadcasterView.swift */,
+				CA1700000000000000000015 /* LiveViewerView.swift */,
+				CA1700000000000000000016 /* LiveNowView.swift */,
 				4216BA555BCA3A4E4B08D20E /* ReelSoundPill.swift */,
 				N40100000000000000000010 /* ProfilePresentation.swift */,
 				N40100000000000000000011 /* ProfileCustomizationViews.swift */,
@@ -2369,6 +2392,7 @@
 				A90100000000000000000004 /* HuggingFace */,
 				A90100000000000000000005 /* Tokenizers */,
 				CA1500000000000000000001 /* WebRTC */,
+				CA1700000000000000000002 /* LiveKit */,
 			);
 			productName = Modula;
 			productReference = 790594A395FC6962F78767AC /* Modula.app */;
@@ -2417,6 +2441,7 @@
 				AA0100000000000000000002 /* XCRemoteSwiftPackageReference "swift-huggingface" */,
 				AA0100000000000000000003 /* XCRemoteSwiftPackageReference "swift-transformers" */,
 				CA1600000000000000000001 /* XCRemoteSwiftPackageReference "WebRTC" */,
+				CA1700000000000000000001 /* XCRemoteSwiftPackageReference "LiveKit" */,
 			);
 			productRefGroup = 388B9B4ACD3E9E4C0F090FA8 /* Products */;
 			projectDirPath = "";
@@ -2742,6 +2767,7 @@
 				14BC7A7128DE3D7DB8DFC045 /* Round14Tests.swift in Sources */,
 				AA5E0D1000000000000000B1 /* AuthPendingSignupTests.swift in Sources */,
 				CA1200000000000000000100 /* CallTests.swift in Sources */,
+				CA1700000000000000000041 /* LiveTests.swift in Sources */,
 				21609441AC37AC7B36E25219 /* Round24Tests.swift in Sources */,
 				9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */,
 				DBD045E4E1E499E45944C18B /* Round26Tests.swift in Sources */,
@@ -2915,6 +2941,12 @@
 				B34580D3CE7F4E9799B1B33C /* ReelChrome.swift in Sources */,
 				C2339E2500FAEB96EC9CE385 /* ReelGestureExtras.swift in Sources */,
 				B34580D3CE7F4E9799B1B4AA /* LiveViews.swift in Sources */,
+				CA1700000000000000000021 /* LiveModels.swift in Sources */,
+				CA1700000000000000000022 /* LiveRepository.swift in Sources */,
+				CA1700000000000000000023 /* LiveRoomEngine.swift in Sources */,
+				CA1700000000000000000024 /* LiveBroadcasterView.swift in Sources */,
+				CA1700000000000000000025 /* LiveViewerView.swift in Sources */,
+				CA1700000000000000000026 /* LiveNowView.swift in Sources */,
 				5BCA3A4E4B08D20E4BE533D8 /* ReelSoundPill.swift in Sources */,
 				N50100000000000000000010 /* ProfilePresentation.swift in Sources */,
 				N50100000000000000000011 /* ProfileCustomizationViews.swift in Sources */,
@@ -3687,6 +3719,14 @@
 				version = 156.0.0;
 			};
 		};
+		CA1700000000000000000001 /* XCRemoteSwiftPackageReference "LiveKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/livekit/client-sdk-swift";
+			requirement = {
+				kind = exactVersion;
+				version = 2.20.1;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -3719,6 +3759,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = CA1600000000000000000001 /* XCRemoteSwiftPackageReference "WebRTC" */;
 			productName = WebRTC;
+		};
+		CA1700000000000000000002 /* LiveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CA1700000000000000000001 /* XCRemoteSwiftPackageReference "LiveKit" */;
+			productName = LiveKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

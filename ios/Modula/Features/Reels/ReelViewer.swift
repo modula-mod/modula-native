@@ -45,6 +45,7 @@ struct ReelFeedView: View {
     @State private var topBarWidth: CGFloat = .infinity
     @State private var feedTab: ReelFeedTab = .forYou
     @State private var showsLive = false
+    @State private var showsLiveNow = false
 
     var body: some View {
         Group {
@@ -133,9 +134,13 @@ struct ReelFeedView: View {
                             app.navigation.open(.compose(.video))
                         }
                         if LiveFeatureFlags.isEnabled {
-                            Button("Go Live (dev preview)", systemImage: "dot.radiowaves.left.and.right") {
+                            Button("Go Live", systemImage: "dot.radiowaves.left.and.right") {
                                 HapticEngine.shared.play(.navigation)
                                 showsLive = true
+                            }
+                            Button("Watch live", systemImage: "play.tv") {
+                                HapticEngine.shared.play(.navigation)
+                                showsLiveNow = true
                             }
                         }
                     } label: {
@@ -188,6 +193,7 @@ struct ReelFeedView: View {
             }
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
+        .sheet(isPresented: $showsLiveNow) { LiveNowView() }
         .fullScreenCover(item: $expandedVideo) { attachment in
             AttachmentViewerRouter(attachment: attachment, onDismiss: { expandedVideo = nil })
         }

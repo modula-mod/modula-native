@@ -1,0 +1,320 @@
+import XCTest
+@testable import Modula
+
+/// P1 LIVE: payload decoding + error mapping. Pure Swift, no network, no
+/// LiveKit — the decoders are deliberately tolerant because the server API
+/// is built in parallel (branch server/p1-live-streaming); these tests pin
+/// the shapes the client accepts.
+final class LiveTests: XCTestCase {
+    private func json(_ raw: String) -> JSONValue {
+        let data = Data(raw.utf8)
+        let decoded = try! JSONDecoder().decode(JSONValue.self, from: data)
+        return decoded
+    }
+
+    // MARK: - Streams
+
+    func testStreamDecodesFullShape() {
+        let value = json("""
+        {
+          "stream": {
+            "id": "live-1",
+            "host": { "actorId": "actor-1", "handle": "ana", "displayName": "Ana", "isFollowing": true },
+            "title": "Morning build",
+            "status": "live",
+            "audience": "public",
+            "startedAt": "2026-12-04T23:00:00Z",
+            "viewerCount": 12,
+            "peakViewers": 40,
+            "chatMode": "open",
+            "replayReelId": "reel-9"
+          }
+        }
+        """)
+        let stream = LivePayloadDecoder.stream(from: value)
+        XCTAssertEqual(stream?.id, "live-1")
+        XCTAssertEqual(stream?.host.actorId, "actor-1")
+        XCTAssertEqual(stream?.host.handle, "ana")
+        XCTAssertEqual(stream?.host.isFollowing, true)
+        XCTAssertEqual(stream?.title, "Morning build")
+        XCTAssertEqual(stream?.status, .live)
+        XCTAssertEqual(stream?.viewerCount, 12)
+        XCTAssertEqual(stream?.peakViewers, 40)
+        XCTAssertEqual(stream?.chatMode, .open)
+        XCTAssertEqual(stream?.replayReelId, "reel-9")
+        XCTAssertNotNil(stream?.startedAt)
+    }
+
+    func testStreamDecodesRootShapeWithFlattenedHost() {
+        let value = json("""
+        {
+          "id": "live-2",
+          "hostActorId": "actor-2",
+          "hostHandle": "ben",
+          "title": "",
+          "status": "scheduled",
+          "scheduledFor": "2026-12-05T18:00:00.000Z"
+        }
+        """)
+        let stream = LivePayloadDecoder.stream(from: value)
+        XCTAssertEqual(stream?.id, "live-2")
+        XCTAssertEqual(stream?.host.actorId, "actor-2")
+        XCTAssertEqual(stream?.host.handle, "ben")
+        XCTAssertEqual(stream?.status, .scheduled)
+        XCTAssertEqual(stream?.displayTitle, "Untitled live")
+        XCTAssertNotNil(stream?.scheduledFor)
+        XCTAssertEqual(stream?.viewerCount, 0)
+        XCTAssertEqual(stream?.chatMode, .open)
+    }
+
+    func testStreamDecodingIgnoresUnknownFieldsAndBadStatus() {
+        let value = json("""
+        { "id": "live-3", "host": { "actorId": "a", "handle": "h" }, "status": "weird", "futureField": 1 }
+        """)
+        let stream = LivePayloadDecoder.stream(from: value)
+        XCTAssertNotNil(stream)
+        XCTAssertEqual(stream?.status, .ended)
+    }
+
+    func testStreamDecodingRequiresHostAndId() {
+        XCTAssertNil(LivePayloadDecoder.stream(from: json("{ \"title\": \"x\" }")))
+        XCTAssertNil(LivePayloadDecoder.stream(from: json("{ \"id\": \"x\" }")))
+        XCTAssertNil(LivePayloadDecoder.stream(from: nil))
+    }
+
+    func testStreamsPageAcceptsStreamsOrItems() {
+        let a = LivePayloadDecoder.streamsPage(from: json("""
+        { "streams": [{ "id": "1", "host": { "actorId": "a", "handle": "h" }, "status": "live" }], "nextCursor": "c1" }
+        """))
+        XCTAssertEqual(a.streams.count, 1)
+        XCTAssertEqual(a.nextCursor, "c1")
+        let b = LivePayloadDecoder.streamsPage(from: json("""
+        { "items": [{ "id": "2", "host": { "actorId": "a", "handle": "h" }, "status": "live" }] }
+        """))
+        XCTAssertEqual(b.streams.count, 1)
+        XCTAssertNil(b.nextCursor)
+    }
+
+    // MARK: - Capabilities
+
+    func testCapabilitiesNestedAndRootShapes() {
+        let nested = LivePayloadDecoder.capabilities(from: json("""
+        { "live": { "enabled": true, "livekitUrl": "wss://live.modula.digital", "maxDurationSeconds": 14400 } }
+        """))
+        XCTAssertTrue(nested.enabled)
+        XCTAssertEqual(nested.liveKitURL, "wss://live.modula.digital")
+        XCTAssertEqual(nested.maxDurationSeconds, 14400)
+
+        let root = LivePayloadDecoder.capabilities(from: json("{ \"enabled\": false }"))
+        XCTAssertFalse(root.enabled)
+        XCTAssertEqual(root.maxDurationSeconds, 4 * 3600)
+
+        let empty = LivePayloadDecoder.capabilities(from: nil)
+        XCTAssertFalse(empty.enabled)
+    }
+
+    // MARK: - Token
+
+    func testTokenAcceptsRootAndNestedShapes() {
+        let root = LivePayloadDecoder.token(from: json("""
+        { "token": "tok-1", "url": "wss://live.modula.digital" }
+        """), fallbackURL: nil)
+        XCTAssertEqual(root?.token, "tok-1")
+        XCTAssertEqual(root?.url, "wss://live.modula.digital")
+
+        let nested = LivePayloadDecoder.token(from: json("""
+        { "token": { "token": "tok-2", "url": "wss://live.example" } }
+        """), fallbackURL: nil)
+        XCTAssertEqual(nested?.token, "tok-2")
+
+        let fallback = LivePayloadDecoder.token(from: json("{ \"token\": \"tok-3\" }"), fallbackURL: "wss://fallback")
+        XCTAssertEqual(fallback?.url, "wss://fallback")
+
+        XCTAssertNil(LivePayloadDecoder.token(from: json("{ \"token\": \"tok-4\" }"), fallbackURL: nil))
+        XCTAssertNil(LivePayloadDecoder.token(from: json("{ \"url\": \"wss://x\" }"), fallbackURL: nil))
+    }
+
+    // MARK: - Chat
+
+    func testChatPageDecodesMessages() {
+        let page = LivePayloadDecoder.chatPage(from: json("""
+        { "messages": [
+          { "id": "m1", "streamId": "s", "actorId": "a1", "author": { "handle": "ana" }, "body": "hello", "createdAt": "2026-12-04T23:00:01Z" },
+          { "id": "m2", "streamId": "s", "actorId": "a2", "authorHandle": "ben", "body": "hi" }
+        ], "nextCursor": "n1" }
+        """))
+        XCTAssertEqual(page.messages.count, 2)
+        XCTAssertEqual(page.messages[0].authorHandle, "ana")
+        XCTAssertEqual(page.messages[0].body, "hello")
+        XCTAssertNotNil(page.messages[0].createdAt)
+        XCTAssertEqual(page.messages[1].authorHandle, "ben")
+        XCTAssertEqual(page.nextCursor, "n1")
+    }
+
+    func testChatMessageRequiresId() {
+        XCTAssertNil(LivePayloadDecoder.chatMessage(from: json("{ \"body\": \"x\" }")))
+    }
+
+    // MARK: - Errors
+
+    func testLiveErrorMapping() {
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(409, "LIVE_ALREADY_ACTIVE")).userFacingMessage,
+            "You're already live. End your current live before starting another."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(403, "LIVE_FOLLOWERS_REQUIRED")).userFacingMessage,
+            "You need 1,000 followers to go live."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(403, "LIVE_AGE_REQUIRED")).userFacingMessage,
+            "You must be 18 or over to go live."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(503, "CAPABILITY_UNAVAILABLE")).userFacingMessage,
+            "Live isn't available yet. The streaming service is still being set up."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(404, "NOT_FOUND")).userFacingMessage,
+            "This live couldn't be found. It may have ended."
+        )
+        // Unknown codes keep the underlying error (diagnostics preserved).
+        if case .underlying = LiveError.from(APIError.rejected(500, "SOMETHING_ELSE")) {
+        } else {
+            XCTFail("Unknown codes should stay as the underlying APIError")
+        }
+    }
+
+    func testBirthdateHelpers() {
+        XCTAssertTrue(LiveBirthdateDefaults.isAdult(Date(timeIntervalSince1970: 0)))
+        XCTAssertFalse(LiveBirthdateDefaults.isAdult(Date()))
+        let date = ISO8601DateFormatter().date(from: "2000-05-06T00:00:00Z")!
+        XCTAssertEqual(LivePayloadDecoder.birthdateString(from: date), "2000-05-06")
+    }
+
+    func testBirthdateBoundary() {
+        let calendar = Calendar.current
+        let eighteenYearsAgo = calendar.date(byAdding: .year, value: -18, to: Date())!
+        XCTAssertTrue(LiveBirthdateDefaults.isAdult(eighteenYearsAgo))
+        let oneDayTooYoung = calendar.date(byAdding: .day, value: 1, to: eighteenYearsAgo)!
+        XCTAssertFalse(LiveBirthdateDefaults.isAdult(oneDayTooYoung))
+        let nineteenYearsAgo = calendar.date(byAdding: .year, value: -19, to: Date())!
+        XCTAssertTrue(LiveBirthdateDefaults.isAdult(nineteenYearsAgo))
+    }
+
+    // MARK: - Dates
+
+    func testDateParsesBareDateAndRoundTripsBirthdate() {
+        let parsed = LivePayloadDecoder.date(from: .string("2000-05-06"))
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(LivePayloadDecoder.birthdateString(from: parsed!), "2000-05-06")
+        XCTAssertNil(LivePayloadDecoder.date(from: .string("")))
+        XCTAssertNil(LivePayloadDecoder.date(from: .string("not-a-date")))
+    }
+
+    // MARK: - Viewers
+
+    func testViewerCountAliases() {
+        XCTAssertEqual(LivePayloadDecoder.viewerCount(from: json("{ \"viewerCount\": 5 }")), 5)
+        XCTAssertEqual(LivePayloadDecoder.viewerCount(from: json("{ \"viewers\": 6 }")), 6)
+        XCTAssertEqual(LivePayloadDecoder.viewerCount(from: json("{ \"count\": 7 }")), 7)
+        XCTAssertEqual(LivePayloadDecoder.viewerCount(from: json("{ }")), 0)
+        XCTAssertEqual(LivePayloadDecoder.viewerCount(from: nil), 0)
+    }
+
+    func testViewersPageSkipsEntriesWithoutActorId() {
+        let page = LivePayloadDecoder.viewersPage(from: json("""
+        { "count": 3, "viewers": [
+          { "actorId": "a1", "handle": "ana", "displayName": "Ana" },
+          { "handle": "nobody" },
+          { "id": "a3", "handle": "cy" }
+        ] }
+        """))
+        XCTAssertEqual(page.count, 3)
+        XCTAssertEqual(page.viewers.count, 2)
+        XCTAssertEqual(page.viewers[0].handle, "ana")
+        XCTAssertEqual(page.viewers[1].actorId, "a3")
+    }
+
+    func testIsFollowingShapes() {
+        XCTAssertEqual(LivePayloadDecoder.isFollowing(from: json("{ \"profile\": { \"isFollowing\": true } }")), true)
+        XCTAssertEqual(LivePayloadDecoder.isFollowing(from: json("{ \"isFollowing\": false }")), false)
+        XCTAssertNil(LivePayloadDecoder.isFollowing(from: json("{ }")))
+    }
+
+    // MARK: - More decoder aliases
+
+    func testStreamsPageAcceptsRootArray() {
+        let page = LivePayloadDecoder.streamsPage(from: json("""
+        [{ "id": "1", "host": { "actorId": "a", "handle": "h" }, "status": "live" }]
+        """))
+        XCTAssertEqual(page.streams.count, 1)
+        XCTAssertNil(page.nextCursor)
+    }
+
+    func testChatMessageAliases() {
+        let message = LivePayloadDecoder.chatMessage(from: json("""
+        { "messageId": "m9", "streamId": "s", "actorId": "a", "text": "hey" }
+        """))
+        XCTAssertEqual(message?.id, "m9")
+        XCTAssertEqual(message?.body, "hey")
+    }
+
+    func testHostFlattenedPrimaryHandle() {
+        let stream = LivePayloadDecoder.stream(from: json("""
+        { "id": "live-9", "hostActorId": "a9", "primaryHandle": "pri", "status": "live" }
+        """))
+        XCTAssertEqual(stream?.host.handle, "pri")
+    }
+
+    func testTokenLivekitTokenAndWsUrl() {
+        let token = LivePayloadDecoder.token(from: json("""
+        { "livekitToken": "tok-9", "wsUrl": "wss://live.example" }
+        """), fallbackURL: nil)
+        XCTAssertEqual(token?.token, "tok-9")
+        XCTAssertEqual(token?.url, "wss://live.example")
+    }
+
+    // MARK: - More error mapping
+
+    func testLiveErrorMappingMoreCodes() {
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(410, "LIVE_STREAM_ENDED")).userFacingMessage,
+            "This live has ended."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(403, "LIVE_CHAT_FORBIDDEN")).userFacingMessage,
+            "You can't send messages in this live."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(429, "RATE_LIMITED")).userFacingMessage,
+            "You're going live too often. Try again in a bit."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(429, "TOO_MANY_REQUESTS")).userFacingMessage,
+            "You're going live too often. Try again in a bit."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(403, "LIVE_ACCOUNT_NOT_PUBLIC")).userFacingMessage,
+            "Only public accounts can go live."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(403, "LIVE_UNDERAGE")).userFacingMessage,
+            "You must be 18 or over to go live."
+        )
+        // Status fallbacks when the code is unknown.
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(404, "SOME_CODE")).userFacingMessage,
+            "This live couldn't be found. It may have ended."
+        )
+        XCTAssertEqual(
+            LiveError.from(APIError.rejected(503, "SOME_CODE")).userFacingMessage,
+            "Live isn't available yet. The streaming service is still being set up."
+        )
+        // A non-API error keeps diagnostics as the underlying error.
+        if case .underlying = LiveError.from(NSError(domain: "test", code: 1, userInfo: nil)) {
+        } else {
+            XCTFail("Non-API errors should stay as the underlying error")
+        }
+    }
+}

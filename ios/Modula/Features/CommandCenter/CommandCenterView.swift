@@ -546,7 +546,7 @@ struct CreateActionPicker: View {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Go Live")
-                                Text("Developer preview · not broadcast").font(.caption).foregroundStyle(.secondary)
+                                Text("Live video to your followers").font(.caption).foregroundStyle(.secondary)
                             }
                         } icon: {
                             Image(systemName: "dot.radiowaves.left.and.right").foregroundStyle(.red)
