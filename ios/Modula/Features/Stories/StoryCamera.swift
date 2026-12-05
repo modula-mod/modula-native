@@ -76,6 +76,13 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     private var filterID = "none"
     private var effect: StoryCameraEffect = .none
     private var backdrop: CIImage?
+    // P9 Stage 1: the selected effect's registry spec, the browser
+    // strength slider, and face tracking for Forge face effects
+    // (which have no StoryCameraEffect of their own; the registry
+    // has no face effects in Stage 1, so this is reserved).
+    private var effectSpec: CameraEffectSpec?
+    private var effectIntensity: Double = 1
+    private var faceTrackingOverride = false
     private var device: AVCaptureDevice?
     private var configured = false
     private var frameIndex = 0
@@ -85,6 +92,21 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     // MARK: Settings (main → frame queue)
 
     func set(filter id: String) { lock.withLock { filterID = id } }
+
+    // P9 Stage 1: the selected effect's spec, strength and face
+    // tracking. All three are lock-guarded and read on the frame
+    // queue alongside filterID / effect.
+    func set(spec: CameraEffectSpec?) { lock.withLock { effectSpec = spec } }
+    func set(intensity value: Double) { lock.withLock { effectIntensity = min(max(value, 0), 1) } }
+    func set(faceTracking enabled: Bool) {
+        let clearsFaces = lock.withLock { () -> Bool in
+            faceTrackingOverride = enabled
+            let clear = !enabled && !effect.needsFaces
+            if clear { lastFaces = [] }
+            return clear
+        }
+        if clearsFaces { faces = [] }
+    }
     func set(effect value: StoryCameraEffect) { lock.withLock { effect = value; if !value.needsFaces { lastFaces = [] } } ; if !value.needsFaces { faces = [] } }
     func set(backdrop image: UIImage?) {
         let ci = image.flatMap { $0.cgImage.map { CIImage(cgImage: $0) } }
@@ -254,7 +276,9 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
 
     nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let (filterID, effect, backdrop) = lock.withLock { (self.filterID, self.effect, self.backdrop) }
+        let (filterID, effect, backdrop, effectSpec, effectIntensity, faceTracking) = lock.withLock {
+            (self.filterID, self.effect, self.backdrop, self.effectSpec, self.effectIntensity, self.faceTrackingOverride)
+        }
         var image = CIImage(cvPixelBuffer: pixels)
         let extent = image.extent
         frameIndex &+= 1
@@ -292,7 +316,7 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
                 .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: 0.02, kCIInputSaturationKey: 1.05])
         }
 
-        if effect.needsFaces, frameIndex % 3 == 0 {
+        if effect.needsFaces || faceTracking, frameIndex % 3 == 0 {
             let request = VNDetectFaceRectanglesRequest()
             let handler = VNImageRequestHandler(cvPixelBuffer: pixels, orientation: .up)
             if (try? handler.perform([request])) != nil {
@@ -307,6 +331,15 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
         }
 
         image = StoryFilterEngine.ciApply(filterID, to: image).cropped(to: extent)
+        // P9 Stage 1: spec pipeline (server effects, spec-driven
+        // built-ins), then the strength blend over the original frame.
+        if let spec = effectSpec {
+            image = CameraEffectSpecRenderer.apply(spec, to: image).cropped(to: extent)
+        }
+        if effectIntensity < 0.99 {
+            let original = CIImage(cvPixelBuffer: pixels)
+            image = CameraEffectPipeline.blend(image, over: original, strength: effectIntensity).cropped(to: extent)
+        }
         guard let cg = ciContext.createCGImage(image, from: extent) else { return }
         DispatchQueue.main.async { self.frame = cg }
     }
@@ -317,6 +350,10 @@ struct StoryFaceDecorations: View {
     var faces: [CGRect]
     var effect: StoryCameraEffect
     var frameSize: CGSize
+    /// P9 Stage 1: a future Forge face effect draws its glyph
+    /// instead of a built-in decoration. Nil for built-in effects.
+    var overlayGlyph: String? = nil
+    var overlayScale: Double = 1
 
     var body: some View {
         GeometryReader { geo in
@@ -334,6 +371,11 @@ struct StoryFaceDecorations: View {
 
     @ViewBuilder
     private func decoration(in rect: CGRect) -> some View {
+        if let overlayGlyph {
+            Text(overlayGlyph)
+                .font(.system(size: rect.width * 0.7 * overlayScale))
+                .position(x: rect.midX, y: rect.minY - rect.width * 0.28 * overlayScale)
+        } else {
         switch effect {
         case .glasses:
             Text("🕶️").font(.system(size: rect.width * 0.78)).position(x: rect.midX, y: rect.minY + rect.height * 0.40)
@@ -353,6 +395,7 @@ struct StoryFaceDecorations: View {
         default:
             EmptyView()
         }
+        }
     }
 }
 
@@ -361,12 +404,14 @@ struct StoryCameraStill: View {
     let frame: CGImage
     var faces: [CGRect]
     var effect: StoryCameraEffect
+    var overlayGlyph: String? = nil
+    var overlayScale: Double = 1
 
     var body: some View {
         let size = CGSize(width: frame.width, height: frame.height)
         ZStack {
             Image(decorative: frame, scale: 1).resizable()
-            if effect.needsFaces { StoryFaceDecorations(faces: faces, effect: effect, frameSize: size) }
+            if effect.needsFaces || overlayGlyph != nil { StoryFaceDecorations(faces: faces, effect: effect, frameSize: size, overlayGlyph: overlayGlyph, overlayScale: overlayScale) }
         }
         .frame(width: size.width, height: size.height)
     }
@@ -391,6 +436,14 @@ struct StoryCaptureStage: View {
     @State private var mode: StoryCaptureMode = .photo
     @State private var filterID: String? = "none"
     @State private var effect: StoryCameraEffect = .none
+    // P9 Stage 1: the effect the browser / quick pickers selected.
+    // It is the single source of truth — the filter carousel, the
+    // effects tray and the browser all write it, and onChange drives
+    // the engine from it.
+    @State private var selectedEffect: CameraEffect = .none
+    @State private var effectIntensity: Double = 1
+    @State private var showsEffectBrowser = false
+    @State private var effectsStore: CameraEffectStore?
     @State private var showsEffects = false
     @State private var flashOn = false
     @State private var timerSeconds = 0
@@ -426,6 +479,29 @@ struct StoryCaptureStage: View {
         }
     }
     private var accent: Color { app.appearance.liveAccent }
+
+    /// Glyph a Forge face effect draws over detected faces.
+    /// Built-in face effects use their own decorations, so this is
+    /// nil for them.
+    private var faceOverlayGlyph: String? {
+        selectedEffect.isForgeFace ? selectedEffect.faceOverlayGlyph : nil
+    }
+
+    /// Push the selected effect into the engine: filter look, camera
+    /// mode, spec, strength and face tracking. Idempotent —
+    /// called from onChange(selectedEffect) and from the quick
+    /// pickers, which also write the state it reads.
+    private func applySelectedEffect() {
+        let effect = selectedEffect
+        if filterID != effect.filterID { filterID = effect.filterID }
+        let cameraEffect = effect.cameraEffect ?? .none
+        if self.effect != cameraEffect { self.effect = cameraEffect }
+        engine.set(filter: effect.filterID ?? "none")
+        engine.set(effect: cameraEffect)
+        engine.set(spec: effect.spec)
+        engine.set(intensity: effectIntensity)
+        engine.set(faceTracking: effect.isForgeFace)
+    }
     private var recordLimit: Double {
         switch mode {
         case .boomerang: 1.5
@@ -464,6 +540,11 @@ struct StoryCaptureStage: View {
         .onAppear {
             engine.start()
             engine.set(filter: filterID ?? "none")
+            if effectsStore == nil { effectsStore = CameraEffectStore(client: app.client) }
+            Task {
+                await effectsStore?.loadIfNeeded()
+                await effectsStore?.loadThumbnailsIfNeeded()
+            }
         }
         .onDisappear { countdownTask?.cancel(); holdTask?.cancel(); engine.stop() }
         .onChange(of: filterID) { _, id in
@@ -471,6 +552,8 @@ struct StoryCaptureStage: View {
             HapticEngine.shared.play(.selection)
         }
         .onChange(of: effect) { _, value in engine.set(effect: value) }
+        .onChange(of: selectedEffect) { _, _ in applySelectedEffect() }
+        .onChange(of: effectIntensity) { _, value in engine.set(intensity: value) }
         .onChange(of: engine.finishedVideo) { _, url in
             guard let url else { return }
             engine.finishedVideo = nil
@@ -524,6 +607,19 @@ struct StoryCaptureStage: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(isPresented: $showsEffectBrowser) {
+            if let store = effectsStore {
+                CameraEffectBrowser(
+                    store: store,
+                    selectedID: selectedEffect.id,
+                    intensity: $effectIntensity,
+                    onSelect: { effect in
+                        effectIntensity = effect.defaultIntensity
+                        selectedEffect = effect
+                    }
+                )
+            }
+        }
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: showsEffects)
         .animation(.snappy(duration: 0.2), value: engine.isRecording)
         .accessibilityIdentifier("story.camera")
@@ -545,8 +641,8 @@ struct StoryCaptureStage: View {
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                    if effect.needsFaces {
-                        StoryFaceDecorations(faces: engine.faces, effect: effect, frameSize: CGSize(width: frame.width, height: frame.height))
+                    if effect.needsFaces || selectedEffect.isForgeFace {
+                        StoryFaceDecorations(faces: engine.faces, effect: effect, frameSize: CGSize(width: frame.width, height: frame.height), overlayGlyph: faceOverlayGlyph, overlayScale: 1)
                     }
                 }
             }
@@ -804,6 +900,8 @@ struct StoryCaptureStage: View {
                     ForEach(StoryCameraEffect.allCases) { item in
                         Button {
                             effect = item
+                            effectIntensity = 1
+                            selectedEffect = CameraEffect.builtInPack().first { $0.cameraEffect == item } ?? .none
                             HapticEngine.shared.play(.selection)
                         } label: {
                             VStack(spacing: 4) {
@@ -822,6 +920,25 @@ struct StoryCaptureStage: View {
                         .accessibilityLabel("\(item.title) effect")
                         .accessibilityAddTraits(effect == item ? .isSelected : [])
                     }
+                    Button {
+                        showsEffectBrowser = true
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 54, height: 54)
+                                .modulaGlass(in: Circle())
+                            Text("Browse")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.6), radius: 2)
+                        }
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+                    .accessibilityLabel("Browse all effects")
+                    .accessibilityIdentifier("story.camera.effects.browse")
                 }
                 .padding(.horizontal, 16)
             }
@@ -980,7 +1097,13 @@ struct StoryCaptureStage: View {
                             .frame(width: 58, height: 58)
                             .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
                             .id(Optional(item.id))
-                            .onTapGesture { withAnimation(.snappy) { filterID = item.id } }
+                            .onTapGesture {
+                                withAnimation(.snappy) {
+                                    filterID = item.id
+                                    effectIntensity = 1
+                                    selectedEffect = CameraEffect.builtInPack().first { $0.filterID == item.id } ?? .none
+                                }
+                            }
                             .accessibilityLabel("\(item.title) filter")
                     }
                 }
@@ -1125,7 +1248,7 @@ struct StoryCaptureStage: View {
                 withAnimation(.easeIn(duration: 0.25)) { screenFlash = false }
             }
             guard let frame = engine.frame else { return }
-            let renderer = ImageRenderer(content: StoryCameraStill(frame: frame, faces: engine.faces, effect: effect))
+            let renderer = ImageRenderer(content: StoryCameraStill(frame: frame, faces: engine.faces, effect: effect, overlayGlyph: faceOverlayGlyph, overlayScale: 1))
             renderer.scale = 1
             renderer.isOpaque = true
             let image = renderer.uiImage ?? UIImage(cgImage: frame)
@@ -1172,7 +1295,11 @@ struct StoryCaptureStage: View {
                 let ids = StoryFilter.catalog.map(\.id)
                 let i = ids.firstIndex(of: filterID ?? "none") ?? 0
                 let next = value.translation.width < 0 ? min(i + 1, ids.count - 1) : max(i - 1, 0)
-                withAnimation(.snappy) { filterID = ids[next] }
+                withAnimation(.snappy) {
+                    filterID = ids[next]
+                    effectIntensity = 1
+                    selectedEffect = CameraEffect.builtInPack().first { $0.filterID == ids[next] } ?? .none
+                }
             }
     }
 }
