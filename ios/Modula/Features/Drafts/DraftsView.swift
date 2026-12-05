@@ -48,15 +48,15 @@ struct DraftsView: View {
             // pending ones can be sent now, rescheduled, or cancelled here.
             if app.creationCapabilities.scheduledPublish {
                 Section("Scheduled") {
-                    Picker("Show", selection: Binding(
-                        get: { app.scheduledPosts.filter },
-                        set: { state in Task { await app.scheduledPosts.setFilter(state) } }
-                    )) {
-                        ForEach(ScheduledPostState.allCases, id: \.self) { state in
-                            Text(state.title).tag(state)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    ModulaSegmentedControl(
+                        "Show",
+                        selection: Binding(
+                            get: { app.scheduledPosts.filter },
+                            set: { state in Task { await app.scheduledPosts.setFilter(state) } }
+                        ),
+                        options: ScheduledPostState.allCases,
+                        title: { $0.title }
+                    )
                     if app.scheduledPosts.isLoading && app.scheduledPosts.items.isEmpty {
                         ProgressView()
                     } else if app.scheduledPosts.items.isEmpty {
