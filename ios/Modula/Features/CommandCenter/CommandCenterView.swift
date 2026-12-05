@@ -313,9 +313,13 @@ struct CommandCenterView: View {
         let route = underlyingRoute
         dismiss()
         switch route {
-        case .home(let mode):
+        case .home(let feedID):
             Task {
-                await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                if let mode = HomeMode(rawValue: feedID) {
+                    await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                } else {
+                    await app.feeds.refreshFeed(feedID)
+                }
                 await app.stories.refresh()
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
