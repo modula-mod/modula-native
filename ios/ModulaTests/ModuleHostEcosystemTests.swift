@@ -737,6 +737,144 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertNotNil(runtime.lastError)
     }
 
+    func testVaultNotesRC6FixtureParsesAndSatisfiesHost() throws {
+        let vault = try Self.fixture("digital.modula.vault-notes-2.1.0-rc.6.frontend.json")
+        let document = try ProductUIDocument.parse(data: vault, productId: "digital.modula.vault-notes", version: "2.1.0-rc.6")
+        XCTAssertEqual(document.entry, "home")
+        XCTAssertEqual(document.views.count, 26)
+        XCTAssertEqual(document.actions.count, 71)
+        XCTAssertEqual(document.hostRuntimeRange, ">=1.1.0 <2.0.0")
+        XCTAssertTrue(SemverRange.satisfies(ModuleRuntimeController.productUIHostVersion, range: document.hostRuntimeRange))
+        XCTAssertEqual(
+            Set(document.requiredCapabilities),
+            ["ui.richText@1", "ui.textTransform@1", "ui.recordRevisions@1", "ui.mediaAttach@1", "ui.mediaOpen@1"]
+        )
+        XCTAssertTrue(document.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports))
+        XCTAssertNotNil(document.view(id: "daily"))
+        XCTAssertNotNil(document.view(id: "history"))
+        XCTAssertNotNil(document.view(id: "revision"))
+        XCTAssertNotNil(document.action(id: "createDailyNote"))
+        XCTAssertNotNil(document.action(id: "togglePin"))
+        XCTAssertNotNil(document.action(id: "restoreRevision"))
+    }
+
+    func testVaultNotesRC6PreparesDeclarativeSession() throws {
+        let vault = try Self.fixture("digital.modula.vault-notes-2.1.0-rc.6.frontend.json")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("modula-vault-rc6-\(UUID().uuidString)", isDirectory: true)
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        _ = try controller.installLocalPackage(
+            accountID: "acct-1", moduleId: "digital.modula.vault-notes", version: "2.1.0-rc.6", releaseId: "v-rc6",
+            frontend: vault, hostManifest: Self.manifest("digital.modula.vault-notes", "2.1.0-rc.6")
+        )
+        let runtime = ModuleRuntimeController(manifests: [])
+        runtime.setAccount("acct-1")
+        runtime.activation = controller
+        runtime.installationGate = { _ in .runnable(descriptor: nil) }
+        let session = runtime.prepare(moduleID: "digital.modula.vault-notes", environment: environment)
+        XCTAssertEqual(session?.runtimeKind, .declarativeProductUI)
+        XCTAssertEqual(session?.state, .ready)
+    }
+
+    func testVaultNotesRC6TogglePinPreparesPatch() throws {
+        let vault = try Self.fixture("digital.modula.vault-notes-2.1.0-rc.6.frontend.json")
+        let document = try ProductUIDocument.parse(data: vault, productId: "digital.modula.vault-notes", version: "2.1.0-rc.6")
+        let action = try XCTUnwrap(document.action(id: "togglePin"))
+        let existing = ProductUIRecord(id: "n1", revision: 3, data: ["pinned": .bool(false)], deleted: false)
+        let mutation = ProductUIMutation(
+            id: UUID().uuidString, actionId: "togglePin", family: "record.toggle",
+            recordType: "note", recordId: "n1", expectedRevision: 3, payload: [:], queuedOffline: false
+        )
+        let request = try ProductUIRecords.prepare(
+            moduleId: "digital.modula.vault-notes", mutation: mutation, action: action, fields: [], existing: existing
+        ).get()
+        XCTAssertEqual(request.method, "PATCH")
+        XCTAssertEqual(request.path, "/v1/modules/digital.modula.vault-notes/records/note/n1")
+        XCTAssertEqual(request.body["data"]?["pinned"], .bool(true))
+        XCTAssertEqual(request.body["expectedRevision"], .number(3))
+    }
+
+    func testVaultNotesRC6CreateTagAppliesSlugTransform() throws {
+        let vault = try Self.fixture("digital.modula.vault-notes-2.1.0-rc.6.frontend.json")
+        let document = try ProductUIDocument.parse(data: vault, productId: "digital.modula.vault-notes", version: "2.1.0-rc.6")
+        let action = try XCTUnwrap(document.action(id: "createTag"))
+        let fields = [JSONValue.object(["id": .string("name"), "type": .string("text")])]
+        let mutation = ProductUIMutation(
+            id: UUID().uuidString, actionId: "createTag", family: "record.create",
+            recordType: "tag", recordId: nil, expectedRevision: nil, payload: ["name": "Hello World"], queuedOffline: false
+        )
+        let request = try ProductUIRecords.prepare(
+            moduleId: "digital.modula.vault-notes", mutation: mutation, action: action, fields: fields, existing: nil
+        ).get()
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.path, "/v1/modules/digital.modula.vault-notes/records/tag")
+        XCTAssertEqual(request.body["data"]?["name"], .string("Hello World"))
+        XCTAssertEqual(request.body["data"]?["normalizedName"], .string("hello-world"))
+    }
+
+    func testVaultNotesRC6RestoreRevisionPreparesRestore() throws {
+        let vault = try Self.fixture("digital.modula.vault-notes-2.1.0-rc.6.frontend.json")
+        let document = try ProductUIDocument.parse(data: vault, productId: "digital.modula.vault-notes", version: "2.1.0-rc.6")
+        let action = try XCTUnwrap(document.action(id: "restoreRevision"))
+        let existing = ProductUIRecord(id: "n1", revision: 5, data: [:], deleted: false)
+        let mutation = ProductUIMutation(
+            id: UUID().uuidString, actionId: "restoreRevision", family: "record.restore",
+            recordType: "note", recordId: "n1", expectedRevision: 5, payload: ["sourceRevision": "3"], queuedOffline: false
+        )
+        let request = try ProductUIRecords.prepare(
+            moduleId: "digital.modula.vault-notes", mutation: mutation, action: action, fields: [], existing: existing
+        ).get()
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.path, "/v1/modules/digital.modula.vault-notes/records/note/n1/restore")
+        XCTAssertEqual(request.body["expectedRevision"], .number(5))
+        XCTAssertEqual(request.body["sourceRevision"], .number(3))
+    }
+
+    func testVaultNotesRC6MediaAndRevisionBindingsLoad() throws {
+        let vault = try Self.fixture("digital.modula.vault-notes-2.1.0-rc.6.frontend.json")
+        let document = try ProductUIDocument.parse(data: vault, productId: "digital.modula.vault-notes", version: "2.1.0-rc.6")
+        let history = ProductUIRuntime(
+            document: document,
+            session: ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.1.0-rc.6"), environment: environment),
+            initialPath: "/note/n1/history"
+        )
+        history.serverRecords["note|revisions|n1"] = [
+            ProductUIRecord(id: "2", revision: 2, data: ["changeSource": .string("update")], deleted: false)
+        ]
+        history.refresh()
+        XCTAssertEqual(history.viewState, "populated")
+        XCTAssertEqual(history.records["revisions"]?.count, 1)
+
+        let detail = ProductUIRuntime(
+            document: document,
+            session: ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.1.0-rc.6"), environment: environment),
+            initialPath: "/note/n1"
+        )
+        detail.serverRecords["note|active"] = [
+            ProductUIRecord(id: "n1", revision: 4, data: ["title": .string("T")], deleted: false)
+        ]
+        detail.serverRecords["note|media|n1"] = [
+            ProductUIRecord(id: "b1", revision: 1, data: ["assetId": .string("a1"), "filename": .string("f.pdf")], deleted: false)
+        ]
+        detail.refresh()
+        XCTAssertEqual(detail.viewState, "populated")
+        XCTAssertEqual(detail.records["noteMedia"]?.count, 1)
+        XCTAssertEqual(detail.selected["note"]?.id, "n1")
+    }
+
+    func testVaultNotesRC6FunctionInvokeDocumentsUnsupportedGap() throws {
+        let vault = try Self.fixture("digital.modula.vault-notes-2.1.0-rc.6.frontend.json")
+        let document = try ProductUIDocument.parse(data: vault, productId: "digital.modula.vault-notes", version: "2.1.0-rc.6")
+        let runtime = ProductUIRuntime(
+            document: document,
+            session: ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.1.0-rc.6"), environment: environment),
+            initialPath: "/daily"
+        )
+        runtime.perform(actionId: "createDailyNote")
+        XCTAssertEqual(runtime.lastError, "This module function is not available on this host.")
+        runtime.perform(actionId: "createFromTemplate")
+        XCTAssertEqual(runtime.lastError, "This module function is not available on this host.")
+    }
+
     private static func fixture(_ name: String) throws -> Data {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
