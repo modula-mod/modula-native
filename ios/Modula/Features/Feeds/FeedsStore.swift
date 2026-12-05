@@ -28,6 +28,14 @@ final class FeedsStore {
     private(set) var myFeedsError: String?
     private(set) var details: [String: FeedDetailState] = [:]
     private(set) var actionError: String?
+    /// Feed ids the user has explicitly unpinned. The server seeds no pins,
+    /// so the launch segments (three Home modes + Video) are client
+    /// defaults: they stay segments until the user unpins them. A re-pin
+    /// removes the id again. Persisted on device, per account (cleared on
+    /// sign-out / account switch with the rest of the store).
+    private(set) var userUnpinnedFeedIDs: Set<String> = {
+        Set(UserDefaults.standard.stringArray(forKey: "modula.native.feeds.userUnpinned.v1") ?? [])
+    }()
     var pinBusyID: String?
     var likeBusyID: String?
 
@@ -114,9 +122,12 @@ final class FeedsStore {
         do {
             if wasPinned {
                 _ = try await repository.unpin(feedID: feed.id)
+                userUnpinnedFeedIDs.insert(feed.id)
             } else {
                 _ = try await repository.pin(feedID: feed.id)
+                userUnpinnedFeedIDs.remove(feed.id)
             }
+            UserDefaults.standard.set(Array(userUnpinnedFeedIDs), forKey: "modula.native.feeds.userUnpinned.v1")
             // Pin order is the My Feeds order (design section 2.3): a newly
             // pinned feed joins the pinned block; an unpinned one drops back
             // to canonical order. Re-sort to match the server list.
@@ -166,6 +177,8 @@ final class FeedsStore {
         actionError = nil
         pinBusyID = nil
         likeBusyID = nil
+        userUnpinnedFeedIDs = []
+        UserDefaults.standard.removeObject(forKey: "modula.native.feeds.userUnpinned.v1")
         Task {
             if let repo = repository as? GreenfieldFeedsRepository {
                 await repo.clearCaches()

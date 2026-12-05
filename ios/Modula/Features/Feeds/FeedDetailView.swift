@@ -60,14 +60,6 @@ struct FeedDetailView: View {
             await app.feeds.refreshMyFeeds()
             await app.feeds.refreshFeed(feedID)
         }
-        .onChange(of: state.items) { _, items in
-            // Keep engagement consistent when returning to a post: the
-            // canonical Post Detail reads the same store.
-            app.postActions.ingest(items.compactMap { item in
-                if case .post(let post) = item.payload { return post }
-                return nil
-            })
-        }
         .overlay(alignment: .bottom) {
             if let message = app.feeds.actionError {
                 ModulaErrorBanner(message: message, identifier: "feeds.detail.banner") {
@@ -162,20 +154,42 @@ struct FeedDetailView: View {
     }
 
     private var timeline: some View {
+        FeedItemsTimeline(feedID: feedID, items: state.items)
+    }
+}
+
+/// A feed's items as rows — shared by `FeedDetailView` and Home's feed
+/// slot, so a post looks the same on Home and on a deep-linked feed
+/// screen. The detail header stays on the detail view only; Home's slot
+/// shows the rows without it.
+struct FeedItemsTimeline: View {
+    @Environment(AppEnvironment.self) private var app
+    let feedID: String
+    let items: [FeedItem]
+
+    var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
-            ForEach(state.items, id: \.stableID) { item in
+            ForEach(items, id: \.stableID) { item in
                 FeedItemRow(item: item, feedID: feedID)
                     .onAppear {
-                        if item.stableID == state.items.last?.stableID {
+                        if item.stableID == items.last?.stableID {
                             Task { await app.feeds.loadMoreFeed(feedID) }
                         }
                     }
             }
-            if state.loadState == .loadingMore {
+            if app.feeds.detailState(for: feedID).loadState == .loadingMore {
                 ProgressView()
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
             }
+        }
+        .onChange(of: items) { _, items in
+            // Keep engagement consistent when returning to a post: the
+            // canonical Post Detail reads the same store.
+            app.postActions.ingest(items.compactMap { item in
+                if case .post(let post) = item.payload { return post }
+                return nil
+            })
         }
     }
 }

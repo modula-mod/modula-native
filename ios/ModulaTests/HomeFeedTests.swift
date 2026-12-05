@@ -3,13 +3,18 @@ import XCTest
 
 final class HomeFeedTests: XCTestCase {
     func testHomeRoutesRoundTrip() {
-        XCTAssertEqual(RouteParser.parse("/home"), .home(.following))
-        XCTAssertEqual(RouteSerializer.serialize(.home(.following)), "/home/following")
-        XCTAssertEqual(RouteParser.parse("/home/for-you"), .home(.forYou))
-        XCTAssertEqual(RouteSerializer.serialize(.home(.forYou)), "/home/for-you")
-        XCTAssertEqual(RouteParser.parse("/home/modules"), .home(.modules))
-        for mode in HomeMode.allCases {
-            let route = AppRoute.home(mode)
+        // The route carries a feed id, not a mode: any feed id round-trips,
+        // and the three Home modes keep their old deep links.
+        XCTAssertEqual(RouteParser.parse("/home"), .home("following"))
+        XCTAssertEqual(RouteSerializer.serialize(.home("following")), "/home/following")
+        XCTAssertEqual(RouteParser.parse("/home/for-you"), .home("for-you"))
+        XCTAssertEqual(RouteSerializer.serialize(.home("for-you")), "/home/for-you")
+        XCTAssertEqual(RouteParser.parse("/home/modules"), .home("modules"))
+        XCTAssertEqual(RouteParser.parse("/home/video"), .home("video"))
+        XCTAssertEqual(RouteSerializer.serialize(.home("video")), "/home/video")
+        XCTAssertEqual(RouteParser.parse("/home/week-summary"), .home("week-summary"))
+        for feedID in ["following", "for-you", "modules", "video", "discover", "week-summary"] {
+            let route = AppRoute.home(feedID)
             XCTAssertEqual(RouteParser.parse(RouteSerializer.serialize(route)), route)
         }
     }
@@ -29,14 +34,62 @@ final class HomeFeedTests: XCTestCase {
     }
 
     func testHomeFeedSwitcherSegments() {
-        // Derived from HomeMode, in Home order, keyed by feed id — the
-        // switcher renders this list, it never hardcodes the three modes.
-        XCTAssertEqual(HomeFeedSegment.all.map(\.id), ["following", "for-you", "modules"])
-        XCTAssertEqual(HomeFeedSegment.all.map(\.mode), HomeMode.allCases)
-        XCTAssertEqual(HomeFeedSegment.all.map(\.title), ["Following", "For You", "Modules"])
+        // Before the feed list loads, the three Home modes, in Home order,
+        // keyed by feed id — the switcher renders this list, it never
+        // hardcodes the three modes.
+        XCTAssertEqual(HomeFeedSegment.launch.map(\.id), ["following", "for-you", "modules"])
+        XCTAssertEqual(HomeFeedSegment.launch.map(\.mode), HomeMode.allCases)
+        XCTAssertEqual(HomeFeedSegment.launch.map(\.title), ["Following", "For You", "Modules"])
         XCTAssertEqual(HomeFeedSegment(mode: .forYou).id, "for-you")
         XCTAssertEqual(HomeFeedSegment(mode: .modules).symbol, "shippingbox.fill")
-        XCTAssertEqual(Set(HomeFeedSegment.all.map(\.id)).count, 3)
+        XCTAssertEqual(Set(HomeFeedSegment.launch.map(\.id)).count, 3)
+    }
+
+    /// The server seeds no pins, so the launch segments are a client
+    /// default: the three modes + Video once the feed list confirms Video
+    /// exists. A pinned feed joins after them, in pin order; unpinning a
+    /// launch feed drops it; unpinning everything falls back to For You.
+    func testHomeFeedSegmentsFromPinnedFeeds() {
+        func feed(_ id: String, title: String, pinned: Bool) -> ModulaFeed {
+            ModulaFeed(id: id, title: title, description: "", icon: nil, kind: .algorithmic,
+                       author: "Modula", likeCount: 0, liked: false, installCount: nil,
+                       pinned: pinned, installed: true)
+        }
+        let builtIns = ["following", "for-you", "modules", "video", "discover", "week-summary"]
+            .map { feed($0, title: $0, pinned: false) }
+        XCTAssertEqual(
+            HomeFeedSegment.segments(from: builtIns, userUnpinned: []).map(\.id),
+            ["following", "for-you", "modules", "video"]
+        )
+        // Pinning Discover joins it after the launch set, in pin order.
+        var withDiscover = builtIns
+        withDiscover[4] = feed("discover", title: "discover", pinned: true)
+        XCTAssertEqual(
+            HomeFeedSegment.segments(from: withDiscover, userUnpinned: []).map(\.id),
+            ["following", "for-you", "modules", "video", "discover"]
+        )
+        // Unpinning Video drops it; the modes stay.
+        XCTAssertEqual(
+            HomeFeedSegment.segments(from: builtIns, userUnpinned: ["video"]).map(\.id),
+            ["following", "for-you", "modules"]
+        )
+        // Unpinning a mode drops that mode; the rest stay.
+        XCTAssertEqual(
+            HomeFeedSegment.segments(from: builtIns, userUnpinned: ["following"]).map(\.id),
+            ["for-you", "modules", "video"]
+        )
+        // Unpinning everything falls back to For You alone.
+        XCTAssertEqual(
+            HomeFeedSegment.segments(from: builtIns, userUnpinned: ["following", "for-you", "modules", "video"]).map(\.id),
+            ["for-you"]
+        )
+        // A pinned feed is never duplicated when it is also a launch feed.
+        var pinnedVideo = builtIns
+        pinnedVideo[3] = feed("video", title: "video", pinned: true)
+        XCTAssertEqual(
+            HomeFeedSegment.segments(from: pinnedVideo, userUnpinned: []).map(\.id),
+            ["following", "for-you", "modules", "video"]
+        )
     }
 
     func testShellQuickTabSwipeSteps() {
@@ -49,31 +102,36 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertNil(ShellQuickTab.modules.neighbour(1))
         XCTAssertNil(ShellQuickTab.following.neighbour(-1))
         XCTAssertEqual(ShellQuickTab.modules.neighbour(-1), .discover)
-        XCTAssertEqual(ShellQuickTab.current(.home(.following)), .following)
-        XCTAssertEqual(ShellQuickTab.current(.home(.forYou)), .forYou)
+        XCTAssertEqual(ShellQuickTab.current(.home("following")), .following)
+        XCTAssertEqual(ShellQuickTab.current(.home("for-you")), .forYou)
         XCTAssertEqual(ShellQuickTab.current(.discover(.trending)), .discover)
         // The strip's Modules is the Product Hub, not the Home Modules
-        // feed: on .home(.modules) the strip shows no selected thumb.
+        // feed: on .home("modules") the strip shows no selected thumb.
         XCTAssertEqual(ShellQuickTab.current(.productHub(.featured)), .modules)
-        XCTAssertNil(ShellQuickTab.current(.home(.modules)))
+        XCTAssertNil(ShellQuickTab.current(.home("modules")))
     }
 
     func testHomeFeedSegmentNeighbourSteps() {
-        // The collapsed feed pill's swipe: Following -> For You -> Modules, no wrap-around.
-        XCTAssertEqual(HomeFeedSegment(mode: .following).neighbour(1)?.mode, .forYou)
-        XCTAssertEqual(HomeFeedSegment(mode: .forYou).neighbour(1)?.mode, .modules)
-        XCTAssertNil(HomeFeedSegment(mode: .modules).neighbour(1))
-        XCTAssertNil(HomeFeedSegment(mode: .following).neighbour(-1))
-        XCTAssertEqual(HomeFeedSegment(mode: .modules).neighbour(-1)?.mode, .forYou)
-        XCTAssertEqual(HomeFeedSegment(mode: .forYou).neighbour(-1)?.mode, .following)
+        // The collapsed feed pill's swipe: Following -> For You -> Modules
+        // -> Video, no wrap-around. The list is the launch segments plus
+        // Video, as Home shows them.
+        let segments = HomeFeedSegment.launch + [HomeFeedSegment.video]
+        XCTAssertEqual(HomeFeedSegment(mode: .following).neighbour(1, in: segments)?.mode, .forYou)
+        XCTAssertEqual(HomeFeedSegment(mode: .forYou).neighbour(1, in: segments)?.mode, .modules)
+        XCTAssertEqual(HomeFeedSegment(mode: .modules).neighbour(1, in: segments)?.id, "video")
+        XCTAssertNil(HomeFeedSegment.video.neighbour(1, in: segments))
+        XCTAssertNil(HomeFeedSegment(mode: .following).neighbour(-1, in: segments))
+        XCTAssertEqual(HomeFeedSegment(mode: .modules).neighbour(-1, in: segments)?.mode, .forYou)
+        XCTAssertEqual(HomeFeedSegment(mode: .forYou).neighbour(-1, in: segments)?.mode, .following)
+        XCTAssertEqual(HomeFeedSegment.video.neighbour(-1, in: segments)?.mode, .modules)
     }
 
     func testAccessoryHasNoQuickTabsPage() {
         // The tab-bar accessory no longer duplicates the feed switch: three
         // pages (Tools / Modules / Quick), and every route opens on Tools.
         XCTAssertEqual(ShellAccessoryHost.pageTitles, ["Tools", "Modules", "Quick"])
-        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .home(.following)), 0)
-        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .home(.forYou)), 0)
+        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .home("following")), 0)
+        XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .home("for-you")), 0)
         XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .discover(.trending)), 0)
         XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .productHub(.featured)), 0)
         XCTAssertEqual(ShellAccessoryHost.defaultPage(for: .search(.root(nil))), 0)
@@ -165,12 +223,12 @@ final class HomeFeedTests: XCTestCase {
 
     @MainActor
     func testChromePolicyHome() {
-        let policy = ShellChromePolicy.policy(for: .home(.forYou))
+        let policy = ShellChromePolicy.policy(for: .home("for-you"))
         XCTAssertTrue(policy.bottomBarVisible)
         XCTAssertTrue(policy.contextRailVisible)
         XCTAssertTrue(policy.shellAccessoryVisible)
         XCTAssertFalse(policy.showsBack)
-        let config = ShellAccessoryConfiguration.configuration(for: .home(.following), activity: nil, signedIn: true)
+        let config = ShellAccessoryConfiguration.configuration(for: .home("following"), activity: nil, signedIn: true)
         XCTAssertEqual(config.title, "Tools")
         XCTAssertEqual(config.actions.map(\.id), ["feeds", "summary", "refresh"])
         XCTAssertFalse(config.showsSearch)

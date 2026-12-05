@@ -80,25 +80,79 @@ extension HomeMode {
     var requiresAuth: Bool { self == .following }
 }
 
-/// Home feed switcher segments, derived from `HomeMode` (single source).
-/// v1 is the three Home modes, in Home order, keyed by their feed ids
-/// (`following` / `for-you` / `modules` — the `HomeMode` raw values).
-/// Pinned feeds from FeedsStore join this list later; the switcher renders
-/// whatever this list holds, so no call site hardcodes the three modes.
+/// Home feed switcher segments, backed by feed ids — the segments ARE the
+/// feeds. The three Home modes are feeds with ids `following` / `for-you` /
+/// `modules` (the `HomeMode` raw values); server feeds (Video, Discover,
+/// Week Summary, community) join from `FeedsStore`. The switcher renders
+/// whatever `segments(from:userUnpinned:)` returns, so no call site
+/// hardcodes the three modes.
 struct HomeFeedSegment: Identifiable, Hashable, Sendable {
-    let mode: HomeMode
-    /// Feed id: `following`, `for-you` or `modules`.
-    var id: String { mode.rawValue }
-    var title: String { mode.heroSubtitle }
-    var symbol: String { mode.feedSymbol }
-    static let all: [HomeFeedSegment] = HomeMode.allCases.map { HomeFeedSegment(mode: $0) }
+    /// Feed id: the server feed id (`following`, `for-you`, `modules`,
+    /// `video`, `discover`, `week-summary`, …).
+    let id: String
+    let title: String
+    let symbol: String
 
-    /// Next / previous segment in Home order (no wrap-around). The collapsed
-    /// feed pill's swipe uses this, mirroring `ShellQuickTab.neighbour`.
-    func neighbour(_ step: Int) -> HomeFeedSegment? {
-        guard let index = Self.all.firstIndex(of: self) else { return nil }
+    /// The social timeline behind this segment, if it is one of the three
+    /// Home modes. Nil for server feeds (Video, Discover, …), whose items
+    /// come from `FeedsStore`.
+    var mode: HomeMode? { HomeMode(rawValue: id) }
+
+    init(id: String, title: String, symbol: String) {
+        self.id = id
+        self.title = title
+        self.symbol = symbol
+    }
+
+    init(mode: HomeMode) {
+        self.init(id: mode.rawValue, title: mode.heroSubtitle, symbol: mode.feedSymbol)
+    }
+
+    init(feed: ModulaFeed) {
+        self.init(id: feed.id, title: feed.title, symbol: feed.symbol)
+    }
+
+    /// The Video segment. Video is a server built-in (`built-ins.ts`); its
+    /// title and symbol are recorded here so the launch segments exist
+    /// before the feed list loads.
+    static let video = HomeFeedSegment(id: "video", title: "Video", symbol: "play.rectangle")
+
+    /// Segments before the feed list has loaded: the three Home modes
+    /// (built-ins, always available). Video joins once `GET /v1/feeds`
+    /// confirms it exists.
+    static let launch: [HomeFeedSegment] = HomeMode.allCases.map { HomeFeedSegment(mode: $0) }
+
+    /// Segments for the switcher, from the loaded My Feeds list.
+    ///
+    /// Launch set: the three Home modes + Video, in that order. The server
+    /// seeds no pins (a fresh account sees every built-in unpinned), so the
+    /// launch set is a client default, not server state. A feed leaves the
+    /// launch set only when the user unpins it (tracked in
+    /// `FeedsStore.userUnpinnedFeedIDs`); any other pinned feed joins after
+    /// it, in pin order. Unpinning everything falls back to For You alone,
+    /// so the bar is never empty.
+    static func segments(from feeds: [ModulaFeed], userUnpinned: Set<String>) -> [HomeFeedSegment] {
+        var result: [HomeFeedSegment] = []
+        for mode in HomeMode.allCases where !userUnpinned.contains(mode.rawValue) {
+            result.append(HomeFeedSegment(mode: mode))
+        }
+        if feeds.contains(where: { $0.id == video.id }), !userUnpinned.contains(video.id) {
+            result.append(video)
+        }
+        for feed in feeds where feed.pinned && !result.contains(where: { $0.id == feed.id }) {
+            result.append(HomeFeedSegment(feed: feed))
+        }
+        if result.isEmpty { result = [HomeFeedSegment(mode: .forYou)] }
+        return result
+    }
+
+    /// Next / previous segment in the given list (no wrap-around). The
+    /// collapsed feed pill's swipe uses this, mirroring
+    /// `ShellQuickTab.neighbour`.
+    func neighbour(_ step: Int, in segments: [HomeFeedSegment]) -> HomeFeedSegment? {
+        guard let index = segments.firstIndex(of: self) else { return nil }
         let target = index + step
-        return Self.all.indices.contains(target) ? Self.all[target] : nil
+        return segments.indices.contains(target) ? segments[target] : nil
     }
 }
 

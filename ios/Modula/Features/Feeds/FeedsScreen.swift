@@ -76,8 +76,9 @@ struct FeedsScreen: View {
 }
 
 // One My Feeds row: icon, title, description, like count, pin and like
-// controls, chevron. The row opens the feed timeline; pin and like are
-// their own buttons so they never navigate by accident.
+// controls, chevron. The row selects the feed in Home, in place — the
+// pushed detail view is only for deep links and shares now. Pin and like
+// are their own buttons so they never navigate by accident.
 struct FeedRow: View {
     @Environment(AppEnvironment.self) private var app
     let feed: ModulaFeed
@@ -85,7 +86,7 @@ struct FeedRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                app.navigation.push(.feeds(.feed(feed.id)))
+                app.navigation.replaceContext(with: .home(feed.id))
                 HapticEngine.shared.play(.navigation)
             } label: {
                 HStack(spacing: 12) {
