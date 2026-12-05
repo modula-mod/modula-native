@@ -325,7 +325,7 @@ struct CreatorStudioView: View {
             }
             Spacer(minLength: 0)
             Image(systemName: ok ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(ok ? app.appearance.liveAccent : .tertiary)
+                .foregroundStyle(ok ? app.appearance.liveAccent : Color(uiColor: .tertiaryLabel))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title): \(subtitle)")
