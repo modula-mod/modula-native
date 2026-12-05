@@ -540,6 +540,7 @@ struct PresentationView: View {
         case .createPicker: CreateActionPicker()
         case .universalShare(let payload): ModulaShareSheet(payload: payload)
         case .collectionPicker(let postID): CollectionPicker(postID: postID)
+        case .communityNoteComposer(let postID): CommunityNoteComposerView(postID: postID)
         case .draftRestore: DraftRestorePrompt(
             onContinue: {},
             onStartNew: {
@@ -613,7 +614,8 @@ extension AppPresentation {
         case .share, .universalShare,
              .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
              .activitySummary, .activityFilter,
-             .installedModules, .commandCenter, .collectionPicker, .createPicker: .form
+             .installedModules, .commandCenter, .collectionPicker, .createPicker,
+             .communityNoteComposer: .form
         // Destinations: full editors, chat, and long settings pages.
         // Exhaustive on purpose (no `default:`): a future case must get an
         // explicit sizing instead of silently falling back to `.full`.

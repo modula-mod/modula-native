@@ -47,7 +47,8 @@ final class PostStateStore {
                 // after a refresh merged into an existing post).
                 isPinned: post.isPinned,
                 poll: post.poll ?? existing.poll,
-                quoted: post.quoted ?? existing.quoted
+                quoted: post.quoted ?? existing.quoted,
+                communityNote: post.communityNote ?? existing.communityNote
             )
         } else {
             posts[post.id] = post
@@ -75,6 +76,14 @@ final class PostStateStore {
     func replaceEngagement(postID: SocialPostID, with engagement: PostEngagement) {
         guard var post = posts[postID] else { return }
         post.engagement = engagement
+        posts[postID] = post
+        bump()
+    }
+
+    /// P15: replace the shown note on a post (after rating / creating one).
+    func applyCommunityNote(postID: SocialPostID, note: CommunityNote) {
+        guard var post = posts[postID] else { return }
+        post.communityNote = note
         posts[postID] = post
         bump()
     }
