@@ -109,8 +109,11 @@ struct MolibooLivingStudioView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .sheet(item: $panel) { p in panelSheet(p).modulaSheetStyle() }
         .sheet(item: $photo) { ph in
-            Group {
-                MolibooPhotoPreview(photo: ph, characterName: descriptor?.displayName ?? "Moliboo") { photo = nil }
+            // U4-5: the photo preview is media, so it opens large through the shared
+            // sheet system (.full). The panel sheet below keeps its bespoke detents
+            // and background interaction (U4-3 decision); only this plain sheet migrates.
+            ModulaSheet(sizing: .full) {
+                MolibooPhotoPreview(photo: ph, characterName: descriptor?.displayName ?? "Moliboo", hasSubject: lastShotSubject) { photo = nil }
             }
             .modulaSheetStyle()
         }
