@@ -16,6 +16,8 @@ struct PostDetailView: View {
     @State private var showsShareSheet = false
     @State private var attachmentViewerItem: ModulaAttachment?
     @State private var confirmDelete = false
+    @State private var giftsLive = false
+    @State private var showsGiftSheet = false
     @State private var editText = ""
     @State private var moreFrame: CGRect = .zero
 
@@ -44,6 +46,7 @@ struct PostDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .task(id: postID) { await load() }
+        .task(id: post?.author?.handle) { await loadGiftState() }
         .sheet(isPresented: $showsShareSheet) {
             Group {
                 // Shared-sheet step 5.
@@ -98,6 +101,8 @@ struct PostDetailView: View {
                                     .modulaAppear()
                                 engagementSummary(resolved)
                                     .modulaAppear(delay: 0.08)
+                                giftRow(resolved)
+                                    .modulaAppear(delay: 0.12)
                                 Divider().opacity(0.45)
                             }
                         ),
@@ -309,6 +314,50 @@ struct PostDetailView: View {
         } catch {
             loadError = "This post isn't available."
             isLoading = false
+        }
+    }
+
+    /// Send-a-gift row for other people's posts. Shown only once the gift
+    /// catalogue loads — a 404 means monetisation isn't live yet, so the
+    /// row stays out of the way. Gifts go to the post's author; whether
+    /// that author has monetisation enabled is enforced by the server
+    /// when the gift is sent.
+    @ViewBuilder
+    private func giftRow(_ post: SocialPost) -> some View {
+        if !isOwn, app.auth.isSignedIn, giftsLive, let author = post.author {
+            Button {
+                showsGiftSheet = true
+                HapticEngine.shared.play(.selection)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "gift")
+                    Text("Send \(author.displayName) a gift")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("post.gift")
+            .sheet(isPresented: $showsGiftSheet) {
+                ModulaSheet(sizing: .form) {
+                    GiftPickerSheet(target: .post(postId: post.id, authorHandle: author.handle, authorDisplayName: author.displayName))
+                }
+                .modulaSheetStyle()
+            }
+        }
+    }
+
+    private func loadGiftState() async {
+        guard let handle = post?.author?.handle, !handle.isEmpty else { return }
+        do {
+            let catalogue = try await MonetisationService(client: app.client).giftCatalogue()
+            giftsLive = !catalogue.isEmpty
+        } catch {
+            giftsLive = false
         }
     }
 
