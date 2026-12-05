@@ -3,7 +3,22 @@ import Foundation
 // P4 — Broadcast channels repository. Reads are publicly readable like the
 // home feed, so they go through client.json; follow / post / react / vote
 // mutate per-account state and need a Greenfield session (authenticatedJSON).
-// See ChannelModels.swift for the assumed server contract.
+// Contract verified against sibling server PR #360 (migration 143, head
+// 4b0270ad) — see ChannelModels.swift. Key points: messages live under
+// /messages (not /posts); media is one inline object with an https URL (not
+// attachment ids); a poll is attached to a message in a second call; reacting
+// is a single POST /react with { type } or { type: null } over the shared
+// reaction set; the server returns the full updated message DTO for react.
+
+/// One media attachment for a channel message, as the server expects it:
+/// a stored https URL plus its mime type, with a duration in whole seconds
+/// for voice notes (required) and video (optional); photos carry none.
+struct ChannelMediaUpload: Hashable, Sendable {
+    let url: String
+    let mimeType: String
+    let durationSeconds: Int?
+}
+
 protocol ChannelsRepository: Sendable {
     func listChannels() async throws -> [BroadcastChannel]
     func channel(id: String) async throws -> BroadcastChannel
@@ -15,14 +30,18 @@ protocol ChannelsRepository: Sendable {
         channelID: String,
         text: String?,
         kind: ChannelPostKind,
-        mediaIDs: [String],
+        media: ChannelMediaUpload?,
         poll: ChannelPollDraft?
     ) async throws -> ChannelPost
-    func react(channelID: String, postID: String, type: String) async throws -> [ChannelReactionCount]
-    func unreact(channelID: String, postID: String) async throws -> [ChannelReactionCount]
+    /// Sets the viewer's reaction (`nil` clears it). The server toggles the
+    /// same type off and returns the full updated message, so the caller
+    /// applies the returned post's reactions as the source of truth.
+    func setReaction(channelID: String, postID: String, type: String?) async throws -> ChannelPost
     func vote(channelID: String, postID: String, optionID: String) async throws -> SocialPostPoll
-    func uploadMedia(data: Data, kind: CreationMedia.Kind, mimeType: String, filename: String) async throws -> String
-    func uploadMediaFile(url: URL, kind: CreationMedia.Kind, mimeType: String, filename: String, byteCount: Int, duration: TimeInterval?) async throws -> String
+    /// Uploads and returns the file's stored https URL (what the server
+    /// wants in `media.url`), not the attachment id.
+    func uploadMediaURL(data: Data, kind: CreationMedia.Kind, mimeType: String, filename: String) async throws -> String
+    func uploadMediaFileURL(url: URL, kind: CreationMedia.Kind, mimeType: String, filename: String, byteCount: Int, duration: TimeInterval?) async throws -> String
 }
 
 actor GreenfieldChannelsRepository: ChannelsRepository {
@@ -36,7 +55,7 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
 
     func listChannels() async throws -> [BroadcastChannel] {
         let value = try await client.json("GET", path: "/v1/channels")
-        let items = value["channels"]?.array ?? value["items"]?.array ?? value.array ?? []
+        let items = value["items"]?.array ?? value["channels"]?.array ?? value.array ?? []
         return items.compactMap(BroadcastChannel.init(json:))
     }
 
@@ -66,7 +85,7 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
             path: "/v1/channels/\(Self.pathEscaped(channelID))/follow",
             body: .object([:])
         )
-        return value["following"]?.bool ?? value["isFollowing"]?.bool ?? true
+        return value["followed"]?.bool ?? value["following"]?.bool ?? value["isFollowing"]?.bool ?? true
     }
 
     func unfollow(channelID: String) async throws -> Bool {
@@ -75,16 +94,16 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
             path: "/v1/channels/\(Self.pathEscaped(channelID))/follow",
             body: nil
         )
-        return value["following"]?.bool ?? value["isFollowing"]?.bool ?? false
+        return value["followed"]?.bool ?? value["following"]?.bool ?? value["isFollowing"]?.bool ?? false
     }
 
     func posts(channelID: String, cursor: String?) async throws -> ChannelPostsPage {
-        var path = "/v1/channels/\(Self.pathEscaped(channelID))/posts?limit=20"
+        var path = "/v1/channels/\(Self.pathEscaped(channelID))/messages?limit=20"
         if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
             path += "&cursor=\(encoded)"
         }
         let value = try await client.json("GET", path: path)
-        let items = value["posts"]?.array ?? value["items"]?.array ?? value.array ?? []
+        let items = value["items"]?.array ?? value["posts"]?.array ?? value.array ?? []
         return ChannelPostsPage(
             items: items.compactMap { ChannelPost(json: $0, channelID: channelID) },
             nextCursor: value["nextCursor"]?.string ?? value["next_cursor"]?.string
@@ -95,62 +114,71 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
         channelID: String,
         text: String?,
         kind: ChannelPostKind,
-        mediaIDs: [String],
+        media: ChannelMediaUpload?,
         poll: ChannelPollDraft?
     ) async throws -> ChannelPost {
+        // A poll rides on a text message carrying the question; the poll is
+        // attached afterwards (POST /messages/:id/poll). Text messages carry
+        // text only, media messages carry exactly one media object.
         var body: [String: JSONValue] = ["kind": .string(kind.serverValue)]
         if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["text"] = .string(text)
         }
-        if !mediaIDs.isEmpty {
-            body["mediaIds"] = .array(mediaIDs.map(JSONValue.string))
-        }
-        if let poll {
-            body["poll"] = .object([
-                "question": .string(poll.trimmedQuestion),
-                "options": .array(poll.trimmedOptions.map(JSONValue.string)),
-                "closesAt": .string(Self.isoString(poll.closesAt)),
-            ])
+        if let media {
+            var mediaObject: [String: JSONValue] = [
+                "kind": .string(kind.serverValue),
+                "url": .string(media.url),
+                "mimeType": .string(media.mimeType),
+            ]
+            if let durationSeconds = media.durationSeconds {
+                mediaObject["durationSeconds"] = .number(Double(durationSeconds))
+            }
+            body["media"] = .object(mediaObject)
         }
         let value = try await client.authenticatedJSON(
             "POST",
-            path: "/v1/channels/\(Self.pathEscaped(channelID))/posts",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages",
             body: .object(body)
         )
-        guard let post = ChannelPost(json: value["post"] ?? value, channelID: channelID) else {
+        guard var post = ChannelPost(json: value, channelID: channelID) else {
+            throw APIError.invalidResponse
+        }
+        if let poll {
+            let pollValue = try await client.authenticatedJSON(
+                "POST",
+                path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(post.id))/poll",
+                body: .object([
+                    "question": .string(poll.trimmedQuestion),
+                    "options": .array(poll.trimmedOptions.map(JSONValue.string)),
+                    "closesAt": .string(Self.isoString(poll.closesAt)),
+                ])
+            )
+            guard let attached = SocialPostPoll(json: pollValue) else {
+                throw APIError.invalidResponse
+            }
+            post.poll = attached
+            post.kind = .poll
+        }
+        return post
+    }
+
+    func setReaction(channelID: String, postID: String, type: String?) async throws -> ChannelPost {
+        let body: [String: JSONValue] = ["type": type.map(JSONValue.string) ?? .null]
+        let value = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))/react",
+            body: .object(body)
+        )
+        guard let post = ChannelPost(json: value, channelID: channelID) else {
             throw APIError.invalidResponse
         }
         return post
     }
 
-    func react(channelID: String, postID: String, type: String) async throws -> [ChannelReactionCount] {
-        let value = try await client.authenticatedJSON(
-            "PUT",
-            path: "/v1/channels/\(Self.pathEscaped(channelID))/posts/\(Self.pathEscaped(postID))/reaction",
-            body: .object(["type": .string(type)])
-        )
-        return ChannelPost.reactionCounts(
-            from: value["reactions"],
-            viewerReaction: value["viewerReaction"]?.string
-        )
-    }
-
-    func unreact(channelID: String, postID: String) async throws -> [ChannelReactionCount] {
-        let value = try await client.authenticatedJSON(
-            "DELETE",
-            path: "/v1/channels/\(Self.pathEscaped(channelID))/posts/\(Self.pathEscaped(postID))/reaction",
-            body: nil
-        )
-        return ChannelPost.reactionCounts(
-            from: value["reactions"],
-            viewerReaction: value["viewerReaction"]?.string
-        )
-    }
-
     func vote(channelID: String, postID: String, optionID: String) async throws -> SocialPostPoll {
         let value = try await client.authenticatedJSON(
             "POST",
-            path: "/v1/channels/\(Self.pathEscaped(channelID))/posts/\(Self.pathEscaped(postID))/poll/vote",
+            path: "/v1/channels/\(Self.pathEscaped(channelID))/messages/\(Self.pathEscaped(postID))/poll/vote",
             body: .object(["optionId": .string(optionID)])
         )
         let pollJSON = value["poll"] ?? value
@@ -160,7 +188,7 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
         return poll
     }
 
-    func uploadMedia(data: Data, kind: CreationMedia.Kind, mimeType: String, filename: String) async throws -> String {
+    func uploadMediaURL(data: Data, kind: CreationMedia.Kind, mimeType: String, filename: String) async throws -> String {
         let prepared = PreparedMedia(
             id: UUID().uuidString,
             kind: kind,
@@ -170,10 +198,11 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
             altText: ""
         )
         let uploaded = try await uploader.upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
-        return uploaded.remoteID
+        guard let url = uploaded.url else { throw APIError.invalidResponse }
+        return url.absoluteString
     }
 
-    func uploadMediaFile(url: URL, kind: CreationMedia.Kind, mimeType: String, filename: String, byteCount: Int, duration: TimeInterval?) async throws -> String {
+    func uploadMediaFileURL(url: URL, kind: CreationMedia.Kind, mimeType: String, filename: String, byteCount: Int, duration: TimeInterval?) async throws -> String {
         let prepared = PreparedMedia(
             id: UUID().uuidString,
             kind: kind,
@@ -189,7 +218,8 @@ actor GreenfieldChannelsRepository: ChannelsRepository {
             pageCount: nil
         )
         let uploaded = try await uploader.upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
-        return uploaded.remoteID
+        guard let url = uploaded.url else { throw APIError.invalidResponse }
+        return url.absoluteString
     }
 
     nonisolated private static func pathEscaped(_ value: String) -> String {

@@ -7,25 +7,32 @@ import Foundation
 // react and vote but cannot reply — there is deliberately no reply composer
 // anywhere in this feature.
 //
-// Server contract (assumption — the server routes are being built in parallel
-// by a sibling agent against the same FEATURES.md §12 section; nothing below
-// is verified against a live endpoint yet):
-//   GET    /v1/channels                        list (mine + followed + public)
+// Server contract — verified against sibling server PR #360 (migration 143,
+// head 4b0270ad), NOT assumed:
+//   GET    /v1/channels                        list (CursorPage { items, nextCursor, hasMore })
 //   POST   /v1/channels                        create { title, description? }
 //   GET    /v1/channels/:id                    one channel
-//   POST   /v1/channels/:id/follow            follow
-//   DELETE /v1/channels/:id/follow            unfollow
-//   GET    /v1/channels/:id/posts?limit=&cursor=
-//   POST   /v1/channels/:id/posts             { text?, kind, mediaIds?, poll? }
-//   PUT    /v1/channels/:id/posts/:postId/reaction   { type }
-//   DELETE /v1/channels/:id/posts/:postId/reaction
-//   POST   /v1/channels/:id/posts/:postId/poll/vote  { optionId }
-//   GET    /v1/channels/:id/posts/:postId/poll
+//   POST   /v1/channels/:id/follow            follow  -> { channelId, followed, followerCount }
+//   DELETE /v1/channels/:id/follow            unfollow -> same
+//   GET    /v1/channels/:id/messages?limit=&cursor=
+//   POST   /v1/channels/:id/messages         { kind: text|photo|video|voice, text?, media? }
+//   POST   /v1/channels/:id/messages/:messageId/react  { type: <shared set> | null }
+//   POST   /v1/channels/:id/messages/:messageId/poll   { question?, options, closesAt }
+//   POST   /v1/channels/:id/messages/:messageId/poll/vote  { optionId }
+//   GET    /v1/channels/:id/messages/:messageId/poll
+// A channel DTO carries followed/owned/ownerActorId/ownerHandle (no nested
+// owner object, no isFollowing/isOwner). A message DTO carries kind voice
+// (not voice_note), a single media object { kind: photo|video|voice, url,
+// mimeType, durationSeconds } (not an array, not attachment ids), a poll
+// (BroadcastChannelPollDto, viewerOptionId — not viewerVote), and reactions
+// as a summary { total, viewerReaction, byType } over the shared reaction
+// set (like, love, laugh, fire, celebrate, insightful, support, curious).
+// Polls are attached to a message in a second call — never inline in the
+// message body. Media is a stored HTTPS URL from the existing upload
+// pipeline; the server validates it syntactically only, no SSRF surface.
 // Channel polls reuse the P6 post-poll model (2–4 options, 1–25 chars each,
 // closes 5 minutes to 7 days after posting) and the native SocialPostPoll
 // decoder, so channel polls light up with the same rules as post polls.
-// Media uploads reuse the existing Greenfield media upload session; the post
-// body carries the returned attachment ids in `mediaIds`.
 // All decoding below is tolerant: unknown fields are ignored, missing counts
 // read as zero, and a channel or post that cannot be identified is skipped
 // rather than failing the whole list.
@@ -139,11 +146,18 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
         guard let id = value["id"]?.string ?? value["channelId"]?.string, !id.isEmpty else { return nil }
         let title = (value["title"]?.string ?? value["name"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
+        // Server shape (PR #360): ownerActorId + ownerHandle, no nested
+        // owner object. Legacy/alternate spellings stay as fallbacks.
         let ownerValue = value["owner"]
         let owner = ownerValue.flatMap(SocialPayloadDecoder.author)
+            ?? (value["ownerActorId"]?.string ?? value["owner_actor_id"]?.string).map {
+                let handle = value["ownerHandle"]?.string ?? $0
+                return SocialAuthor(id: $0, handle: handle, displayName: handle, avatarURL: nil)
+            }
             ?? (value["ownerId"]?.string ?? value["owner_id"]?.string).map {
                 SocialAuthor(id: $0, handle: $0, displayName: $0, avatarURL: nil)
             }
+        let isOwner = value["owned"]?.bool ?? value["isOwner"]?.bool ?? value["is_owner"]?.bool ?? value["ownedByMe"]?.bool ?? false
         self.init(
             id: id,
             title: title,
@@ -153,9 +167,9 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
             owner: owner,
             followerCount: value["followerCount"]?.int ?? value["followers"]?.int
                 ?? value["subscriberCount"]?.int ?? value["subscribers"]?.int ?? 0,
-            isFollowing: value["isFollowing"]?.bool ?? value["following"]?.bool ?? value["is_following"]?.bool ?? false,
-            isOwner: value["isOwner"]?.bool ?? value["is_owner"]?.bool ?? value["ownedByMe"]?.bool ?? false,
-            canPost: value["canPost"]?.bool ?? value["can_post"]?.bool ?? value["isOwner"]?.bool ?? false,
+            isFollowing: value["followed"]?.bool ?? value["isFollowing"]?.bool ?? value["following"]?.bool ?? value["is_following"]?.bool ?? false,
+            isOwner: isOwner,
+            canPost: value["canPost"]?.bool ?? value["can_post"]?.bool ?? isOwner,
             createdAt: SocialPayloadDecoder.decodeDate(value["createdAt"]?.string ?? value["created_at"]?.string)
         )
     }
@@ -188,47 +202,56 @@ enum ChannelPostKind: String, Hashable, Sendable {
         }
     }
 
-    /// The `kind` value sent to the server for a new post.
+    /// The `kind` value sent to the server for a new message. A poll has no
+    /// direct server kind: it rides on a text message carrying the question
+    /// and is attached afterwards (POST /messages/:id/poll).
     var serverValue: String {
         switch self {
         case .text: "text"
         case .photo: "photo"
         case .video: "video"
-        case .voiceNote: "voice_note"
-        case .poll: "poll"
+        case .voiceNote: "voice"
+        case .poll: "text"
         }
     }
 }
 
-/// One reaction type on a channel post. Glyphs are reaction content (the
-/// same as reactions on posts), not UI icons.
+/// One reaction type on a channel post. The shared GREENFIELD_REACTION_TYPES
+/// set — the same eight types (and glyphs) as CommentReactionCount on posts.
+/// Glyphs are reaction content (the same as reactions on posts), not UI icons.
 enum ChannelReaction: String, CaseIterable, Sendable {
-    case heart
-    case thumbsUp = "thumbs_up"
+    case like
+    case love
     case laugh
-    case wow
-    case sad
     case fire
+    case celebrate
+    case insightful
+    case support
+    case curious
 
     var glyph: String {
         switch self {
-        case .heart: "❤️"
-        case .thumbsUp: "👍"
+        case .like: "👍"
+        case .love: "❤️"
         case .laugh: "😂"
-        case .wow: "😮"
-        case .sad: "😢"
         case .fire: "🔥"
+        case .celebrate: "🎉"
+        case .insightful: "💡"
+        case .support: "🙌"
+        case .curious: "🤔"
         }
     }
 
     var label: String {
         switch self {
-        case .heart: "Love"
-        case .thumbsUp: "Like"
+        case .like: "Like"
+        case .love: "Love"
         case .laugh: "Laugh"
-        case .wow: "Wow"
-        case .sad: "Sad"
         case .fire: "Fire"
+        case .celebrate: "Celebrate"
+        case .insightful: "Insightful"
+        case .support: "Support"
+        case .curious: "Curious"
         }
     }
 }
@@ -244,7 +267,9 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
     let channelID: String
     let author: SocialAuthor?
     let text: String?
-    let kind: ChannelPostKind
+    /// Mutable: a message posted as text becomes kind `.poll` once its poll
+    /// is attached in the second call.
+    var kind: ChannelPostKind
     let media: [SocialPostMedia]
     var poll: SocialPostPoll?
     var reactions: [ChannelReactionCount]
@@ -301,9 +326,7 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
     init?(json value: JSONValue, channelID: String? = nil) {
         guard let id = value["id"]?.string ?? value["postId"]?.string, !id.isEmpty else { return nil }
         let resolvedChannelID = channelID ?? value["channelId"]?.string ?? value["channel_id"]?.string ?? ""
-        let media = (value["media"]?.array ?? []).enumerated().compactMap { index, item in
-            SocialPayloadDecoder.media(item, fallbackID: "\(id)-media-\(index)")
-        }
+        let media = Self.media(from: value["media"], fallbackID: id)
         let poll = value["poll"].flatMap(SocialPostPoll.init(json:))
         let kind = Self.kind(
             raw: value["kind"]?.string ?? value["type"]?.string,
@@ -312,6 +335,10 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         )
         let text = (value["text"]?.string ?? value["caption"]?.string ?? value["body"]?.string)
             .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        // Server shape: the viewer reaction lives inside the reactions
+        // summary ({ total, viewerReaction, byType }).
+        let viewerReaction = value["reactions"]?["viewerReaction"]?.string
+            ?? value["viewerReaction"]?.string ?? value["viewer_reaction"]?.string
         self.init(
             id: id,
             channelID: resolvedChannelID,
@@ -320,10 +347,39 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
             kind: kind,
             media: media,
             poll: poll,
-            reactions: Self.reactionCounts(from: value["reactions"], viewerReaction: value["viewerReaction"]?.string ?? value["viewer_reaction"]?.string),
-            viewerReaction: value["viewerReaction"]?.string ?? value["viewer_reaction"]?.string,
+            reactions: Self.reactionCounts(from: value["reactions"], viewerReaction: viewerReaction),
+            viewerReaction: viewerReaction,
             createdAt: SocialPayloadDecoder.decodeDate(value["createdAt"]?.string ?? value["created_at"]?.string)
         )
+    }
+
+    /// Server shape: a single media object { kind: photo|video|voice, url,
+    /// mimeType, durationSeconds }. Array shapes (older/alternate clients)
+    /// still decode through the shared decoder. Server kinds map to the
+    /// native media kinds the views switch on (image / video / audio).
+    private static func media(from value: JSONValue?, fallbackID: String) -> [SocialPostMedia] {
+        guard let value else { return [] }
+        if let array = value.array {
+            return array.enumerated().compactMap { index, item in
+                SocialPayloadDecoder.media(item, fallbackID: "\(fallbackID)-media-\(index)")
+            }
+        }
+        guard value["url"]?.string != nil else { return [] }
+        let kind: String
+        switch value["kind"]?.string?.lowercased() {
+        case "video": kind = "video"
+        case "voice", "audio": kind = "audio"
+        default: kind = "image"
+        }
+        return [SocialPostMedia(
+            id: "\(fallbackID)-media",
+            url: value["url"]?.string.flatMap(URL.init(string:)),
+            altText: nil,
+            kind: kind,
+            aspectRatio: nil,
+            mimeType: value["mimeType"]?.string ?? value["mime_type"]?.string,
+            duration: value["durationSeconds"]?.number ?? value["duration"]?.number
+        )]
     }
 
     private static func kind(raw: String?, hasPoll: Bool, media: [SocialPostMedia]) -> ChannelPostKind {
@@ -331,7 +387,7 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         switch raw?.lowercased() {
         case "photo", "image": return .photo
         case "video": return .video
-        case "voice_note", "voice-note", "voicenote", "audio": return .voiceNote
+        case "voice_note", "voice-note", "voicenote", "voice", "audio": return .voiceNote
         case "poll": return .poll
         case "text", nil: break
         default: break
@@ -342,9 +398,10 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         return .text
     }
 
-    /// Reactions arrive either as an array of {type, count} objects (unknown
-    /// types are kept by their raw key) or as an object keyed by type (the
-    /// six known types are read).
+    /// Reactions arrive as the server summary { total, viewerReaction,
+    /// byType: { <type>: count } }, as an array of {type, count} objects
+    /// (unknown types are kept by their raw key), or as a flat object keyed
+    /// by type (the eight known types are read).
     static func reactionCounts(from value: JSONValue?, viewerReaction: String?) -> [ChannelReactionCount] {
         guard let value else { return [] }
         if let array = value.array {
@@ -357,8 +414,9 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
                 )
             }
         }
+        let countsValue = value["byType"] ?? value
         return ChannelReaction.allCases.compactMap { reaction in
-            guard let count = value[reaction.rawValue]?.int else { return nil }
+            guard let count = countsValue[reaction.rawValue]?.int else { return nil }
             return ChannelReactionCount(type: reaction.rawValue, count: max(0, count), viewerReacted: viewerReaction == reaction.rawValue)
         }
     }
@@ -383,6 +441,7 @@ struct ChannelPollDraft: Hashable, Sendable {
 
     var isValid: Bool {
         let questionOK = !trimmedQuestion.isEmpty && trimmedQuestion.count <= 200
+        guard questionOK else { return false }
         let options = trimmedOptions
         guard options.count >= 2, options.count <= 4 else { return false }
         guard options.allSatisfy({ $0.count >= 1 && $0.count <= 25 }) else { return false }

@@ -3,9 +3,9 @@ import XCTest
 @testable import Modula
 
 // P4 — Broadcast channels. Decoding and validation rules only; no network.
-// Payload shapes follow the assumed /v1/channels contract in
-// ChannelModels.swift (the server routes are built in parallel — these tests
-// pin the client's tolerant decoding, not a live endpoint).
+// Payload shapes follow the real /v1/channels contract (sibling server PR
+// #360, migration 143) — these tests pin the client's decoding of the
+// server DTOs, not a live endpoint.
 final class ChannelsTests: XCTestCase {
     private func suite() -> UserDefaults {
         let name = "channels.tests.\(UUID().uuidString)"
@@ -15,25 +15,25 @@ final class ChannelsTests: XCTestCase {
     }
 
     private func channelValue() -> JSONValue {
+        // Server BroadcastChannelDto shape (PR #360): followed/owned plus
+        // ownerActorId/ownerHandle — no nested owner object, no isFollowing.
         .object([
             "id": .string("chan-1"),
             "title": .string("Announcements"),
             "description": .string("News from the studio."),
-            "owner": .object([
-                "id": .string("owner-1"),
-                "handle": .string("studio"),
-                "displayName": .string("Modula Studio"),
-                "avatarUrl": .string("https://example.invalid/avatar.png"),
-            ]),
+            "ownerActorId": .string("owner-1"),
+            "ownerHandle": .string("studio"),
             "followerCount": .number(42),
-            "isFollowing": .bool(true),
-            "isOwner": .bool(false),
-            "canPost": .bool(false),
+            "messageCount": .number(3),
+            "followed": .bool(true),
+            "owned": .bool(false),
             "createdAt": .string("2026-12-04T10:00:00Z"),
         ])
     }
 
     private func pollValue() -> JSONValue {
+        // Server BroadcastChannelPollDto shape (PR #360): viewerOptionId,
+        // voteCount per option (null while results are hidden).
         .object([
             "id": .string("poll-1"),
             "question": .string("Which one?"),
@@ -42,6 +42,7 @@ final class ChannelsTests: XCTestCase {
                 .object(["id": .string("b"), "text": .string("Second"), "votes": .number(1)]),
             ]),
             "closesAt": .string("2030-06-01T12:00:00Z"),
+            "viewerOptionId": .string("a"),
         ])
     }
 
@@ -85,8 +86,9 @@ final class ChannelsTests: XCTestCase {
         XCTAssertEqual(channel?.id, "chan-1")
         XCTAssertEqual(channel?.title, "Announcements")
         XCTAssertEqual(channel?.description, "News from the studio.")
+        XCTAssertEqual(channel?.owner?.id, "owner-1")
         XCTAssertEqual(channel?.owner?.handle, "studio")
-        XCTAssertEqual(channel?.owner?.displayName, "Modula Studio")
+        XCTAssertEqual(channel?.owner?.displayName, "studio")
         XCTAssertEqual(channel?.followerCount, 42)
         XCTAssertEqual(channel?.isFollowing, true)
         XCTAssertEqual(channel?.isOwner, false)
@@ -141,24 +143,49 @@ final class ChannelsTests: XCTestCase {
     }
 
     func testPostKindComesFromMediaWhenKindIsAbsent() {
+        // Server shape: media is a single object { kind, url, ... }, not an
+        // array; voice notes are kind "voice" with durationSeconds.
         let photo = ChannelPost(json: .object([
             "id": .string("p2"),
-            "media": .array([.object(["id": .string("m1"), "url": .string("https://example.invalid/p.jpg"), "kind": .string("image")])]),
+            "media": .object(["kind": .string("photo"), "url": .string("https://example.invalid/p.jpg")]),
         ]))
         XCTAssertEqual(photo?.kind, .photo)
         let audio = ChannelPost(json: .object([
             "id": .string("p3"),
-            "kind": .string("voice_note"),
-            "media": .array([.object(["id": .string("m2"), "url": .string("https://example.invalid/v.m4a"), "kind": .string("audio"), "duration": .number(12.5)])]),
+            "kind": .string("voice"),
+            "media": .object(["kind": .string("voice"), "url": .string("https://example.invalid/v.m4a"), "durationSeconds": .number(12.5)]),
         ]))
         XCTAssertEqual(audio?.kind, .voiceNote)
         XCTAssertEqual(audio?.media.first?.duration, 12.5)
+        XCTAssertEqual(audio?.media.first?.kind, "audio")
         let video = ChannelPost(json: .object([
             "id": .string("p4"),
             "kind": .string("video"),
-            "media": .array([.object(["id": .string("m3"), "url": .string("https://example.invalid/v.mp4"), "kind": .string("video")])]),
+            "media": .object(["kind": .string("video"), "url": .string("https://example.invalid/v.mp4")]),
         ]))
         XCTAssertEqual(video?.kind, .video)
+    }
+
+    func testDecodesServerMessageWithReactionsSummary() {
+        // Server BroadcastChannelMessageDto: reactions are a summary
+        // { total, viewerReaction, byType }, not an array.
+        let post = ChannelPost(json: .object([
+            "id": .string("p7"),
+            "channelId": .string("chan-1"),
+            "kind": .string("text"),
+            "text": .string("Hello channels."),
+            "reactions": .object([
+                "total": .number(7),
+                "viewerReaction": .string("love"),
+                "byType": .object(["love": .number(5), "fire": .number(2)]),
+            ]),
+        ]))
+        XCTAssertEqual(post?.viewerReaction, "love")
+        XCTAssertEqual(post?.reactionCount(for: "love"), 5)
+        XCTAssertEqual(post?.reactionCount(for: "fire"), 2)
+        XCTAssertEqual(post?.totalReactions, 7)
+        XCTAssertEqual(post?.reactions.first { $0.type == "love" }?.viewerReacted, true)
+        XCTAssertEqual(post?.reactions.first { $0.type == "fire" }?.viewerReacted, false)
     }
 
     func testPostWithPollDecodesAsPollKind() {
@@ -171,6 +198,8 @@ final class ChannelsTests: XCTestCase {
         XCTAssertEqual(post?.poll?.options.count, 2)
         XCTAssertEqual(post?.poll?.totalVotes, 4)
         XCTAssertFalse(post?.poll?.isClosed() ?? true)
+        // Server sends viewerOptionId, not viewerVote/viewerVotes.
+        XCTAssertEqual(post?.poll?.viewerVotes, ["a"])
     }
 
     func testPostWithoutIdIsSkipped() {
@@ -182,37 +211,59 @@ final class ChannelsTests: XCTestCase {
     func testReactionCountsFromArrayKeepsUnknownTypes() {
         let counts = ChannelPost.reactionCounts(
             from: .array([
-                .object(["type": .string("heart"), "count": .number(5), "viewerReacted": .bool(true)]),
+                .object(["type": .string("love"), "count": .number(5), "viewerReacted": .bool(true)]),
                 .object(["type": .string("custom"), "count": .number(2)]),
             ]),
-            viewerReaction: "heart"
+            viewerReaction: "love"
         )
-        XCTAssertEqual(counts.first { $0.type == "heart" }?.count, 5)
-        XCTAssertEqual(counts.first { $0.type == "heart" }?.viewerReacted, true)
+        XCTAssertEqual(counts.first { $0.type == "love" }?.count, 5)
+        XCTAssertEqual(counts.first { $0.type == "love" }?.viewerReacted, true)
         XCTAssertEqual(counts.first { $0.type == "custom" }?.count, 2)
     }
 
     func testReactionCountsFromObjectReadsKnownTypes() {
         let counts = ChannelPost.reactionCounts(
-            from: .object(["heart": .number(5), "fire": .number(2)]),
+            from: .object(["love": .number(5), "fire": .number(2)]),
             viewerReaction: nil
         )
-        XCTAssertEqual(counts.first { $0.type == "heart" }?.count, 5)
+        XCTAssertEqual(counts.first { $0.type == "love" }?.count, 5)
         XCTAssertEqual(counts.first { $0.type == "fire" }?.count, 2)
+    }
+
+    func testReactionCountsFromServerSummaryReadsByType() {
+        let counts = ChannelPost.reactionCounts(
+            from: .object([
+                "total": .number(7),
+                "viewerReaction": .string("love"),
+                "byType": .object(["love": .number(5), "fire": .number(2)]),
+            ]),
+            viewerReaction: "love"
+        )
+        XCTAssertEqual(counts.first { $0.type == "love" }?.count, 5)
+        XCTAssertEqual(counts.first { $0.type == "love" }?.viewerReacted, true)
+        XCTAssertEqual(counts.first { $0.type == "fire" }?.count, 2)
+        XCTAssertEqual(counts.first { $0.type == "fire" }?.viewerReacted, false)
+    }
+
+    func testReactionTypesMatchSharedServerSet() {
+        XCTAssertEqual(
+            Set(ChannelReaction.allCases.map(\.rawValue)),
+            ["like", "love", "laugh", "fire", "celebrate", "insightful", "support", "curious"]
+        )
     }
 
     func testApplyReactionTogglesOnAndOff() {
         var post = ChannelPost(
             id: "p6", channelID: "chan-1",
-            reactions: [ChannelReactionCount(type: "heart", count: 2, viewerReacted: false)]
+            reactions: [ChannelReactionCount(type: "love", count: 2, viewerReacted: false)]
         )
-        post.applyReaction("heart")
-        XCTAssertEqual(post.viewerReaction, "heart")
-        XCTAssertEqual(post.reactionCount(for: "heart"), 3)
+        post.applyReaction("love")
+        XCTAssertEqual(post.viewerReaction, "love")
+        XCTAssertEqual(post.reactionCount(for: "love"), 3)
         XCTAssertEqual(post.totalReactions, 3)
         post.applyReaction(nil)
         XCTAssertNil(post.viewerReaction)
-        XCTAssertEqual(post.reactionCount(for: "heart"), 2)
+        XCTAssertEqual(post.reactionCount(for: "love"), 2)
     }
 
     // MARK: - Poll draft validation (P6 rules)

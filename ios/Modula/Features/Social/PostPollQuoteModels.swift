@@ -102,7 +102,9 @@ struct SocialPostPoll: Hashable, Sendable {
                 if let id = entry.string ?? entry.int.map(String.init) { votes.insert(id) }
             }
         }
-        if let single = value["viewerVote"]?.string ?? value["viewer_vote"]?.string ?? (value["viewerVote"]?.int).map(String.init) { votes.insert(single) }
+        // Server shape (P6 PostPollDto and P4 BroadcastChannelPollDto): the
+        // viewer's vote arrives as a single `viewerOptionId`, not `viewerVote`.
+        if let single = value["viewerVote"]?.string ?? value["viewer_vote"]?.string ?? value["viewerOptionId"]?.string ?? (value["viewerVote"]?.int).map(String.init) { votes.insert(single) }
         let question = value["question"]?.string ?? value["title"]?.string
         self.init(
             id: value["id"]?.string ?? "poll",

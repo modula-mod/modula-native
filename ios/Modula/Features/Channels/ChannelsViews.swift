@@ -307,7 +307,9 @@ struct ChannelDetailView: View {
                     } label: {
                         Label(channel.isFollowing ? "Following" : "Follow", systemImage: channel.isFollowing ? "checkmark" : "plus")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.modulaOnPrimary)
+                    .modulaPrimaryCTA()
                     .disabled(store.followBusyID == channel.id)
                     .accessibilityIdentifier("channels.follow")
                 }
@@ -657,16 +659,20 @@ final class ChannelVoiceNotePlayer {
         if player == nil {
             let player = AVPlayer(url: url)
             self.player = player
+            // End-of-playback is detected in the periodic observer below, not
+            // via a NotificationCenter observer: the observer token would
+            // otherwise live in the notification centre for the process life
+            // (one registration per player, never removed).
             timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
-                Task { @MainActor in self?.elapsed = time.seconds }
-            }
-            NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main
-            ) { [weak self] _ in
                 Task { @MainActor in
-                    self?.isPlaying = false
-                    self?.elapsed = 0
-                    self?.player?.seek(to: .zero)
+                    guard let self else { return }
+                    self.elapsed = time.seconds
+                    if let duration = self.player?.currentItem?.duration.seconds,
+                       duration.isFinite, duration > 0, time.seconds >= duration {
+                        self.isPlaying = false
+                        self.elapsed = 0
+                        self.player?.seek(to: .zero)
+                    }
                 }
             }
         }
@@ -901,12 +907,12 @@ struct ChannelComposerSheet: View {
     var body: some View {
         Form {
             Section("Announce to \(channel.title)") {
-                Picker("Post type", selection: $kind) {
-                    ForEach([ChannelPostKind.text, .photo, .video, .voiceNote, .poll], id: \.self) { item in
-                        Label(item.title, systemImage: item.symbol).tag(item)
-                    }
-                }
-                .pickerStyle(.segmented)
+                ModulaSegmentedControl(
+                    "Post type", selection: $kind,
+                    options: [ChannelPostKind.text, .photo, .video, .voiceNote, .poll],
+                    symbol: { $0.symbol },
+                    title: { $0.title }
+                )
                 .accessibilityIdentifier("channels.composer.kind")
                 TextEditor(text: $text)
                     .frame(minHeight: 90)
@@ -974,13 +980,15 @@ struct ChannelComposerSheet: View {
                     pollDraft.options.append("")
                 }
             }
-            Picker("Closes in", selection: $pollDuration) {
-                Text("1 hour").tag(TimeInterval(60 * 60))
-                Text("1 day").tag(TimeInterval(24 * 60 * 60))
-                Text("3 days").tag(TimeInterval(3 * 24 * 60 * 60))
-                Text("7 days").tag(TimeInterval(7 * 24 * 60 * 60))
-            }
-            .pickerStyle(.segmented)
+            ModulaSegmentedControl(
+                "Closes in", selection: $pollDuration,
+                segments: [
+                    (60 * 60, "1 hour"),
+                    (24 * 60 * 60, "1 day"),
+                    (3 * 24 * 60 * 60, "3 days"),
+                    (7 * 24 * 60 * 60, "7 days"),
+                ]
+            )
             Text("2–4 options, 25 characters each. Followers can change their vote until the poll closes.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -1075,7 +1083,9 @@ struct ChannelComposerSheet: View {
             }
             let filename = kind == .image ? "channel-photo.jpg" : "channel-video.mp4"
             let mimeType = kind == .image ? "image/jpeg" : "video/mp4"
-            attachments.append(ChannelComposerAttachment(data: data, kind: kind, mimeType: mimeType, filename: filename))
+            // One media object per announcement (the server model): a new
+            // pick replaces the previous one rather than accumulating.
+            attachments = [ChannelComposerAttachment(data: data, kind: kind, mimeType: mimeType, filename: filename)]
         } catch {
             postError = "Could not read that file. Try another one."
         }
@@ -1086,21 +1096,22 @@ struct ChannelComposerSheet: View {
         isPosting = true
         defer { isPosting = false }
         do {
-            var mediaIDs: [String] = []
-            for attachment in attachments {
-                let remoteID = try await store.uploadMedia(
+            var media: ChannelMediaUpload?
+            if let attachment = attachments.first {
+                let url = try await store.uploadMediaURL(
                     data: attachment.data, kind: attachment.kind,
                     mimeType: attachment.mimeType, filename: attachment.filename
                 )
-                mediaIDs.append(remoteID)
+                media = ChannelMediaUpload(url: url, mimeType: attachment.mimeType, durationSeconds: nil)
             }
             if let voiceURL = recorder.recordingURL, kind == .voiceNote {
                 let byteCount = (try? FileManager.default.attributesOfItem(atPath: voiceURL.path)[.size] as? Int) ?? 0
-                let remoteID = try await store.uploadMediaFile(
+                let url = try await store.uploadMediaFileURL(
                     url: voiceURL, kind: .audio, mimeType: "audio/mp4",
                     filename: "voice-note.m4a", byteCount: byteCount, duration: recorder.elapsed
                 )
-                mediaIDs.append(remoteID)
+                // Voice notes require a whole-second duration of at least 1.
+                media = ChannelMediaUpload(url: url, mimeType: "audio/mp4", durationSeconds: max(1, Int(recorder.elapsed.rounded())))
             }
             var poll: ChannelPollDraft?
             if kind == .poll {
@@ -1113,7 +1124,7 @@ struct ChannelComposerSheet: View {
                 channelID: channel.id,
                 text: trimmed.isEmpty ? nil : trimmed,
                 kind: kind,
-                mediaIDs: mediaIDs,
+                media: media,
                 poll: poll
             )
             if posted != nil {

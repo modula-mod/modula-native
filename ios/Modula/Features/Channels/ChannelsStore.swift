@@ -142,11 +142,14 @@ final class ChannelsStore {
         }
         if var detail = detailChannels[channelID] {
             detail.isFollowing = following
-            detailChannels[channelID] = detail
             if let index = channels.firstIndex(where: { $0.id == channelID }) {
                 detail.followerCount = channels[index].followerCount
-                detailChannels[channelID] = detail
+            } else {
+                // The detail can be open without the channel being in the
+                // list (deep link): still move its count, don't leave it stale.
+                detail.followerCount = max(0, detail.followerCount + (following ? 1 : -1))
             }
+            detailChannels[channelID] = detail
         }
     }
 
@@ -168,12 +171,12 @@ final class ChannelsStore {
         channelID: String,
         text: String?,
         kind: ChannelPostKind,
-        mediaIDs: [String],
+        media: ChannelMediaUpload?,
         poll: ChannelPollDraft?
     ) async -> ChannelPost? {
         do {
             let post = try await repository.postAnnouncement(
-                channelID: channelID, text: text, kind: kind, mediaIDs: mediaIDs, poll: poll
+                channelID: channelID, text: text, kind: kind, media: media, poll: poll
             )
             var state = postsState(for: channelID)
             state.posts.insert(post, at: 0)
@@ -193,22 +196,20 @@ final class ChannelsStore {
         guard let index = state.posts.firstIndex(where: { $0.id == postID }) else { return }
         let previous = state.posts[index]
         var optimistic = previous
-        optimistic.applyReaction(previous.viewerReaction == type ? nil : type)
+        let newType = previous.viewerReaction == type ? nil : type
+        optimistic.applyReaction(newType)
         state.posts[index] = optimistic
         postsByChannel[channelID] = state
         do {
-            let counts: [ChannelReactionCount]
-            if previous.viewerReaction == type {
-                counts = try await repository.unreact(channelID: channelID, postID: postID)
-            } else {
-                counts = try await repository.react(channelID: channelID, postID: postID, type: type)
-            }
+            // The server is the source of truth: it toggles the same type
+            // off and returns the full updated message — apply its counts
+            // even when they are empty (zero reactions is a real state, not
+            // a reason to keep the optimistic guess).
+            let updated = try await repository.setReaction(channelID: channelID, postID: postID, type: newType)
             var state = postsState(for: channelID)
             guard let index = state.posts.firstIndex(where: { $0.id == postID }) else { return }
-            if !counts.isEmpty {
-                state.posts[index].reactions = counts
-                state.posts[index].viewerReaction = previous.viewerReaction == type ? nil : type
-            }
+            state.posts[index].reactions = updated.reactions
+            state.posts[index].viewerReaction = updated.viewerReaction
             postsByChannel[channelID] = state
         } catch {
             var state = postsState(for: channelID)
@@ -248,12 +249,12 @@ final class ChannelsStore {
         }
     }
 
-    func uploadMedia(data: Data, kind: CreationMedia.Kind, mimeType: String, filename: String) async throws -> String {
-        try await repository.uploadMedia(data: data, kind: kind, mimeType: mimeType, filename: filename)
+    func uploadMediaURL(data: Data, kind: CreationMedia.Kind, mimeType: String, filename: String) async throws -> String {
+        try await repository.uploadMediaURL(data: data, kind: kind, mimeType: mimeType, filename: filename)
     }
 
-    func uploadMediaFile(url: URL, kind: CreationMedia.Kind, mimeType: String, filename: String, byteCount: Int, duration: TimeInterval?) async throws -> String {
-        try await repository.uploadMediaFile(url: url, kind: kind, mimeType: mimeType, filename: filename, byteCount: byteCount, duration: duration)
+    func uploadMediaFileURL(url: URL, kind: CreationMedia.Kind, mimeType: String, filename: String, byteCount: Int, duration: TimeInterval?) async throws -> String {
+        try await repository.uploadMediaFileURL(url: url, kind: kind, mimeType: mimeType, filename: filename, byteCount: byteCount, duration: duration)
     }
 
     func clearActionError() {
