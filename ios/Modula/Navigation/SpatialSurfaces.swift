@@ -300,6 +300,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
 struct SpatialSheetBackground<S: Shape>: View {
     let shape: S
     var opaque: Bool
+    /// Canvas tint over the glass. The Modules dock passes a lighter tint so the
+    /// home shows through the blur like the bottom bar; the profile sheet keeps
+    /// the default.
+    var canvasOpacity: CGFloat = 0.94
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
 
@@ -309,7 +313,7 @@ struct SpatialSheetBackground<S: Shape>: View {
             if opaque {
                 shape.fill(canvas)
             } else {
-                shape.fill(canvas.opacity(0.94)).modulaGlass(in: shape, interactive: false)
+                shape.fill(canvas.opacity(canvasOpacity)).modulaGlass(in: shape, interactive: false)
             }
         }
         .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
@@ -396,7 +400,7 @@ private struct SpatialDockLayer: View {
                 }
                 .frame(height: max(height, 1), alignment: .top)
                 .frame(maxWidth: horizontalSizeClass == .regular ? 600 : .infinity)
-                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
+                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency, canvasOpacity: 0.5) }
                 .clipShape(shape)
                 .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, y: -4)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom))
