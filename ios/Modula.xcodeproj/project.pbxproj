@@ -499,6 +499,8 @@
 		53680A38BB8EBF86D6D3B24A /* Round25Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3691CD8353680A38BB8EBF86 /* Round25Tests.swift */; };
 		E40100000000000000000001 /* PostModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000001 /* PostModels.swift */; };
 		B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */; };
+		754A61666EA3FC4B30667366 /* CommunityNotesModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 163AF744ABBA55C21D692FD9 /* CommunityNotesModels.swift */; };
+		F784CC4E77E26FB944F7642D /* CommunityNotesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 967A9DAFB0642E7BC1DC64C6 /* CommunityNotesViews.swift */; };
 		F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */ = {isa = PBXBuildFile; fileRef = CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */; };
 		E20EAE466924B2AA81F2A0BF /* PostPollQuoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */; };
 		E40100000000000000000002 /* PostComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000002 /* PostComponents.swift */; };
@@ -678,6 +680,7 @@
 		2CC9F912C03E2C5D13014849 /* Round12Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2406CEF2CC9F912C03E2C5D /* Round12Tests.swift */; };
 		F9B8FBEA52BF017096D27859 /* Round13Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71F40E35F9B8FBEA52BF0170 /* Round13Tests.swift */; };
 		E181D2F76109BFD4CF391A0A /* Round11Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */; };
+		4A2E5CBF54275EBE24B6A623 /* P15CommunityNotesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 170E5AD0C61E0D35DA63A510 /* P15CommunityNotesTests.swift */; };
 		14BC7A7128DE3D7DB8DFC045 /* Round14Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */; };
 		AA5E0D1000000000000000B1 /* AuthPendingSignupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */; };
 		V50100000000000000000003 /* ModuleVersionSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = V40100000000000000000003 /* ModuleVersionSwitchTests.swift */; };
@@ -1228,6 +1231,8 @@
 		F73D091503199E947761FF17 /* Round34Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round34Tests.swift; path = Round34Tests.swift; sourceTree = "<group>"; };
 		E30100000000000000000001 /* PostModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostModels.swift; path = Features/Social/PostModels.swift; sourceTree = "<group>"; };
 		EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostPollQuoteViews.swift; path = Features/Social/PostPollQuoteViews.swift; sourceTree = "<group>"; };
+		163AF744ABBA55C21D692FD9 /* CommunityNotesModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityNotesModels.swift; path = Features/Social/CommunityNotesModels.swift; sourceTree = "<group>"; };
+		967A9DAFB0642E7BC1DC64C6 /* CommunityNotesViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityNotesViews.swift; path = Features/Social/CommunityNotesViews.swift; sourceTree = "<group>"; };
 		CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedScrollPerf.swift; path = Features/Social/FeedScrollPerf.swift; sourceTree = "<group>"; };
 		3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostPollQuoteModels.swift; path = Features/Social/PostPollQuoteModels.swift; sourceTree = "<group>"; };
 		E30100000000000000000002 /* PostComponents.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostComponents.swift; path = Features/Social/PostComponents.swift; sourceTree = "<group>"; };
@@ -1426,6 +1431,7 @@
 		C2406CEF2CC9F912C03E2C5D /* Round12Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round12Tests.swift; path = Round12Tests.swift; sourceTree = "<group>"; };
 		71F40E35F9B8FBEA52BF0170 /* Round13Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round13Tests.swift; path = Round13Tests.swift; sourceTree = "<group>"; };
 		4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round11Tests.swift; path = Round11Tests.swift; sourceTree = "<group>"; };
+		170E5AD0C61E0D35DA63A510 /* P15CommunityNotesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = P15CommunityNotesTests.swift; path = P15CommunityNotesTests.swift; sourceTree = "<group>"; };
 		A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round14Tests.swift; path = Round14Tests.swift; sourceTree = "<group>"; };
 		AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AuthPendingSignupTests.swift; sourceTree = "<group>"; };
 		V40100000000000000000003 /* ModuleVersionSwitchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModuleVersionSwitchTests.swift; sourceTree = "<group>"; };
@@ -1621,6 +1627,7 @@
 				C2406CEF2CC9F912C03E2C5D /* Round12Tests.swift */,
 				71F40E35F9B8FBEA52BF0170 /* Round13Tests.swift */,
 				4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */,
+				170E5AD0C61E0D35DA63A510 /* P15CommunityNotesTests.swift */,
 				A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */,
 				AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */,
 				CA1100000000000000000100 /* CallTests.swift */,
@@ -1792,6 +1799,8 @@
 				6B9D88BE49112050A49FC6F9 /* BoardWallpaperPicker.swift */,
 				E30100000000000000000001 /* PostModels.swift */,
 				EA2C4B14B9DF7743DA6D57B9 /* PostPollQuoteViews.swift */,
+				163AF744ABBA55C21D692FD9 /* CommunityNotesModels.swift */,
+				967A9DAFB0642E7BC1DC64C6 /* CommunityNotesViews.swift */,
 				CED65C13F69DDC5B5BC1A820 /* FeedScrollPerf.swift */,
 				3E4AF144E20EAE466924B2AA /* PostPollQuoteModels.swift */,
 				E30100000000000000000002 /* PostComponents.swift */,
@@ -2743,6 +2752,7 @@
 				2CC9F912C03E2C5D13014849 /* Round12Tests.swift in Sources */,
 				F9B8FBEA52BF017096D27859 /* Round13Tests.swift in Sources */,
 				E181D2F76109BFD4CF391A0A /* Round11Tests.swift in Sources */,
+				4A2E5CBF54275EBE24B6A623 /* P15CommunityNotesTests.swift in Sources */,
 				14BC7A7128DE3D7DB8DFC045 /* Round14Tests.swift in Sources */,
 				AA5E0D1000000000000000B1 /* AuthPendingSignupTests.swift in Sources */,
 				CA1200000000000000000100 /* CallTests.swift in Sources */,
@@ -2840,6 +2850,8 @@
 				49112050A49FC6F9FE0FE222 /* BoardWallpaperPicker.swift in Sources */,
 				E40100000000000000000001 /* PostModels.swift in Sources */,
 				B9DF7743DA6D57B9DF19FD2D /* PostPollQuoteViews.swift in Sources */,
+				754A61666EA3FC4B30667366 /* CommunityNotesModels.swift in Sources */,
+				F784CC4E77E26FB944F7642D /* CommunityNotesViews.swift in Sources */,
 				F69DDC5B5BC1A82020A08354 /* FeedScrollPerf.swift in Sources */,
 				E20EAE466924B2AA81F2A0BF /* PostPollQuoteModels.swift in Sources */,
 				E40100000000000000000002 /* PostComponents.swift in Sources */,
