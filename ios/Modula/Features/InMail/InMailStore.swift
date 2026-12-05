@@ -30,8 +30,9 @@ final class InMailStore {
 
     /// Pinned thread IDs, stored on this device only
     /// (`inmail.pinnedThreadIDs` in UserDefaults). There is no server pin
-    /// route for In-Mail — chat has a `pinned_at` member column and a
-    /// `chatPins` capability but no route that sets it either — so pins do
+    /// route for In-Mail — chat has a `pinned_at` member column, a
+    /// `chatPins` capability and a pin route (`POST /v1/conversations/:id/pin`),
+    /// but that route is chat-scoped and 404s for In-Mail — so pins do
     /// not sync yet; a server pin route is the follow-up. A pinned thread
     /// stays in a fixed section at the top of the inbox until unpinned.
     private static let pinnedThreadIDsKey = "inmail.pinnedThreadIDs"
