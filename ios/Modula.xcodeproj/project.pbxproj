@@ -31,6 +31,11 @@
 		87FB5D4511AF4A7D9FCA8B8E /* PDFReaderV2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 259E9F3382BC4EA5811690EC /* PDFReaderV2Tests.swift */; };
 		5446F9A7CFA04E0D940811DD /* PDFImmersiveReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAA5B12DBD0541F38FC76EC2 /* PDFImmersiveReader.swift */; };
 		7ED9D8977FD243F1A81DFEED /* PDFReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BB21356FB1D4171B5159E7E /* PDFReading.swift */; };
+		F12A00000000000000000002 /* SocialArticle.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000001 /* SocialArticle.swift */; };
+		F12A00000000000000000004 /* ArticleReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000003 /* ArticleReaderView.swift */; };
+		F12A00000000000000000006 /* ArticleCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000005 /* ArticleCard.swift */; };
+		F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000007 /* ArticleEditorStore.swift */; };
+		F12A0000000000000000000A /* ArticleEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12A00000000000000000009 /* ArticleEditorView.swift */; };
 		838D878E1CDE4F0798B71159 /* PDFInlinePostUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2D02 /* SidebarSwipeFreezeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */; };
 		5EE15A11C0DE4A7E8B1A2C02 /* ReelsTapUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */; };
@@ -774,6 +779,11 @@
 		259E9F3382BC4EA5811690EC /* PDFReaderV2Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFReaderV2Tests.swift; sourceTree = "<group>"; };
 		DAA5B12DBD0541F38FC76EC2 /* PDFImmersiveReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFImmersiveReader.swift; path = Features/Social/PDFImmersiveReader.swift; sourceTree = "<group>"; };
 		7BB21356FB1D4171B5159E7E /* PDFReading.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PDFReading.swift; path = Features/Social/PDFReading.swift; sourceTree = "<group>"; };
+		F12A00000000000000000001 /* SocialArticle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SocialArticle.swift; path = Features/Social/SocialArticle.swift; sourceTree = "<group>"; };
+		F12A00000000000000000003 /* ArticleReaderView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleReaderView.swift; path = Features/Social/ArticleReaderView.swift; sourceTree = "<group>"; };
+		F12A00000000000000000005 /* ArticleCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleCard.swift; path = Features/Social/ArticleCard.swift; sourceTree = "<group>"; };
+		F12A00000000000000000007 /* ArticleEditorStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorStore.swift; path = Features/Creation/Composer/ArticleEditorStore.swift; sourceTree = "<group>"; };
+		F12A00000000000000000009 /* ArticleEditorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ArticleEditorView.swift; path = Features/Creation/Composer/ArticleEditorView.swift; sourceTree = "<group>"; };
 		B02FB311CBAA4285B556D18C /* PDFInlinePostUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PDFInlinePostUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2D01 /* SidebarSwipeFreezeUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SidebarSwipeFreezeUITests.swift; sourceTree = "<group>"; };
 		5EE15A11C0DE4A7E8B1A2C01 /* ReelsTapUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReelsTapUITests.swift; sourceTree = "<group>"; };
@@ -1767,6 +1777,11 @@
 				C60B54CD0D8A4495985F84DD /* PDFInlineCarousel.swift */,
 				DAA5B12DBD0541F38FC76EC2 /* PDFImmersiveReader.swift */,
 				7BB21356FB1D4171B5159E7E /* PDFReading.swift */,
+				F12A00000000000000000001 /* SocialArticle.swift */,
+				F12A00000000000000000003 /* ArticleReaderView.swift */,
+				F12A00000000000000000005 /* ArticleCard.swift */,
+				F12A00000000000000000007 /* ArticleEditorStore.swift */,
+				F12A00000000000000000009 /* ArticleEditorView.swift */,
 				A03100000000000000000006 /* ContentPostCatalogView.swift */,
 				084039C8EE9493F07C7F4946 /* AppEnvironment.swift */,
 				B8D0072715530545613031A3 /* ModulaApp.swift */,
@@ -2785,6 +2800,11 @@
 				498A2A6A47D9466587CF839C /* PDFInlineCarousel.swift in Sources */,
 				5446F9A7CFA04E0D940811DD /* PDFImmersiveReader.swift in Sources */,
 				7ED9D8977FD243F1A81DFEED /* PDFReading.swift in Sources */,
+				F12A00000000000000000002 /* SocialArticle.swift in Sources */,
+				F12A00000000000000000004 /* ArticleReaderView.swift in Sources */,
+				F12A00000000000000000006 /* ArticleCard.swift in Sources */,
+				F12A00000000000000000008 /* ArticleEditorStore.swift in Sources */,
+				F12A0000000000000000000A /* ArticleEditorView.swift in Sources */,
 				A03200000000000000000006 /* ContentPostCatalogView.swift in Sources */,
 				C5321327FFFE3ADE609BB112 /* AppEnvironment.swift in Sources */,
 				A50100000000000000000001 /* AppLaunchState.swift in Sources */,

@@ -174,6 +174,8 @@ struct ImmersivePostCard: View {
     @State private var linkBox = ModulaFrameBox()
     @State private var barSize: CGSize = .zero
     @State private var bursts: [ReactionBurst] = []
+    /// P12: the article reader for this card's post, when it carries one.
+    @State private var articleReader: SocialPost? = nil
 
     private var radius: CGFloat { isDetail ? 0 : 24 }
     private var space: String { "immersive.\(post.id)" }
@@ -198,6 +200,11 @@ struct ImmersivePostCard: View {
             .allowsHitTesting(false)
         }
         .zIndex(showsReactions || !bursts.isEmpty ? 5 : 0)
+        .fullScreenCover(item: $articleReader) { post in
+            if let article = post.article {
+                ArticleReaderView(post: post, article: article)
+            }
+        }
         .padding(.vertical, ModulaSpacing.xxs)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { linkBox.frame = $0 }
         // Tap tracker (see PostCard): the touch-down point lets a link tap morph
@@ -1157,7 +1164,12 @@ struct ImmersivePostCard: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-                if post.text?.isEmpty == false {
+                if post.article != nil {
+                    // P12: long-form posts render as an article card that opens the reader.
+                    ArticleCard(post: post) { articleReader = post }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                } else if post.text?.isEmpty == false {
                     PostBody(post: post)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)
