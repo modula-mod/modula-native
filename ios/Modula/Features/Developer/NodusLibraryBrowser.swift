@@ -28,7 +28,7 @@ enum NodusLibraryScope: String, CaseIterable, Identifiable {
         switch self {
         case .all: "Chats"
         case .important: "Important"
-        case .favorites: "Favorites"
+        case .favorites: "Favourites"
         case .archived: "Archive"
         }
     }
@@ -143,7 +143,7 @@ struct NodusLibraryBrowser: View {
         Section {
             ModulaSegmentedControl("Library", selection: $scope, options: NodusLibraryScope.allCases) { $0.title }
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-            Text("Swipe sideways to move between Chats, Important, Favorites, and Archive.")
+            Text("Swipe sideways to move between Chats, Important, Favourites, and Archive.")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -314,7 +314,7 @@ struct NodusLibraryBrowser: View {
                 Task { await model.setImportant(conversation, important: placement?.important != true) }
             }
             .tint(.red)
-            Button(placement?.favorite == true ? "Unfavorite" : "Favorite", systemImage: "star") {
+            Button(placement?.favorite == true ? "Unfavourite" : "Favourite", systemImage: "star") {
                 Task { await model.setFavorite(conversation, favorite: placement?.favorite != true) }
             }
             .tint(.yellow)
@@ -350,7 +350,7 @@ struct NodusLibraryBrowser: View {
                 Button(placement?.important == true ? "Unmark Important" : "Mark Important", systemImage: "flag") {
                     Task { await model.setImportant(conversation, important: placement?.important != true) }
                 }
-                Button(placement?.favorite == true ? "Unfavorite" : "Favorite", systemImage: "star") {
+                Button(placement?.favorite == true ? "Unfavourite" : "Favourite", systemImage: "star") {
                     Task { await model.setFavorite(conversation, favorite: placement?.favorite != true) }
                 }
                 Button(placement?.archived == true ? "Restore" : "Archive", systemImage: "archivebox") {
