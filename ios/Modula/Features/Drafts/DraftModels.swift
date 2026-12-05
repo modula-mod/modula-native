@@ -44,6 +44,8 @@ struct GreenfieldPostDraft: Codable, Equatable, Hashable, Sendable, Identifiable
     var publishToATProto: Bool
     var state: String
     var publishedPostID: String?
+    /// P13: when the server draft is a scheduled post, when it goes out.
+    var scheduledAt: Date? = nil
     var version: Int
     var createdAt: Date
     var updatedAt: Date
@@ -88,6 +90,10 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
     var serverVersion: Int?
     var serverUpdatedAt: Date?
     var publishedPostID: String?
+    /// P13: the time this draft is scheduled for, if the user set one. It rides
+    /// with the draft (local + server sync) so the schedule intent is not lost
+    /// when the draft moves devices.
+    var scheduledAt: Date? = nil
     var syncState: DraftSyncState
     var syncConflict: DraftSyncConflict?
 
@@ -117,6 +123,7 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         serverVersion: Int? = nil,
         serverUpdatedAt: Date? = nil,
         publishedPostID: String? = nil,
+        scheduledAt: Date? = nil,
         syncState: DraftSyncState = .localOnly,
         syncConflict: DraftSyncConflict? = nil
     ) {
@@ -145,6 +152,7 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         self.serverVersion = serverVersion
         self.serverUpdatedAt = serverUpdatedAt
         self.publishedPostID = publishedPostID
+        self.scheduledAt = scheduledAt
         self.syncState = syncState
         self.syncConflict = syncConflict
     }
@@ -176,6 +184,7 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
         serverVersion = try c.decodeIfPresent(Int.self, forKey: .serverVersion)
         serverUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .serverUpdatedAt)
         publishedPostID = try c.decodeIfPresent(String.self, forKey: .publishedPostID)
+        scheduledAt = try c.decodeIfPresent(Date.self, forKey: .scheduledAt)
         syncState = try c.decodeIfPresent(DraftSyncState.self, forKey: .syncState) ?? .localOnly
         syncConflict = try c.decodeIfPresent(DraftSyncConflict.self, forKey: .syncConflict)
     }
@@ -226,6 +235,7 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
             accessibility: accessibility,
             state: CreationState(rawValue: state) ?? .editing,
             lastEdited: lastEdited,
+            scheduledAt: scheduledAt,
             idempotencyKey: idempotencyKey,
             publishError: nil,
             originPath: originPath
@@ -251,7 +261,8 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
             lastEdited: draft.lastEdited,
             state: draft.state.rawValue,
             idempotencyKey: draft.idempotencyKey,
-            originPath: draft.originPath
+            originPath: draft.originPath,
+            scheduledAt: draft.scheduledAt
         )
     }
 }

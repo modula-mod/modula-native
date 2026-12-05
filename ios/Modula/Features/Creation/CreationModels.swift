@@ -242,6 +242,10 @@ struct CreationDraft: Identifiable, Codable, Equatable, Hashable, Sendable {
     var accessibility: MediaAccessibilityMetadata
     var state: CreationState
     var lastEdited: Date
+    /// P13: when set, publishing schedules the post for this time instead of posting
+    /// immediately. Nil means post now. Persisted with the draft so a scheduled
+    /// draft survives the app closing before it is scheduled.
+    var scheduledAt: Date? = nil
     var idempotencyKey: String
     var publishError: String?
     var originPath: String?
@@ -323,6 +327,12 @@ enum CreationValidation: Equatable, Sendable {
     case pollMissingQuestion
     case missingAccount
     case offlinePublishDisabled
+    /// P13: the scheduled time is less than 5 minutes from now.
+    case scheduledTooSoon
+    /// P13: the scheduled time is more than 30 days from now.
+    case scheduledTooFar
+    /// P13: scheduling is off on this build (server P13 not deployed yet).
+    case schedulingUnavailable
 
     var accessibilityHint: String {
         switch self {
@@ -335,6 +345,9 @@ enum CreationValidation: Equatable, Sendable {
         case .pollMissingQuestion: "Add a poll question."
         case .missingAccount: "Sign in to publish."
         case .offlinePublishDisabled: "Publishing needs a connection. Your draft is safe."
+        case .scheduledTooSoon: "Choose a time at least 5 minutes from now."
+        case .scheduledTooFar: "Schedule up to 30 days ahead."
+        case .schedulingUnavailable: "Scheduling isn’t available yet. Your draft is safe."
         }
     }
 }
@@ -373,7 +386,41 @@ enum CreationValidator {
             }
         }
         if !draft.hasContent { return .empty }
+        // P13: a scheduled post must be at least 5 minutes out and at most 30 days out.
+        // The window is checked here (not only in the picker) so a stale draft restored
+        // after its time passed cannot be scheduled in the past.
+        if let scheduledAt = draft.scheduledAt {
+            if !capabilities.scheduledPublish { return .schedulingUnavailable }
+            if scheduledAt < Date().addingTimeInterval(PostSchedulePolicy.minimumLeadSeconds) {
+                return .scheduledTooSoon
+            }
+            if scheduledAt > Date().addingTimeInterval(PostSchedulePolicy.maximumLeadSeconds) {
+                return .scheduledTooFar
+            }
+        }
         return nil
+    }
+}
+
+/// P13 scheduling window, shared by the validator, the picker and the edit policy's
+/// sibling rules. X/Threads parity: a post must be scheduled at least a few minutes
+/// out (the worker needs time to pick it up) and not absurdly far ahead.
+enum PostSchedulePolicy {
+    /// A scheduled time must be at least this far in the future.
+    static let minimumLeadSeconds: TimeInterval = 5 * 60
+    /// A scheduled time must be no further out than this.
+    static let maximumLeadSeconds: TimeInterval = 30 * 24 * 3_600
+
+    static func earliest(now: Date = Date()) -> Date {
+        now.addingTimeInterval(minimumLeadSeconds)
+    }
+
+    static func latest(now: Date = Date()) -> Date {
+        now.addingTimeInterval(maximumLeadSeconds)
+    }
+
+    static func isValid(_ date: Date, now: Date = Date()) -> Bool {
+        date >= earliest(now: now) && date <= latest(now: now)
     }
 }
 
@@ -437,6 +484,12 @@ enum CreationPayloadEncoder {
                 if !caption.isEmpty { entry["caption"] = .string(String(caption.prefix(500))) }
                 return .object(entry)
             })
+        }
+        // P13: `scheduledAt` is the server P13 contract (POST /v1/posts, migration 151):
+        // present only when scheduling. The key must be absent — never null — for an
+        // immediate post, the same rule as `caption` above.
+        if let scheduledAt = draft.scheduledAt {
+            body["scheduledAt"] = .string(ModulaISODate.string(scheduledAt))
         }
         return .object(body)
     }

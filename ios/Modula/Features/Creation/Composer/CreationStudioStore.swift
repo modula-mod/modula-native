@@ -562,6 +562,23 @@ final class CreationStudioStore {
         drafts.upsertCreation(draft, debounce: debounce)
     }
 
+    /// P13: schedule this draft for `date`, or clear the schedule to post now.
+    /// The date is persisted with the draft, so a scheduled draft survives the
+    /// app closing before it is scheduled.
+    func setScheduledDate(_ date: Date) {
+        draft.scheduledAt = date
+        draft.lastEdited = Date()
+        persist()
+        HapticEngine.shared.play(.selection)
+    }
+
+    func clearScheduledDate() {
+        draft.scheduledAt = nil
+        draft.lastEdited = Date()
+        persist()
+        HapticEngine.shared.play(.selection)
+    }
+
     func flush() {
         persist(debounce: false)
         drafts.flush()
@@ -672,6 +689,87 @@ final class CreationStudioStore {
         }
     }
 
+    /// P13: creates a scheduled post from this draft. Mirrors `publish()` (Wi-Fi
+    /// guard, media upload, failure handling) but goes straight through the
+    /// publisher instead of the draft-sync publish path: the scheduled post is a
+    /// server object of its own, and the local draft is discarded once it exists.
+    /// The returned post is pending — it must NOT be ingested into Home/Profile
+    /// feeds like a published post.
+    func schedulePost() async -> ScheduledPost? {
+        if let problem = validation {
+            publishError = problem.accessibilityHint
+            return nil
+        }
+        guard draft.scheduledAt != nil else {
+            publishError = "Choose a date and time to schedule this post."
+            return nil
+        }
+        let pendingBytes = draft.media.filter { $0.remoteAttachmentID == nil }.reduce(Int64(0)) { $0 + Int64($1.byteCount ?? 0) }
+        if Self.shouldWaitForWiFi(pendingBytes: pendingBytes) {
+            publishError = "Waiting for Wi‑Fi. This upload is large and “Prefer Wi‑Fi for large uploads” is on (Settings → Network). Your draft is saved."
+            HapticEngine.shared.play(.warning)
+            persist(debounce: false)
+            return nil
+        }
+        do {
+            HapticEngine.shared.play(.confirmation)
+            if !draft.media.isEmpty {
+                draft.state = .uploading
+                persist(debounce: false)
+                try await uploadPendingMedia()
+            }
+            draft.state = .publishing
+            uploadFraction = nil
+            persist(debounce: false)
+            let scheduled = try await publisher.schedule(draft)
+            drafts.markPublished(id: draft.id)
+            draft.state = .published
+            publishError = nil
+            HapticEngine.shared.play(.success)
+            return scheduled
+        } catch is CancellationError {
+            uploadFraction = nil
+            resetActiveUploads(to: .cancelled, message: nil)
+            draft.state = .cancelled
+            persist(debounce: false)
+            return nil
+        } catch MediaUploadError.cancelled {
+            uploadFraction = nil
+            resetActiveUploads(to: .cancelled, message: nil)
+            draft.state = .cancelled
+            persist(debounce: false)
+            return nil
+        } catch where Task.isCancelled {
+            uploadFraction = nil
+            resetActiveUploads(to: .cancelled, message: nil)
+            draft.state = .cancelled
+            persist(debounce: false)
+            return nil
+        } catch let api as APIError where api == .unauthenticated {
+            resetActiveUploads(to: .failed, message: "Sign in required")
+            draft.state = .failed
+            persist(debounce: false)
+            publishError = "Sign in to schedule. Your draft is safe."
+            HapticEngine.shared.play(.failure)
+            return nil
+        } catch let api as APIError {
+            resetActiveUploads(to: .failed, message: "Sync required")
+            draft.state = .failed
+            persist(debounce: false)
+            publishError = Self.scheduleFailureMessage(api)
+            HapticEngine.shared.play(.failure)
+            return nil
+        } catch {
+            resetActiveUploads(to: .failed, message: "Upload failed")
+            draft.state = .failed
+            persist(debounce: false)
+            publishError = Self.scheduleKeptDraftMessage
+            ModulaLog.app.error("create.schedule.failed diagnostic=\(String(describing: error), privacy: .private)")
+            HapticEngine.shared.play(.failure)
+            return nil
+        }
+    }
+
     /// Uploads pending attachments up to `maxConcurrentUploads` at a time.
     /// A failure in one item doesn't cancel the others in its batch: every
     /// outcome is applied (successes stay ready) and only the first error is
@@ -777,6 +875,17 @@ final class CreationStudioStore {
     /// Generic server failures use the studio sentence. Specific safe API copy stays specific.
     private nonisolated static func publishFailureMessage(_ error: APIError) -> String {
         error.isGenericServerFailure ? publishKeptDraftMessage : error.userFacingMessage
+    }
+
+    /// Schedule-failure copy. A 501 from a server that does not know `scheduledAt`
+    /// yet is the "scheduling isn't available" case: the draft stays, nothing posts.
+    private nonisolated static let scheduleKeptDraftMessage = "Couldn't schedule your post. Your draft is safe."
+
+    private nonisolated static func scheduleFailureMessage(_ error: APIError) -> String {
+        if case .rejected(let status, _) = error, status == 501 {
+            return "Scheduling isn’t available yet. Your draft is safe."
+        }
+        return error.isGenericServerFailure ? scheduleKeptDraftMessage : error.userFacingMessage
     }
 
     /// Preserve the server IDs for reconciliation on Retry. The uploader reuses a failed

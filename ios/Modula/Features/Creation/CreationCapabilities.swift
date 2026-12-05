@@ -38,6 +38,12 @@ struct CreationCapabilities: Sendable, Equatable {
         value.mediaUpload = true
         value.maxMediaCount = 10
         value.serverDrafts = CollectionDraftSyncFeatureFlags.isEnabled
+        // P13: scheduled posts (POST /v1/posts + `scheduledAt`, server migration 151).
+        // Do not merge this client before that server deploy: the schedule path refuses
+        // to run when the server answers without a scheduled post (see
+        // GreenfieldPublishingRepository.schedule), so a pre-deploy schedule fails
+        // safely with the draft kept — but scheduling only works end to end after it.
+        value.scheduledPublish = true
         // Character limit stays nil: creation-backend.md marks it MISSING (hide the counter; do not invent one).
         // (Restores #272, lost when Collections/Drafts sync was ported onto main.)
         // Same Greenfield search / suggest paths comments already use.

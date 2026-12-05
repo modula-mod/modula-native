@@ -14,7 +14,12 @@ struct PostBackendCapabilities: Sendable, Equatable {
     var commentsDelete = true
     /// Root listing and the dedicated replies endpoint are separate collections.
     var commentReplies = true
-    var editOwnPost = false
+    /// P13: PATCH /v1/posts/:id (server migration 151). The client enforces the
+    /// 1-hour / 5-edit policy before calling (see `PostEditPolicy`); the server
+    /// is authoritative. Do not merge this client before that server deploy —
+    /// until then the endpoint 404s and the edit screen shows its unavailable
+    /// state instead of the editor.
+    var editOwnPost = true
     var deleteOwnPost = false
     var likesList = false
     var reactionsList = false

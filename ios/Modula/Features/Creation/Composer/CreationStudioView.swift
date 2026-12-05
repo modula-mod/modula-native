@@ -25,6 +25,8 @@ struct CreationStudioView: View {
     @State private var mediaStage: ComposeMediaStage = .collapsed
     @State private var showFileImporter = false
     @State private var showMoreOptions = false
+    /// P13: schedule picker sheet.
+    @State private var showsScheduleSheet = false
     @AppStorage(ModulaMascotSettings.key(for: .other)) private var mascotShown = ModulaMascotSettings.defaultShown(.other)
     @State private var barScrollWidth: CGFloat = 0
     @State private var localLinkURL = "https://"
@@ -166,6 +168,29 @@ struct CreationStudioView: View {
                 }
             .modulaSheetStyle()
         }
+        // P13: schedule picker. Saves the date on the draft (persisted); the post
+        // itself is only created when the user taps Schedule.
+        .sheet(isPresented: $showsScheduleSheet) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        PostScheduleSheet(
+                            initial: store.draft.scheduledAt,
+                            onSave: { date in
+                                store.setScheduledDate(date)
+                                showsScheduleSheet = false
+                            },
+                            onClear: {
+                                store.clearScheduledDate()
+                                showsScheduleSheet = false
+                            },
+                            onCancel: { showsScheduleSheet = false }
+                        )
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .onChange(of: videoPickerItems) { _, items in
             guard !items.isEmpty else { return }
             Task { await store.attachVideos(items) }
@@ -228,7 +253,10 @@ struct CreationStudioView: View {
                     startPublishing(store)
                 }
             } label: {
-                Text(store.draft.kind.publishLabel)
+                // P13: when a schedule is set the same button schedules instead of
+                // posting now. The label is the only difference; startPublishing
+                // branches on `draft.scheduledAt`.
+                Text(store.draft.scheduledAt != nil ? "Schedule" : store.draft.kind.publishLabel)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(store.canPublish ? Color.white : Color.primary.opacity(0.78))
                     .padding(.horizontal, store.canPublish ? 20 : 16)
@@ -255,7 +283,7 @@ struct CreationStudioView: View {
             .fontDesign(.default)
             .disabled(!store.canPublish)
             .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.78), value: store.canPublish)
-            .accessibilityHint(store.publishHint ?? "Publishes this post")
+            .accessibilityHint(store.publishHint ?? (store.draft.scheduledAt != nil ? "Schedules this post" : "Publishes this post"))
             .accessibilitySortPriority(10)
             .accessibilityIdentifier("compose.publish")
             .onChange(of: store.canPublish) { _, enabled in
@@ -477,6 +505,29 @@ struct CreationStudioView: View {
                 }
                 .padding(.horizontal, 10)
                 .transition(.opacity)
+            }
+            // P13: while a schedule is set, the chip shows when it goes out. Tapping
+            // it reopens the picker; the cross clears the schedule (post now).
+            if let scheduledAt = store.draft.scheduledAt {
+                HStack(spacing: ModulaSpacing.xs) {
+                    Image(systemName: "calendar.badge.clock")
+                        .foregroundStyle(app.appearance.liveAccent)
+                    Text("Scheduled for \(scheduledAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote.weight(.medium))
+                    Spacer(minLength: 0)
+                    Button("Change") { showsScheduleSheet = true }
+                        .font(.footnote.weight(.semibold))
+                    Button {
+                        store.clearScheduledDate()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityLabel("Remove schedule")
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.vertical, ModulaSpacing.xs)
+                .accessibilityIdentifier("compose.scheduled.chip")
             }
             accessoryBar(store)
                 .accessibilitySortPriority(40)
@@ -707,6 +758,13 @@ struct CreationStudioView: View {
                         barIcon("at", "Mention", id: "compose.tool.mention", accent: accent) {
                             store.handlePaste(store.draft.text + ((store.draft.text.last.map { $0.isWhitespace } ?? true) ? "@" : " @"))
                             editorFocused = true
+                        }
+                        // P13: scheduling. The icon stays lit while a date is set.
+                        if caps.scheduledPublish {
+                            barIcon("calendar.badge.clock", "Schedule post", id: "compose.tool.schedule", active: store.draft.scheduledAt != nil, accent: accent) {
+                                editorFocused = false
+                                showsScheduleSheet = true
+                            }
                         }
                         barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {
                             editorFocused = false
@@ -957,9 +1015,36 @@ struct CreationStudioView: View {
     private func startPublishing(_ store: CreationStudioStore) {
         guard publishTask == nil else { return }
         publishTask = Task {
-            await publish(store)
+            // P13: a set schedule routes to the schedule flow (same button, same
+            // alt-text prompt). The scheduled post is pending — it is not ingested
+            // into any feed here.
+            if store.draft.scheduledAt != nil {
+                await schedule(store)
+            } else {
+                await publish(store)
+            }
             publishTask = nil
         }
+    }
+
+    /// P13: schedule flow. On success the composer closes and the user is told
+    /// when it goes out; the post is listed under Drafts → Scheduled until then.
+    private func schedule(_ store: CreationStudioStore) async {
+        guard let scheduled = await store.schedulePost() else {
+            if store.publishError?.contains("Sign in") == true {
+                app.navigation.requestAuthentication(returningTo: route.map { .compose($0) } ?? .compose(.post))
+            }
+            return
+        }
+        if !reduceMotion {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) { publishMorph = true }
+        }
+        app.scheduledPosts.noteScheduled(scheduled)
+        close()
+        app.navigation.flash(
+            "Scheduled for \(scheduled.scheduledAt.formatted(date: .abbreviated, time: .shortened)).",
+            symbol: "calendar.badge.clock"
+        )
     }
 
     private func exitTapped(_ store: CreationStudioStore) {
