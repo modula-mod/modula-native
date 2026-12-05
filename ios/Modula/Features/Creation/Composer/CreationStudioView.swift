@@ -150,7 +150,11 @@ struct CreationStudioView: View {
                             store.showsLocalPollEditor = false
                         },
                         onPoll: {
-                            store.showsLocalPollEditor = true
+                            if store.capabilities.pollPost, store.draft.poll == nil {
+                                store.setPoll(PollDraft.blank(optionLimit: store.capabilities.maxPollOptions ?? 4))
+                            } else if !store.capabilities.pollPost {
+                                store.showsLocalPollEditor = true
+                            }
                             store.showsLocalLinkEditor = false
                         },
                         onMentionsTip: {
@@ -340,7 +344,7 @@ struct CreationStudioView: View {
                         .padding(.horizontal, ModulaSpacing.xxs)
                     }
 
-                    if store.showsLocalPollEditor {
+                    if store.showsLocalPollEditor, !store.capabilities.pollPost {
                         CreationTextPollEditor(
                             maxOptions: store.capabilities.maxPollOptions ?? 4,
                             accent: accent,
@@ -687,8 +691,12 @@ struct CreationStudioView: View {
                             showFileImporter = true
                         }
                         if caps.pollPost {
-                            barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.showsLocalPollEditor, accent: accent) {
-                                store.showsLocalPollEditor.toggle()
+                            barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.draft.poll != nil, accent: accent) {
+                                if store.draft.poll == nil {
+                                    store.setPoll(PollDraft.blank(optionLimit: caps.maxPollOptions ?? 4))
+                                } else {
+                                    store.clearPoll()
+                                }
                                 store.showsLocalLinkEditor = false
                             }
                         }

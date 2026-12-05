@@ -15,7 +15,9 @@ struct GreenfieldPublishingRepository: PublishingRepository {
             )
         }
         switch draft.kind {
-        case .post, .photo, .video, .carousel, .audio:
+        // P6: a poll post is a text post — the poll itself is attached by the studio
+        // after the post exists (the server takes polls on a separate endpoint).
+        case .post, .photo, .video, .carousel, .audio, .poll:
             let body = CreationPayloadEncoder.postBody(from: draft)
             let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body)
             let payload = value["post"] ?? value
@@ -23,7 +25,7 @@ struct GreenfieldPublishingRepository: PublishingRepository {
                 throw APIError.invalidResponse
             }
             return post
-        case .story, .reel, .link, .poll, .movie:
+        case .story, .reel, .link, .movie:
             throw APIError.unavailable(
                 capabilities.unavailableReason[draft.kind] ?? "Publishing isn’t available yet."
             )

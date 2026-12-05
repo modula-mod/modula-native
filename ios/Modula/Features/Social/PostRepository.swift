@@ -165,16 +165,70 @@ actor GreenfieldPostRepository: PostRepository {
         )
     }
 
-    /// Round 11: vote on a post poll; returns the post with fresh tallies. Only called when
-    /// `capabilities.pollVote` is on.
-    func votePostPoll(postID: SocialPostID, optionIDs: [String]) async throws -> SocialPost {
+    /// P6: vote on a post poll; returns the poll with fresh tallies. Only called when
+    /// `capabilities.pollVote` is on. Live contract (migration 137, verified 2026-12-04):
+    /// POST /v1/posts/:id/poll/vote with a single `optionId` — the old PUT + `optionIds`
+    /// shape 404s, the route never existed that way. The endpoint returns the poll DTO,
+    /// not a post.
+    func votePostPoll(postID: SocialPostID, optionID: String) async throws -> SocialPostPoll {
         let value: JSONValue = try await client.authenticatedJSON(
-            "PUT",
+            "POST",
             path: "/v1/posts/\(Self.pathEscaped(postID))/poll/vote",
-            body: .object(["optionIds": .array(optionIDs.map(JSONValue.string))])
+            body: .object(["optionId": .string(optionID)])
         )
-        guard let post = SocialPayloadDecoder.post(value["post"] ?? value) else { throw APIError.invalidResponse }
-        return post
+        guard let poll = SocialPostPoll(json: value) else { throw APIError.invalidResponse }
+        return poll
+    }
+
+    /// P6: read a post's poll (GET /v1/posts/:id/poll). Returns nil when the post has no
+    /// poll. The server never embeds the poll in post payloads, so feed posts only gain
+    /// their poll through this fetch (post detail) or at creation time (composer).
+    func fetchPostPoll(postID: SocialPostID) async throws -> SocialPostPoll? {
+        do {
+            let value: JSONValue = try await client.json("GET", path: "/v1/posts/\(Self.pathEscaped(postID))/poll")
+            return SocialPostPoll(json: value)
+        } catch let error as APIError {
+            // No poll on this post (or the post is gone): not an error for the caller.
+            if case .rejected(_, "NOT_FOUND") = error { return nil }
+            throw error
+        }
+    }
+
+    /// P6: attach a poll to an already-created post (POST /v1/posts/:id/poll). X model:
+    /// 2-4 options of at most 25 characters, open 5 minutes to 7 days, one vote per
+    /// person with no changes, results after voting. A 409 CONFLICT means the poll is
+    /// already there (a retried publish whose first attempt landed): read it back
+    /// instead of failing.
+    func createPostPoll(postID: SocialPostID, poll: PollDraft) async throws -> SocialPostPoll {
+        let options = poll.options
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let question = poll.question.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Cap at 167h, not 168h: the server rejects closesAt more than 7 days out,
+        // and a Mac clock even slightly ahead of the server would trip it at exactly 7 days.
+        let hours = min(max(poll.durationHours, 1), 167)
+        let closesAt = ISO8601DateFormatter().string(from: Date().addingTimeInterval(TimeInterval(hours * 3600)))
+        var body: [String: JSONValue] = [
+            "options": .array(options.map(JSONValue.string)),
+            "closesAt": .string(closesAt),
+            "allowVoteChanges": .bool(false),
+            "resultsVisibility": .string("afterVote"),
+        ]
+        if !question.isEmpty { body["question"] = .string(question) }
+        do {
+            let value: JSONValue = try await client.authenticatedJSON(
+                "POST",
+                path: "/v1/posts/\(Self.pathEscaped(postID))/poll",
+                body: .object(body)
+            )
+            guard let created = SocialPostPoll(json: value) else { throw APIError.invalidResponse }
+            return created
+        } catch let error as APIError {
+            if case .rejected(409, "CONFLICT") = error, let existing = try? await fetchPostPoll(postID: postID) {
+                return existing
+            }
+            throw error
+        }
     }
 
     /// Vote (or clear with nil) on a comment poll; returns the comment with fresh tallies.

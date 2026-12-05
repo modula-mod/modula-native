@@ -79,6 +79,16 @@ final class PostStateStore {
         bump()
     }
 
+    /// P6: attach (or clear with nil) a post's poll. The server never sends the poll
+    /// inside post payloads, so this is how a fetched or freshly created poll lands
+    /// in shared state.
+    func setPoll(postID: SocialPostID, poll: SocialPostPoll?) {
+        guard var post = posts[postID] else { return }
+        post.poll = poll
+        posts[postID] = post
+        bump()
+    }
+
     func markDeleted(_ postID: SocialPostID) {
         deletedIDs.insert(postID)
         posts.removeValue(forKey: postID)
