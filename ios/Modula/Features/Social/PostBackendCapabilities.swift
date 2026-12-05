@@ -32,6 +32,13 @@ struct PostBackendCapabilities: Sendable, Equatable {
     /// Round 11: creating quote posts (`quotedPostId` on POST /v1/posts). Quotes the API sends
     /// always render; only the composer entry point waits on this.
     var quotePostCreate = false
+    /// P12: POST /v1/posts with kind "article" + article payload. Off until
+    /// Greenfield ships the article type (migration 150) — the editor stays
+    /// usable and saves drafts locally meanwhile.
+    var articlePublish = false
+    /// P12: POST /v1/posts with kind "long-post" (10,000 chars). Off until
+    /// Greenfield ships it — same honest-gate pattern as articlePublish.
+    var longPostPublish = false
 
     /// Production defaults from repository contracts (N3C/N4A docs). Live VPS re-audit may widen.
     static let production = PostBackendCapabilities()
