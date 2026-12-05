@@ -41,6 +41,14 @@ struct StoryItem: Identifiable, Hashable, Sendable {
     let viewerCount: Int?
     /// My reaction on someone else's item (`reactions` capability; `GET /v1/stories/:groupId`).
     var viewerReaction: String? = nil
+    /// P8: who can see this item (`audience` / `visibility` on the payload).
+    var audience: StoryAudience = .everyone
+    /// P8: interactive stickers (poll/quiz/question/Add Yours/music) with live results.
+    var stickers: [StorySticker] = []
+    /// P8: set when the author edited the story (within 15 min of posting).
+    var editedAt: Date? = nil
+
+    var isEdited: Bool { editedAt != nil }
 
     var ring: StoryRingState {
         if isOwn { return .own }
@@ -67,6 +75,8 @@ struct StoryGroup: Identifiable, Hashable, Sendable {
 
     var representative: StoryItem? { items.first }
     var hasStories: Bool { !items.isEmpty || (itemCount ?? 0) > 0 }
+    /// P8: every item is Close Friends only — the tray draws a green ring.
+    var isCloseFriends: Bool { !items.isEmpty && items.allSatisfy { $0.audience == .closeFriends } }
     /// Only the server's `add:` entry (or an own entry with nothing in it) opens the composer.
     /// An own rail summary with `itemCount > 0` is a real story even though `items` is empty.
     var isComposerPlaceholder: Bool { id.hasPrefix("add:") || (isOwn && !hasStories) }
@@ -103,6 +113,14 @@ struct StoryBackendCapabilities: Sendable, Equatable {
     var highlightTitleMax = 40
     var highlightMaxItems = 100
 
+    // MARK: P8 Stories+ — advertised by `GET /v1/stories/capabilities` (version ≥ 2).
+    // All off until probed; the client keeps the previous behaviour while off.
+    var stickers = false
+    var closeFriends = false
+    var editStories = false
+    var editWindowSeconds = 900
+    var music = false
+
     // Replies (into DMs) and deleting your own story item are live on GreenField
     // (`POST /v1/stories/:itemId/replies`, `DELETE /v1/stories/items/:itemId`).
     static let production = StoryBackendCapabilities(list: true, create: true, reply: true)
@@ -119,6 +137,14 @@ struct StoryBackendCapabilities: Sendable, Equatable {
         caps.highlightTitleMax = highlights?["titleMaxLength"]?.int ?? 40
         caps.highlightMaxItems = highlights?["maxItems"]?.int ?? 100
         caps.archive = value["archive"]?.bool ?? false
+        // P8 Stories+: interactive stickers, Close Friends, 15-min edit, music.
+        caps.stickers = value["stickers"]?["enabled"]?.bool ?? false
+        caps.closeFriends = value["closeFriends"]?["enabled"]?.bool ?? value["privacy"]?.bool ?? false
+        caps.privacy = caps.privacy || caps.closeFriends
+        let edit = value["edit"]
+        caps.editStories = edit?["enabled"]?.bool ?? false
+        caps.editWindowSeconds = edit?["windowSeconds"]?.int ?? 900
+        caps.music = value["music"]?["enabled"]?.bool ?? false
         return caps
     }
 
@@ -137,6 +163,17 @@ struct StoryBackendCapabilities: Sendable, Equatable {
         }
         static func reaction(_ id: String) -> String { "/v1/stories/items/\(escape(id))/reaction" }
         static func reactions(_ id: String) -> String { "/v1/stories/items/\(escape(id))/reactions" }
+        // MARK: P8 Stories+
+        static func stickerVote(itemID: String, stickerID: String) -> String {
+            "/v1/stories/items/\(escape(itemID))/stickers/\(escape(stickerID))/vote"
+        }
+        static func stickerResults(itemID: String, stickerID: String) -> String {
+            "/v1/stories/items/\(escape(itemID))/stickers/\(escape(stickerID))/results"
+        }
+        static func stickerAnswers(itemID: String, stickerID: String) -> String {
+            "/v1/stories/items/\(escape(itemID))/stickers/\(escape(stickerID))/answers"
+        }
+        static let closeFriends = "/v1/me/close-friends"
         static func archive(cursor: String?) -> String {
             var path = "/v1/stories/archive?limit=60"
             if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) { path += "&cursor=\(encoded)" }
@@ -222,8 +259,19 @@ enum StoryPayloadDecoder {
             seen: value["viewed"]?.bool ?? value["seen"]?.bool ?? false,
             isOwn: value["isOwn"]?.bool ?? isOwn,
             viewerCount: value["viewerCount"]?.int,
-            viewerReaction: value["viewerReaction"]?.string
+            viewerReaction: value["viewerReaction"]?.string,
+            audience: StoryAudience(parsing: value["audience"]?.string ?? value["visibility"]?.string),
+            stickers: StoryStickerCodec.decodeMany(value["stickers"]),
+            editedAt: editedAt(from: value)
         )
+    }
+
+    /// P8: `editedAt` when present; an `edited: true` flag without a timestamp
+    /// still shows the Edited label (dated at the original post time).
+    private static func editedAt(from value: JSONValue) -> Date? {
+        if let raw = value["editedAt"]?.string { return MessagingPayloadDecoder.decodeDate(raw) }
+        if value["edited"]?.bool == true { return MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) }
+        return nil
     }
 
     private static func author(from value: JSONValue, fallbackID: String) -> ConversationParticipant {
@@ -401,9 +449,9 @@ struct StoryBackendRepository: Sendable {
         return group
     }
 
-    func create(image: PreparedImage, caption: String?, visibility: String = "public") async throws -> StoryGroup {
+    func create(image: PreparedImage, caption: String?, visibility: String = "public", stickers: [StorySticker]? = nil) async throws -> StoryGroup {
         guard capabilities.create else { throw APIError.unavailable("Story publishing isn’t available.") }
-        let body = try await Self.uploadableBody(image: image, caption: caption, visibility: visibility)
+        let body = try await Self.uploadableBody(image: image, caption: caption, visibility: visibility, stickers: stickers)
         let value: JSONValue = try await client.authenticatedJSON(
             "POST",
             path: StoryBackendCapabilities.Paths.create,
@@ -419,9 +467,11 @@ struct StoryBackendRepository: Sendable {
     /// lowered before resolution), but fit the JPEG to `StoryUploadBudget` and verify the
     /// *encoded* JSON size (base64 is 4/3 and `JSONEncoder` escapes `/`) before sending,
     /// so the request stays under the API/edge body limits instead of failing with a 413.
-    static func uploadableBody(image: PreparedImage, caption: String?, visibility: String) async throws -> JSONValue {
+    static func uploadableBody(image: PreparedImage, caption: String?, visibility: String, stickers: [StorySticker]? = nil) async throws -> JSONValue {
         let trimmedCaption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var budget = StoryUploadBudget.imageByteBudget(captionByteCount: trimmedCaption?.utf8.count ?? 0)
+        // P8: sticker payloads ride in the same body, so they come out of the image budget.
+        let stickerBytes = (try? JSONEncoder().encode(StoryStickerCodec.encodeMany(stickers ?? [])).count) ?? 0
+        var budget = max(0, StoryUploadBudget.imageByteBudget(captionByteCount: trimmedCaption?.utf8.count ?? 0) - stickerBytes)
         for _ in 0..<4 {
             let fitted: PreparedImage
             if image.data.count <= budget {
@@ -434,7 +484,7 @@ struct StoryBackendRepository: Sendable {
                     minPixel: StoryUploadBudget.minimumLongEdge
                 )
             }
-            let body = requestBody(image: fitted, caption: trimmedCaption, visibility: visibility)
+            let body = requestBody(image: fitted, caption: trimmedCaption, visibility: visibility, stickers: stickers)
             let encodedSize = try JSONEncoder().encode(body).count
             if encodedSize <= StoryUploadBudget.maximumBodyBytes {
                 if fitted.data.count != image.data.count {
@@ -449,7 +499,7 @@ struct StoryBackendRepository: Sendable {
         throw APIError.rejected(413, "PAYLOAD_TOO_LARGE")
     }
 
-    static func requestBody(image: PreparedImage, caption: String?, visibility: String) -> JSONValue {
+    static func requestBody(image: PreparedImage, caption: String?, visibility: String, stickers: [StorySticker]? = nil) -> JSONValue {
         var body: [String: JSONValue] = [
             "mediaKind": .string("image"),
             "base64": .string(image.data.base64EncodedString()),
@@ -460,6 +510,9 @@ struct StoryBackendRepository: Sendable {
         ]
         if let caption, !caption.isEmpty {
             body["caption"] = .string(caption)
+        }
+        if let stickers, !stickers.isEmpty {
+            body["stickers"] = StoryStickerCodec.encodeMany(stickers)
         }
         return .object(body)
     }
@@ -500,6 +553,54 @@ struct StoryBackendRepository: Sendable {
         } else {
             _ = try await client.authenticatedJSON("DELETE", path: StoryBackendCapabilities.Paths.reaction(itemID))
         }
+    }
+
+    // MARK: P8 Stories+ (callers check the probed capabilities first)
+
+    /// PATCH the caption and stickers of your own story (the server enforces the
+    /// 15-minute window). Returns the updated item when the server returns one.
+    func editStory(itemID: StoryID, caption: String?, stickers: [StorySticker]) async throws -> StoryItem? {
+        var body: [String: JSONValue] = ["stickers": StoryStickerCodec.encodeMany(stickers)]
+        if let caption { body["caption"] = .string(caption) }
+        let value = try await client.authenticatedJSON("PATCH", path: StoryBackendCapabilities.Paths.item(itemID), body: .object(body))
+        return StoryPayloadDecoder.item(value) ?? StoryPayloadDecoder.group(value)?.items.first(where: { $0.id == itemID })
+    }
+
+    /// Vote on a poll/quiz sticker. Returns the server's live results.
+    func voteSticker(itemID: StoryID, stickerID: String, optionIndex: Int) async throws -> StoryStickerResults? {
+        let value = try await client.authenticatedJSON(
+            "POST",
+            path: StoryBackendCapabilities.Paths.stickerVote(itemID: itemID, stickerID: stickerID),
+            body: .object(["optionIndex": .number(Double(optionIndex))])
+        )
+        return StoryStickerCodec.results(from: value["results"]) ?? StoryStickerCodec.results(from: value)
+    }
+
+    func stickerResults(itemID: StoryID, stickerID: String) async throws -> StoryStickerResults? {
+        let value = try await client.authenticatedJSON("GET", path: StoryBackendCapabilities.Paths.stickerResults(itemID: itemID, stickerID: stickerID))
+        return StoryStickerCodec.results(from: value["results"]) ?? StoryStickerCodec.results(from: value)
+    }
+
+    func answerSticker(itemID: StoryID, stickerID: String, text: String) async throws {
+        _ = try await client.authenticatedJSON(
+            "POST",
+            path: StoryBackendCapabilities.Paths.stickerAnswers(itemID: itemID, stickerID: stickerID),
+            body: .object(["text": .string(text)])
+        )
+    }
+
+    /// The people in my Close Friends list (server-held).
+    func closeFriends() async throws -> [ConversationParticipant] {
+        let value = try await client.authenticatedJSON("GET", path: StoryBackendCapabilities.Paths.closeFriends)
+        return (value["items"]?.array ?? []).compactMap(StorySocialDecoder.person)
+    }
+
+    func saveCloseFriends(memberIDs: [String]) async throws {
+        _ = try await client.authenticatedJSON(
+            "PUT",
+            path: StoryBackendCapabilities.Paths.closeFriends,
+            body: .object(["memberIds": .array(memberIDs.map(JSONValue.string))])
+        )
     }
 
     func archive(cursor: String?) async throws -> (items: [StoryArchiveItem], next: String?) {
@@ -590,6 +691,7 @@ final class StoryStore {
         groups = []
         viewedItemIDs = []
         loadState = .idle
+        pendingAddYoursPrompt = nil
     }
 
     func viewers(itemID: StoryID, cursor: String? = nil) async -> StoryViewerPage? {
@@ -614,6 +716,169 @@ final class StoryStore {
         } catch {
             actionError = "Couldn’t react to this story."
             return false
+        }
+    }
+
+    // MARK: P8 Stories+
+
+    /// The Add Yours prompt a viewer tapped, waiting for the composer to pick it up.
+    var pendingAddYoursPrompt: String?
+
+    func takeAddYoursPrompt() -> String? {
+        defer { pendingAddYoursPrompt = nil }
+        return pendingAddYoursPrompt
+    }
+
+    func canEditStory(_ item: StoryItem) -> Bool {
+        guard capabilities.editStories, item.isOwn else { return false }
+        return Date().timeIntervalSince(item.createdAt) < TimeInterval(capabilities.editWindowSeconds)
+    }
+
+    /// Vote on a poll/quiz sticker (optimistic; rolls back to server truth on failure).
+    func voteSticker(itemID: StoryID, stickerID: String, optionIndex: Int) async {
+        guard capabilities.stickers else { return }
+        applyStickerVote(itemID: itemID, stickerID: stickerID, optionIndex: optionIndex)
+        do {
+            if let results = try await repository.voteSticker(itemID: itemID, stickerID: stickerID, optionIndex: optionIndex) {
+                applyStickerResults(itemID: itemID, stickerID: stickerID, results: results)
+            } else {
+                await refreshStickerResults(itemID: itemID, stickerID: stickerID)
+            }
+        } catch {
+            actionError = "Couldn’t save your vote."
+            await refreshStickerResults(itemID: itemID, stickerID: stickerID)
+        }
+    }
+
+    /// Fetch live results for one sticker and apply them to the item in the rail.
+    func refreshStickerResults(itemID: StoryID, stickerID: String) async {
+        guard capabilities.stickers else { return }
+        guard let results = try? await repository.stickerResults(itemID: itemID, stickerID: stickerID) else { return }
+        applyStickerResults(itemID: itemID, stickerID: stickerID, results: results)
+    }
+
+    /// Fetch results for every vote sticker on an item that has none yet (viewer
+    /// appear). The author also sees how many answers a question sticker has.
+    func refreshStickerResults(for item: StoryItem) async {
+        guard capabilities.stickers else { return }
+        for sticker in item.stickers where sticker.isVoteSticker && sticker.results == nil {
+            await refreshStickerResults(itemID: item.id, stickerID: sticker.id)
+        }
+        if item.isOwn {
+            for sticker in item.stickers where sticker.kind == .question && sticker.results == nil {
+                await refreshStickerResults(itemID: item.id, stickerID: sticker.id)
+            }
+        }
+    }
+
+    /// Send an answer to a question sticker.
+    func answerSticker(itemID: StoryID, stickerID: String, text: String) async -> Bool {
+        guard capabilities.stickers else { return false }
+        do {
+            try await repository.answerSticker(itemID: itemID, stickerID: stickerID, text: text)
+            applyStickerAnswered(itemID: itemID, stickerID: stickerID)
+            return true
+        } catch {
+            actionError = "Couldn’t send your answer."
+            return false
+        }
+    }
+
+    /// Edit your own story's caption and stickers (within the 15-min window).
+    func editStory(itemID: StoryID, caption: String?, stickers: [StorySticker]) async -> Bool {
+        guard capabilities.editStories else { return false }
+        do {
+            if var updated = try await repository.editStory(itemID: itemID, caption: caption, stickers: stickers) {
+                updated.editedAt = updated.editedAt ?? Date()
+                replaceItem(updated)
+            }
+            actionError = nil
+            return true
+        } catch {
+            actionError = (error as? APIError)?.userFacingMessage ?? "Couldn’t save your changes."
+            return false
+        }
+    }
+
+    func closeFriends() async -> [ConversationParticipant] {
+        guard capabilities.closeFriends else { return [] }
+        return (try? await repository.closeFriends()) ?? []
+    }
+
+    func saveCloseFriends(memberIDs: [String]) async -> Bool {
+        guard capabilities.closeFriends else { return false }
+        do {
+            try await repository.saveCloseFriends(memberIDs: memberIDs)
+            return true
+        } catch {
+            actionError = "Couldn’t save your Close Friends list."
+            return false
+        }
+    }
+
+    func searchProfiles(query: String) async -> [ConversationParticipant] {
+        let escaped = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? query
+        guard let value = try? await client.json("GET", path: "/v1/search?q=\(escaped)&entityType=profile&limit=6") else { return [] }
+        return DiscoverPayloadDecoder.searchPage(from: value).results.compactMap(\.person).map {
+            ConversationParticipant(id: $0.id, handle: $0.handle, displayName: $0.displayName, avatarURL: $0.avatarURL)
+        }
+    }
+
+    /// Patch one sticker on one item in the rail, in place (no rail reload).
+    private func updateSticker(itemID: StoryID, stickerID: String, _ mutate: (inout StorySticker) -> Void) {
+        for groupIndex in groups.indices {
+            guard let itemIndex = groups[groupIndex].items.firstIndex(where: { $0.id == itemID }) else { continue }
+            guard let stickerIndex = groups[groupIndex].items[itemIndex].stickers.firstIndex(where: { $0.id == stickerID }) else { return }
+            var group = groups[groupIndex]
+            var item = group.items[itemIndex]
+            var sticker = item.stickers[stickerIndex]
+            mutate(&sticker)
+            item.stickers[stickerIndex] = sticker
+            group.items[itemIndex] = item
+            groups[groupIndex] = group
+            return
+        }
+    }
+
+    private func applyStickerVote(itemID: StoryID, stickerID: String, optionIndex: Int) {
+        updateSticker(itemID: itemID, stickerID: stickerID) { sticker in
+            var results = sticker.results ?? .empty
+            if let previous = results.viewerChoice, results.counts.indices.contains(previous) {
+                results.counts[previous] = max(0, results.counts[previous] - 1)
+            } else if results.viewerChoice == nil {
+                results.total += 1
+            }
+            while results.counts.count <= optionIndex { results.counts.append(0) }
+            results.counts[optionIndex] += 1
+            results.viewerChoice = optionIndex
+            sticker.results = results
+        }
+    }
+
+    private func applyStickerResults(itemID: StoryID, stickerID: String, results: StoryStickerResults) {
+        updateSticker(itemID: itemID, stickerID: stickerID) { sticker in
+            // Keep the locally known correct answer for quizzes when the server
+            // withholds it (it only reveals it after the viewer has voted).
+            var merged = results
+            if merged.correctIndex == nil { merged.correctIndex = sticker.correctIndex }
+            sticker.results = merged
+        }
+    }
+
+    private func applyStickerAnswered(itemID: StoryID, stickerID: String) {
+        updateSticker(itemID: itemID, stickerID: stickerID) { sticker in
+            var results = sticker.results ?? .empty
+            results.viewerAnswered = true
+            results.answerCount = (results.answerCount ?? 0) + 1
+            sticker.results = results
+        }
+    }
+
+    private func replaceItem(_ updated: StoryItem) {
+        for groupIndex in groups.indices {
+            guard let itemIndex = groups[groupIndex].items.firstIndex(where: { $0.id == updated.id }) else { continue }
+            groups[groupIndex].items[itemIndex] = updated
+            return
         }
     }
 
@@ -768,10 +1033,10 @@ final class StoryStore {
         return item.map { .stories(.story($0.id)) }
     }
 
-    func publish(image: PreparedImage, caption: String?, visibility: String = "public") async -> Bool {
+    func publish(image: PreparedImage, caption: String?, visibility: String = "public", stickers: [StorySticker]? = nil) async -> Bool {
         guard capabilities.create else { return false }
         do {
-            let group = try await repository.create(image: image, caption: caption, visibility: visibility)
+            let group = try await repository.create(image: image, caption: caption, visibility: visibility, stickers: stickers)
             upsert(group)
             actionError = nil
             return true
@@ -832,7 +1097,11 @@ final class StoryStore {
                 background: item.background,
                 seen: true,
                 isOwn: item.isOwn,
-                viewerCount: item.viewerCount
+                viewerCount: item.viewerCount,
+                viewerReaction: item.viewerReaction,
+                audience: item.audience,
+                stickers: item.stickers,
+                editedAt: item.editedAt
             )
             if !group.isOwn {
                 group.reportedRing = group.items.contains(where: { !$0.seen }) ? .unseen : .seen

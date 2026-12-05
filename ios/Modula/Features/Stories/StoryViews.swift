@@ -13,6 +13,8 @@ struct StoryRing: View {
     /// `.own` shows a "+" only when there is nothing posted yet; an own ring with live
     /// stories is drawn as an active (gradient) ring instead.
     var showsAddBadge = true
+    /// P8: Close Friends stories wear a green ring (IG parity).
+    var closeFriends = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var colorScheme
 
@@ -22,7 +24,9 @@ struct StoryRing: View {
         let line: CGFloat = emphasised ? 2.6 : 1.2
         let outer = size + 8
         ZStack {
-            if emphasised {
+            if closeFriends {
+                Circle().strokeBorder(Color(hex: "#30D158"), lineWidth: line)
+            } else if emphasised {
                 Circle().strokeBorder(Self.gradient(accent), lineWidth: line)
             } else if state == .own {
                 Circle().strokeBorder(Color.primary.opacity(0.16), style: StrokeStyle(lineWidth: 1.4, dash: [3, 3]))
@@ -63,7 +67,7 @@ struct StoryAvatar: View {
 
     var body: some View {
         ZStack {
-            StoryRing(state: group.ring, size: size, accent: accent, showsAddBadge: group.isComposerPlaceholder)
+            StoryRing(state: group.ring, size: size, accent: accent, showsAddBadge: group.isComposerPlaceholder, closeFriends: group.isCloseFriends)
             ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: size - 2)
         }
         .frame(width: size + 8, height: size + 8)
@@ -90,7 +94,7 @@ struct StoryAvatar: View {
         case .seen: availability = "Seen story"
         case .own: availability = group.isComposerPlaceholder ? "Add to your story" : "Your story"
         }
-        return "\(group.author.displayName), \(availability)"
+        return "\(group.author.displayName), \(availability)" + (group.isCloseFriends ? ", Close Friends" : "")
     }
 }
 
@@ -799,6 +803,7 @@ struct StoryViewer: View {
     @State private var confirmDelete = false
     @State private var showsInsights = false
     @State private var showsViewers = false
+    @State private var showsEditSheet = false
     /// Downward drag while dismissing: the story shrinks into a rounded card that follows the finger.
     @State private var dismissDrag: CGFloat = 0
 
@@ -846,6 +851,15 @@ struct StoryViewer: View {
                 !replyFocused
                     && StoryViewerGate.allowsTapNavigation(item: item, loadedID: loadedItemID, failedID: failedItemID)
             )
+            // P8: live stickers sit above the tap zones so they stay tappable.
+            if let item, !item.stickers.isEmpty {
+                StoryStickerOverlay(
+                    item: item,
+                    onPause: { engine.pause() },
+                    onResume: { if !holding, !replyFocused, scenePhase == .active { engine.resume() } },
+                    onAddYours: { sticker in addYours(sticker) }
+                )
+            }
             if let item, failedItemID == item.id {
                 VStack(spacing: 12) {
                     Image(systemName: "photo.badge.exclamationmark").font(.largeTitle).accessibilityHidden(true)
@@ -978,6 +992,18 @@ struct StoryViewer: View {
             Group {
                 if let item = currentItem, item.isOwn {
                     StoryInsightsView(item: item, position: engine.index + 1, count: max(group.items.count, 1))
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsEditSheet, onDismiss: {
+            if !holding, !replyFocused, scenePhase == .active { engine.resume() }
+        }) {
+            Group {
+                if let item = currentItem {
+                    ModulaSheet(sizing: .form) {
+                        StoryEditSheet(item: item)
+                    }
                 }
             }
             .modulaSheetStyle()
@@ -1211,6 +1237,20 @@ struct StoryViewer: View {
                             Text(ConversationRow.relative(item.createdAt))
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.8))
+                            if item.isEdited {
+                                Text("·").foregroundStyle(.white.opacity(0.45))
+                                Text("Edited")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.8))
+                                    .accessibilityIdentifier("story.edited")
+                            }
+                            if item.audience == .closeFriends {
+                                Text("·").foregroundStyle(.white.opacity(0.45))
+                                Label("Close Friends", systemImage: "star.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Color(hex: "#30D158"))
+                                    .accessibilityIdentifier("story.closefriends")
+                            }
                             if item.isOwn, let viewers = item.viewerCount {
                                 Text("·")
                                     .foregroundStyle(.white.opacity(0.45))
@@ -1431,6 +1471,12 @@ struct StoryViewer: View {
                         }
                     }
                     Button("Story insights", systemImage: "chart.bar") { showsInsights = true }
+                    if app.stories.canEditStory(item) {
+                        Button("Edit story", systemImage: "pencil") {
+                            engine.pause()
+                            showsEditSheet = true
+                        }
+                    }
                     Button("Share story", systemImage: "square.and.arrow.up") { share(item) }
                     Button("Copy link", systemImage: "link") { copyLink(item) }
                     if let media = item.media, media.url != nil, media.kind == .image || media.kind == .video {
@@ -1474,6 +1520,13 @@ struct StoryViewer: View {
         }
         app.navigation.open(.messages(.new))
         app.navigation.flash("Reply in Messages", symbol: "bubble.left")
+    }
+
+    /// P8: an Add Yours sticker opens the composer with the prompt pre-filled.
+    private func addYours(_ sticker: StorySticker) {
+        app.stories.pendingAddYoursPrompt = sticker.question
+        HapticEngine.shared.play(.selection)
+        app.navigation.push(.stories(.create))
     }
 
     private func sendReply(_ item: StoryItem) {
@@ -2082,6 +2135,15 @@ struct StoryLayer: Identifiable, Equatable {
         var isInteractive: Bool {
             switch self {
             case .location, .mention, .link, .poll, .question, .countdown, .music, .slider, .quiz, .addYours, .reply: true
+            default: false
+            }
+        }
+
+        /// P8: stickers that travel as data and render live in the viewer
+        /// (poll/quiz/question/Add Yours/music) instead of being baked into the image.
+        var isLiveSticker: Bool {
+            switch self {
+            case .poll, .quiz, .question, .addYours, .music: true
             default: false
             }
         }
@@ -2760,6 +2822,8 @@ struct StoryCreateView: View {
     @State private var rotationBase: [String: Double] = [:]
     @State private var bakeTask: Task<Void, Never>?
     @State private var interactiveNoticeShown = false
+    @State private var showsCloseFriends = false
+    @State private var addYoursPrompt: String?
     @State private var bgScale: CGFloat = 1
     @State private var bgOffset: CGSize = .zero
     @State private var bgScaleBase: CGFloat?
@@ -2852,6 +2916,14 @@ struct StoryCreateView: View {
         }
         .task {
             await restoreDraft()
+            // P8: a tapped Add Yours sticker lands here with its prompt.
+            if let prompt = app.stories.takeAddYoursPrompt() {
+                if hasMedia {
+                    addLayer(.addYours(prompt))
+                } else {
+                    addYoursPrompt = prompt
+                }
+            }
             #if DEBUG
             await injectUITestPhotoIfRequested()
             #endif
@@ -2869,6 +2941,14 @@ struct StoryCreateView: View {
                         showsDrafts = false
                         openDraft(id)
                     }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsCloseFriends) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    CloseFriendsSheet()
                 }
             }
             .modulaSheetStyle()
@@ -3264,11 +3344,11 @@ struct StoryCreateView: View {
                 Group {
                     railButton("music.note", label: "Music", active: tool == .music) { toggle(.music) }
                     railButton("list.bullet", label: "Poll", active: sheet == .poll) {
-                        noticeInteractive()
+                        noticeInteractive(for: .poll)
                         sheet = .poll
                     }
                     railButton("questionmark", label: "Question", active: sheet == .question) {
-                        noticeInteractive()
+                        noticeInteractive(for: .question)
                         sheet = .question
                     }
                     railButton("rectangle.split.2x2", label: "Layout", active: tool == .layout) {
@@ -3743,7 +3823,11 @@ struct StoryCreateView: View {
                 ForEach(StoryMusicCatalog.tracks, id: \.title) { track in
                     Button {
                         addLayer(.music(title: track.title, artist: track.artist), y: 0.78)
-                        app.navigation.flash("Music playback in stories is coming soon — sticker added", symbol: "music.note")
+                        if app.stories.capabilities.music {
+                            app.navigation.flash("Music sticker added", symbol: "music.note")
+                        } else {
+                            app.navigation.flash("Music playback in stories is coming soon — sticker added", symbol: "music.note")
+                        }
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "music.note")
@@ -4092,7 +4176,7 @@ struct StoryCreateView: View {
             Button {
                 onAdd()
                 sheet = nil
-                noticeInteractive()
+                noticeInteractive(for: item)
             } label: {
                 Text("Add to story").font(.headline).frame(maxWidth: .infinity).frame(height: 48)
             }
@@ -4297,8 +4381,11 @@ struct StoryCreateView: View {
         scheduleBake()
     }
 
-    private func noticeInteractive() {
+    private func noticeInteractive(for item: StorySheet? = nil) {
         guard !interactiveNoticeShown else { return }
+        // P8: poll, question, quiz and Add Yours are live stickers once the server
+        // advertises them — no "coming soon" notice for those. The rest still bake.
+        if let item, app.stories.capabilities.stickers, [.poll, .question, .quiz, .addYours].contains(item) { return }
         interactiveNoticeShown = true
         app.navigation.flash("Live polls, questions, mentions and countdowns are coming soon — they post as part of the image", symbol: "sparkles")
     }
@@ -4363,6 +4450,11 @@ struct StoryCreateView: View {
                             Label("Followers", systemImage: "person.2").tag("followers")
                             if app.stories.capabilities.privacy {
                                 Label("Close Friends", systemImage: "star.circle.fill").tag("close_friends")
+                            }
+                        }
+                        if app.stories.capabilities.closeFriends {
+                            Button("Manage Close Friends…", systemImage: "star.circle") {
+                                showsCloseFriends = true
                             }
                         }
                     } label: {
@@ -4532,6 +4624,10 @@ struct StoryCreateView: View {
         withAnimation(spring) { showsCamera = false }
         HapticEngine.shared.play(.success)
         scheduleBake(delay: 0)
+        if let prompt = addYoursPrompt {
+            addYoursPrompt = nil
+            addLayer(.addYours(prompt))
+        }
         if let thumb = await base.byPreparingThumbnail(ofSize: CGSize(width: 140, height: 140)) {
             let thumbs = await StoryFilterEngine.thumbnails(for: thumb, filterIDs: StoryFilter.catalog.map(\.id))
             guard sourceImage === base else { return }
@@ -4620,6 +4716,13 @@ struct StoryCreateView: View {
         }
     }
 
+    /// Layers that flatten into the published image. P8 live stickers travel as data
+    /// when the server advertises them and render live in the viewer instead — baking
+    /// them would show them twice (once in the image, once as an overlay).
+    private var bakeableLayers: [StoryLayer] {
+        app.stories.capabilities.stickers ? layers.filter { !$0.content.isLiveSticker } : layers
+    }
+
     private func renderComposite() -> UIImage? {
         guard videoURL == nil else { return nil }
         let base = filteredPreview ?? sourceImage
@@ -4632,7 +4735,7 @@ struct StoryCreateView: View {
             collage: collageLayout,
             collageImages: collageImages,
             strokes: strokes,
-            layers: layers,
+            layers: bakeableLayers,
             gifs: gifImages,
             accent: accent,
             imageScale: bgScale,
@@ -4686,9 +4789,10 @@ struct StoryCreateView: View {
     }
 
     private func overlayView(_ subset: [StoryLayer], strokes: [StoryDrawStroke], size: CGSize) -> some View {
-        ZStack {
+        let visible = app.stories.capabilities.stickers ? subset.filter { !$0.content.isLiveSticker } : subset
+        return ZStack {
             StoryDrawingCanvas(strokes: strokes)
-            ForEach(subset) { layer in
+            ForEach(visible) { layer in
                 StoryLayerView(layer: layer, gif: gifImages[layer.id], isBaking: true, accent: accent)
                     .scaleEffect(layer.scale)
                     .rotationEffect(.degrees(layer.rotation))
@@ -4774,8 +4878,11 @@ struct StoryCreateView: View {
         bakeTask?.cancel()
         await bakePrepared()
         guard let prepared else { return }
-        let audience = visibility == "close_friends" && !app.stories.capabilities.privacy ? "followers" : visibility
-        if await app.stories.publish(image: prepared, caption: caption, visibility: audience) {
+        // P8: Close Friends only posts as close_friends once the server advertises it;
+        // before that the composer falls back to followers (previous behaviour).
+        let audience = visibility == "close_friends" && !app.stories.capabilities.closeFriends ? "followers" : visibility
+        let stickers = app.stories.capabilities.stickers ? StoryStickerCodec.fromLayers(layers) : nil
+        if await app.stories.publish(image: prepared, caption: caption, visibility: audience, stickers: stickers) {
             published = true
             ModulaMascotEvent.post(.published)
             CelebrationCenter.shared.reach(.firstStory)
