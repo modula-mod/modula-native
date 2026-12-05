@@ -396,6 +396,7 @@
 		B6A6AE2B292755C9AEBA6A4F /* NodusContextBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A05D1CCD30E918E9BEC8E68 /* NodusContextBudget.swift */; };
 		B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */ = {isa = PBXBuildFile; fileRef = EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */; };
 		95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */; };
+		F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17891DB169C242E1913665F6 /* QuickAccessSections.swift */; };
 		B9825B0168E160AB5B8411B9 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8ECAD5355D79305D770912A /* ProfileView.swift */; };
 		5B481061A552391299474632 /* ProfileShowcase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FDF481061A5523912994746 /* ProfileShowcase.swift */; };
 		A416EA1C0963DE58CB171339 /* ProfileHeaderInteractions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E48E47A416EA1C0963DE58 /* ProfileHeaderInteractions.swift */; };
@@ -1310,6 +1311,7 @@
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
 		6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchOverlayHeader.swift; path = DesignSystem/SearchOverlayHeader.swift; sourceTree = "<group>"; };
+		17891DB169C242E1913665F6 /* QuickAccessSections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuickAccessSections.swift; path = DesignSystem/QuickAccessSections.swift; sourceTree = "<group>"; };
 		F00100000000000000000001 /* ProfileModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileModels.swift; path = Features/Profile/ProfileModels.swift; sourceTree = "<group>"; };
 		F00100000000000000000002 /* ProfileRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileRepository.swift; path = Features/Profile/ProfileRepository.swift; sourceTree = "<group>"; };
 		F00100000000000000000003 /* ProfileStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileStore.swift; path = Features/Profile/ProfileStore.swift; sourceTree = "<group>"; };
@@ -2221,6 +2223,7 @@
 				A5E0D5A04B04831431C46FFA /* ActivityScreen.swift */,
 				EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */,
 				6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */,
+				17891DB169C242E1913665F6 /* QuickAccessSections.swift */,
 				E10100000000000000000001 /* DiscoverModels.swift */,
 				E10100000000000000000002 /* DiscoverRepository.swift */,
 				E10100000000000000000003 /* DiscoverStore.swift */,
@@ -3191,6 +3194,7 @@
 				22CC6AB6F1DCAECE01085714 /* ActivityScreen.swift in Sources */,
 				B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */,
 				95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */,
+				F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */,
 				E20100000000000000000001 /* DiscoverModels.swift in Sources */,
 				E20100000000000000000002 /* DiscoverRepository.swift in Sources */,
 				E20100000000000000000003 /* DiscoverStore.swift in Sources */,

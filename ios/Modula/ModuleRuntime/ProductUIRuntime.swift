@@ -53,6 +53,11 @@ struct ProductUIMediaDetachmentRequest: Equatable, Sendable {
     let bindingId: String
 }
 
+struct ProductUIShareRequest: Equatable, Sendable {
+    let title: String
+    let text: String
+}
+
 /// Host-owned records/actions for a declarative Product UI surface.
 /// Offline reads come from the last verified cache; mutations queue with stable IDs.
 @MainActor @Observable
@@ -90,6 +95,16 @@ final class ProductUIRuntime {
     var pendingMediaAttachment: ProductUIMediaAttachmentRequest?
     var pendingMediaOpen: ProductUIMediaOpenRequest?
     var pendingMediaDetachment: ProductUIMediaDetachmentRequest?
+    /// The account-backed share the host should present. Nil while idle.
+    var pendingShare: ProductUIShareRequest?
+    /// Settings values loaded for this installation, keyed by setting id.
+    var settingsValues: [String: JSONValue] = [:]
+    /// Setting defaults from the settings schema, used to type draft values on save.
+    var settingsDefaults: [String: JSONValue] = [:]
+    /// The account-backed settings write the host should send. Nil while idle.
+    var pendingSettingsPatch: [String: JSONValue]?
+    /// Route the settings drafts were seeded for, so a fresh visit re-seeds new fields.
+    private var seededSettingsRoute: String?
     var recordSource: ((String, String) -> [ProductUIRecord])?
     var mutationHandler: ((ProductUIMutation) throws -> ProductUIRecord)?
 
@@ -155,6 +170,7 @@ final class ProductUIRuntime {
         originalDrafts = [:]
         draftRoute = nil
         seededDraftRoute = nil
+        seededSettingsRoute = nil
     }
 
     func refresh() {
@@ -171,6 +187,7 @@ final class ProductUIRuntime {
         } else if view["kind"]?.string != "form", draftRoute != nil {
             clearSavedDraft()
         }
+        if seededSettingsRoute != route { seededSettingsRoute = nil }
         let bindings = view["bindings"]?.array ?? []
         var recordBindings = 0
         var emptyRecordBindings = 0
@@ -245,7 +262,10 @@ final class ProductUIRuntime {
         } else {
             viewState = "populated"
         }
-        if !waitingForRecords { seedFormDrafts() }
+        if !waitingForRecords {
+            seedFormDrafts()
+            seedSettingsDrafts()
+        }
     }
 
     static func records(from value: JSONValue) -> [ProductUIRecord] {
@@ -393,7 +413,37 @@ final class ProductUIRuntime {
             )
         case "function.invoke":
             lastError = "This module function is not available on this host."
-        case "service.invoke", "extension.invoke", "share", "settings.update":
+        case "share":
+            lastAction = family
+            guard let record = target else {
+                lastError = "Open the record again, then share it."
+                return
+            }
+            let title = record.value("title")
+            let body = record.value("plainTextProjection")
+            guard !title.isEmpty || !body.isEmpty else {
+                lastError = "There is nothing to share yet."
+                return
+            }
+            pendingShare = ProductUIShareRequest(title: title, text: body)
+        case "settings.update":
+            lastAction = family
+            guard online else {
+                lastError = "Reconnect to save these settings."
+                return
+            }
+            let fields = ProductUIRecords.fieldNodes(in: currentView)
+            let values = ProductUIRecords.settingsPatch(
+                drafts: drafts,
+                fieldIds: fields.compactMap { $0["id"]?.string },
+                defaults: settingsDefaults
+            )
+            guard !values.isEmpty else {
+                lastError = "Nothing to save."
+                return
+            }
+            pendingSettingsPatch = values
+        case "service.invoke", "extension.invoke":
             lastAction = family
             if !online {
                 pendingMutations.append(ProductUIMutation(
@@ -519,6 +569,26 @@ final class ProductUIRuntime {
         if seededDraftRoute != route {
             originalDrafts = drafts
             seededDraftRoute = route
+        }
+    }
+
+    /// Fills a settings view from the loaded installation settings. Drafts the user
+    /// already changed are never overwritten; a fresh visit seeds new fields.
+    func seedSettingsDrafts() {
+        guard currentView?["kind"]?.string == "settings", seededSettingsRoute != route else { return }
+        guard !settingsValues.isEmpty || !settingsDefaults.isEmpty else { return }
+        seededSettingsRoute = route
+        for field in ProductUIRecords.fieldNodes(in: currentView) {
+            guard let id = field["id"]?.string, drafts[id] == nil else { continue }
+            if let value = settingsValues[id] ?? settingsDefaults[id] {
+                switch value {
+                case .bool(let bool): drafts[id] = bool ? "true" : "false"
+                case .number(let number):
+                    drafts[id] = number.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(number)) : String(number)
+                case .string(let text): drafts[id] = text
+                default: break
+                }
+            }
         }
     }
 
@@ -695,6 +765,26 @@ enum ProductUIRecords {
             }
         }
         return nil
+    }
+
+    /// Turns settings drafts into a typed PATCH body. Types come from the schema
+    /// defaults (bool stays bool, number stays number, everything else is a string).
+    /// Empty drafts are left out, so the server keeps the stored value for them;
+    /// unknown keys are never sent, so the server's unknown-key validation cannot trip.
+    static func settingsPatch(drafts: [String: String], fieldIds: [String], defaults: [String: JSONValue]) -> [String: JSONValue] {
+        var values: [String: JSONValue] = [:]
+        for id in fieldIds {
+            guard let draft = drafts[id] else { continue }
+            switch defaults[id] {
+            case .bool:
+                values[id] = .bool(["true", "yes", "1"].contains(draft.lowercased()))
+            case .number:
+                if let number = Double(draft) { values[id] = .number(number) }
+            default:
+                if !draft.isEmpty { values[id] = .string(draft) }
+            }
+        }
+        return values
     }
 
     static func fieldNodes(in view: JSONValue?) -> [JSONValue] {
