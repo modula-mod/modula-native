@@ -297,49 +297,6 @@ private struct MessagingExtrasToastModifier: ViewModifier {
 
 // MARK: - Quick replies
 
-struct MessageQuickReplySuggestions: View {
-    let composerText: String
-    var onPick: (String) -> Void
-    private var extras: MessagingExtras { .shared }
-
-    var body: some View {
-        if let matches = MessageQuickReplyStore.matches(for: composerText, in: extras.quickReplies), !matches.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                ModulaGlassGroup(spacing: 8) {
-                    HStack(spacing: ModulaSpacing.xs) {
-                        Image(systemName: "bolt.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        ForEach(matches, id: \.self) { reply in
-                            Button {
-                                HapticEngine.shared.play(.selection)
-                                onPick(reply)
-                            } label: {
-                                Text(reply)
-                                    .font(.footnote.weight(.semibold))
-                                    .fixedSize()
-                                    .padding(.horizontal, 13)
-                                    .frame(minHeight: 36)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
-                            .modulaGlass(in: Capsule(), interactive: true)
-                            .accessibilityLabel("Quick reply: \(reply)")
-                            .accessibilityHint("Puts this reply in the message box")
-                        }
-                    }
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                }
-            }
-            .scrollClipDisabled()
-            .frame(minHeight: 44)
-            .padding(.top, 6)
-            .accessibilityIdentifier("messages.quickReplies")
-        }
-    }
-}
-
 struct QuickRepliesManagerView: View {
     @State private var newReply = ""
     private var extras: MessagingExtras { .shared }

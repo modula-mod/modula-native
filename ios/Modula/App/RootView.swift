@@ -579,11 +579,6 @@ struct DevelopmentRouteView: View {
             .navigationTitle(title)
     }
 }
-struct ComposerFoundationView: View {
-    let route: ComposeRoute
-    var body: some View { CreationStudioView(route: route) }
-}
-
 /// Hides the system tab bar for a tab's content when Modula draws its own bottom chrome.
 /// Leaves per-route visibility (`.toolbar(... for: .tabBar)` in Reels, Messages, Post) alone
 /// when Modula is using the system bar.
