@@ -59,9 +59,8 @@ struct RootView: View {
         .overlay(alignment: .top) {
             if debugOverlays { ModulaDebugOverlay(route: navigation.currentRoute) }
         }
-        // Ideas30 #18: offline banner. #27: one-time "What's new" sheet (opens the 30-ideas gallery).
+        // Ideas30 #18: offline banner.
         .overlay(alignment: .top) { Lab30OfflineBanner() }
-        .modifier(Lab30WhatsNewPresenter())
         #if DEBUG
         .modifier(DebugCommentsSheetPresenter())
         #endif

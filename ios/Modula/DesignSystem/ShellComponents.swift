@@ -126,12 +126,13 @@ struct ModulaErrorBanner: View {
 // Everything below is prefixed `Lab30` to avoid clashing with existing types. Fonts are never
 // set here (only system text styles inherited from Appearance); text inputs use `modulaGlass`.
 // No backend calls: anything server-backed is a local placeholder marked `// PLACEHOLDER`.
-// Open the gallery from the "What's new" sheet → "Try them", or via `Lab30GalleryView()`.
+// The Lab30 gallery and its launch-path Whats new sheet were removed
+// (U4-1): no demo content in the launch path. The Settings Whats New page
+// remains the place for release notes.
 
 
 enum Lab30Keys {
     static let soundsEnabled = "lab30.uiSounds.enabled"
-    static let whatsNewSeen = "lab30.whatsNew.seenVersion"
     static let coachMarksSeen = "lab30.coachMarks.seen"
     static let season = "lab30.season.override"          // "auto" | Lab30Season rawValue
     static let focusReader = "lab30.focusReader.enabled"
@@ -139,8 +140,6 @@ enum Lab30Keys {
     static let drafts = "lab30.draftTray.items"
     static let collections = "lab30.collections.deck"
     static let accounts = "lab30.accounts.local"
-    static let polls = "lab30.polls.votes"
-    static let whatsNewVersion = "2026.10-ideas30"
 }
 
 // MARK: 20) UI sounds (with a toggle)
@@ -665,50 +664,6 @@ struct Lab30DraftTrayView: View {
     }
 }
 
-// MARK: 12) Inline polls (local placeholder)
-struct Lab30InlinePoll: View {
-    var pollID: String
-    var question: String
-    var options: [String]
-    var seedVotes: [Int]   // PLACEHOLDER: server counts; local only, nothing is sent.
-    @AppStorage(Lab30Keys.polls) private var votesRaw = ""
-    var body: some View {
-        let mine = myVote
-        let counts = options.indices.map { (seedVotes.indices.contains($0) ? seedVotes[$0] : 0) + (mine == $0 ? 1 : 0) }
-        let total = max(1, counts.reduce(0, +))
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text(question).font(.subheadline.weight(.semibold))
-            ForEach(options.indices, id: \.self) { i in
-                Button { vote(i) } label: {
-                    HStack {
-                        Text(options[i]); Spacer()
-                        if mine != nil { Text("\(Int(Double(counts[i]) / Double(total) * 100))%").monospacedDigit() }
-                    }
-                    .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, 9)
-                    .background(alignment: .leading) {
-                        GeometryReader { g in
-                            Capsule().fill(Color.accentColor.opacity(mine == i ? 0.35 : 0.15))
-                                .frame(width: mine == nil ? 0 : g.size.width * CGFloat(counts[i]) / CGFloat(total))
-                        }
-                    }
-                    .modulaGlass(in: Capsule(), interactive: mine == nil)
-                }
-                .buttonStyle(.plain)
-                .disabled(mine != nil)
-            }
-            Text("\(total) votes · local preview").font(.caption).foregroundStyle(.secondary)
-        }
-        .animation(.spring, value: mine)
-    }
-    private var myVote: Int? {
-        votesRaw.split(separator: ";").compactMap { pair -> Int? in
-            let parts = pair.split(separator: "="); guard parts.count == 2, String(parts[0]) == pollID else { return nil }
-            return Int(parts[1])
-        }.first
-    }
-    private func vote(_ i: Int) { votesRaw += "\(pollID)=\(i);"; Lab30Sound.play(.pop) }
-}
-
 // MARK: 13) Rich link cards
 
 struct Lab30RichLinkCard: View {
@@ -789,64 +744,6 @@ struct Lab30CoachMarksOverlay: View {
         .init(id: "grid", title: "Pinch the feed", message: "Pinch in to switch to a grid, pinch out to go back.", symbol: "square.grid.2x2"),
         .init(id: "cmd", title: "Command palette", message: "Pull down with two fingers, or press ⌘K, to run anything.", symbol: "command")
     ]
-}
-
-// MARK: 27) 'What's new' sheet
-struct Lab30WhatsNewSheet: View {
-    var onTry: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    private let rows: [(String, String, String)] = [
-        ("square.grid.2x2", "Pinch-out grid", "Pinch any feed into a grid."),
-        ("person.crop.circle", "Peek profiles", "Long-press avatars for a quick look."),
-        ("text.bubble", "Smart replies", "Suggested replies from Nodus, on device."),
-        ("wifi.slash", "Offline mode", "Clear banners when you lose signal."),
-        ("speaker.wave.2", "Interface sounds", "Optional taps and pops. Off by default."),
-        ("sparkles", "Seasonal themes", "A little weather for every season.")
-    ]
-    var body: some View {
-        VStack(spacing: 22) {
-            Text("What's new in Modula").font(.title2.bold()).padding(.top, 28)
-            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                ForEach(rows, id: \.1) { row in
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: row.0).font(.title3).foregroundStyle(Color.accentColor).frame(width: 32)
-                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { Text(row.1).font(.headline); Text(row.2).font(.subheadline).foregroundStyle(.secondary) }
-                    }
-                }
-            }.padding(.horizontal, ModulaSpacing.lg)
-            Spacer(minLength: 0)
-            Button { dismiss(); onTry() } label: { Text("Try them").frame(maxWidth: .infinity).padding(.vertical, ModulaSpacing.sm) }
-                .buttonStyle(.plain).foregroundStyle(Color.modulaOnPrimary)
-                .modulaPrimaryCTA()
-                .padding(.horizontal, ModulaSpacing.lg)
-            Button("Not now") { dismiss() }.padding(.bottom, ModulaSpacing.md)
-        }
-    }
-}
-
-/// Shows "What's new" once per `Lab30Keys.whatsNewVersion`, then offers the gallery.
-struct Lab30WhatsNewPresenter: ViewModifier {
-    @AppStorage(Lab30Keys.whatsNewSeen) private var seenVersion = ""
-    @State private var showWhatsNew = false
-    @State private var showGallery = false
-    func body(content: Content) -> some View {
-        content
-            .task {
-                try? await Task.sleep(for: .seconds(1.2))
-                if seenVersion != Lab30Keys.whatsNewVersion { showWhatsNew = true }
-            }
-            .sheet(isPresented: $showWhatsNew, onDismiss: { seenVersion = Lab30Keys.whatsNewVersion }) {
-                Group {
-                    // Shared-sheet step 5.
-                    ModulaSheet(sizing: .form) {
-                        Lab30WhatsNewSheet { Task { try? await Task.sleep(for: .milliseconds(400)); showGallery = true } }
-                    }
-                    }
-                .modulaSheetStyle()
-            }
-            .sheet(isPresented: $showGallery) { NavigationStack { Lab30GalleryView() }.modulaSheetStyle() }
-            .onReceive(NotificationCenter.default.publisher(for: Lab30GalleryView.openNotification)) { _ in showGallery = true }
-    }
 }
 
 // MARK: 15) Settings redesign (grouped glass cards with search)
@@ -1176,24 +1073,6 @@ struct Lab30GlassShareSheet: View {
     }
 }
 
-// MARK: 30) 'Seen by' avatars
-struct Lab30SeenBy: View {
-    var viewers: [Lab30PeekProfile]
-    var body: some View {
-        if !viewers.isEmpty {
-            HStack(spacing: 6) {
-                HStack(spacing: -8) {
-                    ForEach(viewers.prefix(3)) { v in ModulaAvatar(initials: ModulaAvatar.initials(from: v.name), url: v.avatarURL, size: 18, name: v.name).overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 1.5)) }
-                }
-                Text(viewers.count == 1 ? "Seen by \(viewers[0].name)" : "Seen by \(viewers[0].name) and \(viewers.count - 1) other\(viewers.count == 2 ? "" : "s")")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
-            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
-            .accessibilityElement(children: .combine)
-        }
-    }
-}
-
 // MARK: 1) Dynamic Island / Live Activity (app side; widget UI lives in the extension target)
 #if canImport(ActivityKit)
 /// Must be byte-identical to the copy in the ModulaWidgets extension (ActivityKit matches by type).
@@ -1229,14 +1108,6 @@ enum Lab30LiveActivity {
         Task.detached { for act in Activity<ModulaLiveActivityAttributes>.activities where act.id == id { await act.end(.init(state: state, staleDate: nil), dismissalPolicy: .after(.now + 4)) } }
         current = nil
     }
-    /// Demo used by the gallery: simulated upload (no network).
-    static func demoUpload() {
-        start(.upload, title: "Demo video")
-        Task {
-            for step in 1...10 { try? await Task.sleep(for: .milliseconds(600)); update(progress: Double(step) / 10, status: "Uploading \(step * 10)%") }
-            end(status: "Uploaded")
-        }
-    }
 }
 #endif
 
@@ -1251,102 +1122,3 @@ enum Lab30WidgetSnapshot {
         #endif
     }
 }
-
-// MARK: - Gallery (one screen to try all 30)
-struct Lab30GalleryView: View {
-    static let openNotification = Notification.Name("lab30.gallery.open")
-    @State private var reply = ""
-    @State private var counter = 1_234
-    @State private var showReader = false
-    @State private var showStory = false
-    @State private var showShare = false
-    @State private var showSettings = false
-    @AppStorage(Lab30Keys.season) private var season = "auto"
-    private let people: [Lab30PeekProfile] = [
-        .init(name: "Ava Stone", handle: "ava", bio: "Designer. Glass enjoyer.", followers: 12_400, following: 310),
-        .init(name: "Ben Ito", handle: "ben", bio: "Builds modules.", followers: 980, following: 120),
-        .init(name: "Cleo Park", handle: "cleo", followers: 3_210, following: 400),
-        .init(name: "Dev Rao", handle: "dev", followers: 77, following: 50)
-    ]
-    private struct Cell: Identifiable { let id: Int }
-
-    var body: some View {
-        List {
-            Section("Feed") {
-                HStack { Text("Odometer"); Spacer(); Lab30Odometer(value: counter).font(.title3.bold()); Button("+", action: { counter += Int.random(in: 1...900) }) }
-                HStack(spacing: ModulaSpacing.sm) {
-                    ForEach(people) { p in ModulaAvatar(initials: ModulaAvatar.initials(from: p.name), size: 40, name: p.name).lab30ProfilePeek(p) {} }
-                    Text("Long-press").font(.caption).foregroundStyle(.secondary)
-                }
-                Lab30InlinePoll(pollID: "demo-poll", question: "Best Moliboo?", options: ["Pip", "Pebble", "Bolt"], seedVotes: [12, 30, 9])
-                Lab30RichLinkCard(url: URL(string: "https://www.apple.com")!)
-                Lab30SeenBy(viewers: people)
-                NavigationLink("Pinch-out grid") {
-                    Lab30PinchGrid(items: (0..<60).map(Cell.init)) { c, cols in
-                        RoundedRectangle(cornerRadius: cols == 1 ? 0 : 8).fill(Color(hue: Double(c.id % 12) / 12, saturation: 0.5, brightness: 0.85)).frame(height: cols == 1 ? 220 : 120)
-                    }.navigationTitle("Pinch me")
-                }
-                NavigationLink("Shared-element media") { ScrollView { Lab30SharedMediaGrid(items: (0..<15).map { Lab30MediaItem(id: "m\($0)", color: Color(hue: Double($0) / 15, saturation: 0.6, brightness: 0.8)) }) } }
-                NavigationLink("Scroll-reactive header") {
-                    Lab30ScrollReactiveHeader(title: "Discover", subtitle: "Scroll to shrink") { ForEach(0..<40) { Text("Row \($0)").padding().frame(maxWidth: .infinity, alignment: .leading) } }
-                }
-                Button("Focus reader") { showReader = true }
-                Button("Story viewer") { showStory = true }
-            }
-            Section("Replies") {
-                Lab30ThreadedRow(depth: 0) { Text("Root comment") }
-                Lab30ThreadedRow(depth: 1) { Text("Reply with a curved line") }
-                Lab30ThreadedRow(depth: 2, isLast: true) { Text("Nested reply") }
-                Lab30SmartReplies(message: "Are you coming tonight?") { reply = $0 }.listRowInsets(EdgeInsets())
-                Lab30MentionField(text: $reply, candidates: people)
-                Button("Save as draft") { Lab30DraftTray.shared.save(reply); reply = "" }
-                Lab30DraftTrayView { reply = $0.text }.listRowInsets(EdgeInsets())
-            }
-            Section("Moliboo") {
-                ModulaEmptyState(title: "Nothing here yet", message: "When people post, it'll show up here.", symbol: "tray", mood: .sleepy, fillsHeight: false)
-                Text("Pull this list down for a Moliboo trick").font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("Shell") {
-                Lab30QuickActionsShelf(actions: [
-                    .init(title: "New post", symbol: "square.and.pencil") {}, .init(title: "Scan", symbol: "qrcode.viewfinder") {},
-                    .init(title: "Nodus", symbol: "sparkles") {}, .init(title: "Timer", symbol: "timer") {}
-                ]).listRowInsets(EdgeInsets())
-                Lab30ModuleLauncher(modules: [
-                    .init(id: "notes", name: "Notes", symbol: "note.text", tint: .yellow), .init(id: "tasks", name: "Tasks", symbol: "checklist", tint: .blue),
-                    .init(id: "music", name: "Music", symbol: "music.note", tint: .pink), .init(id: "maps", name: "Places", symbol: "map", tint: .green)
-                ]) { _ in }
-                Lab30AccountSwitcher(current: .init(name: "Andy", handle: "andy"), others: [.init(name: "Modula Studio", handle: "modula")], onSwitch: { _ in }, onAdd: {})
-                Lab30CollectionsDeck(cards: [.init(id: "a", title: "Inspiration", count: 42, tint: .purple), .init(id: "b", title: "Recipes", count: 12, tint: .orange), .init(id: "c", title: "Read later", count: 7, tint: .teal)]) { _ in }
-                    .frame(height: 280)
-                HStack { Lab30TiltBadge(title: "Early bird", symbol: "sunrise.fill", tint: .orange); Lab30TiltBadge(title: "Creator", symbol: "star.fill", tint: .purple) }
-                Button("Glass share sheet") { showShare = true }
-                Button("Settings redesign") { showSettings = true }
-                Button("Replay coach marks") { UserDefaults.standard.set(false, forKey: Lab30Keys.coachMarksSeen) }
-                Button("Replay 'What's new'") { UserDefaults.standard.set("", forKey: Lab30Keys.whatsNewSeen) }
-                #if canImport(ActivityKit)
-                Button("Start demo Live Activity") { Lab30LiveActivity.demoUpload() }
-                #endif
-                Button("Refresh widget snapshot") { Lab30WidgetSnapshot.write(unread: counter % 30, streak: 5, headline: "3 new replies") }
-            }
-            Section("Preferences") { Lab30SoundToggle(); Lab30SeasonPicker() }
-            Section("Offline") { Lab30OfflineState() }
-        }
-        .background(alignment: .top) { if season != "off" { Lab30SeasonalBackdrop().frame(height: 300) } }
-        .lab30MascotRefresh { try? await Task.sleep(for: .seconds(1)) }
-        .navigationTitle("30 new ideas")
-        .fullScreenCover(isPresented: $showReader) { Lab30FocusReader(title: "On Liquid Glass", author: "Modula team", text: String(repeating: "Glass that bends light and gets out of the way. ", count: 80)) }
-        .fullScreenCover(isPresented: $showStory) { Lab30StoryPlayer(colors: [.purple, .orange, .teal, .pink]) }
-        .sheet(isPresented: $showShare) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .card) {
-                    Lab30GlassShareSheet(url: URL(string: "https://modula.digital")!, people: people) { _ in showShare = false }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showSettings) { NavigationStack { Lab30SettingsRedesignPreview() }.modulaSheetStyle() }
-        .overlay { Lab30CoachMarksOverlay(marks: Lab30CoachMarksOverlay.defaultMarks) }
-    }
-}
-
