@@ -53,6 +53,11 @@ struct ProductUIMediaDetachmentRequest: Equatable, Sendable {
     let bindingId: String
 }
 
+struct ProductUIShareRequest: Equatable, Sendable {
+    let title: String
+    let text: String
+}
+
 /// Host-owned records/actions for a declarative Product UI surface.
 /// Offline reads come from the last verified cache; mutations queue with stable IDs.
 @MainActor @Observable
@@ -90,6 +95,8 @@ final class ProductUIRuntime {
     var pendingMediaAttachment: ProductUIMediaAttachmentRequest?
     var pendingMediaOpen: ProductUIMediaOpenRequest?
     var pendingMediaDetachment: ProductUIMediaDetachmentRequest?
+    /// The account-backed share the host should present. Nil while idle.
+    var pendingShare: ProductUIShareRequest?
     var recordSource: ((String, String) -> [ProductUIRecord])?
     var mutationHandler: ((ProductUIMutation) throws -> ProductUIRecord)?
 
@@ -393,7 +400,20 @@ final class ProductUIRuntime {
             )
         case "function.invoke":
             lastError = "This module function is not available on this host."
-        case "service.invoke", "extension.invoke", "share", "settings.update":
+        case "share":
+            lastAction = family
+            guard let record = target else {
+                lastError = "Open the record again, then share it."
+                return
+            }
+            let title = record.value("title")
+            let body = record.value("plainTextProjection")
+            guard !title.isEmpty || !body.isEmpty else {
+                lastError = "There is nothing to share yet."
+                return
+            }
+            pendingShare = ProductUIShareRequest(title: title, text: body)
+        case "service.invoke", "extension.invoke", "settings.update":
             lastAction = family
             if !online {
                 pendingMutations.append(ProductUIMutation(

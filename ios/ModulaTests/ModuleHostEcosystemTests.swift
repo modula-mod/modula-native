@@ -667,6 +667,32 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertFalse(ModuleProjectGenerator.validate(invalid).isEmpty)
     }
 
+    func testShareActionPreparesNativeShareSheet() throws {
+        let json = """
+        {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","productId":"digital.modula.vault-notes","releaseVersion":"2.0.2","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"Vault Notes","bindings":[{"id":"note","source":"record.detail","recordType":"note","recordIdParam":"noteId"}],"root":{"type":"section","children":[{"type":"button","text":"Share","action":"shareNote"}]},"states":{}}],"actions":[{"id":"shareNote","family":"share","label":"Share","recordIdBinding":"note"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+        """
+        let document = try ProductUIDocument.parse(data: Data(json.utf8), productId: "digital.modula.vault-notes", version: "2.0.2")
+        let runtime = ProductUIRuntime(document: document, session: ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.0.2"), environment: environment), initialPath: "/")
+        let record = ProductUIRecord(id: "n1", revision: 2, data: ["title": .string("Hello"), "plainTextProjection": .string("Body text")], deleted: false)
+        runtime.serverRecords["note|active"] = [record]
+        runtime.selected["note"] = record
+        runtime.perform(actionId: "shareNote")
+        XCTAssertEqual(runtime.pendingShare?.title, "Hello")
+        XCTAssertEqual(runtime.pendingShare?.text, "Body text")
+        XCTAssertNil(runtime.lastError)
+    }
+
+    func testShareActionWithoutRecordExplainsItself() throws {
+        let json = """
+        {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","productId":"digital.modula.vault-notes","releaseVersion":"2.0.2","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"Vault Notes","bindings":[],"root":{"type":"section","children":[{"type":"button","text":"Share","action":"shareNote"}]},"states":{}}],"actions":[{"id":"shareNote","family":"share","label":"Share","recordIdBinding":"note"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+        """
+        let document = try ProductUIDocument.parse(data: Data(json.utf8), productId: "digital.modula.vault-notes", version: "2.0.2")
+        let runtime = ProductUIRuntime(document: document, session: ModuleSession(manifest: Self.manifest("digital.modula.vault-notes", "2.0.2"), environment: environment), initialPath: "/")
+        runtime.perform(actionId: "shareNote")
+        XCTAssertNil(runtime.pendingShare)
+        XCTAssertNotNil(runtime.lastError)
+    }
+
     private static func fixture(_ name: String) throws -> Data {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
