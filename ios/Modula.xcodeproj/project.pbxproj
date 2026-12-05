@@ -198,6 +198,11 @@
 		F70200000000000000000004 /* EffectKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F70100000000000000000004 /* EffectKitTests.swift */; };
 		5950694F1084A846229A0592 /* ProfilePostsFetchRetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 878DB46F26B16EDEA1A7C3FF /* ProfilePostsFetchRetryTests.swift */; };
 		R50100000000000000000050 /* SettingsRealFeaturesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000050 /* SettingsRealFeaturesTests.swift */; };
+		R50100000000000000000055 /* MonetisationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000055 /* MonetisationTests.swift */; };
+		R50100000000000000000051 /* MonetisationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000051 /* MonetisationModels.swift */; };
+		R50100000000000000000052 /* MonetisationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000052 /* MonetisationService.swift */; };
+		R50100000000000000000053 /* MonetisationSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000053 /* MonetisationSheets.swift */; };
+		R50100000000000000000054 /* CreatorDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000054 /* CreatorDashboardView.swift */; };
 		Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000006 /* SettingsServiceTests.swift */; };
 		A03200000000000000000001 /* ModulaAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000001 /* ModulaAttachment.swift */; };
 		5CFE38BC12575F45CCABA7B6 /* ModulaViewerPositions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFBA0DF55CFE38BC12575F45 /* ModulaViewerPositions.swift */; };
@@ -941,6 +946,11 @@
 		F70100000000000000000004 /* EffectKitTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EffectKitTests.swift; sourceTree = "<group>"; };
 		878DB46F26B16EDEA1A7C3FF /* ProfilePostsFetchRetryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfilePostsFetchRetryTests.swift; sourceTree = "<group>"; };
 		R40100000000000000000050 /* SettingsRealFeaturesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsRealFeaturesTests.swift; sourceTree = "<group>"; };
+		R40100000000000000000055 /* MonetisationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MonetisationTests.swift; sourceTree = "<group>"; };
+		R40100000000000000000051 /* MonetisationModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationModels.swift; path = Features/Monetisation/MonetisationModels.swift; sourceTree = "<group>"; };
+		R40100000000000000000052 /* MonetisationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationService.swift; path = Features/Monetisation/MonetisationService.swift; sourceTree = "<group>"; };
+		R40100000000000000000053 /* MonetisationSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationSheets.swift; path = Features/Monetisation/MonetisationSheets.swift; sourceTree = "<group>"; };
+		R40100000000000000000054 /* CreatorDashboardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorDashboardView.swift; path = Features/Monetisation/CreatorDashboardView.swift; sourceTree = "<group>"; };
 		Q40100000000000000000006 /* SettingsServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsServiceTests.swift; sourceTree = "<group>"; };
 		A03100000000000000000001 /* ModulaAttachment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAttachment.swift; path = Features/Media/ModulaAttachment.swift; sourceTree = "<group>"; };
 		CFBA0DF55CFE38BC12575F45 /* ModulaViewerPositions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaViewerPositions.swift; path = Features/Media/ModulaViewerPositions.swift; sourceTree = "<group>"; };
@@ -1613,6 +1623,7 @@
 				8415B91940EF56AAD117C257 /* MOL03CollectionTests.swift */,
 				06DB44C2F136EFCF899E8023 /* MOL03StudioTests.swift */,
 				R40100000000000000000050 /* SettingsRealFeaturesTests.swift */,
+				R40100000000000000000055 /* MonetisationTests.swift */,
 				Q40100000000000000000006 /* SettingsServiceTests.swift */,
 				N40100000000000000000012 /* N4CTests.swift */,
 				3D504633F819299357BABB5D /* Round37Tests.swift */,
@@ -2089,6 +2100,10 @@
 				PU5H00000000000000000002 /* PushNotificationSettingsView.swift */,
 				PU5H00000000000000000004 /* Modula.entitlements */,
 				R40100000000000000000010 /* SettingsCreatorPages.swift */,
+				R40100000000000000000051 /* MonetisationModels.swift */,
+				R40100000000000000000052 /* MonetisationService.swift */,
+				R40100000000000000000053 /* MonetisationSheets.swift */,
+				R40100000000000000000054 /* CreatorDashboardView.swift */,
 				R40100000000000000000009 /* SettingsAccountPages.swift */,
 				R40100000000000000000008 /* SettingsRemoteModels.swift */,
 				R40100000000000000000007 /* ModulaCameraCapture.swift */,
@@ -2700,6 +2715,7 @@
 				95A2A40B751C33992987DF6A /* MOL03CollectionTests.swift in Sources */,
 				680D9256E1826DE4F3EAEA97 /* MOL03StudioTests.swift in Sources */,
 				R50100000000000000000050 /* SettingsRealFeaturesTests.swift in Sources */,
+				R50100000000000000000055 /* MonetisationTests.swift in Sources */,
 				Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */,
 				C59E2B2B2C1ADAAEF63808CA /* NativeFoundationTests.swift in Sources */,
 				D98B000000000000000000B1 /* AppearanceExperienceTests.swift in Sources */,
@@ -3064,6 +3080,10 @@
 				PU5H00000000000000000011 /* PushNotificationController.swift in Sources */,
 				PU5H00000000000000000012 /* PushNotificationSettingsView.swift in Sources */,
 				R50100000000000000000010 /* SettingsCreatorPages.swift in Sources */,
+				R50100000000000000000051 /* MonetisationModels.swift in Sources */,
+				R50100000000000000000052 /* MonetisationService.swift in Sources */,
+				R50100000000000000000053 /* MonetisationSheets.swift in Sources */,
+				R50100000000000000000054 /* CreatorDashboardView.swift in Sources */,
 				R50100000000000000000009 /* SettingsAccountPages.swift in Sources */,
 				R50100000000000000000008 /* SettingsRemoteModels.swift in Sources */,
 				R50100000000000000000007 /* ModulaCameraCapture.swift in Sources */,

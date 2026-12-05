@@ -264,6 +264,7 @@ enum SettingsRegistry {
             item(.connectors(.root), "Connectors", "Services Modula can connect to", "link", .implemented, terms: ["connectors", "oauth", "link account"]),
             item(.integrations(.root), "Integrations", "Extend Modula with services", "puzzlepiece.extension", .capabilityUnavailable, terms: ["integrations", "third party"], reason: "Integrations aren’t available yet."),
             item(.monetisation(.root), "Monetisation", "Plans, payouts and invoices", "creditcard", .capabilityUnavailable, terms: ["monetisation", "monetization", "billing", "subscription", "wallet"], reason: "Plans and payments aren’t available yet."),
+            item(.monetisation(.dashboard), "Creator dashboard", "Subscriptions, tips and gifts", "heart.circle", .implemented, terms: ["creator dashboard", "subscriptions", "tips", "gifts", "earnings"]),
             item(.monetisation(.plans), "Plans", "Subscription tiers", "rectangle.stack", .capabilityUnavailable, terms: ["plans"], reason: "Plans shown are examples and can’t be purchased yet."),
             item(.monetisation(.payouts), "Payouts", "Earnings ledger", "banknote", .implemented, terms: ["payouts"]),
             item(.monetisation(.invoices), "Invoices", "Billing history", "doc.richtext", .implemented, terms: ["invoices"]),

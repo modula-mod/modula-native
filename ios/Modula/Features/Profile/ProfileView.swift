@@ -29,6 +29,8 @@ struct ProfileView: View {
     @State private var mediaAction: ProfileMediaWorkspaceAction?
     @State private var showsShareSheet = false
     @State private var showsModulaCode = false
+    @State private var monetisationState: CreatorMonetisationState?
+    @State private var monetisationSheet: ProfileMonetisationSheet?
     @State private var followBusy = false
     /// People-list rows with a follow/unfollow request in flight.
     @State private var followBusyIDs: Set<String> = []
@@ -173,6 +175,30 @@ struct ProfileView: View {
                             },
                             onDismiss: { showsShareSheet = false }
                         )
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(item: $monetisationSheet) { sheet in
+            Group {
+                switch sheet {
+                case .subscribe(let state):
+                    if let profile {
+                        ModulaSheet(sizing: .form) {
+                            SubscribeSheet(handle: profile.handle, displayName: profile.displayName, state: state) {
+                                monetisationSheet = nil
+                                Task { await loadMonetisationState(for: profile) }
+                            }
+                        }
+                    }
+                case .tip(let state):
+                    if let profile {
+                        ModulaSheet(sizing: .form) {
+                            TipSheet(handle: profile.handle, displayName: profile.displayName, currency: state.currency) {
+                                monetisationSheet = nil
+                            }
+                        }
                     }
                 }
             }
@@ -615,6 +641,9 @@ struct ProfileView: View {
                 AnyView(heroActions(profile))
                     .modulaPageEntrance(delay: 0.1)
 
+                AnyView(monetisationSupportRow(profile))
+                    .modulaPageEntrance(delay: 0.11)
+
                 if isOwnProfile, !app.profile.visitorPreviewActive, !strengthDismissed {
                     let strength = ProfileStrength.evaluate(profile)
                     if !strength.isComplete {
@@ -783,6 +812,86 @@ struct ProfileView: View {
             onMore: { handleContextAction($0, profile: profile) }
         )
         .accessibilitySortPriority(90)
+    }
+
+    // MARK: - Creator monetisation (P2)
+
+    /// Subscribe / Tip row on other people's profiles; a dashboard link on
+    /// your own. Hidden until the server answers the P2 probe — a 404 means
+    /// monetisation isn't live yet, so the buttons stay out of the way.
+    @ViewBuilder
+    private func monetisationSupportRow(_ profile: ModulaProfile) -> some View {
+        Group {
+            if isOwnProfile {
+                Button {
+                    app.navigation.open(.settings(.monetisation(.dashboard)))
+                    HapticEngine.shared.play(.navigation)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "heart.circle")
+                        Text("Creator dashboard")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text("Subscriptions, tips and gifts")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("profile.monetisation.dashboard")
+            } else if let state = monetisationState,
+                      state.subscriptionsEnabled || state.tipsEnabled {
+                HStack(spacing: 10) {
+                    if state.subscriptionsEnabled, !state.activeTiers.isEmpty {
+                        Button {
+                            monetisationSheet = .subscribe(state)
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            Label(
+                                state.viewerSubscription == nil ? "Subscribe" : "Subscribed",
+                                systemImage: state.viewerSubscription == nil ? "star" : "star.fill"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("profile.subscribe.cta")
+                    }
+                    if state.tipsEnabled {
+                        Button {
+                            monetisationSheet = .tip(state)
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            Label("Send a tip", systemImage: "heart")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("profile.tip.cta")
+                    }
+                }
+            }
+        }
+        .task(id: profile.handle) {
+            monetisationState = nil
+            await loadMonetisationState(for: profile)
+        }
+    }
+
+    private func loadMonetisationState(for profile: ModulaProfile) async {
+        guard !profile.handle.isEmpty else { return }
+        do {
+            monetisationState = try await MonetisationService(client: app.client).creatorState(handle: profile.handle)
+        } catch {
+            // 404 = P2 not live yet; any other failure also hides the row.
+            monetisationState = nil
+        }
     }
 
     // MARK: - Highlights / mutuals / links
@@ -1560,6 +1669,7 @@ struct ProfileView: View {
                     onModules: { openSection(.modules) }
                 )
                 heroActions(profile)
+                monetisationSupportRow(profile)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.top, 10)
