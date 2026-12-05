@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import QuickLook
 
@@ -164,6 +165,16 @@ struct ProductUIHostView: View {
                 }
             case .failure(let error):
                 runtime.lastError = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { runtime.pendingShare != nil },
+            set: { if !$0 { runtime.pendingShare = nil } }
+        )) {
+            if let share = runtime.pendingShare {
+                ModuleShareSheet(items: [share.text.isEmpty ? share.title : "\(share.title)\n\n\(share.text)"]) {
+                    runtime.pendingShare = nil
+                }
             }
         }
         .accessibilityIdentifier("module.host.product-ui")
@@ -518,6 +529,21 @@ struct ProductUIHostView: View {
             runtime.lastError = "More records could not be loaded. Try again."
         }
     }
+}
+
+/// Native share sheet for a Product UI `share` action. The host owns the items;
+/// the module never sees the share destination.
+private struct ModuleShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    let onComplete: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in onComplete() }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private struct ModuleAttachmentPreview: UIViewControllerRepresentable {
