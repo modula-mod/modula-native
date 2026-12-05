@@ -109,6 +109,10 @@ struct CreatorSettingsHost: View {
                         SettingsNavigationRow(title: "Insights", subtitle: "Reach overview", symbol: "chart.line.uptrend.xyaxis") {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Create, reply, analytics and earnings", symbol: "chart.line.uptrend.xyaxis") {
+                            app.navigation.open(.creatorStudio)
+                        }
                     }
                 }
                 SettingsAPIFootnote(text: "These are defaults for new posts. Insights appear only when real data is available.")

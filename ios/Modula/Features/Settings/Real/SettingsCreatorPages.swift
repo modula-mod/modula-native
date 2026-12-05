@@ -13,7 +13,7 @@ struct CreatorInsightsView: View {
     @State private var revealed = false
 
     enum Metric: String, CaseIterable, Identifiable {
-        case engagement = "Engagement", followers = "New followers", comments = "Comments", storyViews = "Story views"
+        case engagement = "Engagement", followers = "New followers", comments = "Comments", storyViews = "Story views", postViews = "Post views", profileViews = "Profile views", reach = "Reach"
         var id: String { rawValue }
         func value(_ point: CreatorInsightsResponse.Point) -> Int {
             switch self {
@@ -21,6 +21,19 @@ struct CreatorInsightsView: View {
             case .followers: point.newFollowers
             case .comments: point.comments
             case .storyViews: point.storyViews
+            case .postViews: point.postViews
+            case .profileViews: point.profileViews
+            case .reach: point.reach
+            }
+        }
+
+        /// View metrics only exist once view tracking has started;
+        /// until then they are not offered at all — no zero charts,
+        /// no apology.
+        var requiresViewTracking: Bool {
+            switch self {
+            case .postViews, .profileViews, .reach: true
+            default: false
             }
         }
     }
@@ -66,7 +79,19 @@ struct CreatorInsightsView: View {
             SettingsStatChip(label: "Comments", value: insights.totals.comments.formatted(), symbol: "bubble.left")
             SettingsStatChip(label: "Shares & saves", value: (insights.totals.shares + insights.totals.saves).formatted(), symbol: "square.and.arrow.up")
             SettingsStatChip(label: "Posts", value: insights.totals.posts.formatted(), symbol: "square.and.pencil")
+            if insights.viewTrackingSince != nil {
+                SettingsStatChip(label: "Post views", value: insights.totals.postViews.formatted(), symbol: "eye")
+                SettingsStatChip(label: "Profile views", value: insights.totals.profileViews.formatted(), symbol: "person")
+                SettingsStatChip(label: "Reach", value: insights.totals.reach.formatted(), symbol: "person.3")
+            }
         }
+    }
+
+    /// Metrics the chart picker offers: view metrics only once view
+    /// tracking has started. No tile may display a metric the app
+    /// does not measure.
+    private func availableMetrics(_ insights: CreatorInsightsResponse) -> [Metric] {
+        Metric.allCases.filter { !$0.requiresViewTracking || insights.viewTrackingSince != nil }
     }
 
     private func chart(_ insights: CreatorInsightsResponse) -> some View {
@@ -75,7 +100,7 @@ struct CreatorInsightsView: View {
         return SettingsGroup(title: metric.rawValue, subtitle: trend.map { Self.trendLabel($0) } ?? "Daily, \(window) days") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Picker("Metric", selection: $metric) {
-                    ForEach(Metric.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(availableMetrics(insights)) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
                 if values.allSatisfy({ $0 == 0 }) {
