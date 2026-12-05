@@ -63,6 +63,14 @@ final class DiscoverStore {
     private(set) var posts = DiscoverPostsState()
     private(set) var modules = DiscoverModulesState()
     private(set) var search = DiscoverSearchState()
+    /// P10 — hashtag timelines, keyed by normalised tag.
+    private(set) var hashtagTimelines: [String: HashtagTimelineState] = [:]
+    /// P10 — Explore grid.
+    private(set) var explore = ExploreState()
+    /// P10 — "Your Algorithm" preferences, keyed by normalised hashtag.
+    /// Device-level: survives sign-out / account switch (see `TopicPreferences`),
+    /// so `resetForAccountChange()` deliberately keeps them.
+    private(set) var topicPreferences: [String: TopicPreference] = [:]
     private(set) var actionError: String?
     private(set) var visitedScopes: Set<DiscoverRoute> = [.trending]
     var followBusyID: String?
@@ -73,6 +81,9 @@ final class DiscoverStore {
 
     init(client: GreenfieldClient) {
         self.repository = GreenfieldDiscoverRepository(client: client)
+        self.topicPreferences = TopicPreferences.decode(
+            UserDefaults.standard.string(forKey: TopicPreferences.storageKey) ?? ""
+        )
     }
 
     func markVisited(_ scope: DiscoverRoute) {
@@ -83,6 +94,8 @@ final class DiscoverStore {
         switch scope {
         case .trending:
             if trending.dashboard == nil { await refresh(.trending) }
+        case .explore:
+            if explore.items.isEmpty { await refresh(.explore) }
         case .people:
             if people.items.isEmpty { await refresh(.people) }
         case .topics:
@@ -97,6 +110,7 @@ final class DiscoverStore {
     func refresh(_ scope: DiscoverRoute) async {
         switch scope {
         case .trending: await refreshTrending()
+        case .explore: await refreshExplore()
         case .people: await refreshPeople()
         case .topics: await refreshTopics()
         case .posts: await refreshPosts()
@@ -106,6 +120,20 @@ final class DiscoverStore {
 
     func loadMore(_ scope: DiscoverRoute) async {
         switch scope {
+        case .explore:
+            guard let cursor = explore.nextCursor, explore.loadState == .loaded else { return }
+            explore.loadState = .loadingMore
+            do {
+                let page = try await repository.explore(cursor: cursor)
+                let existing = Set(explore.items.map(\.id))
+                let fresh = ExploreRanking.applyingPreferences(page.items, preferences: topicPreferences)
+                explore.items.append(contentsOf: fresh.filter { !existing.contains($0.id) })
+                explore.nextCursor = page.nextCursor
+                explore.loadState = .loaded
+            } catch {
+                explore.loadState = .loaded
+                actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more."
+            }
         case .posts:
             guard let cursor = posts.nextCursor, posts.loadState == .loaded else { return }
             posts.loadState = .loadingMore
@@ -135,6 +163,102 @@ final class DiscoverStore {
         default:
             break
         }
+    }
+
+    // MARK: - P10 — hashtag timelines
+
+    func hashtagTimeline(for tag: String) -> HashtagTimelineState {
+        hashtagTimelines[HashtagTag.normalized(tag)]
+            ?? HashtagTimelineState(tag: HashtagTag.normalized(tag))
+    }
+
+    func loadHashtagIfNeeded(_ tag: String) async {
+        let normalized = HashtagTag.normalized(tag)
+        guard hashtagTimelines[normalized]?.items.isEmpty != false else { return }
+        await refreshHashtag(normalized)
+    }
+
+    func refreshHashtag(_ tag: String) async {
+        let normalized = HashtagTag.normalized(tag)
+        var state = hashtagTimelines[normalized] ?? HashtagTimelineState(tag: normalized)
+        let hasContent = !state.items.isEmpty
+        state.loadState = hasContent ? .refreshing : .loading
+        state.lastError = nil
+        hashtagTimelines[normalized] = state
+        do {
+            let page = try await repository.hashtagPosts(tag: normalized, cursor: nil)
+            state.items = page.posts.items
+            state.nextCursor = page.posts.nextCursor
+            state.postCount = page.postCount
+            state.loadState = .loaded
+            state.lastRefresh = Date()
+            hashtagTimelines[normalized] = state
+            actionError = nil
+        } catch let api as APIError {
+            state.loadState = hasContent ? .loaded : .failed(api.userFacingMessage)
+            state.lastError = api.userFacingMessage
+            hashtagTimelines[normalized] = state
+            if !hasContent { actionError = api.userFacingMessage }
+        } catch {
+            state.loadState = hasContent ? .loaded : .failed("Unable to load this hashtag.")
+            state.lastError = "Unable to load this hashtag."
+            hashtagTimelines[normalized] = state
+        }
+    }
+
+    func loadMoreHashtag(_ tag: String) async {
+        let normalized = HashtagTag.normalized(tag)
+        guard var state = hashtagTimelines[normalized],
+              let cursor = state.nextCursor, state.loadState == .loaded else { return }
+        state.loadState = .loadingMore
+        hashtagTimelines[normalized] = state
+        do {
+            let page = try await repository.hashtagPosts(tag: normalized, cursor: cursor)
+            let existing = Set(state.items.map(\.id))
+            state.items.append(contentsOf: page.posts.items.filter { !existing.contains($0.id) })
+            state.nextCursor = page.posts.nextCursor
+            state.postCount = page.postCount ?? state.postCount
+            state.loadState = .loaded
+            hashtagTimelines[normalized] = state
+        } catch {
+            state.loadState = .loaded
+            hashtagTimelines[normalized] = state
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more posts."
+        }
+    }
+
+    // MARK: - P10 — "Your Algorithm" topic controls
+
+    func topicPreference(for key: String) -> TopicPreference? {
+        TopicPreferences.preference(for: key, in: topicPreferences)
+    }
+
+    /// Applies the preference and re-ranks the loaded Explore grid at once, so the
+    /// effect is visible immediately. Hidden items leave the loaded list and return
+    /// on the next Explore refresh (the sheet says so).
+    func setTopicPreference(_ preference: TopicPreference?, for key: String) {
+        topicPreferences = TopicPreferences.setting(preference, for: key, in: topicPreferences)
+        persistTopicPreferences()
+        explore.items = ExploreRanking.applyingPreferences(explore.items, preferences: topicPreferences)
+        HapticEngine.shared.play(.selection)
+    }
+
+    func resetTopicPreferences() {
+        topicPreferences = [:]
+        persistTopicPreferences()
+        HapticEngine.shared.play(.selection)
+    }
+
+    /// Topics after "Your Algorithm": hidden topics never appear in Discover.
+    func visibleTopics() -> [DiscoverTopic] {
+        topics.items.filter { topicPreference(for: $0.hashtagTag) != .hidden }
+    }
+
+    /// All trending topics, including hidden ones, for the "Your Algorithm" sheet.
+    func topicsForAlgorithm() -> [DiscoverTopic] { topics.items }
+
+    private func persistTopicPreferences() {
+        UserDefaults.standard.set(TopicPreferences.encode(topicPreferences), forKey: TopicPreferences.storageKey)
     }
 
     func setPeopleFilter(_ filter: PeopleFilters) {
@@ -281,6 +405,9 @@ final class DiscoverStore {
         posts = DiscoverPostsState()
         modules = DiscoverModulesState()
         search = DiscoverSearchState()
+        hashtagTimelines = [:]
+        explore = ExploreState()
+        // topicPreferences deliberately kept: device-level (see TopicPreferences).
         visitedScopes = [.trending]
         followBusyID = nil
         actionError = nil
@@ -340,6 +467,24 @@ final class DiscoverStore {
             trending.previewPosts = Array(page.items.prefix(2))
         } catch {
             trending.previewPosts = []
+        }
+    }
+
+    private func refreshExplore() async {
+        let hasContent = !explore.items.isEmpty
+        explore.loadState = hasContent ? .refreshing : .loading
+        explore.lastError = nil
+        do {
+            let page = try await repository.explore(cursor: nil)
+            explore.items = ExploreRanking.applyingPreferences(page.items, preferences: topicPreferences)
+            explore.nextCursor = page.nextCursor
+            explore.loadState = .loaded
+            explore.lastRefresh = Date()
+            actionError = nil
+        } catch let api as APIError {
+            failExplore(api.userFacingMessage, keep: hasContent)
+        } catch {
+            failExplore("Unable to load Explore.", keep: hasContent)
         }
     }
 
@@ -455,6 +600,11 @@ final class DiscoverStore {
             trending.loadState = .failed(message)
             trending.lastError = message
         }
+    }
+
+    private func failExplore(_ message: String, keep: Bool) {
+        if keep { explore.loadState = .loaded; explore.lastError = message; actionError = message }
+        else { explore.loadState = .failed(message); explore.lastError = message }
     }
 
     private func failPeople(_ message: String, keep: Bool) {

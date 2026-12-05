@@ -9,6 +9,12 @@ protocol DiscoverRepository: Sendable {
     func search(query: String, entityType: String?, cursor: String?) async throws -> SearchPage
     func follow(person: DiscoverPerson) async throws
     func unfollow(person: DiscoverPerson) async throws
+    /// P10 — hashtag timeline. Falls back to post search for #tag while the server
+    /// endpoint is not live yet (see `hashtagPosts`).
+    func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage
+    /// P10 — Explore grid. Falls back to on-device ranking of the dashboard payload
+    /// while the server endpoint is not live yet (see `explore`).
+    func explore(cursor: String?) async throws -> ExplorePage
 }
 
 actor GreenfieldDiscoverRepository: DiscoverRepository {
@@ -144,6 +150,54 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
         let page = ModulesPage(items: items, nextCursor: next)
         if cursor == nil { modulesCache = page }
         return page
+    }
+
+    /// P10 — hashtag timeline.
+    /// Assumed server contract (built in parallel by the server P10 agent):
+    /// `GET /v1/hashtags/:tag/posts?limit=20&cursor=` → `{ items, nextCursor,
+    /// postCount? }`. While that route is not registered (404), fall back to the
+    /// live post search for `#tag` so the timeline works today against production.
+    /// The fallback is still the right content if the server ever 404s an unknown
+    /// tag instead: search returns the posts that carry it.
+    func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage {
+        let normalized = HashtagTag.normalized(tag)
+        var path = "/v1/hashtags/\(Self.pathEscaped(normalized))/posts?limit=20"
+        if let cursor, let encoded = Self.queryEscaped(cursor) {
+            path += "&cursor=\(encoded)"
+        }
+        do {
+            let value = try await client.json("GET", path: path)
+            return DiscoverPayloadDecoder.hashtagTimelinePage(from: value)
+        } catch let error as APIError where error.isRouteNotFound {
+            let page = try await search(query: "#\(normalized)", entityType: "post", cursor: cursor)
+            let posts = PostsPage(items: page.results.compactMap(\.post), nextCursor: page.nextCursor)
+            return HashtagTimelinePage(posts: posts, postCount: nil)
+        }
+    }
+
+    /// P10 — Explore grid.
+    /// Assumed server contract (built in parallel by the server P10 agent):
+    /// `GET /v1/discover/explore?limit=24&cursor=` → `{ items, nextCursor }`,
+    /// server-ranked. While that route is not registered (404), rank the dashboard
+    /// payload on device (reels + media posts, engagement then recency). The store
+    /// applies "Your Algorithm" preferences on top of either source.
+    func explore(cursor: String?) async throws -> ExplorePage {
+        var path = "/v1/discover/explore?limit=24"
+        if let cursor, let encoded = Self.queryEscaped(cursor) {
+            path += "&cursor=\(encoded)"
+        }
+        do {
+            let value = try await client.json("GET", path: path)
+            return DiscoverPayloadDecoder.explorePage(from: value)
+        } catch let error as APIError where error.isRouteNotFound {
+            // First page only for the fallback: the dashboard payload has no cursor,
+            // and the ranked local list is finite. Later pages report no more.
+            guard cursor == nil else { return ExplorePage(items: [], nextCursor: nil) }
+            let dash = try await dashboard()
+            let postsPage = try await posts(cursor: nil)
+            let items = ExploreRanking.rank(ExploreRanking.localItems(reels: dash.reels, posts: postsPage.items))
+            return ExplorePage(items: items, nextCursor: nil)
+        }
     }
 
     func search(query: String, entityType: String?, cursor: String?) async throws -> SearchPage {

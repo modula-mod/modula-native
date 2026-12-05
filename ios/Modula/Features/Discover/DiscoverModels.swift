@@ -146,6 +146,224 @@ typealias TopicsPage = DiscoverPage<DiscoverTopic>
 typealias PostsPage = DiscoverPage<DiscoverPost>
 typealias ModulesPage = DiscoverPage<CatalogueProduct>
 
+// MARK: - P10 — hashtags, Explore, "Your Algorithm"
+
+/// P10 — hashtag identity. Tags arrive as "#Modula", "Modula" or "modula" from post
+/// text, trending topics and deep links; the timeline is keyed by one form.
+/// A topic IS a hashtag in Modula (no separate topic store), so topic preferences
+/// use the same normalised key.
+enum HashtagTag {
+    static func normalized(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+            .lowercased()
+    }
+
+    static func display(_ raw: String) -> String { "#\(normalized(raw))" }
+
+    static func isValid(_ raw: String) -> Bool { !normalized(raw).isEmpty }
+
+    /// Hashtags embedded in post text / reel captions, normalised and de-duplicated.
+    /// Used to match "Your Algorithm" preferences against Explore items.
+    static func hashtags(in text: String?) -> [String] {
+        guard let text, !text.isEmpty else { return [] }
+        var seen = Set<String>()
+        var out: [String] = []
+        // Unicode-aware: tags may contain letters beyond ASCII (e.g. #București).
+        let pattern = "#([\\p{L}\\p{N}_]+)"
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range(at: 1), in: text) else { continue }
+            let tag = normalized(String(text[range]))
+            if !tag.isEmpty, seen.insert(tag).inserted { out.append(tag) }
+        }
+        return out
+    }
+}
+
+extension DiscoverTopic {
+    /// Trending topics arrive with a display label ("Profile OS") and a slug-like id
+    /// ("topic-profile-os"); the server has no separate topic store, so the topic's
+    /// hashtag is the id slug when it carries one, else the label with whitespace
+    /// stripped. Assumption (server P10 contract, to confirm): trending-topic ids
+    /// are `topic-<tag>`.
+    var hashtagTag: String {
+        if id.hasPrefix("topic-") {
+            let slug = String(id.dropFirst("topic-".count))
+            if HashtagTag.isValid(slug) { return HashtagTag.normalized(slug) }
+        }
+        let compact = label.filter { !$0.isWhitespace }
+        return HashtagTag.normalized(compact)
+    }
+}
+
+/// P10 — one hashtag timeline, keyed by normalised tag in `DiscoverStore`.
+struct HashtagTimelineState: Equatable {
+    /// Normalised tag (no '#', lowercased).
+    var tag: String
+    var items: [DiscoverPost] = []
+    var nextCursor: String?
+    var postCount: Int?
+    var loadState: DiscoverLoadState = .idle
+    var lastError: String?
+    var lastRefresh: Date?
+}
+
+/// P10 — one Explore grid item: a media post or a reel, both with an image to show.
+enum ExploreItem: Identifiable, Hashable, Sendable {
+    case post(DiscoverPost)
+    case reel(Reel)
+
+    var id: String {
+        switch self {
+        case .post(let post): "post.\(post.id)"
+        case .reel(let reel): "reel.\(reel.id)"
+        }
+    }
+
+    var imageURL: URL? {
+        switch self {
+        case .post(let post): post.media?.url
+        case .reel(let reel): reel.media?.posterURL ?? reel.media?.url
+        }
+    }
+
+    var colour: String? {
+        switch self {
+        case .post(let post): post.media?.colour
+        case .reel(let reel): reel.posterColor
+        }
+    }
+
+    var isVideo: Bool {
+        switch self {
+        case .post(let post): post.kind == .video
+        case .reel: true
+        }
+    }
+
+    var createdAt: Date? {
+        switch self {
+        case .post(let post): post.createdAt
+        case .reel(let reel): reel.createdAt
+        }
+    }
+
+    var likeCount: Int {
+        switch self {
+        case .post(let post): post.likeCount ?? 0
+        case .reel(let reel): reel.engagement.likeCount
+        }
+    }
+
+    var replyCount: Int {
+        switch self {
+        case .post(let post): post.replyCount ?? 0
+        case .reel(let reel): reel.engagement.replyCount
+        }
+    }
+
+    /// Hashtags this item is about, for "Your Algorithm" matching.
+    var hashtags: [String] {
+        switch self {
+        case .post(let post): HashtagTag.hashtags(in: post.text)
+        case .reel(let reel): HashtagTag.hashtags(in: reel.caption)
+        }
+    }
+
+    var accessibilityLabel: String {
+        switch self {
+        case .post(let post): post.media?.altText ?? post.text ?? "Post"
+        case .reel(let reel): "Reel by \(reel.creator.displayName)"
+        }
+    }
+}
+
+typealias ExplorePage = DiscoverPage<ExploreItem>
+
+/// P10 — hashtag timeline page: the posts plus the server's total, when it reports one.
+struct HashtagTimelinePage: Sendable {
+    var posts: PostsPage
+    var postCount: Int?
+}
+
+struct ExploreState: Equatable {
+    var items: [ExploreItem] = []
+    var nextCursor: String?
+    var loadState: DiscoverLoadState = .idle
+    var lastError: String?
+    var lastRefresh: Date?
+}
+
+/// P10 — Explore ranking.
+///
+/// The server P10 agent is building server-side Explore ranking in parallel
+/// (`GET /v1/discover/explore`); when it is live the repository returns that order
+/// untouched. `rank` is the on-device fallback for the dashboard payload, and
+/// `applyingPreferences` is applied on top of either source so "Your Algorithm"
+/// works before and after the server endpoint lands.
+///
+/// Score: engagement first (likes + 2× replies), recency second (newer wins ties).
+/// Preferences: hidden items are removed, "more" items sort first, "less" items
+/// sort last. The sort is stable, so paging appends never reshuffle what is
+/// already on screen.
+enum ExploreRanking {
+    static func rank(_ items: [ExploreItem]) -> [ExploreItem] {
+        items.enumerated().sorted { lhs, rhs in
+            let lhsScore = score(lhs.element)
+            let rhsScore = score(rhs.element)
+            if lhsScore != rhsScore { return lhsScore > rhsScore }
+            let lhsDate = lhs.element.createdAt ?? .distantPast
+            let rhsDate = rhs.element.createdAt ?? .distantPast
+            if lhsDate != rhsDate { return lhsDate > rhsDate }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    static func applyingPreferences(_ items: [ExploreItem], preferences: [String: TopicPreference]) -> [ExploreItem] {
+        guard !preferences.isEmpty else { return items }
+        let visible = items.filter { item in
+            !item.hashtags.contains { preferences[HashtagTag.normalized($0)] == .hidden }
+        }
+        return visible.enumerated().sorted { lhs, rhs in
+            let lhsBoost = boost(lhs.element, preferences: preferences)
+            let rhsBoost = boost(rhs.element, preferences: preferences)
+            if lhsBoost != rhsBoost { return lhsBoost > rhsBoost }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    /// Local fallback source: reels + media posts from the dashboard payload.
+    /// Reels and posts are ranked together by `rank(_:)` at the call site.
+    static func localItems(reels: [Reel], posts: [DiscoverPost]) -> [ExploreItem] {
+        var seen = Set<String>()
+        var out: [ExploreItem] = []
+        for reel in reels where reel.media?.url != nil || reel.media?.posterURL != nil {
+            if seen.insert("reel.\(reel.id)").inserted { out.append(.reel(reel)) }
+        }
+        for post in posts where post.media?.url != nil {
+            if seen.insert("post.\(post.id)").inserted { out.append(.post(post)) }
+        }
+        return out
+    }
+
+    private static func score(_ item: ExploreItem) -> Int {
+        item.likeCount + 2 * item.replyCount
+    }
+
+    private static func boost(_ item: ExploreItem, preferences: [String: TopicPreference]) -> Int {
+        var boost = 0
+        for tag in item.hashtags {
+            switch preferences[HashtagTag.normalized(tag)] {
+            case .more: boost += 1
+            case .less: boost -= 1
+            default: break
+            }
+        }
+        return boost
+    }
+}
+
 struct SearchHit: Identifiable, Hashable, Sendable {
     let id: String
     let entityType: String
@@ -253,6 +471,36 @@ enum DiscoverPayloadDecoder {
         else { items = value["items"]?.array ?? value["posts"]?.array ?? [] }
         let cursor = value["nextCursor"]?.string ?? value["next_cursor"]?.string
         return PostsPage(items: items.compactMap(post), nextCursor: cursor)
+    }
+
+    /// P10 — hashtag timeline page. Assumed server contract (server P10 agent builds
+    /// `GET /v1/hashtags/:tag/posts` in parallel): `{ items: [post…], nextCursor,
+    /// postCount? }`, posts shaped like `/v1/profiles/:handle/posts` items.
+    static func hashtagTimelinePage(from value: JSONValue) -> HashtagTimelinePage {
+        HashtagTimelinePage(
+            posts: postsPage(from: value),
+            postCount: value["postCount"]?.int ?? value["post_count"]?.int ?? value["total"]?.int
+        )
+    }
+
+    /// P10 — Explore page. Assumed server contract (`GET /v1/discover/explore`):
+    /// `{ items: […], nextCursor }` where an item is a post object, or a reel when
+    /// it carries a `creator` or an embedded `post`. Reels are decoded first only
+    /// on that discriminator — a plain video post must stay a post, not become a reel.
+    static func explorePage(from value: JSONValue) -> ExplorePage {
+        let raw: [JSONValue]
+        if let array = value.array { raw = array }
+        else { raw = value["items"]?.array ?? value["posts"]?.array ?? [] }
+        let items: [ExploreItem] = raw.compactMap { item in
+            if item["creator"] != nil || item["post"] != nil,
+               let reel = ReelPayloadDecoder.reel(item) {
+                return .reel(reel)
+            }
+            if let post = post(item) { return .post(post) }
+            return nil
+        }
+        let cursor = value["nextCursor"]?.string ?? value["next_cursor"]?.string
+        return ExplorePage(items: items, nextCursor: cursor)
     }
 
     static func person(_ value: JSONValue) -> DiscoverPerson? {
