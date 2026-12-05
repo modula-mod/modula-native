@@ -1108,7 +1108,6 @@ enum Lab30LiveActivity {
         Task.detached { for act in Activity<ModulaLiveActivityAttributes>.activities where act.id == id { await act.end(.init(state: state, staleDate: nil), dismissalPolicy: .after(.now + 4)) } }
         current = nil
     }
-    }
 }
 #endif
 
