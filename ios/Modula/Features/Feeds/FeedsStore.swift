@@ -127,7 +127,7 @@ final class FeedsStore {
                 _ = try await repository.pin(feedID: feed.id)
                 userUnpinnedFeedIDs.remove(feed.id)
             }
-            UserDefaults.standard.set(Array(userUnpinnedFeedIDs), forKey: "modula.native.feeds.userUnpinned.v1")
+            persistUnpinnedFeedIDs()
             // Pin order is the My Feeds order (design section 2.3): a newly
             // pinned feed joins the pinned block; an unpinned one drops back
             // to canonical order. Re-sort to match the server list.
@@ -136,6 +136,65 @@ final class FeedsStore {
             applyPin(feed.id, pinned: wasPinned)
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not change the pin."
         }
+    }
+
+    /// Whether this feed is in the Home segments — the launch default or a
+    /// pin — by the same derivation as the switcher, without the For You
+    /// fallback. The pin controls reflect this, not the server pin.
+    func isSegmentMember(_ feed: ModulaFeed) -> Bool {
+        HomeFeedSegment.isMember(feed, in: myFeeds, userUnpinned: userUnpinnedFeedIDs)
+    }
+
+    /// Toggle whether a feed is in the Home segments, in one tap. The
+    /// server seeds no pins, so a launch feed is a segment while unpinned
+    /// server-side: unpinning it only records the id locally (no server
+    /// call — there is nothing to unpin), and pinning a feed the server
+    /// does not know as pinned also pins it server-side. The local record
+    /// flips immediately so the bar follows the tap; a failed server call
+    /// reverts both the pin flip and the record.
+    func toggleSegmentMembership(_ feed: ModulaFeed) async {
+        guard pinBusyID == nil else { return }
+        pinBusyID = feed.id
+        defer { pinBusyID = nil }
+        let wasMember = isSegmentMember(feed)
+        let wasUnpinned = userUnpinnedFeedIDs.contains(feed.id)
+        let wasPinned = feed.pinned
+        if wasMember {
+            userUnpinnedFeedIDs.insert(feed.id)
+            persistUnpinnedFeedIDs()
+            guard wasPinned else { return }
+            applyPin(feed.id, pinned: false)
+            do {
+                _ = try await repository.unpin(feedID: feed.id)
+                sortMyFeedsByPinOrder()
+            } catch {
+                applyPin(feed.id, pinned: true)
+                restoreUnpinned(wasUnpinned, for: feed.id)
+                actionError = (error as? APIError)?.userFacingMessage ?? "Could not change the pin."
+            }
+        } else {
+            userUnpinnedFeedIDs.remove(feed.id)
+            persistUnpinnedFeedIDs()
+            guard !wasPinned else { return }
+            applyPin(feed.id, pinned: true)
+            do {
+                _ = try await repository.pin(feedID: feed.id)
+                sortMyFeedsByPinOrder()
+            } catch {
+                applyPin(feed.id, pinned: false)
+                restoreUnpinned(wasUnpinned, for: feed.id)
+                actionError = (error as? APIError)?.userFacingMessage ?? "Could not change the pin."
+            }
+        }
+    }
+
+    private func persistUnpinnedFeedIDs() {
+        UserDefaults.standard.set(Array(userUnpinnedFeedIDs), forKey: "modula.native.feeds.userUnpinned.v1")
+    }
+
+    private func restoreUnpinned(_ wasUnpinned: Bool, for feedID: String) {
+        if wasUnpinned { userUnpinnedFeedIDs.insert(feedID) } else { userUnpinnedFeedIDs.remove(feedID) }
+        persistUnpinnedFeedIDs()
     }
 
     func toggleLike(_ feed: ModulaFeed) async {

@@ -117,6 +117,39 @@ struct HomeFeedSegment: Identifiable, Hashable, Sendable {
     /// before the feed list loads.
     static let video = HomeFeedSegment(id: "video", title: "Video", symbol: "play.rectangle")
 
+    /// Segment for a feed id before the feed list has loaded (or while it
+    /// fails): the six built-ins carry their static titles/symbols
+    /// (server `built-ins.ts` — Discover and Week Summary are `curated`,
+    /// so they share the `safari` symbol `ModulaFeed.symbol` gives them).
+    /// Any other id keeps its id as the title with the generic symbol, so
+    /// the segment never falls back to a different feed's segment — a
+    /// deep-linked Video feed is Video while the list is still loading,
+    /// not a duplicated For You.
+    static func unloaded(id: String) -> HomeFeedSegment {
+        switch id {
+        case "following": return HomeFeedSegment(mode: .following)
+        case "for-you": return HomeFeedSegment(mode: .forYou)
+        case "modules": return HomeFeedSegment(mode: .modules)
+        case "video": return video
+        case "discover": return HomeFeedSegment(id: id, title: "Discover", symbol: "safari")
+        case "week-summary": return HomeFeedSegment(id: id, title: "Week Summary", symbol: "safari")
+        default: return HomeFeedSegment(id: id, title: id, symbol: "rectangle.stack")
+        }
+    }
+
+    /// Segment membership for one feed, by the same derivation as
+    /// `segments(from:userUnpinned:)` but without the For You fallback —
+    /// the fallback keeps the bar non-empty, it is not membership. The
+    /// pin controls in the Feeds sheet, list and detail header reflect
+    /// this, not the server pin: the server seeds no pins, so a launch
+    /// feed is a segment while showing as unpinned server-side.
+    static func isMember(_ feed: ModulaFeed, in feeds: [ModulaFeed], userUnpinned: Set<String>) -> Bool {
+        if userUnpinned.contains(feed.id) { return false }
+        if HomeMode(rawValue: feed.id) != nil { return true }
+        if feed.id == video.id { return feeds.contains(where: { $0.id == feed.id }) }
+        return feed.pinned
+    }
+
     /// Segments before the feed list has loaded: the three Home modes
     /// (built-ins, always available). Video joins once `GET /v1/feeds`
     /// confirms it exists.
@@ -129,7 +162,8 @@ struct HomeFeedSegment: Identifiable, Hashable, Sendable {
     /// launch set is a client default, not server state. A feed leaves the
     /// launch set only when the user unpins it (tracked in
     /// `FeedsStore.userUnpinnedFeedIDs`); any other pinned feed joins after
-    /// it, in pin order. Unpinning everything falls back to For You alone,
+    /// it, in pin order, unless the user unpinned that one too. Unpinning
+    /// everything falls back to For You alone,
     /// so the bar is never empty.
     static func segments(from feeds: [ModulaFeed], userUnpinned: Set<String>) -> [HomeFeedSegment] {
         var result: [HomeFeedSegment] = []
@@ -139,7 +173,7 @@ struct HomeFeedSegment: Identifiable, Hashable, Sendable {
         if feeds.contains(where: { $0.id == video.id }), !userUnpinned.contains(video.id) {
             result.append(video)
         }
-        for feed in feeds where feed.pinned && !result.contains(where: { $0.id == feed.id }) {
+        for feed in feeds where feed.pinned && !userUnpinned.contains(feed.id) && !result.contains(where: { $0.id == feed.id }) {
             result.append(HomeFeedSegment(feed: feed))
         }
         if result.isEmpty { result = [HomeFeedSegment(mode: .forYou)] }

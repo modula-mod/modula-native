@@ -33,6 +33,57 @@ final class HomeFeedTests: XCTestCase {
         XCTAssertFalse(HomeGreeting.dateChip(afternoon, locale: Locale(identifier: "en_GB")).isEmpty)
     }
 
+    func testHomeFeedSegmentUnloadedTitles() {
+        // Before the feed list loads, the segment is built from the feed id
+        // itself: the six built-ins carry their static titles/symbols, so a
+        // deep-linked Video feed is Video — never a duplicated For You.
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "video").title, "Video")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "video").symbol, "play.rectangle")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "discover").title, "Discover")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "discover").symbol, "safari")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "week-summary").title, "Week Summary")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "week-summary").symbol, "safari")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "following").title, "Following")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "for-you").title, "For You")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "modules").title, "Modules")
+        // An id that is not a built-in keeps its id as the title with the
+        // generic symbol — still never another feed's segment.
+        let unknown = HomeFeedSegment.unloaded(id: "some-feed")
+        XCTAssertEqual(unknown.id, "some-feed")
+        XCTAssertEqual(unknown.title, "some-feed")
+        XCTAssertEqual(unknown.symbol, "rectangle.stack")
+        XCTAssertNotEqual(unknown.title, "For You")
+        // The unloaded Video segment is the Video segment, so the pill
+        // swipe over the transient bar (launch + Video) steps to it.
+        let switcherSegments = HomeFeedSegment.launch + [HomeFeedSegment.unloaded(id: "video")]
+        XCTAssertEqual(Set(switcherSegments.map(\.id)).count, switcherSegments.count)
+        XCTAssertEqual(HomeFeedSegment(mode: .modules).neighbour(1, in: switcherSegments)?.id, "video")
+        XCTAssertEqual(HomeFeedSegment.unloaded(id: "video").neighbour(-1, in: switcherSegments)?.mode, .modules)
+        XCTAssertNil(HomeFeedSegment.unloaded(id: "video").neighbour(1, in: switcherSegments))
+    }
+
+    func testHomeFeedSegmentMembership() {
+        // The pin controls reflect segment membership, not the server pin:
+        // a launch feed is a member while unpinned server-side, and a feed
+        // the user unpinned is never a member — even when the server still
+        // has it pinned.
+        func feed(_ id: String, pinned: Bool) -> ModulaFeed {
+            ModulaFeed(id: id, title: id, description: "", icon: nil, kind: .algorithmic,
+                       author: "Modula", likeCount: 0, liked: false, installCount: nil,
+                       pinned: pinned, installed: true)
+        }
+        let builtIns = ["following", "for-you", "modules", "video", "discover", "week-summary"]
+            .map { feed($0, pinned: false) }
+        XCTAssertTrue(HomeFeedSegment.isMember(feed("video", pinned: false), in: builtIns, userUnpinned: []))
+        XCTAssertTrue(HomeFeedSegment.isMember(feed("following", pinned: false), in: builtIns, userUnpinned: []))
+        XCTAssertFalse(HomeFeedSegment.isMember(feed("video", pinned: false), in: builtIns, userUnpinned: ["video"]))
+        XCTAssertFalse(HomeFeedSegment.isMember(feed("discover", pinned: false), in: builtIns, userUnpinned: []))
+        XCTAssertTrue(HomeFeedSegment.isMember(feed("discover", pinned: true), in: builtIns, userUnpinned: []))
+        XCTAssertFalse(HomeFeedSegment.isMember(feed("discover", pinned: true), in: builtIns, userUnpinned: ["discover"]))
+        // Video joins only once the feed list confirms it exists.
+        XCTAssertFalse(HomeFeedSegment.isMember(feed("video", pinned: false), in: [], userUnpinned: []))
+    }
+
     func testHomeFeedSwitcherSegments() {
         // Before the feed list loads, the three Home modes, in Home order,
         // keyed by feed id — the switcher renders this list, it never
@@ -88,6 +139,15 @@ final class HomeFeedTests: XCTestCase {
         pinnedVideo[3] = feed("video", title: "video", pinned: true)
         XCTAssertEqual(
             HomeFeedSegment.segments(from: pinnedVideo, userUnpinned: []).map(\.id),
+            ["following", "for-you", "modules", "video"]
+        )
+        // A pinned feed the user unpinned stays out of the segments even
+        // when the server still reports it pinned (e.g. pinned from
+        // another device after the local unpin).
+        var pinnedUnpinnedDiscover = builtIns
+        pinnedUnpinnedDiscover[4] = feed("discover", title: "discover", pinned: true)
+        XCTAssertEqual(
+            HomeFeedSegment.segments(from: pinnedUnpinnedDiscover, userUnpinned: ["discover"]).map(\.id),
             ["following", "for-you", "modules", "video"]
         )
     }

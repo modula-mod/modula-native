@@ -150,21 +150,25 @@ struct FeedRow: View {
     }
 
     private var pinButton: some View {
-        Button {
+        // The pin reflects segment membership, not the server pin: the
+        // server seeds no pins, so a launch feed is a segment while
+        // unpinned server-side — one tap removes it from the segments.
+        let pinned = app.feeds.isSegmentMember(feed)
+        return Button {
             guardSignedIn {
-                Task { await app.feeds.togglePin(feed) }
+                Task { await app.feeds.toggleSegmentMembership(feed) }
                 HapticEngine.shared.play(.selection)
             }
         } label: {
-            Image(systemName: feed.pinned ? "pin.fill" : "pin")
+            Image(systemName: pinned ? "pin.fill" : "pin")
                 .font(.body)
-                .foregroundStyle(feed.pinned ? app.appearance.liveAccent : .secondary)
+                .foregroundStyle(pinned ? app.appearance.liveAccent : .secondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(app.feeds.pinBusyID == feed.id)
-        .accessibilityLabel(feed.pinned ? "Unpin \(feed.title)" : "Pin \(feed.title)")
+        .accessibilityLabel(pinned ? "Unpin \(feed.title)" : "Pin \(feed.title)")
         .accessibilityIdentifier("feeds.row.\(feed.id).pin")
     }
 

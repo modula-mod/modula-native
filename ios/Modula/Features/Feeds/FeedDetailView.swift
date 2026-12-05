@@ -30,7 +30,9 @@ struct FeedDetailView: View {
                     .accessibilityIdentifier("feeds.detail.error")
                 case _ where state.items.isEmpty:
                     if app.feeds.myFeedsState == .loaded, feed == nil {
-                        ModulaErrorState(message: "This feed does not exist.") {}
+                        // No retry: this feed does not exist, so there is
+                        // nothing to retry — a Try Again button here would be dead.
+                        ModulaErrorState(message: "This feed does not exist.")
                             .padding(.top, 40)
                             .accessibilityIdentifier("feeds.detail.missing")
                     } else {
@@ -126,13 +128,17 @@ struct FeedDetailView: View {
     }
 
     private func pinButton(_ feed: ModulaFeed) -> some View {
-        Button {
+        // The pin reflects segment membership, like the sheet and list —
+        // not the server pin, which the server never seeds for the launch
+        // feeds. One tap adds or removes the feed from the segments.
+        let pinned = app.feeds.isSegmentMember(feed)
+        return Button {
             guardSignedIn {
-                Task { await app.feeds.togglePin(feed) }
+                Task { await app.feeds.toggleSegmentMembership(feed) }
                 HapticEngine.shared.play(.selection)
             }
         } label: {
-            Label(feed.pinned ? "Pinned" : "Pin feed", systemImage: feed.pinned ? "pin.fill" : "pin")
+            Label(pinned ? "Pinned" : "Pin feed", systemImage: pinned ? "pin.fill" : "pin")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -140,7 +146,7 @@ struct FeedDetailView: View {
         .buttonStyle(.plain)
         .disabled(app.feeds.pinBusyID == feed.id)
         .modulaGlass(in: Capsule(), interactive: true)
-        .accessibilityLabel(feed.pinned ? "Unpin \(feed.title)" : "Pin \(feed.title)")
+        .accessibilityLabel(pinned ? "Unpin \(feed.title)" : "Pin \(feed.title)")
         .accessibilityIdentifier("feeds.detail.\(feed.id).pin")
     }
 

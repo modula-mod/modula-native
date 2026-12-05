@@ -85,10 +85,15 @@ struct HomeView: View {
         return list + [currentSegment]
     }
 
+    /// The segment for the feed Home is showing. Before the feed list
+    /// loads (or while it fails), the segment is built from the feed id
+    /// itself (`unloaded(id:)`): it must never fall back to a different
+    /// feed's segment, so a deep-linked Video feed is Video, not a
+    /// duplicated For You.
     private var currentSegment: HomeFeedSegment {
         if let segment = segments.first(where: { $0.id == feedID }) { return segment }
         if let feed = app.feeds.feed(id: feedID) { return HomeFeedSegment(feed: feed) }
-        return HomeFeedSegment(mode: mode)
+        return HomeFeedSegment.unloaded(id: feedID)
     }
 
     /// Title of the feed Home is showing — the segment title. For the three
@@ -757,9 +762,12 @@ struct HomeView: View {
 
     /// Compact feed pill while the switcher is collapsed on scroll: names the
     /// current feed, taps open the Feeds sheet, swipes switch feeds (same 44pt
-    /// threshold as the accessory edge-loop swipe). Scrolling back to the top
-    /// brings the full switcher back. The pill lives in the pinned bar, not
-    /// in an overlay — it cannot drift down the screen.
+    /// threshold as the accessory edge-loop swipe). The swipe looks in
+    /// `switcherSegments`, not `segments`, so a transient feed (a deep-linked
+    /// feed that is not a segment yet) can swipe to its neighbours instead
+    /// of being a no-op. Scrolling back to the top brings the full switcher
+    /// back. The pill lives in the pinned bar, not in an overlay — it cannot
+    /// drift down the screen.
     private var feedSwitcherPill: some View {
         let segment = currentSegment
         return ModulaFloatingPill(title: segment.title, symbol: segment.symbol, identifier: "home.feed.pill") {
@@ -769,7 +777,7 @@ struct HomeView: View {
         .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
             guard abs(value.translation.width) > abs(value.translation.height) * 1.4,
                   abs(value.translation.width) > 44,
-                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1, in: segments) else { return }
+                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1, in: switcherSegments) else { return }
             guard next.id != feedID else { return }
             app.navigation.replaceContext(with: .home(next.id))
             HapticEngine.shared.play(.navigation)
@@ -778,8 +786,8 @@ struct HomeView: View {
         .accessibilityHint("Tap for all feeds, swipe left or right to change feed")
         .accessibilityAdjustableAction { direction in
             switch direction {
-            case .increment: if let next = segment.neighbour(1, in: segments) { app.navigation.replaceContext(with: .home(next.id)) }
-            case .decrement: if let next = segment.neighbour(-1, in: segments) { app.navigation.replaceContext(with: .home(next.id)) }
+            case .increment: if let next = segment.neighbour(1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
+            case .decrement: if let next = segment.neighbour(-1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
             @unknown default: break
             }
         }
@@ -903,7 +911,9 @@ struct HomeView: View {
                 .accessibilityIdentifier("home.error")
             case _ where detail.items.isEmpty:
                 if app.feeds.myFeedsState == .loaded, app.feeds.feed(id: feedID) == nil {
-                    ModulaErrorState(message: "This feed does not exist.") {}
+                    // No retry: this feed does not exist, so there is
+                    // nothing to retry — a Try Again button here would be dead.
+                    ModulaErrorState(message: "This feed does not exist.")
                         .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, 28)
                         .accessibilityIdentifier("home.error")

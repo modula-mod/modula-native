@@ -148,7 +148,9 @@ struct HomeSummarySheet: View {
 
     private var feedTitle: String {
         if let feed = app.feeds.feed(id: feedID) { return feed.title }
-        return mode.heroSubtitle
+        // Before the feed list loads, the title comes from the feed id
+        // itself — never another feed's title (For You) and never the raw id.
+        return HomeFeedSegment.unloaded(id: feedID).title
     }
 
     private var summary: FeedSummary {
@@ -238,12 +240,14 @@ struct HomeFeedsSheet: View {
 
     private var feedTitle: String {
         if let feed = app.feeds.feed(id: feedID) { return feed.title }
-        return HomeMode(rawValue: feedID)?.heroSubtitle ?? feedID
+        // Before the feed list loads, the title comes from the feed id
+        // itself — never the raw id ("video") and never another feed's title.
+        return HomeFeedSegment.unloaded(id: feedID).title
     }
 
     /// One card in the sheet: a feed's title + blurb + symbol, and whether
-    /// it is pinned (`nil` before the feed list loads, when pin state is
-    /// unknown and the toggle is hidden).
+    /// it is in the Home segments (`nil` before the feed list loads, when
+    /// membership is unknown and the toggle is hidden).
     private struct SheetFeedCard: Identifiable {
         let id: String
         let title: String
@@ -262,7 +266,7 @@ struct HomeFeedsSheet: View {
         }
         return app.feeds.myFeeds.map { feed in
             let blurb = HomeMode(rawValue: feed.id)?.feedBlurb ?? feed.description
-            return SheetFeedCard(id: feed.id, title: feed.title, blurb: blurb, symbol: feed.symbol, pinned: feed.pinned)
+            return SheetFeedCard(id: feed.id, title: feed.title, blurb: blurb, symbol: feed.symbol, pinned: app.feeds.isSegmentMember(feed))
         }
     }
 
@@ -335,8 +339,9 @@ struct HomeFeedsSheet: View {
 
     /// Tapping a card selects the feed in Home, in place, and dismisses;
     /// the pin button is a sibling (never nested inside the card button),
-    /// so pinning never selects by accident. Pinning a feed adds it to the
-    /// segments immediately, in pin order.
+    /// so pinning never selects by accident. The pin reflects segment
+    /// membership, not the server pin, so one tap adds or removes the feed
+    /// from the segments.
     private func feedCard(_ card: SheetFeedCard) -> some View {
         let selected = card.id == feedID
         let accent = app.appearance.liveAccent
@@ -376,7 +381,7 @@ struct HomeFeedsSheet: View {
             .accessibilityIdentifier("home.feeds.\(card.id)")
             if let pinned = card.pinned {
                 Button {
-                    togglePin(card)
+                    toggleSegmentMembership(card)
                 } label: {
                     Image(systemName: pinned ? "pin.fill" : "pin")
                         .font(.caption.weight(.semibold))
@@ -393,10 +398,10 @@ struct HomeFeedsSheet: View {
         }
     }
 
-    private func togglePin(_ card: SheetFeedCard) {
+    private func toggleSegmentMembership(_ card: SheetFeedCard) {
         guard let feed = app.feeds.feed(id: card.id) else { return }
         if app.auth.isSignedIn {
-            Task { await app.feeds.togglePin(feed) }
+            Task { await app.feeds.toggleSegmentMembership(feed) }
             HapticEngine.shared.play(.selection)
         } else {
             app.navigation.requestAuthentication(returningTo: .home(card.id))
