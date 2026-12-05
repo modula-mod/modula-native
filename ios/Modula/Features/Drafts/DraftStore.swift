@@ -93,7 +93,7 @@ actor GreenfieldDraftRepository {
         return .object(result)
     }
 
-    nonisolated private static func bodyObject(_ draft: PostDraft) -> [String: JSONValue] {
+    nonisolated static func bodyObject(_ draft: PostDraft) -> [String: JSONValue] {
         let payload = payload(draft)
         var result: [String: JSONValue] = [
             "text": .string(payload.text),
@@ -109,11 +109,11 @@ actor GreenfieldDraftRepository {
             }),
             "publishToAtproto": .bool(payload.publishToATProto),
         ]
-        // P13: the schedule intent rides with the draft so it survives a sync.
-        // Absent (never null) when the draft posts now.
-        if let scheduledAt = draft.scheduledAt {
-            result["scheduledAt"] = .string(ModulaISODate.string(scheduledAt))
-        }
+        // P13: `scheduledAt` is local-only: it stays on the draft on this
+        // device, but it is stripped from the wire body — the server rejects
+        // it as an unknown field (VALIDATION_FAILED). Scheduling sends
+        // `publishAt` on POST /v1/me/scheduled-posts instead
+        // (see PublishingRepository).
         return result
     }
 

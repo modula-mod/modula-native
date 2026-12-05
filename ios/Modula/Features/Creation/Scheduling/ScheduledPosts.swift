@@ -1,72 +1,149 @@
 import Foundation
 import SwiftUI
 
-/// P13 — scheduled posts.
+/// P13 — scheduled posts, server contract (migration 151, server PR #368).
 ///
-/// Assumed server contract (P13 server PR, migration 151 — the sibling server agent
-/// builds it in parallel; align at review if it differs):
-/// - `POST /v1/posts` accepts an optional `scheduledAt` (ISO 8601). The response is
-///   the post with `status: "scheduled"` and `scheduledAt`. The worker publishes it
-///   at that time. If the server answers without a scheduled post (field unknown),
-///   `GreenfieldPublishingRepository.schedule` treats it as a failure and the draft
-///   is kept — a schedule never silently becomes an immediate post.
-/// - `GET /v1/posts/scheduled` lists the account's pending scheduled posts
-///   (`{ items: [...] }`).
-/// - `DELETE /v1/posts/scheduled/:id` cancels one before it publishes.
+/// - `POST /v1/me/scheduled-posts` — body is the post content + `publishAt`
+///   (ISO 8601) + optional `idempotencyKey`. Answers `{ scheduledPost: {...} }`
+///   with `state: 'pending'`.
+/// - `GET /v1/me/scheduled-posts?state=pending&limit=50` — cursor page
+///   `{ items, nextCursor, hasMore }`. Filter by `state`.
+/// - `GET /v1/me/scheduled-posts/:id` — one scheduled post.
+/// - `PATCH /v1/me/scheduled-posts/:id` — reschedule / edit content; the body
+///   carries `expectedVersion`.
+/// - `DELETE /v1/me/scheduled-posts/:id?expectedVersion=N` — cancel.
+/// - `POST /v1/me/scheduled-posts/:id/send-now` — publish immediately.
+/// Responses wrap the DTO as `{ scheduledPost: {...} }`. On a version conflict
+/// the server returns 409 CONFLICT: reload and surface it, never silently
+/// retry with a stale version.
+///
+/// There is no `scheduledAt` anywhere on the wire: the server ignores it on
+/// POST /v1/posts (the post publishes immediately) and rejects it as an
+/// unknown field in the draft sync body. `scheduledAt` survives only as a
+/// local-only field on the draft model; the wire field is `publishAt`.
+enum ScheduledPostState: String, Codable, CaseIterable, Sendable {
+    case pending, publishing, sent, failed, cancelled
+
+    var title: String {
+        switch self {
+        case .pending: "Pending"
+        case .publishing: "Publishing"
+        case .sent: "Sent"
+        case .failed: "Failed"
+        case .cancelled: "Cancelled"
+        }
+    }
+}
+
 struct ScheduledPost: Identifiable, Codable, Equatable, Hashable, Sendable {
     var id: String
     var text: String
-    var scheduledAt: Date
-    var status: String
+    var publishAt: Date
+    var state: ScheduledPostState
+    var version: Int
+    var publishedPostId: String?
+    var failureReason: String?
+    var attempts: Int
+    var feed: String?
     var audience: String?
+    var replyPermission: String?
+    var publishToAtproto: Bool
 
     var preview: String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Scheduled post" : String(trimmed.prefix(80))
     }
 
-    var isPending: Bool { status.lowercased() == "scheduled" }
+    var isPending: Bool { state == .pending }
 
-    /// Tolerates the post envelope (`{ post: {...} }`) as well as a bare object.
+    /// Tolerates the `{ scheduledPost: {...} }` wrapper as well as a bare DTO.
+    /// (`authenticatedJSON` already unwraps the `{ ok, data }` envelope.)
     static func decode(_ value: JSONValue) -> ScheduledPost? {
-        let payload = value["post"] ?? value["scheduledPost"] ?? value
+        let payload = value["scheduledPost"] ?? value
         guard let id = payload["id"]?.string,
-              let scheduledAt = SocialPayloadDecoder.decodeDate(payload["scheduledAt"]?.string) else {
+              let publishAt = SocialPayloadDecoder.decodeDate(payload["publishAt"]?.string) else {
             return nil
         }
         return ScheduledPost(
             id: id,
             text: payload["text"]?.string ?? payload["caption"]?.string ?? "",
-            scheduledAt: scheduledAt,
-            status: payload["status"]?.string ?? "scheduled",
-            audience: payload["audience"]?.string
+            publishAt: publishAt,
+            state: ScheduledPostState(rawValue: payload["state"]?.string ?? "pending") ?? .pending,
+            version: payload["version"]?.int ?? 1,
+            publishedPostId: payload["publishedPostId"]?.string,
+            failureReason: payload["failureReason"]?.string,
+            attempts: payload["attempts"]?.int ?? 0,
+            feed: payload["feed"]?.string,
+            audience: payload["audience"]?.string,
+            replyPermission: payload["replyPermission"]?.string,
+            publishToAtproto: payload["publishToAtproto"]?.bool ?? false
         )
     }
+}
+
+struct ScheduledPostPage: Sendable {
+    var items: [ScheduledPost]
+    var nextCursor: String?
 }
 
 /// Read/cancel side of scheduling. Creating a scheduled post goes through
 /// `PublishingRepository.schedule` (it shares the publish path and its media upload).
 protocol ScheduledPostRepository: Sendable {
-    func list() async throws -> [ScheduledPost]
-    func cancel(id: String) async throws
+    func list(state: ScheduledPostState?, cursor: String?) async throws -> ScheduledPostPage
+    func fetch(id: String) async throws -> ScheduledPost
+    func cancel(id: String, version: Int) async throws -> ScheduledPost
+    func update(id: String, expectedVersion: Int, publishAt: Date?, text: String?) async throws -> ScheduledPost
+    func sendNow(id: String) async throws -> ScheduledPost
 }
 
 struct GreenfieldScheduledPostRepository: ScheduledPostRepository {
     var client: GreenfieldClient
 
-    func list() async throws -> [ScheduledPost] {
-        let value = try await client.authenticatedJSON("GET", path: "/v1/posts/scheduled")
-        let items = value["items"]?.array ?? value.array ?? []
-        return items.compactMap(ScheduledPost.decode)
+    func list(state: ScheduledPostState?, cursor: String?) async throws -> ScheduledPostPage {
+        var components = URLComponents()
+        var queryItems = [URLQueryItem(name: "limit", value: "50")]
+        if let state { queryItems.append(URLQueryItem(name: "state", value: state.rawValue)) }
+        if let cursor { queryItems.append(URLQueryItem(name: "cursor", value: cursor)) }
+        components.queryItems = queryItems
+        let path = "/v1/me/scheduled-posts?\(components.percentEncodedQuery ?? "limit=50")"
+        let value = try await client.authenticatedJSON("GET", path: path)
+        let items = (value["items"]?.array ?? []).compactMap(ScheduledPost.decode)
+        return ScheduledPostPage(items: items, nextCursor: value["nextCursor"]?.string)
     }
 
-    func cancel(id: String) async throws {
-        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        let _: JSONValue = try await client.authenticatedJSON(
+    func fetch(id: String) async throws -> ScheduledPost {
+        let value = try await client.authenticatedJSON("GET", path: Self.path(id))
+        guard let post = ScheduledPost.decode(value) else { throw APIError.invalidResponse }
+        return post
+    }
+
+    func cancel(id: String, version: Int) async throws -> ScheduledPost {
+        let value = try await client.authenticatedJSON(
             "DELETE",
-            path: "/v1/posts/scheduled/\(escaped)",
-            body: nil
+            path: "\(Self.path(id))?expectedVersion=\(version)"
         )
+        guard let post = ScheduledPost.decode(value) else { throw APIError.invalidResponse }
+        return post
+    }
+
+    func update(id: String, expectedVersion: Int, publishAt: Date?, text: String?) async throws -> ScheduledPost {
+        var body: [String: JSONValue] = ["expectedVersion": .number(Double(expectedVersion))]
+        if let publishAt { body["publishAt"] = .string(ModulaISODate.string(publishAt)) }
+        if let text { body["text"] = .string(text) }
+        let value = try await client.authenticatedJSON("PATCH", path: Self.path(id), body: .object(body))
+        guard let post = ScheduledPost.decode(value) else { throw APIError.invalidResponse }
+        return post
+    }
+
+    func sendNow(id: String) async throws -> ScheduledPost {
+        let value = try await client.authenticatedJSON("POST", path: "\(Self.path(id))/send-now", body: .object([:]))
+        guard let post = ScheduledPost.decode(value) else { throw APIError.invalidResponse }
+        return post
+    }
+
+    nonisolated private static func path(_ id: String) -> String {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return "/v1/me/scheduled-posts/\(escaped)"
     }
 }
 
@@ -77,6 +154,12 @@ final class ScheduledPostsStore {
     private(set) var items: [ScheduledPost] = []
     private(set) var isLoading = false
     private(set) var loadError: String?
+    private(set) var nextCursor: String?
+    var filter: ScheduledPostState = .pending
+
+    /// Shown when a cancel/reschedule/send-now hits a version conflict: the
+    /// schedule changed on the server (another device, or the worker moved it).
+    static let versionConflictMessage = "This schedule changed — review and try again."
 
     private let repository: any ScheduledPostRepository
 
@@ -89,49 +172,150 @@ final class ScheduledPostsStore {
         isLoading = true
         defer { isLoading = false }
         do {
-            items = try await repository.list().sorted { $0.scheduledAt < $1.scheduledAt }
+            let page = try await repository.list(state: filter, cursor: nil)
+            items = page.items.sorted { $0.publishAt < $1.publishAt }
+            nextCursor = page.nextCursor
             loadError = nil
         } catch {
             loadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t load scheduled posts."
         }
     }
 
+    func loadMore() async {
+        guard !isLoading, let cursor = nextCursor else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let page = try await repository.list(state: filter, cursor: cursor)
+            var merged = items
+            for post in page.items where !merged.contains(where: { $0.id == post.id }) {
+                merged.append(post)
+            }
+            items = merged.sorted { $0.publishAt < $1.publishAt }
+            nextCursor = page.nextCursor
+        } catch {
+            loadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t load scheduled posts."
+        }
+    }
+
+    func setFilter(_ state: ScheduledPostState) async {
+        guard state != filter else { return }
+        filter = state
+        await load()
+    }
+
     func noteScheduled(_ post: ScheduledPost) {
+        // Only track posts that belong in the current filter; the list reloads
+        // from the server whenever Drafts opens.
+        guard post.state == filter else { return }
         items.removeAll { $0.id == post.id }
         items.append(post)
-        items.sort { $0.scheduledAt < $1.scheduledAt }
+        items.sort { $0.publishAt < $1.publishAt }
     }
 
     func cancel(id: String) async -> Bool {
+        guard let post = items.first(where: { $0.id == id }) else { return false }
         do {
-            try await repository.cancel(id: id)
+            _ = try await repository.cancel(id: id, version: post.version)
             items.removeAll { $0.id == id }
             loadError = nil
             HapticEngine.shared.play(.success)
             return true
         } catch {
-            loadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t cancel that scheduled post."
+            if Self.isVersionConflict(error) {
+                await load()
+                loadError = Self.versionConflictMessage
+            } else {
+                loadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t cancel that scheduled post."
+            }
             HapticEngine.shared.play(.failure)
             return false
         }
+    }
+
+    /// Move a pending post to a new time. On a version conflict the list reloads
+    /// and the conflict is surfaced; the stale version is never retried.
+    func reschedule(id: String, to date: Date) async -> Bool {
+        guard let post = items.first(where: { $0.id == id }) else { return false }
+        do {
+            let updated = try await repository.update(id: id, expectedVersion: post.version, publishAt: date, text: nil)
+            replace(updated)
+            loadError = nil
+            HapticEngine.shared.play(.success)
+            return true
+        } catch {
+            if Self.isVersionConflict(error) {
+                await load()
+                loadError = Self.versionConflictMessage
+            } else {
+                loadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t reschedule that post."
+            }
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    /// Publish a pending post right now, ahead of schedule.
+    func sendNow(id: String) async -> Bool {
+        do {
+            let updated = try await repository.sendNow(id: id)
+            replace(updated)
+            loadError = nil
+            HapticEngine.shared.play(.success)
+            return true
+        } catch {
+            if Self.isVersionConflict(error) {
+                await load()
+                loadError = Self.versionConflictMessage
+            } else {
+                loadError = (error as? APIError)?.userFacingMessage ?? "Couldn’t send that post now."
+            }
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    private func replace(_ post: ScheduledPost) {
+        if let index = items.firstIndex(where: { $0.id == post.id }) {
+            // A post that left the current filter (e.g. sent while viewing
+            // pending) drops out of the list instead of lingering.
+            if post.state == filter {
+                items[index] = post
+                items.sort { $0.publishAt < $1.publishAt }
+            } else {
+                items.remove(at: index)
+            }
+        } else if post.state == filter {
+            noteScheduled(post)
+        }
+    }
+
+    /// The server answers a stale `expectedVersion` with 409 CONFLICT.
+    nonisolated static func isVersionConflict(_ error: any Error) -> Bool {
+        if case .rejected(409, _) = error as? APIError ?? .invalidResponse { return true }
+        return false
     }
 }
 
 // MARK: - Schedule picker
 
 /// Date/time picker for the composer. The range is clamped to the schedule policy
-/// (at least 5 minutes out, at most 30 days out); the validator re-checks on save,
-/// so a draft restored after its time passed cannot be scheduled in the past.
+/// (server: at least 1 minute out when capabilities were fetched; fallback: at
+/// least 5 minutes out; at most 30 days out either way); the validator re-checks
+/// on save, so a draft restored after its time passed cannot be scheduled in
+/// the past.
 struct PostScheduleSheet: View {
     var initial: Date?
+    var policy: PostSchedulePolicy = .fallback
     var onSave: (Date) -> Void
     var onClear: () -> Void
     var onCancel: () -> Void
 
     @State private var selection: Date
 
-    init(initial: Date?, onSave: @escaping (Date) -> Void, onClear: @escaping () -> Void, onCancel: @escaping () -> Void) {
+    init(initial: Date?, policy: PostSchedulePolicy = .fallback, onSave: @escaping (Date) -> Void, onClear: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.initial = initial
+        self.policy = policy
         self.onSave = onSave
         self.onClear = onClear
         self.onCancel = onCancel
@@ -148,7 +332,7 @@ struct PostScheduleSheet: View {
         return now.addingTimeInterval(3_600)
     }
 
-    private var isValid: Bool { PostSchedulePolicy.isValid(selection) }
+    private var isValid: Bool { policy.isValid(selection) }
 
     var body: some View {
         Form {
@@ -156,13 +340,13 @@ struct PostScheduleSheet: View {
                 DatePicker(
                     "Date and time",
                     selection: $selection,
-                    in: PostSchedulePolicy.earliest()...PostSchedulePolicy.latest(),
+                    in: policy.earliest()...policy.latest(),
                     displayedComponents: [.date, .hourAndMinute]
                 )
                 .datePickerStyle(.graphical)
                 .accessibilityIdentifier("compose.schedule.date")
                 if !isValid {
-                    Text("Choose a time at least 5 minutes from now, and no more than 30 days ahead.")
+                    Text("Choose a time at least \(policy.minimumLeadDescription) from now, and no more than 30 days ahead.")
                         .font(.footnote)
                         .foregroundStyle(.red)
                 }
@@ -234,6 +418,6 @@ struct PostScheduleSheet: View {
         ) {
             result.append(Preset(title: "Next Monday, 09:00", date: monday))
         }
-        return result.filter { PostSchedulePolicy.isValid($0.date, now: now) }
+        return result.filter { policy.isValid($0.date, now: now) }
     }
 }

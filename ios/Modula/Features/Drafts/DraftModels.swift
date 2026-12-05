@@ -90,9 +90,11 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
     var serverVersion: Int?
     var serverUpdatedAt: Date?
     var publishedPostID: String?
-    /// P13: the time this draft is scheduled for, if the user set one. It rides
-    /// with the draft (local + server sync) so the schedule intent is not lost
-    /// when the draft moves devices.
+    /// P13: the time this draft is scheduled for, if the user set one.
+    /// Local-only: it stays on the draft on this device, but it is stripped
+    /// from the draft sync body (the server rejects it as an unknown field),
+    /// so a scheduled draft that moves devices loses its schedule intent.
+    /// Scheduling sends `publishAt` on POST /v1/me/scheduled-posts instead.
     var scheduledAt: Date? = nil
     var syncState: DraftSyncState
     var syncConflict: DraftSyncConflict?

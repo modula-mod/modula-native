@@ -59,12 +59,26 @@ final class PostComposerSchedulingTests: XCTestCase {
 
     // MARK: - Schedule window (5 min – 30 days)
 
-    func testSchedulePolicyBounds() {
+    func testSchedulePolicyFallbackBounds() {
+        // Hardcoded fallback (5 min – 30 days): used until the composer reads
+        // GET /v1/composer/capabilities.
         let now = Date()
-        XCTAssertFalse(PostSchedulePolicy.isValid(now.addingTimeInterval(60), now: now))
-        XCTAssertTrue(PostSchedulePolicy.isValid(now.addingTimeInterval(6 * 60), now: now))
-        XCTAssertTrue(PostSchedulePolicy.isValid(now.addingTimeInterval(24 * 3_600), now: now))
-        XCTAssertFalse(PostSchedulePolicy.isValid(now.addingTimeInterval(31 * 24 * 3_600), now: now))
+        XCTAssertFalse(PostSchedulePolicy.fallback.isValid(now.addingTimeInterval(60), now: now))
+        XCTAssertTrue(PostSchedulePolicy.fallback.isValid(now.addingTimeInterval(6 * 60), now: now))
+        XCTAssertTrue(PostSchedulePolicy.fallback.isValid(now.addingTimeInterval(24 * 3_600), now: now))
+        XCTAssertFalse(PostSchedulePolicy.fallback.isValid(now.addingTimeInterval(31 * 24 * 3_600), now: now))
+    }
+
+    func testSchedulePolicyServerBounds() {
+        // Server policy (1 min – 30 days, max 50 pending) from
+        // GET /v1/composer/capabilities: a 90-second lead is fine here.
+        let server = PostSchedulePolicy.server(minLeadSeconds: 60, maxLeadDays: 30, maxPending: 50)
+        let now = Date()
+        XCTAssertFalse(server.isValid(now.addingTimeInterval(30), now: now))
+        XCTAssertTrue(server.isValid(now.addingTimeInterval(90), now: now))
+        XCTAssertTrue(server.isValid(now.addingTimeInterval(24 * 3_600), now: now))
+        XCTAssertFalse(server.isValid(now.addingTimeInterval(31 * 24 * 3_600), now: now))
+        XCTAssertEqual(server.maxPending, 50)
     }
 
     func testValidatorRejectsTooSoonSchedule() {
@@ -83,6 +97,13 @@ final class PostComposerSchedulingTests: XCTestCase {
     func testValidatorAcceptsValidSchedule() {
         let draft = scheduledDraft(at: Date().addingTimeInterval(3_600))
         XCTAssertNil(CreationValidator.problem(for: draft, capabilities: .production))
+    }
+
+    func testValidatorAcceptsNinetySecondLeadUnderServerPolicy() {
+        var caps = CreationCapabilities.production
+        caps.schedulePolicy = .server(minLeadSeconds: 60, maxLeadDays: 30, maxPending: 50)
+        let draft = scheduledDraft(at: Date().addingTimeInterval(90))
+        XCTAssertNil(CreationValidator.problem(for: draft, capabilities: caps))
     }
 
     func testValidatorRejectsSchedulingWhenCapabilityIsOff() {
@@ -108,11 +129,16 @@ final class PostComposerSchedulingTests: XCTestCase {
 
     // MARK: - Request body
 
-    func testPostBodyIncludesScheduledAtOnlyWhenSet() throws {
+    func testScheduleBodyUsesPublishAtNotScheduledAt() throws {
+        // The wire field is `publishAt` (POST /v1/me/scheduled-posts); there is
+        // no `scheduledAt` anywhere on the wire — the server ignores it on
+        // POST /v1/posts and rejects it in the draft sync body.
         let scheduled = scheduledDraft(at: Date().addingTimeInterval(3_600))
-        let body = CreationPayloadEncoder.postBody(from: scheduled)
-        XCTAssertTrue(CreationPayloadEncoder.keys(in: body).contains("scheduledAt"))
-        let raw = body["scheduledAt"]?.string
+        let body = try XCTUnwrap(CreationPayloadEncoder.scheduleBody(from: scheduled))
+        let keys = CreationPayloadEncoder.keys(in: body)
+        XCTAssertTrue(keys.contains("publishAt"))
+        XCTAssertFalse(keys.contains("scheduledAt"))
+        let raw = body["publishAt"]?.string
         XCTAssertNotNil(raw)
         let parsed = try XCTUnwrap(ModulaISODate.parse(raw ?? ""))
         XCTAssertEqual(
@@ -123,40 +149,76 @@ final class PostComposerSchedulingTests: XCTestCase {
 
         var immediate = scheduled
         immediate.scheduledAt = nil
+        XCTAssertNil(CreationPayloadEncoder.scheduleBody(from: immediate))
         XCTAssertFalse(CreationPayloadEncoder.keys(in: CreationPayloadEncoder.postBody(from: immediate)).contains("scheduledAt"))
+        XCTAssertFalse(CreationPayloadEncoder.keys(in: CreationPayloadEncoder.postBody(from: scheduled)).contains("scheduledAt"))
     }
 
     // MARK: - Scheduled-post decode
 
-    func testScheduledPostDecodesBareAndEnveloped() throws {
-        let bare = try XCTUnwrap(ScheduledPost.decode(.object([
-            "id": .string("sched-1"),
-            "text": .string("Hello later"),
-            "scheduledAt": .string("2026-12-05T09:00:00Z"),
-            "status": .string("scheduled"),
-            "audience": .string("public")
-        ])))
-        XCTAssertEqual(bare.id, "sched-1")
-        XCTAssertEqual(bare.preview, "Hello later")
-        XCTAssertTrue(bare.isPending)
-        XCTAssertEqual(bare.scheduledAt, ModulaISODate.parse("2026-12-05T09:00:00Z"))
-
-        let enveloped = try XCTUnwrap(ScheduledPost.decode(.object([
-            "post": .object([
-                "id": .string("sched-2"),
-                "text": .string("Wrapped"),
-                "scheduledAt": .string("2026-12-05T10:00:00Z"),
-                "status": .string("scheduled")
+    func testScheduledPostDecodesServerDto() throws {
+        // Server DTO (POST /v1/me/scheduled-posts answers `{ scheduledPost: {...} }`):
+        // `publishAt` / `state` / `version`, plus the fields the UI needs.
+        let wrapped = try XCTUnwrap(ScheduledPost.decode(.object([
+            "scheduledPost": .object([
+                "id": .string("sched-1"),
+                "text": .string("Hello later"),
+                "publishAt": .string("2026-12-05T09:00:00Z"),
+                "state": .string("pending"),
+                "version": .number(2),
+                "publishedPostId": .null,
+                "failureReason": .null,
+                "attempts": .number(0),
+                "feed": .string("following"),
+                "audience": .string("public")
             ])
         ])))
-        XCTAssertEqual(enveloped.id, "sched-2")
+        XCTAssertEqual(wrapped.id, "sched-1")
+        XCTAssertEqual(wrapped.preview, "Hello later")
+        XCTAssertTrue(wrapped.isPending)
+        XCTAssertEqual(wrapped.publishAt, ModulaISODate.parse("2026-12-05T09:00:00Z"))
+        XCTAssertEqual(wrapped.version, 2)
+        XCTAssertNil(wrapped.publishedPostId)
+
+        let sent = try XCTUnwrap(ScheduledPost.decode(.object([
+            "id": .string("sched-2"),
+            "text": .string("Out now"),
+            "publishAt": .string("2026-12-05T08:00:00Z"),
+            "state": .string("sent"),
+            "version": .number(4),
+            "publishedPostId": .string("post-9"),
+            "attempts": .number(1)
+        ])))
+        XCTAssertEqual(sent.state, .sent)
+        XCTAssertFalse(sent.isPending)
+        XCTAssertEqual(sent.publishedPostId, "post-9")
+
+        let failed = try XCTUnwrap(ScheduledPost.decode(.object([
+            "id": .string("sched-3"),
+            "text": .string("Broke"),
+            "publishAt": .string("2026-12-05T08:00:00Z"),
+            "state": .string("failed"),
+            "version": .number(1),
+            "failureReason": .string("publish failed"),
+            "attempts": .number(3)
+        ])))
+        XCTAssertEqual(failed.failureReason, "publish failed")
+        XCTAssertEqual(failed.attempts, 3)
     }
 
-    func testScheduledPostDecodeFailsWithoutScheduledAt() {
+    func testScheduledPostDecodeFailsWithoutPublishAt() {
         XCTAssertNil(ScheduledPost.decode(.object([
-            "id": .string("sched-3"),
+            "id": .string("sched-4"),
             "text": .string("No date"),
-            "status": .string("published")
+            "state": .string("pending")
+        ])))
+        // The old `scheduledAt` field is not read: a DTO carrying only it
+        // has no publish time.
+        XCTAssertNil(ScheduledPost.decode(.object([
+            "id": .string("sched-5"),
+            "text": .string("Old shape"),
+            "scheduledAt": .string("2026-12-05T09:00:00Z"),
+            "status": .string("scheduled")
         ])))
     }
 
@@ -229,6 +291,59 @@ final class PostComposerSchedulingTests: XCTestCase {
         )
     }
 
+    // MARK: - Version conflicts (409)
+
+    @MainActor
+    func testCancelWithStaleVersionReloadsAndSurfacesConflict() async {
+        let store = ScheduledPostsStore(repository: ConflictScheduledPostRepository())
+        store.noteScheduled(fixtureScheduledPost())
+        XCTAssertFalse(await store.cancel(id: "sched-1"))
+        XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
+        // The stale version is never retried: the post stays listed and the
+        // store holds the conflict message instead of silently succeeding.
+        XCTAssertTrue(store.items.contains(where: { $0.id == "sched-1" }))
+    }
+
+    // MARK: - Draft sync body
+
+    func testDraftSyncBodyHasNoScheduledAt() {
+        // The server rejects `scheduledAt` in the draft sync body
+        // (VALIDATION_FAILED): it is local-only, stripped at the wire boundary.
+        var creation = CreationDraft.fresh(kind: .post, accountID: "acct-1", audience: .everyone)
+        creation.text = "Later"
+        creation.scheduledAt = Date().addingTimeInterval(7_200)
+        let draft = PostDraft(creation)
+        let keys = GreenfieldDraftRepository.bodyObject(draft).keys.sorted()
+        XCTAssertFalse(keys.contains("scheduledAt"))
+        XCTAssertTrue(keys.contains("text"))
+    }
+
+    // MARK: - Composer capabilities
+
+    func testComposerCapabilitiesDecode() throws {
+        let decoded = try XCTUnwrap(ComposerCapabilities.decode(.object([
+            "scheduledPosts": .object([
+                "enabled": .bool(true),
+                "minLeadSeconds": .number(60),
+                "maxLeadDays": .number(30),
+                "maxPending": .number(50)
+            ]),
+            "drafts": .object(["enabled": .bool(true)]),
+            "postEdits": .object([
+                "enabled": .bool(true),
+                "windowSeconds": .number(3_600),
+                "maxEdits": .number(5)
+            ])
+        ])))
+        XCTAssertTrue(decoded.scheduledPostsEnabled)
+        XCTAssertEqual(decoded.schedulePolicy.minimumLeadSeconds, 60)
+        XCTAssertEqual(decoded.schedulePolicy.maxPending, 50)
+        XCTAssertTrue(decoded.schedulePolicy.isValid(Date().addingTimeInterval(90)))
+        XCTAssertEqual(decoded.editWindowSeconds, 3_600)
+        XCTAssertEqual(decoded.editMaxCount, 5)
+        XCTAssertNil(ComposerCapabilities.decode(.object([:])))
+    }
+
     // MARK: - Helpers
 
     private func scheduledDraft(at date: Date) -> CreationDraft {
@@ -236,6 +351,23 @@ final class PostComposerSchedulingTests: XCTestCase {
         draft.text = "Scheduled hello"
         draft.scheduledAt = date
         return draft
+    }
+
+    private func fixtureScheduledPost() -> ScheduledPost {
+        ScheduledPost(
+            id: "sched-1",
+            text: "Hello later",
+            publishAt: Date().addingTimeInterval(3_600),
+            state: .pending,
+            version: 3,
+            publishedPostId: nil,
+            failureReason: nil,
+            attempts: 0,
+            feed: "following",
+            audience: "public",
+            replyPermission: "everyone",
+            publishToAtproto: false
+        )
     }
 
     private func fixturePost(createdAt: Date, editCount: Int?) -> SocialPost {
@@ -266,5 +398,29 @@ final class PostComposerSchedulingTests: XCTestCase {
                 reactionCount: 0
             )
         )
+    }
+}
+
+/// Test double that answers every scheduled-post call with a 409 CONFLICT —
+/// the server's answer to a stale `expectedVersion`.
+private struct ConflictScheduledPostRepository: ScheduledPostRepository {
+    func list(state: ScheduledPostState?, cursor: String?) async throws -> ScheduledPostPage {
+        throw APIError.rejected(409, "CONFLICT")
+    }
+
+    func fetch(id: String) async throws -> ScheduledPost {
+        throw APIError.rejected(409, "CONFLICT")
+    }
+
+    func cancel(id: String, version: Int) async throws -> ScheduledPost {
+        throw APIError.rejected(409, "CONFLICT")
+    }
+
+    func update(id: String, expectedVersion: Int, publishAt: Date?, text: String?) async throws -> ScheduledPost {
+        throw APIError.rejected(409, "CONFLICT")
+    }
+
+    func sendNow(id: String) async throws -> ScheduledPost {
+        throw APIError.rejected(409, "CONFLICT")
     }
 }

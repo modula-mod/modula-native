@@ -28,6 +28,7 @@ struct DraftsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingDiscard: (DraftKind, String)?
     @State private var pendingCancelScheduled: ScheduledPost?
+    @State private var rescheduleTarget: ScheduledPost?
     @State private var filter: DraftLibraryFilter = .all
 
     private var items: [DraftLibraryItem] {
@@ -42,33 +43,62 @@ struct DraftsView: View {
 
     var body: some View {
         List {
-            // P13: pending scheduled posts, with cancel. They publish on the server
-            // at the scheduled time; cancelling here stops them before that.
+            // P13: scheduled posts from GET /v1/me/scheduled-posts, filtered by
+            // server state. They publish on the server at the scheduled time;
+            // pending ones can be sent now, rescheduled, or cancelled here.
             if app.creationCapabilities.scheduledPublish {
                 Section("Scheduled") {
+                    Picker("Show", selection: Binding(
+                        get: { app.scheduledPosts.filter },
+                        set: { state in Task { await app.scheduledPosts.setFilter(state) } }
+                    )) {
+                        ForEach(ScheduledPostState.allCases, id: \.self) { state in
+                            Text(state.title).tag(state)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                     if app.scheduledPosts.isLoading && app.scheduledPosts.items.isEmpty {
                         ProgressView()
                     } else if app.scheduledPosts.items.isEmpty {
-                        Text("No scheduled posts. Schedule one from the composer.")
+                        Text(app.scheduledPosts.filter == .pending
+                            ? "No scheduled posts. Schedule one from the composer."
+                            : "No \(app.scheduledPosts.filter.title.lowercased()) posts.")
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(app.scheduledPosts.items) { item in
-                            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
-                                Image(systemName: "calendar.badge.clock")
-                                    .foregroundStyle(app.appearance.liveAccent)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.preview)
-                                        .lineLimit(2)
-                                    Text(item.scheduledAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                                HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                                    Image(systemName: "calendar.badge.clock")
+                                        .foregroundStyle(app.appearance.liveAccent)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.preview)
+                                            .lineLimit(2)
+                                        Text(item.publishAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                        if item.state != .pending {
+                                            Text(item.state.title + (item.state == .failed && item.failureReason != nil ? " — \(item.failureReason!)" : ""))
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
                                 }
-                                Spacer(minLength: 8)
-                                Button("Cancel") { pendingCancelScheduled = item }
+                                if item.isPending {
+                                    HStack {
+                                        Button("Send now") { Task { await app.scheduledPosts.sendNow(id: item.id) } }
+                                        Button("Reschedule") { rescheduleTarget = item }
+                                        Button("Cancel") { pendingCancelScheduled = item }
+                                    }
                                     .font(.footnote.weight(.semibold))
                                     .buttonStyle(.bordered)
+                                }
                             }
                             .accessibilityIdentifier("drafts.scheduled.\(item.id)")
+                        }
+                        if app.scheduledPosts.nextCursor != nil {
+                            Button("Load more") { Task { await app.scheduledPosts.loadMore() } }
+                                .font(.footnote)
                         }
                     }
                     if let error = app.scheduledPosts.loadError {
@@ -215,6 +245,20 @@ struct DraftsView: View {
             Button("Keep it", role: .cancel) { pendingCancelScheduled = nil }
         } message: {
             Text("It won’t publish at the scheduled time.")
+        }
+        .sheet(item: $rescheduleTarget) { item in
+            NavigationStack {
+                PostScheduleSheet(
+                    initial: item.publishAt,
+                    policy: app.creationCapabilities.schedulePolicy,
+                    onSave: { date in
+                        Task { await app.scheduledPosts.reschedule(id: item.id, to: date) }
+                        rescheduleTarget = nil
+                    },
+                    onClear: { rescheduleTarget = nil },
+                    onCancel: { rescheduleTarget = nil }
+                )
+            }
         }
     }
 

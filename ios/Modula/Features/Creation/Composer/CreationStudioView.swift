@@ -176,6 +176,7 @@ struct CreationStudioView: View {
                     NavigationStack {
                         PostScheduleSheet(
                             initial: store.draft.scheduledAt,
+                            policy: store.capabilities.schedulePolicy,
                             onSave: { date in
                                 store.setScheduledDate(date)
                                 showsScheduleSheet = false
@@ -970,6 +971,7 @@ struct CreationStudioView: View {
             created.draft.audience = .everyone
         }
         store = created
+        Task { await created.refreshComposerCapabilities() }
         // Photo / video entries open straight into their media stage. The editor stays
         // unfocused there: focusing it collapses the stage (see onChange of editorFocused),
         // which would undo the entry the user just tapped.
@@ -1042,7 +1044,7 @@ struct CreationStudioView: View {
         app.scheduledPosts.noteScheduled(scheduled)
         close()
         app.navigation.flash(
-            "Scheduled for \(scheduled.scheduledAt.formatted(date: .abbreviated, time: .shortened)).",
+            "Scheduled for \(scheduled.publishAt.formatted(date: .abbreviated, time: .shortened)).",
             symbol: "calendar.badge.clock"
         )
     }

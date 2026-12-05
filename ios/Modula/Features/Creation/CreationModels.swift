@@ -386,15 +386,17 @@ enum CreationValidator {
             }
         }
         if !draft.hasContent { return .empty }
-        // P13: a scheduled post must be at least 5 minutes out and at most 30 days out.
-        // The window is checked here (not only in the picker) so a stale draft restored
-        // after its time passed cannot be scheduled in the past.
+        // P13: a scheduled post must sit inside the schedule policy window
+        // (server: 1 minute out when capabilities were fetched; 5 minutes on
+        // fallback; 30 days out either way). The window is checked here (not
+        // only in the picker) so a stale draft restored after its time passed
+        // cannot be scheduled in the past.
         if let scheduledAt = draft.scheduledAt {
             if !capabilities.scheduledPublish { return .schedulingUnavailable }
-            if scheduledAt < Date().addingTimeInterval(PostSchedulePolicy.minimumLeadSeconds) {
+            if scheduledAt < Date().addingTimeInterval(capabilities.schedulePolicy.minimumLeadSeconds) {
                 return .scheduledTooSoon
             }
-            if scheduledAt > Date().addingTimeInterval(PostSchedulePolicy.maximumLeadSeconds) {
+            if scheduledAt > Date().addingTimeInterval(capabilities.schedulePolicy.maximumLeadSeconds) {
                 return .scheduledTooFar
             }
         }
@@ -403,24 +405,48 @@ enum CreationValidator {
 }
 
 /// P13 scheduling window, shared by the validator, the picker and the edit policy's
-/// sibling rules. X/Threads parity: a post must be scheduled at least a few minutes
-/// out (the worker needs time to pick it up) and not absurdly far ahead.
-enum PostSchedulePolicy {
+/// sibling rules. The values come from GET /v1/composer/capabilities when the
+/// composer fetched them (server: 1 minute – 30 days, max 50 pending); until
+/// then the hardcoded fallback stands. The fallback (5 minutes) is a stricter
+/// subset of the server policy, so it is always safe to schedule under.
+struct PostSchedulePolicy: Sendable, Equatable {
     /// A scheduled time must be at least this far in the future.
-    static let minimumLeadSeconds: TimeInterval = 5 * 60
+    var minimumLeadSeconds: TimeInterval
     /// A scheduled time must be no further out than this.
-    static let maximumLeadSeconds: TimeInterval = 30 * 24 * 3_600
+    var maximumLeadSeconds: TimeInterval
+    /// At most this many pending scheduled posts per account.
+    var maxPending: Int
 
-    static func earliest(now: Date = Date()) -> Date {
+    static let fallback = PostSchedulePolicy(
+        minimumLeadSeconds: 5 * 60,
+        maximumLeadSeconds: 30 * 24 * 3_600,
+        maxPending: 50
+    )
+
+    static func server(minLeadSeconds: TimeInterval, maxLeadDays: TimeInterval, maxPending: Int) -> PostSchedulePolicy {
+        PostSchedulePolicy(
+            minimumLeadSeconds: minLeadSeconds,
+            maximumLeadSeconds: maxLeadDays * 24 * 3_600,
+            maxPending: maxPending
+        )
+    }
+
+    func earliest(now: Date = Date()) -> Date {
         now.addingTimeInterval(minimumLeadSeconds)
     }
 
-    static func latest(now: Date = Date()) -> Date {
+    func latest(now: Date = Date()) -> Date {
         now.addingTimeInterval(maximumLeadSeconds)
     }
 
-    static func isValid(_ date: Date, now: Date = Date()) -> Bool {
+    func isValid(_ date: Date, now: Date = Date()) -> Bool {
         date >= earliest(now: now) && date <= latest(now: now)
+    }
+
+    /// "1 minute" / "5 minutes" for the picker's invalid-date copy.
+    var minimumLeadDescription: String {
+        let minutes = Int(minimumLeadSeconds / 60)
+        return minutes <= 1 ? "1 minute" : "\(minutes) minutes"
     }
 }
 
@@ -466,6 +492,23 @@ enum CreationPayloadEncoder {
     }
 
     static func postBody(from draft: CreationDraft) -> JSONValue {
+        .object(postBodyObject(from: draft))
+    }
+
+    /// Schedule body: the post body plus `publishAt` (server P13 contract,
+    /// POST /v1/me/scheduled-posts, migration 151). There is no `scheduledAt`
+    /// anywhere on the wire: the server ignores it on POST /v1/posts (the post
+    /// publishes immediately) and rejects it as an unknown field in the draft
+    /// sync body. The draft's stable idempotency key rides along, so a retried
+    /// schedule cannot double-post.
+    static func scheduleBody(from draft: CreationDraft) -> JSONValue? {
+        guard let publishAt = draft.scheduledAt else { return nil }
+        var body = postBodyObject(from: draft)
+        body["publishAt"] = .string(ModulaISODate.string(publishAt))
+        return .object(body)
+    }
+
+    private static func postBodyObject(from draft: CreationDraft) -> [String: JSONValue] {
         var body: [String: JSONValue] = [
             "text": .string(draft.trimmedText),
             "audience": .string(draft.audience.greenfieldValue),
@@ -485,13 +528,7 @@ enum CreationPayloadEncoder {
                 return .object(entry)
             })
         }
-        // P13: `scheduledAt` is the server P13 contract (POST /v1/posts, migration 151):
-        // present only when scheduling. The key must be absent — never null — for an
-        // immediate post, the same rule as `caption` above.
-        if let scheduledAt = draft.scheduledAt {
-            body["scheduledAt"] = .string(ModulaISODate.string(scheduledAt))
-        }
-        return .object(body)
+        return body
     }
 
     static func keys(in body: JSONValue) -> [String] {

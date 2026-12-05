@@ -877,15 +877,32 @@ final class CreationStudioStore {
         error.isGenericServerFailure ? publishKeptDraftMessage : error.userFacingMessage
     }
 
-    /// Schedule-failure copy. A 501 from a server that does not know `scheduledAt`
-    /// yet is the "scheduling isn't available" case: the draft stays, nothing posts.
+    /// Schedule-failure copy. A 409 CONFLICT means the schedule changed on the
+    /// server, or the 50-pending cap was hit: the draft stays, nothing posts.
     private nonisolated static let scheduleKeptDraftMessage = "Couldn't schedule your post. Your draft is safe."
 
     private nonisolated static func scheduleFailureMessage(_ error: APIError) -> String {
-        if case .rejected(let status, _) = error, status == 501 {
-            return "Scheduling isn’t available yet. Your draft is safe."
+        if case .rejected(409, _) = error {
+            return "This schedule changed, or you already have 50 posts scheduled. Your draft is safe."
         }
         return error.isGenericServerFailure ? scheduleKeptDraftMessage : error.userFacingMessage
+    }
+
+    /// P13: fetch GET /v1/composer/capabilities at composer launch and drive the
+    /// schedule policy from the server's numbers (1-minute lead when available).
+    /// On failure the hardcoded fallback policy stands and the composer stays
+    /// marked as using it (`schedulePolicyIsServerProvided` stays false).
+    func refreshComposerCapabilities() async {
+        guard let client else { return }
+        do {
+            let value = try await client.authenticatedJSON("GET", path: "/v1/composer/capabilities")
+            guard let composer = ComposerCapabilities.decode(value) else { return }
+            capabilities.schedulePolicy = composer.schedulePolicy
+            capabilities.schedulePolicyIsServerProvided = true
+            capabilities.scheduledPublish = composer.scheduledPostsEnabled
+        } catch {
+            // Fallback policy stands; scheduling still works within its window.
+        }
     }
 
     /// Preserve the server IDs for reconciliation on Retry. The uploader reuses a failed

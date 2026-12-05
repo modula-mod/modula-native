@@ -2,9 +2,11 @@ import Foundation
 
 protocol PublishingRepository: Sendable {
     func publish(_ draft: CreationDraft) async throws -> SocialPost
-    /// P13: creates a scheduled post instead of publishing immediately. The draft
-    /// must carry `scheduledAt`; the same body (plus `scheduledAt`) goes to
-    /// `POST /v1/posts` and the server publishes it at that time.
+    /// P13: creates a scheduled post on the server (`POST /v1/me/scheduled-posts`,
+    /// migration 151). The draft must carry `scheduledAt` (local-only intent);
+    /// the wire body carries `publishAt` plus the draft's stable idempotency key,
+    /// so a retried schedule cannot double-post. The server answers with the
+    /// created post in state `pending`.
     func schedule(_ draft: CreationDraft) async throws -> ScheduledPost
 }
 
@@ -34,23 +36,24 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         }
     }
 
-    /// P13: same endpoint as publish, with `scheduledAt` in the body (see
-    /// `CreationPayloadEncoder.postBody`). The guard is deliberately strict: if the
-    /// server answers without a scheduled post — e.g. a build that does not know
-    /// `scheduledAt` yet — this throws instead of returning, so the caller keeps the
-    /// draft and the user sees "Scheduling isn’t available yet" rather than a post
-    /// that went out immediately by accident.
+    /// P13: the server contract is POST /v1/me/scheduled-posts with `publishAt`
+    /// (see `CreationPayloadEncoder.scheduleBody`). The old shape — `scheduledAt`
+    /// on POST /v1/posts — published immediately: the server silently ignored
+    /// the field. Under the new shape the server returns `state: 'pending'`,
+    /// and anything else is treated as a failure so the draft is kept.
     func schedule(_ draft: CreationDraft) async throws -> ScheduledPost {
-        guard capabilities.scheduledPublish, let scheduledAt = draft.scheduledAt else {
+        guard capabilities.scheduledPublish, draft.scheduledAt != nil else {
             throw APIError.unavailable("Scheduling isn’t available yet.")
         }
-        guard PostSchedulePolicy.isValid(scheduledAt) else {
+        guard let scheduledAt = draft.scheduledAt, capabilities.schedulePolicy.isValid(scheduledAt) else {
             throw APIError.rejected(400, "SCHEDULED_AT_INVALID")
         }
         switch draft.kind {
         case .post, .photo, .video, .carousel, .audio:
-            let body = CreationPayloadEncoder.postBody(from: draft)
-            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body)
+            guard let body = CreationPayloadEncoder.scheduleBody(from: draft) else {
+                throw APIError.unavailable("Scheduling isn’t available yet.")
+            }
+            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/me/scheduled-posts", body: body)
             guard let scheduled = ScheduledPost.decode(value), scheduled.isPending else {
                 throw APIError.unavailable("Scheduling isn’t available yet.")
             }
@@ -90,9 +93,16 @@ struct MockPublishingRepository: PublishingRepository {
             return ScheduledPost(
                 id: UUID().uuidString,
                 text: draft.trimmedText,
-                scheduledAt: draft.scheduledAt ?? Date().addingTimeInterval(3_600),
-                status: "scheduled",
-                audience: draft.audience.greenfieldValue
+                publishAt: draft.scheduledAt ?? Date().addingTimeInterval(3_600),
+                state: .pending,
+                version: 1,
+                publishedPostId: nil,
+                failureReason: nil,
+                attempts: 0,
+                feed: "following",
+                audience: draft.audience.greenfieldValue,
+                replyPermission: nil,
+                publishToAtproto: false
             )
         case .failure:
             throw APIError.rejected(500, "PUBLISH_FAILED")
