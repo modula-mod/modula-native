@@ -66,19 +66,28 @@ enum SpatialDockState: Int, CaseIterable, Comparable, Sendable {
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
+/// Search overlay detents. Peek = the idle surface (saved / recent / suggested);
+/// full = keyboard-first results. The panel never has a "minimised" state.
+enum SpatialSearchState: Int, CaseIterable, Comparable, Sendable {
+    case peek, full
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
 /// The one primary layer allowed over Home at a time.
 enum SpatialSheet: Hashable, Sendable {
     case sidebar
     case profile(SpatialProfileTarget)
     case dock(SpatialDockState)
+    case search(SpatialSearchState)
 
-    enum Kind: Hashable, Sendable { case sidebar, profile, dock }
+    enum Kind: Hashable, Sendable { case sidebar, profile, dock, search }
 
     var kind: Kind {
         switch self {
         case .sidebar: .sidebar
         case .profile: .profile
         case .dock: .dock
+        case .search: .search
         }
     }
 }
@@ -103,7 +112,7 @@ final class SpatialNavigationCoordinator {
     private(set) var activeSheet: SpatialSheet? {
         didSet {
             guard oldValue != activeSheet else { return }
-            // Instruments: one event per layer change (sidebar / profile / dock) to line up with hitches.
+            // Instruments: one event per layer change (sidebar / profile / dock / search) to line up with hitches.
             ModulaSignpost.event("SpatialSheet", "\(String(describing: oldValue)) → \(String(describing: activeSheet))")
             lastTransition = SpatialTransition(from: oldValue, to: activeSheet)
             sheetPath = []
@@ -136,6 +145,14 @@ final class SpatialNavigationCoordinator {
         return .collapsed
     }
     var isDockOpen: Bool { dockState != .collapsed }
+    var searchState: SpatialSearchState {
+        if case .search(let state) = activeSheet { return state }
+        return .peek
+    }
+    var isSearchOpen: Bool { activeSheet?.kind == .search }
+    /// Bumped every time Search is (re-)opened so the panel refocuses its field
+    /// even when it was already open (opening while open is a no-op plus focus).
+    private(set) var searchFocusToken = 0
 
     // MARK: Transitions (one primary sheet at a time)
 
@@ -149,6 +166,23 @@ final class SpatialNavigationCoordinator {
     func openSidebar() { open(.sidebar) }
     func openProfile(_ target: SpatialProfileTarget = .me) { open(.profile(target)) }
     func openDock(_ state: SpatialDockState = .half) { open(.dock(state)) }
+
+    /// Opens Search over the current route (never a push, never a tab switch).
+    /// Opening always lands on full + focused; opening while open refocuses the
+    /// field instead of stacking a second layer (Search over Search replaces).
+    func openSearch(_ state: SpatialSearchState = .full) {
+        searchFocusToken &+= 1
+        open(.search(state))
+    }
+
+    /// Moves the search panel between peek / full without refocusing the field
+    /// (detent changes from the keyboard or the handle must not steal focus back).
+    func setSearch(_ state: SpatialSearchState) { open(.search(state)) }
+
+    /// Closes only the search layer (a stale close can't dismiss a newer sheet).
+    func closeSearch() { close(.search) }
+
+    func toggleSearch() { isSearchOpen ? closeSearch() : openSearch() }
 
     /// Moves the dock between collapsed / half / expanded. Collapsing dismisses it.
     func setDock(_ state: SpatialDockState) {
@@ -289,6 +323,49 @@ final class SpatialNavigationCoordinator {
         return SpatialDockState.allCases.min {
             abs(dockHeight(for: $0, container: container, contentHeight: contentHeight) - target)
                 < abs(dockHeight(for: $1, container: container, contentHeight: contentHeight) - target)
+        } ?? state
+    }
+
+    /// Search heights for a container height: peek is the measured idle content
+    /// (header + chips + idle sections + handle), capped at ~55 %; full is 92 %
+    /// or the space above the keyboard, whichever is smaller. Unknown content
+    /// (`nil`) keeps the 55 % fallback.
+    nonisolated static func searchHeight(
+        for state: SpatialSearchState,
+        container: CGFloat,
+        contentHeight: CGFloat? = nil,
+        keyboardHeight: CGFloat = 0
+    ) -> CGFloat {
+        switch state {
+        case .peek:
+            guard let contentHeight else { return (container * 0.55).rounded() }
+            return min(contentHeight, (container * 0.55).rounded())
+        case .full:
+            return min((container * 0.92).rounded(), max(container - keyboardHeight, 0))
+        }
+    }
+
+    /// Picks the search detent when a handle drag ends, or `nil` to dismiss
+    /// (dragged up past the peek detent, back into the island). `translation` /
+    /// `predicted` are the gesture's height values (positive = down, the panel
+    /// grows — the mirror of the dock, which grows upward).
+    nonisolated static func settledSearch(
+        from state: SpatialSearchState,
+        translation: CGFloat,
+        predicted: CGFloat,
+        container: CGFloat,
+        contentHeight: CGFloat? = nil,
+        keyboardHeight: CGFloat = 0
+    ) -> SpatialSearchState? {
+        let start = searchHeight(for: state, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight)
+        let current = start + translation
+        let projected = start + predicted
+        let target = abs(projected - current) > container * 0.18 ? projected : current
+        let peekHeight = searchHeight(for: .peek, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight)
+        if target < peekHeight * 0.5 { return nil }
+        return SpatialSearchState.allCases.min {
+            abs(searchHeight(for: $0, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight) - target)
+                < abs(searchHeight(for: $1, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight) - target)
         } ?? state
     }
 }

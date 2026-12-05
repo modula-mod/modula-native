@@ -518,6 +518,9 @@ enum DiscoverSearchRecents {
 struct DiscoverSearchIdle: View {
     var onPickRecent: (String) -> Void
     var onPickSuggestion: (String) -> Void
+    /// Overlay mode: suggestion chips carry `spatial.search.suggested.<term>`.
+    /// Nil (pushed screen, Discover) leaves the existing identifiers untouched.
+    var identifierPrefix: String? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recentsVersion = 0
@@ -581,6 +584,7 @@ struct DiscoverSearchIdle: View {
                                 .padding(.horizontal, 14).padding(.vertical, 9)
                                 .modulaGlass(in: Capsule(), interactive: true, tint: nil)
                         }.buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .overlayAccessibilityIdentifier(identifierPrefix.map { "\($0).suggested.\(item)" })
                     }
                 }
             }.scrollClipDisabled()
