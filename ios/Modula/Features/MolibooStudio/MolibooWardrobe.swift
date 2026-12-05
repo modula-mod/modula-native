@@ -331,6 +331,10 @@ struct MolibooCapturedPhoto: Identifiable {
 struct MolibooPhotoPreview: View {
     let photo: MolibooCapturedPhoto
     let characterName: String
+    // U4-5: whether the capture actually shows the Moliboo (MolibooPhotoCapture
+    // .showsSubject, already computed per shot). A blank capture says so instead
+    // of silently showing an empty backdrop.
+    let hasSubject: Bool
     var onDone: () -> Void
     private var picture: Image { Image(uiImage: photo.image) }
     private var shareTitle: String { "\(characterName) in the Studio" }
@@ -342,11 +346,23 @@ struct MolibooPhotoPreview: View {
                     .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                     .shadow(radius: 8).padding(.horizontal, ModulaSpacing.lg)
                     .accessibilityIdentifier("studio.photo.preview")
+                if !hasSubject {
+                    Text("No Moliboo in this shot")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("studio.photo.noSubject")
+                }
                 ShareLink(item: picture, preview: SwiftUI.SharePreview(shareTitle, image: picture)) {
                     Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.modulaPrimary).padding(.horizontal, ModulaSpacing.lg)
                 .accessibilityIdentifier("studio.photo.share")
+                if !hasSubject {
+                    Button("Retake", action: onDone)
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.modulaSecondary).padding(.horizontal, ModulaSpacing.lg)
+                        .accessibilityIdentifier("studio.photo.retake")
+                }
             }
             .navigationTitle("Photo").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: onDone).accessibilityIdentifier("studio.photo.previewDone") } }

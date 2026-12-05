@@ -17,6 +17,8 @@ final class AppEnvironment {
     let activity: ActivityStore
     let discover: DiscoverStore
     let feeds: FeedsStore
+    /// P17 — Teen Accounts + Family Centre state (teen settings, links, parent dashboard).
+    let familyCentre: FamilyCentreStore
     let communities: CommunityStore
     let governedMissions: IntelligenceMissionsStore
     let posts: PostStateStore
@@ -116,6 +118,7 @@ final class AppEnvironment {
         activity = ActivityStore(client: client)
         discover = DiscoverStore(client: client)
         feeds = FeedsStore(client: client)
+        familyCentre = FamilyCentreStore(client: client)
         communities = CommunityStore(client: client)
         governedMissions = IntelligenceMissionsStore(client: client)
         posts = PostStateStore()
@@ -439,7 +442,7 @@ final class AppEnvironment {
             navigation.home()
         }
         if gate.state == .ready, let pending = gate.takePendingDestination() {
-            navigation.open(pending == .boot ? .home(.following) : pending)
+            navigation.open(pending == .boot ? .home("following") : pending)
         }
         refreshQuickActions()
     }
@@ -464,7 +467,7 @@ final class AppEnvironment {
     }
 
     func openRouted(_ route: AppRoute) {
-        let resolved = route == .boot ? AppRoute.home(.following) : route
+        let resolved = route == .boot ? AppRoute.home("following") : route
         if gate.state != .ready {
             if resolved.isPreAuthSurface {
                 navigation.open(resolved)

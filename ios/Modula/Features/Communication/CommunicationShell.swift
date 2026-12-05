@@ -264,16 +264,31 @@ struct CommunicationShell<Content: View>: View {
             .modulaSheetStyle()
         }
         .sheet(isPresented: $dockState.showManageFolders) {
-            ManageChatFoldersSheet()
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ManageChatFoldersSheet()
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $dockState.showCallPreferences) {
-            CallsPreferencesSheet()
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallsPreferencesSheet()
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $dockState.showAddContact) {
-            CallsDeviceContactsSheet()
-                .modulaSheetStyle()
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallsDeviceContactsSheet()
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 }
