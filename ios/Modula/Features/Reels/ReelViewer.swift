@@ -67,6 +67,8 @@ struct ReelFeedView: View {
     @State private var showsDrafts = false
     /// P7: the reel being Duetted / Stitched / Remixed, with its template.
     @State private var remixTarget: ReelRemixTarget?
+    /// P7: template picked while the picker sheet is still up; applied when it closes.
+    @State private var pendingTemplatePick: ReelRemixTarget?
 
     var body: some View {
         Group {
@@ -221,7 +223,7 @@ struct ReelFeedView: View {
         .sheet(isPresented: $showsTemplates) {
             ReelTemplatePickerView(selected: nil, kind: nil) { template in
                 guard let template, let reel = current else { return }
-                remixTarget = ReelRemixTarget(reel: reel, kind: template.kind, template: template)
+                pendingTemplatePick = ReelRemixTarget(reel: reel, kind: template.kind, template: template)
             }
         }
         .sheet(isPresented: $showsDrafts) {
@@ -229,6 +231,12 @@ struct ReelFeedView: View {
         }
         .sheet(item: $remixTarget) { target in
             ReelRemixEditorView(source: target.reel, kind: target.kind, template: target.template)
+        }
+        .onChange(of: showsTemplates) { _, shown in
+            if !shown, let pick = pendingTemplatePick {
+                pendingTemplatePick = nil
+                remixTarget = pick
+            }
         }
         .fullScreenCover(item: $expandedVideo) { attachment in
             AttachmentViewerRouter(attachment: attachment, onDismiss: { expandedVideo = nil })
@@ -675,6 +683,12 @@ struct ReelPageView: View {
             }
         }
         .onAppear {
+            // P7 retention: the first page is already active on appear, so the
+            // isActive change never fires for it — start its watch session here.
+            if isActive, watchStart == nil {
+                watchStart = Date()
+                ReelRetentionStore.shared.recordStart(reelID: reel.id)
+            }
             // Speed chosen in the quick menu sticks across reels and launches.
             if abs(Double(playback.rate) - savedRate) > 0.01 { playback.setRate(Float(savedRate)) }
         }
