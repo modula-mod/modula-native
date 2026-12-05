@@ -286,7 +286,10 @@ struct StarterPackDetailView: View {
 
     private func followSection(_ pack: StarterPack) -> some View {
         let busy = app.starterPacks.followBusyID == pack.id
-        let alreadyFollowingAll = pack.members.allSatisfy { app.starterPacks.isFollowing(member: $0, in: pack) }
+        // Members with no showable profile can never be followed; they do
+        // not keep the button enabled after everything else is followed.
+        let followableMembers = pack.members.filter { !$0.handle.isEmpty }
+        let alreadyFollowingAll = followableMembers.allSatisfy { app.starterPacks.isFollowing(member: $0, in: pack) }
             && pack.feeds.allSatisfy { app.starterPacks.isFollowing(feed: $0, in: pack) }
         return Button {
             guardSignedIn {
@@ -306,7 +309,7 @@ struct StarterPackDetailView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.modulaPrimary)
         .disabled(busy || alreadyFollowingAll)
         .accessibilityIdentifier("starter-pack.follow-all")
     }
@@ -354,48 +357,83 @@ struct StarterPackDetailView: View {
 // One pack member: avatar, name, handle, Following state. Tapping opens
 // the profile; the follow state itself comes from the one-tap follow-all
 // (there is no per-member follow button — the pack is followed as a whole).
+// A member whose profile cannot be shown (deleted / not visible) renders
+// as an "Unavailable account" row with no profile to open.
 struct StarterPackMemberRow: View {
     @Environment(AppEnvironment.self) private var app
     let member: DiscoverPerson
     let pack: StarterPack
 
+    private var followLabel: String {
+        if app.starterPacks.isFollowing(member: member, in: pack) { return "Following" }
+        if app.starterPacks.isPending(member: member, in: pack) { return "Requested" }
+        return "Follow in pack"
+    }
+
+    private var followLabelColour: Color {
+        if app.starterPacks.isFollowing(member: member, in: pack) { return .secondary }
+        if app.starterPacks.isPending(member: member, in: pack) { return .secondary }
+        return app.appearance.liveAccent
+    }
+
     var body: some View {
-        Button {
-            app.navigation.push(.profile(member.routeID, .overview))
-            HapticEngine.shared.play(.navigation)
-        } label: {
+        if member.handle.isEmpty {
             HStack(spacing: 12) {
                 StarterPackAvatar(person: member)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(member.displayName)
-                            .font(.body.weight(.semibold))
-                            .lineLimit(1)
-                        if member.isVerified {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.caption)
-                                .foregroundStyle(app.appearance.liveAccent)
-                                .accessibilityLabel("Verified")
-                        }
-                    }
-                    Text("@\(member.handle)")
+                    Text(member.displayName)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(1)
+                    Text("This account can't be shown.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Spacer(minLength: 4)
-                Text(app.starterPacks.isFollowing(member: member, in: pack) ? "Following" : "Follow in pack")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(app.starterPacks.isFollowing(member: member, in: pack) ? .secondary : app.appearance.liveAccent)
             }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+            .accessibilityLabel("\(member.displayName), unavailable")
+            .accessibilityIdentifier("starter-pack.member.unavailable")
+        } else {
+            Button {
+                app.navigation.push(.profile(member.routeID, .overview))
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                HStack(spacing: 12) {
+                    StarterPackAvatar(person: member)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(member.displayName)
+                                .font(.body.weight(.semibold))
+                                .lineLimit(1)
+                            if member.isVerified {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(app.appearance.liveAccent)
+                                    .accessibilityLabel("Verified")
+                            }
+                        }
+                        Text("@\(member.handle)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 4)
+                    Text(followLabel)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(followLabelColour)
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .accessibilityLabel("\(member.displayName), @\(member.handle)")
+            .accessibilityIdentifier("starter-pack.member.\(member.routeID)")
         }
-        .buttonStyle(.plain)
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
-        .accessibilityLabel("\(member.displayName), @\(member.handle)")
-        .accessibilityIdentifier("starter-pack.member.\(member.routeID)")
     }
 }
 
@@ -795,7 +833,7 @@ struct StarterPackCreateView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.modulaPrimary)
         .disabled(app.starterPacks.createBusy || draft.validationError != nil)
         .accessibilityIdentifier("starter-pack.create-save")
     }

@@ -2,10 +2,10 @@ import XCTest
 @testable import Modula
 
 // P11 Starter Packs: decoder, limits, share link/QR, and the
-// starter-packs deep-link route. Payloads use the §12 contract shapes
+// starter-packs deep-link route. Payloads use the server #361 shapes
 // (see StarterPackModels) in both camelCase and snake_case spellings.
 final class StarterPackTests: XCTestCase {
-    private func person(id: String = "u1", handle: String = "andrei") -> DiscoverPerson {
+    private func person(id: String = "profile-u1", handle: String = "andrei") -> DiscoverPerson {
         DiscoverPerson(
             id: id, handle: handle, displayName: "Andrei", kind: nil, bio: nil,
             avatarURL: nil, followerCount: 10, followingCount: 5, postCount: 3,
@@ -13,23 +13,44 @@ final class StarterPackTests: XCTestCase {
         )
     }
 
+    private func profileValue(id: String, handle: String, displayName: String, isFollowing: Bool = false) -> JSONValue {
+        .object([
+            "id": .string(id), "handle": .string(handle),
+            "displayName": .string(displayName), "isFollowing": .bool(isFollowing),
+            "isVerified": .bool(true), "followerCount": .number(10),
+        ])
+    }
+
+    /// The server #361 detail shape: member wrappers with a nested
+    /// profile, ownerHandle, and followerCount.
     private func packValue() -> JSONValue {
         .object([
             "id": .string("sp_123"),
             "title": .string("Modula starters"),
             "description": .string("The accounts every new user should follow."),
-            "authorHandle": .string("andrei"),
-            "authorDisplayName": .string("Andrei"),
-            "followCount": .number(42),
+            "ownerHandle": .string("andrei"),
+            "ownerDisplayName": .string("Andrei"),
+            "followerCount": .number(42),
             "members": .array([
                 .object([
-                    "id": .string("u1"), "handle": .string("andrei"),
-                    "displayName": .string("Andrei"), "isFollowing": .bool(false),
-                    "isVerified": .bool(true), "followerCount": .number(10),
+                    "actorId": .string("actor-u1"),
+                    "profile": profileValue(id: "profile-u1", handle: "andrei", displayName: "Andrei"),
+                    "available": .bool(true), "followed": .bool(false), "pending": .bool(false),
                 ]),
                 .object([
-                    "id": .string("u2"), "handle": .string("moliboo"),
-                    "displayName": .string("Moliboo"), "isFollowing": .bool(true),
+                    "actorId": .string("actor-u2"),
+                    "profile": profileValue(id: "profile-u2", handle: "moliboo", displayName: "Moliboo", isFollowing: true),
+                    "available": .bool(true), "followed": .bool(true), "pending": .bool(false),
+                ]),
+                .object([
+                    "actorId": .string("actor-u3"),
+                    "profile": profileValue(id: "profile-u3", handle: "pendingpal", displayName: "Pending Pal"),
+                    "available": .bool(true), "followed": .bool(false), "pending": .bool(true),
+                ]),
+                .object([
+                    "actorId": .string("actor-gone"),
+                    "profile": .null,
+                    "available": .bool(false), "followed": .bool(false), "pending": .bool(false),
                 ]),
             ]),
             "feeds": .array([
@@ -38,21 +59,47 @@ final class StarterPackTests: XCTestCase {
         ])
     }
 
-    func testDecodesPackWithExpandedMembersAndFeeds() {
+    func testDecodesPackWithMemberWrappers() {
         guard let pack = StarterPackPayloadDecoder.pack(from: packValue()) else {
             return XCTFail("pack did not decode")
         }
         XCTAssertEqual(pack.id, "sp_123")
         XCTAssertEqual(pack.title, "Modula starters")
         XCTAssertEqual(pack.authorHandle, "andrei")
-        XCTAssertEqual(pack.memberCount, 2)
+        // All four wrappers render: three profiles plus one unavailable row.
+        XCTAssertEqual(pack.memberCount, 4)
         XCTAssertEqual(pack.feedCount, 1)
         XCTAssertEqual(pack.members[0].handle, "andrei")
         XCTAssertTrue(pack.members[0].isVerified)
+        XCTAssertFalse(pack.members[0].isFollowing)
         XCTAssertTrue(pack.members[1].isFollowing)
+        XCTAssertEqual(pack.members[2].handle, "pendingpal")
+        XCTAssertEqual(pack.members[3].displayName, "Unavailable account")
+        XCTAssertTrue(pack.members[3].handle.isEmpty)
         XCTAssertEqual(pack.feeds[0].title, "My Feed")
         XCTAssertEqual(pack.followCount, 42)
-        XCTAssertEqual(pack.summary, "2 accounts · 1 feed")
+        XCTAssertEqual(pack.summary, "4 accounts · 1 feed")
+        // The pending member's keys are recorded for the store.
+        XCTAssertTrue(pack.pendingMemberKeys.contains("actor-u3"))
+        XCTAssertTrue(pack.pendingMemberKeys.contains("pendingpal"))
+    }
+
+    func testDecodesPackWithBareProfileMembers() {
+        // Pre-wrapper payloads (bare profile objects) still decode.
+        let value: JSONValue = .object([
+            "id": .string("sp_bare"),
+            "title": .string("Bare"),
+            "authorHandle": .string("andrei"),
+            "members": .array([
+                profileValue(id: "profile-u1", handle: "andrei", displayName: "Andrei"),
+            ]),
+            "feeds": .array([]),
+        ])
+        guard let pack = StarterPackPayloadDecoder.pack(from: value) else {
+            return XCTFail("pack did not decode")
+        }
+        XCTAssertEqual(pack.memberCount, 1)
+        XCTAssertEqual(pack.members[0].handle, "andrei")
     }
 
     func testDecodesPackFromHandlesAndFeedIDsOnly() {
@@ -85,39 +132,78 @@ final class StarterPackTests: XCTestCase {
         XCTAssertEqual(packs[0].id, "sp_123")
     }
 
-    func testFollowResultDefaultsToWholePack() {
-        // The server may omit the followed lists; the pack is then assumed
-        // followed in full (contract note in StarterPackModels).
+    func testFollowResultParsesServerStatusArrays() {
+        guard let pack = StarterPackPayloadDecoder.pack(from: packValue()) else {
+            return XCTFail("pack did not decode")
+        }
+        // The server #361 follow shape: per-member/per-feed status arrays.
+        let value: JSONValue = .object([
+            "packId": .string("sp_123"),
+            "followed": .bool(true),
+            "followerCount": .number(43),
+            "members": .array([
+                .object(["actorId": .string("actor-u1"), "handle": .string("andrei"), "status": .string("followed")]),
+                .object(["actorId": .string("actor-u2"), "handle": .string("moliboo"), "status": .string("already-following")]),
+                .object(["actorId": .string("actor-u3"), "handle": .string("pendingpal"), "status": .string("pending")]),
+                .object(["actorId": .string("actor-gone"), "handle": .null, "status": .string("skipped-not-found")]),
+            ]),
+            "feeds": .array([
+                .object(["feedId": .string("my-feed"), "title": .string("My Feed"), "status": .string("followed")]),
+            ]),
+            "summary": .object([
+                "followed": .number(1), "pending": .number(1), "alreadyFollowing": .number(1),
+                "skipped": .number(1), "feedsFollowed": .number(1), "feedsAlreadyFollowing": .number(0),
+            ]),
+        ])
+        let result = StarterPackPayloadDecoder.followResult(from: value, pack: pack)
+        XCTAssertTrue(result.reported)
+        XCTAssertEqual(result.followedHandles, ["andrei"])
+        XCTAssertEqual(result.alreadyFollowingHandles, ["moliboo"])
+        XCTAssertEqual(result.pendingHandles, ["pendingpal"])
+        XCTAssertEqual(result.skippedHandles, ["actor-gone"])
+        XCTAssertEqual(result.followedFeedIDs, ["my-feed"])
+        XCTAssertEqual(result.confirmation, "Following 1 account and 1 feed · 1 follow request sent · 1 skipped")
+    }
+
+    func testFollowResultUnreportedWhenServerSendsNoArrays() {
+        // No status arrays at all: nothing is claimed followed — the old
+        // "assume the whole pack followed" fallback is gone.
         guard let pack = StarterPackPayloadDecoder.pack(from: packValue()) else {
             return XCTFail("pack did not decode")
         }
         let result = StarterPackPayloadDecoder.followResult(from: .object([:]), pack: pack)
-        XCTAssertEqual(result.followedHandles, ["andrei", "moliboo"])
-        XCTAssertEqual(result.followedFeedIDs, ["my-feed"])
-        XCTAssertEqual(result.confirmation, "Following 2 accounts and 1 feed")
-    }
-
-    func testFollowResultUsesServerLists() {
-        guard let pack = StarterPackPayloadDecoder.pack(from: packValue()) else {
-            return XCTFail("pack did not decode")
-        }
-        let value: JSONValue = .object([
-            "followedHandles": .array([.string("andrei")]),
-            "alreadyFollowingHandles": .array([.string("moliboo")]),
-            "followedFeedIds": .array([.string("my-feed")]),
-        ])
-        let result = StarterPackPayloadDecoder.followResult(from: value, pack: pack)
-        XCTAssertEqual(result.followedHandles, ["andrei"])
-        XCTAssertEqual(result.alreadyFollowingHandles, ["moliboo"])
-        XCTAssertEqual(result.confirmation, "Following 1 account and 1 feed")
+        XCTAssertFalse(result.reported)
+        XCTAssertTrue(result.followedHandles.isEmpty)
+        XCTAssertTrue(result.followedFeedIDs.isEmpty)
+        XCTAssertEqual(result.confirmation, "Follow-all finished, but the server did not say what changed. Check the pack to see what followed.")
     }
 
     func testFollowResultConfirmationWhenNothingNew() {
         let result = StarterPackFollowResult(
             followedHandles: [], followedFeedIDs: [],
-            alreadyFollowingHandles: ["andrei"], alreadyFollowingFeedIDs: []
+            alreadyFollowingHandles: ["andrei"], alreadyFollowingFeedIDs: [],
+            pendingHandles: [], skippedHandles: [], reported: true
         )
         XCTAssertEqual(result.confirmation, "You already follow everything in this pack.")
+    }
+
+    func testFollowResultConfirmationPendingAndSkippedOnly() {
+        let result = StarterPackFollowResult(
+            followedHandles: [], followedFeedIDs: [],
+            alreadyFollowingHandles: [], alreadyFollowingFeedIDs: [],
+            pendingHandles: ["pendingpal"], skippedHandles: ["actor-gone"], reported: true
+        )
+        XCTAssertEqual(result.confirmation, "1 follow request sent · 1 skipped")
+    }
+
+    func testActorIDDerivation() {
+        XCTAssertEqual(StarterPackActorID.actorID(forProfileID: "profile-01a21f4a"), "actor-01a21f4a")
+        XCTAssertEqual(StarterPackActorID.actorID(forProfileID: "actor-01a21f4a"), "actor-01a21f4a")
+        XCTAssertNil(StarterPackActorID.actorID(forProfileID: "u1"))
+        XCTAssertNil(StarterPackActorID.actorID(forProfileID: "profile-"))
+        XCTAssertNil(StarterPackActorID.actorID(forProfileID: ""))
+        XCTAssertEqual(StarterPackActorID.actorID(for: person()), "actor-u1")
+        XCTAssertEqual(StarterPackActorID.matchKeys(for: person()), ["profile-u1", "andrei", "actor-u1"])
     }
 
     func testDraftValidationEnforcesLimits() {
@@ -130,7 +216,7 @@ final class StarterPackTests: XCTestCase {
         draft.title = String(repeating: "x", count: StarterPackLimits.maxTitleLength + 1)
         XCTAssertNotNil(draft.validationError)
         draft.title = "Okay"
-        draft.members = (0..<StarterPackLimits.maxMembers + 1).map { person(id: "u\($0)", handle: "h\($0)") }
+        draft.members = (0..<StarterPackLimits.maxMembers + 1).map { person(id: "profile-u\($0)", handle: "h\($0)") }
         XCTAssertNotNil(draft.validationError)
         draft.members = [person()]
         draft.feeds = (0..<StarterPackLimits.maxFeeds + 1).map {
@@ -139,8 +225,17 @@ final class StarterPackTests: XCTestCase {
         XCTAssertNotNil(draft.validationError)
         draft.feeds = [StarterPackFeed(id: "f0", title: "Feed 0")]
         XCTAssertNil(draft.validationError)
-        XCTAssertEqual(draft.memberHandles, ["andrei"])
+        XCTAssertEqual(draft.memberActorIDs, ["actor-u1"])
         XCTAssertEqual(draft.feedIDs, ["f0"])
+    }
+
+    func testDraftRejectsUnresolvableMembers() {
+        var draft = StarterPackDraft()
+        draft.title = "Pack"
+        draft.members = [person(id: "u9", handle: "bareid")]
+        XCTAssertEqual(draft.unresolvableMembers.count, 1)
+        XCTAssertNotNil(draft.validationError)
+        XCTAssertTrue(draft.memberActorIDs.isEmpty)
     }
 
     func testShareURL() {
@@ -171,14 +266,6 @@ final class StarterPackTests: XCTestCase {
         XCTAssertEqual(pack.summary, "1 account · 1 feed")
     }
 
-    func testDraftMemberHandlesFallBackToID() {
-        var draft = StarterPackDraft()
-        draft.title = "Pack"
-        draft.members = [person(id: "u9", handle: "")]
-        XCTAssertEqual(draft.memberHandles, ["u9"])
-        XCTAssertNil(draft.validationError)
-    }
-
     func testFeedInitFromModulaFeed() {
         let feed = ModulaFeed(
             id: "custom-1", title: "Custom", description: "Desc", icon: nil,
@@ -195,9 +282,9 @@ final class StarterPackTests: XCTestCase {
         let value: JSONValue = .object([
             "id": .string("sp_snake"),
             "title": .string("Snake"),
-            "author_handle": .string("andrei"),
+            "owner_handle": .string("andrei"),
             "author_display_name": .string("Andrei"),
-            "follow_count": .number(7),
+            "follower_count": .number(7),
             "member_handles": .array([.string("andrei")]),
             "feed_ids": .array([.string("feed-a")]),
             "created_at": .string("2026-12-04T10:00:00Z"),

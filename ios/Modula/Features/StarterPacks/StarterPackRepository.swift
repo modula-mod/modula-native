@@ -37,11 +37,15 @@ actor GreenfieldStarterPackRepository: StarterPackRepository {
 
     func create(draft: StarterPackDraft) async throws -> StarterPack {
         guard draft.validationError == nil else { throw APIError.invalidResponse }
+        // Server #361 takes ONLY title, description, icon, members, feeds
+        // — unknown fields are rejected and members is required. Members
+        // are actor ids (StarterPackDraft.memberActorIDs); handles are
+        // never sent.
         let body: JSONValue = .object([
             "title": .string(draft.trimmedTitle),
             "description": .string(draft.trimmedDescription),
-            "memberHandles": .array(draft.memberHandles.map(JSONValue.string)),
-            "feedIds": .array(draft.feedIDs.map(JSONValue.string)),
+            "members": .array(draft.memberActorIDs.map(JSONValue.string)),
+            "feeds": .array(draft.feedIDs.map(JSONValue.string)),
         ])
         let value: JSONValue = try await client.authenticatedJSON(
             "POST",
@@ -60,9 +64,9 @@ actor GreenfieldStarterPackRepository: StarterPackRepository {
             path: "/v1/starter-packs/\(Self.pathEscaped(id))/follow",
             body: .object([:])
         )
-        // Interpreted against the pack the caller holds: when the server
-        // omits the followed lists, the decoder assumes the whole pack was
-        // followed (see StarterPackPayloadDecoder.followResult).
+        // Parsed against the server's per-member/per-feed status arrays
+        // (see StarterPackPayloadDecoder.followResult): pending and
+        // skipped members are reported as such, never as followed.
         return StarterPackPayloadDecoder.followResult(from: value, pack: pack)
     }
 
