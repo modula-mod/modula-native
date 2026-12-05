@@ -413,6 +413,7 @@
 		C50100000000000000000009 /* MediaPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C40100000000000000000009 /* MediaPreparation.swift */; };
 		C5010000000000000000000A /* PublishingRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4010000000000000000000A /* PublishingRepository.swift */; };
 		C5010000000000000000000B /* MediaUploading.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4010000000000000000000B /* MediaUploading.swift */; };
+		P13100000000000000000002 /* ScheduledPosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = P13100000000000000000001 /* ScheduledPosts.swift */; };
 		C5010000000000000000000C /* N4FTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4010000000000000000000C /* N4FTests.swift */; };
 		C5321327FFFE3ADE609BB112 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 084039C8EE9493F07C7F4946 /* AppEnvironment.swift */; };
 		C59E2B2B2C1ADAAEF63808CA /* NativeFoundationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */; };
@@ -665,6 +666,7 @@
 		455CEA9CC6689501E170955A /* Round61Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B1383CD455CEA9CC6689501 /* Round61Tests.swift */; };
 		01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */; };
 		C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */; };
+		C0MM00010000000000000063 /* PostComposerSchedulingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */; };
 		F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */; };
 		N5010000000000000000000E /* ReelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000E /* ReelModels.swift */; };
 		N5010000000000000000000F /* ReelViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000F /* ReelViewer.swift */; };
@@ -1138,6 +1140,7 @@
 		C40100000000000000000009 /* MediaPreparation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaPreparation.swift; path = Features/Creation/Media/MediaPreparation.swift; sourceTree = "<group>"; };
 		C4010000000000000000000A /* PublishingRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PublishingRepository.swift; path = Features/Creation/Publishing/PublishingRepository.swift; sourceTree = "<group>"; };
 		C4010000000000000000000B /* MediaUploading.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MediaUploading.swift; path = Core/MediaUpload/MediaUploading.swift; sourceTree = "<group>"; };
+		P13100000000000000000001 /* ScheduledPosts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ScheduledPosts.swift; path = Features/Creation/Scheduling/ScheduledPosts.swift; sourceTree = "<group>"; };
 		C4010000000000000000000C /* N4FTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = N4FTests.swift; sourceTree = "<group>"; };
 		C727EBE1A122E68AE7538DFC /* IntelligenceResponse.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceResponse.swift; path = Core/Intelligence/Contracts/IntelligenceResponse.swift; sourceTree = "<group>"; };
 		C8ECAD5355D79305D770912A /* ProfileView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileView.swift; path = Features/Profile/ProfileView.swift; sourceTree = "<group>"; };
@@ -1414,6 +1417,7 @@
 		6B1383CD455CEA9CC6689501 /* Round61Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round61Tests.swift; path = Round61Tests.swift; sourceTree = "<group>"; };
 		2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round62Tests.swift; path = Round62Tests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollectionDraftSyncTests.swift; sourceTree = "<group>"; };
+		C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PostComposerSchedulingTests.swift; sourceTree = "<group>"; };
 		97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round28Tests.swift; path = Round28Tests.swift; sourceTree = "<group>"; };
 		N4010000000000000000000E /* ReelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelModels.swift; path = Features/Reels/ReelModels.swift; sourceTree = "<group>"; };
 		N4010000000000000000000F /* ReelViewer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ReelViewer.swift; path = Features/Reels/ReelViewer.swift; sourceTree = "<group>"; };
@@ -1588,6 +1592,7 @@
 				6B1383CD455CEA9CC6689501 /* Round61Tests.swift */,
 				2EE0EE9E01D8C218C30C420E /* Round62Tests.swift */,
 				C0MM00010000000000000062 /* CollectionDraftSyncTests.swift */,
+				C0MM00010000000000000064 /* PostComposerSchedulingTests.swift */,
 				97E2EEF4F61BD8E1C64133EF /* Round28Tests.swift */,
 				775DC34FE761435741076D26 /* MOL01Tests.swift */,
 				4E0161FE70848D4DA9D9A80B /* Round36Tests.swift */,
@@ -1910,6 +1915,7 @@
 				C40100000000000000000009 /* MediaPreparation.swift */,
 				C4010000000000000000000A /* PublishingRepository.swift */,
 				C4010000000000000000000B /* MediaUploading.swift */,
+				P13100000000000000000001 /* ScheduledPosts.swift */,
 				D40100000000000000000013 /* ModulaShareSheet.swift */,
 				D40100000000000000000014 /* QuickActions.swift */,
 				D40100000000000000000015 /* AppIntentsFoundation.swift */,
@@ -2678,6 +2684,7 @@
 				455CEA9CC6689501E170955A /* Round61Tests.swift in Sources */,
 				01D8C218C30C420EAA8E97A7 /* Round62Tests.swift in Sources */,
 				C0MM00010000000000000061 /* CollectionDraftSyncTests.swift in Sources */,
+				C0MM00010000000000000063 /* PostComposerSchedulingTests.swift in Sources */,
 				F61BD8E1C64133EFDEA5D3F7 /* Round28Tests.swift in Sources */,
 				17ACCE3135E58A0DA2856DAF /* MOL01Tests.swift in Sources */,
 				70848D4DA9D9A80B2A4A5A29 /* Round36Tests.swift in Sources */,
@@ -3239,6 +3246,7 @@
 				C50100000000000000000009 /* MediaPreparation.swift in Sources */,
 				C5010000000000000000000A /* PublishingRepository.swift in Sources */,
 				C5010000000000000000000B /* MediaUploading.swift in Sources */,
+				P13100000000000000000002 /* ScheduledPosts.swift in Sources */,
 				D50100000000000000000013 /* ModulaShareSheet.swift in Sources */,
 				D50100000000000000000014 /* QuickActions.swift in Sources */,
 				D50100000000000000000015 /* AppIntentsFoundation.swift in Sources */,

@@ -431,12 +431,46 @@ struct PostEditView: View {
     @Binding var text: String
     var onSave: () -> Void
 
+    /// P13: the 1-hour / 5-edit policy, evaluated live so the screen never offers
+    /// a save the server would reject.
+    private var availability: PostEditPolicy.Availability {
+        PostEditPolicy.availability(createdAt: post.createdAt, editCount: post.editCount)
+    }
+
+    private var canSave: Bool {
+        if case .available = availability {
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return false
+    }
+
     var body: some View {
         Form {
             Section("Body") {
                 TextField("What's happening?", text: $text, axis: .vertical)
                     .lineLimit(4...12)
                     .accessibilityIdentifier("post.edit.body")
+            }
+            // P13: the edit rules, in plain words, with what is left. Edited posts
+            // carry an "Edited" label in the feed (see PostComponents).
+            Section {
+                Text("You can edit this post for 1 hour, up to 5 times.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                switch availability {
+                case .available(let remaining):
+                    Text("Edits left: \(remaining) · Editing closes \(post.editWindowEndsAt.formatted(date: .abbreviated, time: .shortened)).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                case .windowClosed:
+                    Text("The 1-hour editing window has closed.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                case .limitReached:
+                    Text("This post has already been edited 5 times.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
             }
             if post.hasMedia {
                 Section {
@@ -452,7 +486,7 @@ struct PostEditView: View {
                 .buttonStyle(.modulaPrimary)
                 .frame(maxWidth: .infinity)
                 .padding()
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canSave)
                 .accessibilityIdentifier("post.edit.save")
         }
     }
