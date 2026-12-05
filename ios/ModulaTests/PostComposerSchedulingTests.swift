@@ -297,7 +297,8 @@ final class PostComposerSchedulingTests: XCTestCase {
     func testCancelWithStaleVersionReloadsAndSurfacesConflict() async {
         let store = ScheduledPostsStore(repository: ConflictScheduledPostRepository())
         store.noteScheduled(fixtureScheduledPost())
-        XCTAssertFalse(await store.cancel(id: "sched-1"))
+        let cancelled = await store.cancel(id: "sched-1")
+        XCTAssertFalse(cancelled)
         XCTAssertEqual(store.loadError, ScheduledPostsStore.versionConflictMessage)
         // The stale version is never retried: the post stays listed and the
         // store holds the conflict message instead of silently succeeding.
