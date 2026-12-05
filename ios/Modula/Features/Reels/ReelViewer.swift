@@ -732,12 +732,20 @@ struct ReelPageView: View {
     /// P7 retention: close the current watch session. Only recorded once the
     /// player knows the reel's duration, so the drop-off quartile is real.
     private func finishWatch() {
-        guard let start = watchStart else { return }
+        guard watchStart != nil else { return }
         watchStart = nil
         guard playback.duration > 0 else { return }
-        let watched = Date().timeIntervalSince(start)
+        // Player time, not wall clock: a paused reel must not overstate watch time.
+        let watched = min(playback.currentSeconds, playback.duration)
         let fraction = min(max(playback.progress, 0), 1)
         ReelRetentionStore.shared.recordWatch(reelID: reel.id, watchedSeconds: watched, fractionWatched: fraction)
+        Task {
+            await app.reels.recordServerView(
+                reelID: reel.id,
+                watchMs: Int((watched * 1000).rounded()),
+                durationMs: Int((playback.duration * 1000).rounded())
+            )
+        }
     }
 
     /// Double tap = like with a heart at the finger; single tap = pause/resume. Video layer only.

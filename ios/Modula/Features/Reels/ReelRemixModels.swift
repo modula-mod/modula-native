@@ -5,7 +5,7 @@ import Observation
 //
 // The viewer, editor and templates in this file work against the FEATURES.md §12
 // P7 contract. Where the server side is still landing (sibling P7 server PR,
-// migration 145 — by-id ungate, remix/series/template routes), every server call
+// migration 141 — by-id ungate, remix/series/template routes), every server call
 // degrades to on-device storage: drafts, series and retention are kept locally
 // and the UI says so, instead of failing or inventing data.
 
@@ -125,14 +125,19 @@ struct ReelTemplate: Identifiable, Codable, Hashable, Sendable {
 
     static func decode(from value: JSONValue) -> ReelTemplate? {
         guard let id = value["id"]?.string, let title = value["title"]?.string else { return nil }
-        let kind = ReelRemixKind(rawValue: value["kind"]?.string ?? "") ?? .remix
+        // Server ReelTemplateDto (sibling PR 366, migration 141) carries
+        // clipCount / clipDurationsMs plus the native aliases slotCount and
+        // suggestedDurationSeconds. It has no kind, caption prompt or music
+        // hint — those stay client-side defaults until the server sends them.
+        let clipDurationsMs = value["clipDurationsMs"]?.array?.compactMap { $0.int } ?? []
+        let derivedDurationSeconds = clipDurationsMs.isEmpty ? nil : max(1, clipDurationsMs.reduce(0, +) / 1000)
         return ReelTemplate(
             id: id,
             title: title,
             detail: value["detail"]?.string ?? value["description"]?.string ?? "",
-            kind: kind,
-            slotCount: value["slotCount"]?.int ?? 2,
-            suggestedDurationSeconds: value["suggestedDurationSeconds"]?.int ?? 30,
+            kind: ReelRemixKind(rawValue: value["kind"]?.string ?? "") ?? .remix,
+            slotCount: value["slotCount"]?.int ?? value["clipCount"]?.int ?? 2,
+            suggestedDurationSeconds: value["suggestedDurationSeconds"]?.int ?? derivedDurationSeconds ?? 30,
             captionPrompt: value["captionPrompt"]?.string ?? "",
             musicHint: value["musicHint"]?.string ?? ""
         )
@@ -163,6 +168,10 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
     let sourceCreatorHandle: String
     var kind: ReelRemixKind
     var templateID: String?
+    /// Snapshot of the picked template, so a draft saved with a
+    /// server-catalogue template reopens with it (built-ins alone cannot
+    /// resolve server ids).
+    var templateSnapshot: ReelTemplate?
     var caption: String
     /// Trial Reels (Instagram model): show to non-followers first and report
     /// back before sharing widely. Stored on the draft; the server applies it
@@ -171,10 +180,11 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
     let createdAt: Date
     var status: ReelRemixDraftStatus
     var publishedPostID: String?
-    /// True once POST /v1/reels/:id/remix has linked this draft to its source.
+    /// True once POST /v1/reels/:id/remixes has linked this draft to its source.
     var serverLinked: Bool
 
     var template: ReelTemplate? {
+        if let templateSnapshot { return templateSnapshot }
         guard let templateID else { return nil }
         return ReelTemplate.builtIn.first { $0.id == templateID }
     }
@@ -196,6 +206,7 @@ struct ReelRemixDraft: Identifiable, Codable, Hashable, Sendable {
             sourceCreatorHandle: source.creator.handle,
             kind: kind,
             templateID: template?.id,
+            templateSnapshot: template,
             caption: template?.captionPrompt ?? "",
             trial: false,
             createdAt: Date(),
@@ -274,8 +285,10 @@ struct ReelSeries: Identifiable, Codable, Hashable, Sendable {
             id: id,
             title: title,
             detail: value["detail"]?.string ?? value["description"]?.string ?? "",
-            creatorID: value["creatorId"]?.string ?? value["creator"]?.string ?? "",
-            reelIDs: value["reelIds"]?.array?.compactMap { $0.string } ?? value["reels"]?.array?.compactMap { $0["id"]?.string } ?? [],
+            creatorID: value["ownerActorId"]?.string ?? value["creatorId"]?.string ?? value["creator"]?.string ?? "",
+            reelIDs: value["reelIds"]?.array?.compactMap { $0.string }
+                ?? value["items"]?.array?.compactMap { $0["id"]?.string }
+                ?? value["reels"]?.array?.compactMap { $0["id"]?.string } ?? [],
             createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
             updatedAt: MessagingPayloadDecoder.decodeDate(value["updatedAt"]?.string) ?? Date()
         )
@@ -437,10 +450,4 @@ final class ReelRetentionStore {
         save()
     }
 
-    func recordCompletion(reelID: String) {
-        var current = snapshot(for: reelID)
-        current.completions += 1
-        snapshots[reelID] = current
-        save()
-    }
 }

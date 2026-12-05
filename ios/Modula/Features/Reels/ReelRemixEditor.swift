@@ -7,7 +7,7 @@ import SwiftUI
 // composer (the upload + POST /v1/posts pipeline): the editor saves a draft
 // with attribution and hands off to the composer, so no upload path is
 // duplicated and no unpublished server key is guessed. Server linking
-// (POST /v1/reels/:id/remix, series routes, trial) is attempted best-effort
+// (POST /v1/reels/:id/remixes, series routes, trial) is attempted best-effort
 // and the draft records whether it landed.
 
 // MARK: - Remix editor
@@ -72,7 +72,8 @@ struct ReelRemixEditorView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 Button {
-                    saveDraft()
+                    let draft = saveDraft()
+                    app.reels.noteRemixHandoff(draftID: draft.id)
                     app.navigation.composeOrigin = .reels
                     app.navigation.open(.compose(.video))
                     app.navigation.flash("Draft saved — record your side in the composer", symbol: "video.badge.plus")
@@ -135,13 +136,9 @@ struct ReelRemixEditorView: View {
     private var kindPicker: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Kind").font(.headline)
-            Picker("Kind", selection: $kind) {
-                ForEach(ReelRemixKind.allCases, id: \.self) { value in
-                    Text(value.title).tag(value)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("reels.remix.kind")
+            ModulaSegmentedControl("Kind", selection: $kind, options: ReelRemixKind.allCases,
+                                   symbol: { $0.symbol }) { $0.title }
+                .accessibilityIdentifier("reels.remix.kind")
             Text(kind.explainer).font(.subheadline).foregroundStyle(.secondary)
         }
     }
@@ -240,7 +237,7 @@ struct ReelRemixEditorView: View {
             }
             .accessibilityIdentifier("reels.remix.trial")
             if trial {
-                Text("Trial publishing needs the Reels server update (in progress). This draft is saved with Trial on, and the app will ask the server when you publish.")
+                Text("When you publish, the app asks the server to start a 24-hour trial for this reel.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -249,7 +246,7 @@ struct ReelRemixEditorView: View {
     private func savedNote(draft: ReelRemixDraft) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            Text(draft.serverLinked ? "Draft saved and linked to the original reel." : "Draft saved on this device. It will link to the original reel once the Reels server update lands.")
+            Text(draft.serverLinked ? "Draft saved and linked to the original reel." : "Draft saved on this device. It links to the original reel when you publish it from the composer.")
                 .font(.subheadline)
         }
         .padding(12)
@@ -261,6 +258,7 @@ struct ReelRemixEditorView: View {
         var draft = savedDraft ?? ReelRemixDraft.fresh(source: source, kind: kind, template: template)
         draft.kind = kind
         draft.templateID = template?.id
+        draft.templateSnapshot = template
         draft.caption = caption
         draft.trial = trial
         ReelRemixDraftStore.shared.upsert(draft)
@@ -405,6 +403,7 @@ struct ReelAddToSeriesSheet: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .task { await app.reels.syncServerSeries() }
         }
     }
 
@@ -426,12 +425,20 @@ struct ReelAddToSeriesSheet: View {
         let item = ReelSeriesStore.shared.create(title: title, detail: newDetail, creatorID: creatorID, firstReelID: reel.id)
         Task {
             if let server = await app.reels.createServerSeries(title: title, detail: newDetail) {
-                ReelSeriesStore.shared.upsert(server)
-                notice = "Series “\(title)” created."
+                // The server series starts empty, so add the reel to it first
+                // and then show only the server item — keeping the local one
+                // as well would list the same-titled series twice.
+                let added = await app.reels.addToServerSeries(seriesID: server.id, reelID: reel.id)
+                ReelSeriesStore.shared.remove(item)
+                var merged = server
+                if added, !merged.reelIDs.contains(reel.id) { merged.reelIDs.append(reel.id) }
+                ReelSeriesStore.shared.upsert(merged)
+                notice = added
+                    ? "Series “\(title)” created."
+                    : "Series “\(title)” created on the server. The episode will sync once the Reels server update lands."
             } else {
                 notice = "Series “\(title)” created on this device. It will sync once the Reels server update lands."
             }
-            _ = item
         }
         HapticEngine.shared.play(.success)
         newTitle = ""
@@ -660,6 +667,7 @@ struct ReelRemixDraftsView: View {
                     Button("Close") { dismiss() }
                 }
             }
+            .task { await app.reels.syncServerSeries() }
             .sheet(item: $editingDraft) { draft in
                 if let reel = app.reels.reel(id: draft.sourceReelID) {
                     ReelRemixEditorView(source: reel, draft: draft)
