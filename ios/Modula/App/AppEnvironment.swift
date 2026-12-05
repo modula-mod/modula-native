@@ -17,6 +17,7 @@ final class AppEnvironment {
     let activity: ActivityStore
     let discover: DiscoverStore
     let feeds: FeedsStore
+    let starterPacks: StarterPackStore
     let communities: CommunityStore
     let governedMissions: IntelligenceMissionsStore
     let posts: PostStateStore
@@ -116,6 +117,7 @@ final class AppEnvironment {
         activity = ActivityStore(client: client)
         discover = DiscoverStore(client: client)
         feeds = FeedsStore(client: client)
+        starterPacks = StarterPackStore(client: client)
         communities = CommunityStore(client: client)
         governedMissions = IntelligenceMissionsStore(client: client)
         posts = PostStateStore()
@@ -514,6 +516,7 @@ final class AppEnvironment {
         activity.resetForAccountChange()
         discover.resetForAccountChange()
         feeds.resetForAccountChange()
+        starterPacks.resetForAccountChange()
         profile.resetForAccountChange()
         saved.resetForAccountChange()
         messaging.resetForAccountChange()

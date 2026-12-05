@@ -327,6 +327,8 @@ enum DraftsRoute: Hashable { case root, posts, inMail, stories }
 
 enum FeedsRoute: Hashable { case list, feed(String) }
 
+enum StarterPackRoute: Hashable { case list, detail(String), create }
+
 enum AppRoute: Hashable {
     case boot
     case auth(AuthRoute)
@@ -357,12 +359,15 @@ enum AppRoute: Hashable {
     /// Board: the widget console (t240u).
     case board
     case feeds(FeedsRoute)
+    /// P11 Starter Packs (FEATURES.md §12): list, one pack, create.
+    case starterPack(StarterPackRoute)
 
     var tab: AppTab? {
         switch self {
         case .home: .home
         case .discover, .search: .discover
         case .feeds: .discover
+        case .starterPack: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
         case .profile, .me, .saved, .collections, .drafts: .profile
@@ -459,6 +464,11 @@ enum RouteParser {
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
             return validID(p[1]) ? .feeds(.feed(p[1])) : nil
+        case "starter-packs":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .starterPack(.list) }
+            if p[1] == "create" { return .starterPack(.create) }
+            return validID(p[1]) ? .starterPack(.detail(p[1])) : nil
         case "saved":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .saved(.root) }
@@ -716,6 +726,8 @@ enum RouteSerializer {
         case .board: "/board"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
+        case .starterPack(let route):
+            switch route { case .list: "/starter-packs"; case .create: "/starter-packs/create"; case .detail(let id): "/starter-packs/\(id)" }
         case .drafts(let route):
             switch route {
             case .root: "/drafts"
