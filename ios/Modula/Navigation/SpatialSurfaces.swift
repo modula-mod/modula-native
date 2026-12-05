@@ -115,6 +115,11 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 // Modules Dock: up from the bottom bar, three detents, same coordinator.
                 SpatialDockLayer(containerHeight: geometry.size.height + insets.top + insets.bottom,
                                  bottomInset: insets.bottom, reduceTransparency: reduceTransparency)
+
+                // Search overlay: down from the Dynamic Island, same coordinator.
+                SpatialSearchLayer(containerHeight: geometry.size.height + insets.top + insets.bottom,
+                                   containerWidth: fullWidth, topInset: insets.top,
+                                   reduceTransparency: reduceTransparency)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
@@ -448,6 +453,300 @@ private struct SpatialDockLayer: View {
     }
 
     private func collapse() { set(.collapsed) }
+}
+
+// MARK: - Search overlay
+
+/// Search as a fourth spatial layer: a top-anchored panel that morphs down out
+/// of the Dynamic Island over the screen it was opened from. Closing it reveals
+/// exactly that screen — there is no stack to pop and no tab to land on, which
+/// is the fix for back-from-Search landing on Discover. The panel's height
+/// follows the finger on the handle and settles on the nearest detent; the
+/// keyboard drives the detents (up = full, down = peek).
+private struct SpatialSearchLayer: View {
+    let containerHeight: CGFloat
+    let containerWidth: CGFloat
+    let topInset: CGFloat
+    let reduceTransparency: Bool
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    /// Live handle drag (positive = down, the panel grows). A plain state, not
+    /// a gesture state, so the dismiss can snapshot the pulled morph before the
+    /// drag resets instead of fighting it.
+    @State private var dragOffset: CGFloat = 0
+    /// Last open detent, kept while the panel animates closed (the coordinator's
+    /// `searchState` falls back to peek when closed).
+    @State private var shownState: SpatialSearchState = .full
+    /// Last measured peek content height (header + chips + idle sections),
+    /// reported by the Search screen. Nil until the first measurement lands.
+    @State private var peekContentHeight: CGFloat?
+    /// Entrance morph progress: 0 = the island capsule, 1 = the settled panel.
+    @State private var morph: CGFloat = 0
+    /// Kept true while the panel animates closed, so the dismiss morph plays.
+    @State private var shown = false
+    /// Keyboard height, from the show/hide notifications.
+    @State private var keyboardHeight: CGFloat = 0
+    /// True once the keyboard has been up during this open (guards the
+    /// hide → peek settle against the open, when the keyboard never showed).
+    @State private var keyboardWasUp = false
+    /// Height the panel melts from on dismiss (frozen at close so the keyboard
+    /// falling away mid-dismiss doesn't grow the panel back).
+    @State private var dismissPanelHeight: CGFloat?
+
+    private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
+
+    /// The island seed for this device (the panel's anchor).
+    private var metrics: IslandBannerMetrics {
+        IslandBannerMetrics.resolve(safeAreaTop: topInset, containerWidth: containerWidth)
+    }
+    /// Width rule is the profile sheet's: 95 % of the container, centred.
+    private var panelWidth: CGFloat { SpatialSheetMetrics.sheetWidth(for: containerWidth) }
+    /// Measured peek height: the screen's content plus the handle zone.
+    private var measuredPeekHeight: CGFloat? { peekContentHeight.map { $0 + 28 } }
+    /// Detent while open; the last open detent while animating closed.
+    private var effectiveState: SpatialSearchState {
+        spatial.isSearchOpen ? spatial.searchState : shownState
+    }
+    private var baseHeight: CGFloat {
+        SpatialNavigationCoordinator.searchHeight(
+            for: effectiveState, container: containerHeight,
+            contentHeight: measuredPeekHeight, keyboardHeight: keyboardHeight)
+    }
+    /// Finger-tracked while dragging the handle down; upward drags melt back
+    /// into the island via the morph pull (the toast's swipe-to-dismiss).
+    private var panelHeight: CGFloat { baseHeight + max(0, dragOffset) }
+    private var morphPanelHeight: CGFloat {
+        spatial.isSearchOpen ? panelHeight : (dismissPanelHeight ?? panelHeight)
+    }
+    /// The toast's pull: dragging up pulls the morph back toward the island.
+    private var pull: CGFloat {
+        dragOffset < 0 ? max(0, 1 + dragOffset / 140) : 1
+    }
+    /// The morph actually rendered: the entrance/dismiss progress, pulled by
+    /// the live handle drag.
+    private var m: CGFloat { morph * pull }
+    private var bodyRect: CGRect {
+        SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: containerWidth,
+                                           panelWidth: panelWidth, panelHeight: morphPanelHeight, morph: m)
+    }
+    private var canvasColor: Color {
+        ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
+    }
+    /// The panel's shape: square top edge, rounded bottom corners.
+    private var shape: UnevenRoundedRectangle { SearchIslandMorphGeometry.panelShape() }
+    /// Content fades/scales in with the morph, like the toast's content.
+    private var contentOpacity: Double { Double(searchMorphSmoothstep(0.6, 0.92, m)) }
+    private var contentBlur: CGFloat { (1 - searchMorphSmoothstep(0.6, 0.95, m)) * 6 }
+    private var contentScale: CGFloat { 0.88 + 0.12 * searchMorphSmoothstep(0.5, 1, m) }
+    /// The real panel background hands over from the entrance silhouette.
+    private var backgroundOpacity: Double { Double(searchMorphSmoothstep(0.8, 1, m)) }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if shown {
+                // Scrim (the dock's numbers), tap-to-close.
+                Color.black
+                    .opacity((reduceTransparency ? 0.5 : (scheme == .dark ? 0.4 : 0.24)) * Double(m))
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { close() }
+                    .accessibilityLabel("Close Search")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("spatial.search.scrim")
+                    .transition(reduceMotion ? .opacity : .identity)
+
+                // Entrance silhouette: the panel growing out of the island.
+                // Hands over to the real background as it settles (same rect,
+                // same colour family). Fade only under Reduce Motion.
+                if !reduceMotion {
+                    SearchIslandMorph(metrics: metrics, containerWidth: containerWidth,
+                                      panelWidth: panelWidth, panelHeight: morphPanelHeight,
+                                      fill: canvasColor, morph: m)
+                        .opacity(1 - backgroundOpacity)
+                        .allowsHitTesting(false)
+                }
+
+                // The panel itself.
+                VStack(spacing: 0) {
+                    SearchScreen(route: .root(nil), presentation: .overlay,
+                                 overlay: SearchOverlayContext(
+                                    close: { close() },
+                                    openDestination: { route in
+                                        close()
+                                        app.navigation.open(route)
+                                    }
+                                )) { height in
+                        adoptPeekContentHeight(height)
+                    }
+                    .opacity(contentOpacity)
+                    .blur(radius: contentBlur)
+                    .scaleEffect(contentScale, anchor: .top)
+                    handle
+                }
+                .frame(width: bodyRect.width, height: max(bodyRect.height, 1))
+                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency).opacity(backgroundOpacity) }
+                .clipShape(shape)
+                .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, x: 0, y: 6)
+                .offset(y: bodyRect.minY)
+                .transition(reduceMotion ? .opacity : .identity)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityIdentifier("spatial.search")
+                .accessibilityAction(.escape) { close() }
+                .accessibilityAction(named: "Expand Search") { set(.full) }
+                .accessibilityAction(named: "Shrink Search") { set(.peek) }
+                .onKeyPress(.escape) {
+                    close()
+                    return .handled
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: spatial.searchState)
+        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: keyboardHeight)
+        .onChange(of: spatial.searchState) { _, new in
+            if spatial.isSearchOpen { shownState = new }
+        }
+        .onChange(of: spatial.isSearchOpen) { _, open in
+            if open {
+                keyboardWasUp = false
+                keyboardHeight = 0
+                dragOffset = 0
+                dismissPanelHeight = nil
+                morph = 0
+                if reduceMotion {
+                    withAnimation(SpatialSheetMetrics.reduceMotionFade) {
+                        shown = true
+                        morph = 1
+                    }
+                } else {
+                    shown = true
+                    withAnimation(morphAnimation) { morph = 1 }
+                }
+                HapticEngine.shared.play(.contextOpen)
+            } else {
+                dismissPanelHeight = panelHeight
+                if reduceMotion {
+                    withAnimation(SpatialSheetMetrics.reduceMotionFade) {
+                        shown = false
+                        morph = 0
+                    }
+                } else {
+                    withAnimation(dismissAnimation) { morph = 0 }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(460))
+                        if !spatial.isSearchOpen { shown = false }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if spatial.isSearchOpen { shown = true; morph = 1 }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
+            keyboardHeight = keyboardHeight(from: note)
+            keyboardWasUp = true
+            // Tapping the field again (or the keyboard rising for any reason)
+            // returns to full; opening already lands on full, so this is a no-op there.
+            if spatial.isSearchOpen, spatial.searchState == .peek {
+                spatial.setSearch(.full)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardHeight = 0
+            // Dismissing the keyboard settles to peek; the panel stays open.
+            // `keyboardWasUp` guards the open, when the keyboard never showed.
+            if keyboardWasUp, spatial.isSearchOpen, spatial.searchState == .full {
+                spatial.setSearch(.peek)
+            }
+            keyboardWasUp = false
+        }
+    }
+
+    /// Grabber strip at the panel's bottom edge (the free edge, opposite the
+    /// island anchor): drag up to melt back into the island, down to expand;
+    /// tap toggles peek ↔ full. The shared `ModulaSheetHandle`, as the dock's.
+    private var handle: some View {
+        ModulaSheetHandle()
+            .frame(maxWidth: .infinity, minHeight: 28)
+            .contentShape(Rectangle())
+            .onTapGesture { set(spatial.searchState == .full ? .peek : .full) }
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    .onChanged { value in dragOffset = value.translation.height }
+                    .onEnded { value in
+                        let target = SpatialNavigationCoordinator.settledSearch(
+                            from: spatial.searchState, translation: value.translation.height,
+                            predicted: value.predictedEndTranslation.height, container: containerHeight,
+                            contentHeight: measuredPeekHeight, keyboardHeight: keyboardHeight)
+                        if let target {
+                            let changed = target != spatial.searchState
+                            withAnimation(settle) {
+                                dragOffset = 0
+                                spatial.setSearch(target)
+                            }
+                            if changed { HapticEngine.shared.play(.selection) }
+                        } else {
+                            // Melt back into the island from the pulled position
+                            // (the toast snapshots the pulled morph on dismiss).
+                            // Reset the drag first so the pull is 1 when the
+                            // snapshot lands — otherwise it applies twice.
+                            let endPull = value.translation.height < 0
+                                ? max(0, 1 + value.translation.height / 140) : 1
+                            dragOffset = 0
+                            morph = morph * endPull
+                            close()
+                        }
+                    }
+            )
+            .accessibilityLabel(spatial.searchState == .full ? "Shrink Search" : "Expand Search")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("spatial.search.handle")
+    }
+
+    private var settle: Animation {
+        reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring
+    }
+
+    private var morphAnimation: Animation? {
+        ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: reduceMotion)
+    }
+
+    /// The toast's dismiss curve: the panel melts back into the island.
+    private var dismissAnimation: Animation {
+        .spring(response: 0.42, dampingFraction: 0.92)
+    }
+
+    /// Adopts the panel's peek content height; the peek detent follows it
+    /// (capped at 55 % by `searchHeight`). Deduped like the dock's.
+    private func adoptPeekContentHeight(_ height: CGFloat) {
+        guard height > 0, abs((peekContentHeight ?? -1) - height) > 0.5 else { return }
+        peekContentHeight = height
+    }
+
+    private func keyboardHeight(from note: Notification) -> CGFloat {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return 0 }
+        return max(0, containerHeight - frame.minY)
+    }
+
+    private func set(_ state: SpatialSearchState) {
+        let changed = state != spatial.searchState
+        withAnimation(settle) { spatial.setSearch(state) }
+        if changed { HapticEngine.shared.play(.selection) }
+    }
+
+    private func close() {
+        withAnimation(settle) { spatial.closeSearch() }
+        HapticEngine.shared.play(.navigation)
+    }
+}
+
+/// Smoothstep for the search layer's morph-driven opacities (the toast file's
+/// helper is private to that file).
+private func searchMorphSmoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
+    let t = min(max((x - edge0) / (edge1 - edge0), 0), 1)
+    return t * t * (3 - 2 * t)
 }
 
 // MARK: - Gesture priority regions

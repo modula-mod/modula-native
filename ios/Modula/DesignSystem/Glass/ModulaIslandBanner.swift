@@ -900,6 +900,109 @@ private struct IslandToastMorph: View, @MainActor Animatable {
     }
 }
 
+/// Geometry shared by the search panel and its island morph, so the real panel
+/// and the entrance silhouette always agree on the same rect.
+enum SearchIslandMorphGeometry {
+    /// The panel's shape: square top edge against the status bar, rounded bottom
+    /// corners — the mirror of the dock (rounded top, square bottom).
+    static func panelShape(cornerRadius: CGFloat = SpatialSheetMetrics.cornerRadius) -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: cornerRadius,
+                               bottomTrailingRadius: cornerRadius, topTrailingRadius: 0, style: .continuous)
+    }
+
+    /// The island seed rect (position only — the island itself is never painted;
+    /// the hardware island is already there).
+    static func islandRect(metrics: IslandBannerMetrics, containerWidth: CGFloat) -> CGRect {
+        CGRect(x: (containerWidth - metrics.seedWidth) / 2, y: metrics.topPadding,
+               width: metrics.seedWidth, height: metrics.seedHeight)
+    }
+
+    /// The panel body while morphing: 0 = nothing (invisible), 1 = the settled
+    /// panel, its top edge 8 pt below the island. Height stretches down from the
+    /// island (0→0.7), width widens to the panel (0.2→1) — a curtain dropping
+    /// from the island, not a toast growing out of it.
+    static func bodyRect(
+        metrics: IslandBannerMetrics,
+        containerWidth: CGFloat,
+        panelWidth: CGFloat,
+        panelHeight: CGFloat,
+        morph: CGFloat
+    ) -> CGRect {
+        let island = islandRect(metrics: metrics, containerWidth: containerWidth)
+        let m = max(0, morph)
+        let stretch = smoothstepToast(0, 0.7, m)
+        let widen = smoothstepToast(0.2, 1, m)
+        let w = island.width + (panelWidth - island.width) * widen
+        let h = panelHeight * stretch
+        let top = island.maxY + 8 * m
+        return CGRect(x: (containerWidth - w) / 2, y: top, width: w, height: h)
+    }
+
+    /// Neck blob bridging the island and the body, so the two stay fused until
+    /// the panel settles. Scaled by stretch so nothing peeks out while closed.
+    static func neckRect(
+        metrics: IslandBannerMetrics,
+        containerWidth: CGFloat,
+        panelWidth: CGFloat,
+        panelHeight: CGFloat,
+        morph: CGFloat
+    ) -> CGRect {
+        let island = islandRect(metrics: metrics, containerWidth: containerWidth)
+        let body = bodyRect(metrics: metrics, containerWidth: containerWidth,
+                            panelWidth: panelWidth, panelHeight: panelHeight, morph: morph)
+        let m = max(0, morph)
+        let stretch = smoothstepToast(0, 0.7, m)
+        let widen = smoothstepToast(0.2, 1, m)
+        let neckW = island.width * (0.55 - 0.25 * widen)
+        let neckH = max(0, (body.minY - island.maxY) + 18) * stretch * (1 - smoothstepToast(0.85, 1, m) * 0.6)
+        return CGRect(x: (containerWidth - neckW) / 2, y: island.maxY - 12, width: neckW, height: neckH)
+    }
+}
+
+/// Search panel entrance: the panel grows down out of the Dynamic Island — the
+/// `IslandToastMorph` Canvas technique, scaled from a toast to a panel. The
+/// silhouette is the panel's canvas colour (never island black: the panel is a
+/// surface, not island material); the island itself is never painted, the body
+/// starts at zero height just below it and stretches down, fused by the neck
+/// blob until it settles. At rest the silhouette hands over to the real panel
+/// background (same rect, same colour family), so the handover is seamless.
+struct SearchIslandMorph: View, @MainActor Animatable {
+    var metrics: IslandBannerMetrics
+    var containerWidth: CGFloat
+    var panelWidth: CGFloat
+    var panelHeight: CGFloat
+    var fill: Color
+    var morph: CGFloat
+
+    var animatableData: CGFloat {
+        get { morph }
+        set { morph = newValue }
+    }
+
+    var body: some View {
+        let body = SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: containerWidth,
+                                                      panelWidth: panelWidth, panelHeight: panelHeight, morph: morph)
+        let neck = SearchIslandMorphGeometry.neckRect(metrics: metrics, containerWidth: containerWidth,
+                                                      panelWidth: panelWidth, panelHeight: panelHeight, morph: morph)
+        let m = max(0, morph)
+        let stretch = smoothstepToast(0, 0.7, m)
+        let widen = smoothstepToast(0.2, 1, m)
+        Canvas { ctx, _ in
+            ctx.addFilter(.alphaThreshold(min: 0.5, color: fill))
+            ctx.addFilter(.blur(radius: 6 + 4 * stretch * (1 - widen)))
+            ctx.drawLayer { layer in
+                if m > 0.01, body.height > 1 {
+                    layer.fill(SearchIslandMorphGeometry.panelShape().path(in: body), with: .color(fill))
+                    if neck.height > 0 { layer.fill(Path(ellipseIn: neck), with: .color(fill)) }
+                }
+            }
+        }
+        .frame(width: containerWidth, height: max(body.maxY + 30, 60))
+        .frame(maxWidth: .infinity, alignment: .top)
+        .accessibilityHidden(true)
+    }
+}
+
 private func smoothstepToast(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFloat {
     let t = min(max((x - e0) / (e1 - e0), 0), 1)
     return t * t * (3 - 2 * t)
