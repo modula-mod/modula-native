@@ -1,8 +1,14 @@
 import SwiftUI
 
-// MARK: - Audio rooms (P5) — room UI: speaker list, hand-raise, reactions,
-// listener view. All state comes from `AudioRoomStore` (server truth); the
-// UI never invents rooms, speakers or listeners.
+// MARK: - Audio rooms (P5) — room UI: speaker stage, reactions, listener
+// count. All state comes from `AudioRoomStore` (server truth); the UI never
+// invents rooms, speakers or listeners.
+//
+// Deliberately absent, because the server (PR #357) exposes neither: a
+// hand-raised queue for the host to invite from, and a pending-invite banner
+// for the invitee (models C8). Listeners are shown as a count only — the
+// server sends no listener identities — and clips are listed, never opened
+// (they carry a storage key, not a URL).
 
 // MARK: Route
 
@@ -190,6 +196,12 @@ struct AudioRoomStateBadge: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.secondary.opacity(0.2), in: Capsule())
+            } else if state == .cancelled {
+                Text("CANCELLED")
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.2), in: Capsule())
             } else {
                 Text("ENDED")
                     .font(.caption2.weight(.bold))
@@ -204,7 +216,6 @@ struct AudioRoomStateBadge: View {
 struct AudioRoomAvatar: View {
     let party: CallParty
     var size: CGFloat = 44
-    var isSpeaking = false
 
     var body: some View {
         ZStack {
@@ -214,13 +225,6 @@ struct AudioRoomAvatar: View {
             Text(party.initials)
                 .font(.system(size: size * 0.36, weight: .semibold))
                 .foregroundStyle(.primary)
-        }
-        .overlay {
-            if isSpeaking {
-                Circle()
-                    .stroke(Color.green, lineWidth: 3)
-                    .frame(width: size + 4, height: size + 4)
-            }
         }
         .accessibilityLabel(party.name)
     }
@@ -276,7 +280,7 @@ struct AudioRoomCreateSheet: View {
                 Section("Recording") {
                     Toggle("Record this room", isOn: $record)
                         .disabled(!store.capabilities.recordingEnabled)
-                    Text("Listeners are told when a room is being recorded. Clips can be replayed afterwards.")
+                    Text("Listeners are told when a room is being recorded. Clips are listed after the room ends.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -286,7 +290,7 @@ struct AudioRoomCreateSheet: View {
                     }
                 }
                 Section {
-                    Text("You’re the host. Up to 13 people can speak at once; listeners are unlimited. Listeners raise a hand and you invite them to speak.")
+                    Text("You’re the host. Up to 13 people can speak at once; listeners are unlimited. Listeners raise a hand when they’d like to speak.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -318,8 +322,8 @@ struct AudioRoomCreateSheet: View {
             let room = try await store.create(
                 title: String(title.prefix(AudioRoomLimits.maxTitleLength)),
                 description: description.isEmpty ? nil : String(description.prefix(AudioRoomLimits.maxDescriptionLength)),
-                scheduledStartAt: schedule ? startsAt : nil,
-                record: record && store.capabilities.recordingEnabled
+                scheduledAt: schedule ? startsAt : nil,
+                recordingEnabled: record && store.capabilities.recordingEnabled
             )
             onCreated(room)
         } catch {
@@ -328,11 +332,10 @@ struct AudioRoomCreateSheet: View {
     }
 }
 
-// MARK: Room detail — stage, hand-raise, reactions, listener view
+// MARK: Room detail — stage, reactions, listener count
 
 struct AudioRoomDetailView: View {
     @Environment(AppEnvironment.self) private var app
-    @Environment(\.openURL) private var openURL
     let roomID: AudioRoomID
 
     @State private var showsEndConfirmation = false
@@ -386,16 +389,12 @@ struct AudioRoomDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.red)
                 }
-                if room.state == .ended {
+                if room.state == .ended || room.state == .cancelled {
                     endedView(room)
                 } else if !inRoom {
                     previewView(room)
                 } else {
-                    if room.myInvitePending {
-                        inviteBanner(room)
-                    }
                     stageView(room)
-                    handRaiseView(room)
                     listenersView(room)
                     reactionsView(room)
                     controlsView(room)
@@ -461,9 +460,8 @@ struct AudioRoomDetailView: View {
                     Task { await store.join(roomID: room.id) }
                 } label: {
                     Label("Listen in", systemImage: "ear")
-                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.modulaPrimaryWide)
                 .disabled(store.isJoining)
                 .accessibilityIdentifier("audioRoom.join")
             } else if room.state == .scheduled {
@@ -472,10 +470,18 @@ struct AudioRoomDetailView: View {
                         Task { await store.startScheduledRoom(roomID: room.id) }
                     } label: {
                         Label("Start now", systemImage: "play.fill")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.modulaPrimaryWide)
                     .disabled(store.isJoining)
+                    Button("Cancel room") {
+                        Task {
+                            await store.cancelScheduledRoom(roomID: room.id)
+                            app.navigation.open(.audioRooms(.list))
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .foregroundStyle(.red)
+                    .disabled(store.isWorking)
                 } else {
                     Text("This room hasn’t started yet. Come back when it’s live.")
                         .font(.subheadline)
@@ -483,26 +489,6 @@ struct AudioRoomDetailView: View {
                 }
             }
         }
-    }
-
-    // MARK: Invite banner
-
-    private func inviteBanner(_ room: AudioRoom) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text("You’re invited to speak")
-                .font(.subheadline.weight(.semibold))
-            Text("The host invited you on stage. Accept to unmute and join the speakers.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            HStack(spacing: ModulaSpacing.sm) {
-                Button("Accept") { Task { await store.respondToInvite(accept: true) } }
-                    .buttonStyle(.borderedProminent)
-                Button("Decline") { Task { await store.respondToInvite(accept: false) } }
-                    .buttonStyle(.bordered)
-            }
-        }
-        .padding(ModulaSpacing.sm)
-        .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 
     // MARK: Stage (speakers)
@@ -531,91 +517,40 @@ struct AudioRoomDetailView: View {
             ForEach(room.stage) { participant in
                 AudioRoomSpeakerTile(
                     participant: participant,
-                    isMe: participant.party.id == room.myActorID,
-                    canManage: store.canManage && participant.party.id != room.host.id && participant.party.id != room.myActorID,
+                    isMe: participant.party.id == store.myActorID,
+                    canManage: store.canManage && participant.party.id != room.host.id && participant.party.id != store.myActorID,
+                    canPromote: store.myRole == .host && participant.role != .host && participant.party.id != store.myActorID,
                     onMute: { Task { await store.muteSpeaker(actorID: participant.party.id, muted: !participant.isMuted) } },
-                    onRemove: { Task { await store.removeSpeaker(actorID: participant.party.id) } }
-                )
-            }
-        }
-    }
-
-    // MARK: Hand raise
-
-    private func handRaiseView(_ room: AudioRoom) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            HStack {
-                Text("Hands raised")
-                    .font(.headline)
-                Text("\(room.handRaised.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                if room.myRole == .listener {
-                    Button(store.handRaised ? "Lower hand" : "Raise hand") {
+                    onRemove: { Task { await store.removeSpeaker(actorID: participant.party.id) } },
+                    onToggleCoHost: {
                         Task {
-                            if store.handRaised { await store.lowerHand() } else { await store.raiseHand() }
+                            await store.setRole(
+                                actorID: participant.party.id,
+                                role: participant.role == .coHost ? .speaker : .coHost
+                            )
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(room.speakersFull && !store.handRaised)
-                    .accessibilityIdentifier("audioRoom.handRaise")
-                }
-            }
-            if room.handRaised.isEmpty {
-                Text("No hands raised. Listeners raise a hand when they’d like to speak.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(room.handRaised, id: \.id) { party in
-                    HStack(spacing: ModulaSpacing.sm) {
-                        AudioRoomAvatar(party: party, size: 32)
-                        Text(party.name)
-                            .font(.subheadline)
-                        Spacer(minLength: 0)
-                        if store.canManage {
-                            Button("Invite to speak") {
-                                Task { await store.inviteToSpeak(actorID: party.id) }
-                            }
-                            .buttonStyle(.bordered)
-                            .disabled(room.speakersFull)
-                        }
-                    }
-                }
+                )
             }
         }
     }
 
     // MARK: Listeners
 
+    /// The server sends only a listener count, never listener identities
+    /// (models C2), so this is a count — never a faked list of names.
     private func listenersView(_ room: AudioRoom) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Listeners")
                 .font(.headline)
-            if room.listeners.isEmpty && room.listenerCount == 0 {
+            if room.listenerCount == 0 {
                 Text("No listeners yet — share the room to bring people in.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(room.listeners.prefix(8)) { listener in
-                    HStack(spacing: ModulaSpacing.sm) {
-                        AudioRoomAvatar(party: listener.party, size: 32)
-                        Text(listener.party.name)
-                            .font(.subheadline)
-                        Spacer(minLength: 0)
-                        if listener.handRaised {
-                            Label("Hand raised", systemImage: "hand.raised.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                let remaining = room.listenerCount - room.listeners.prefix(8).count
-                if remaining > 0 {
-                    Text("and \(remaining) more listeners")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                Label(listenerLabel(room), systemImage: "ear")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -675,13 +610,12 @@ struct AudioRoomDetailView: View {
                             if store.handRaised { await store.lowerHand() } else { await store.raiseHand() }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.modulaPrimaryWide)
                     .disabled(room.speakersFull && !store.handRaised)
                     .accessibilityIdentifier("audioRoom.handRaise.large")
                 }
             }
-            if room.myRole == .host && store.capabilities.recordingEnabled {
+            if room.myRole == .host && store.capabilities.recordingEnabled && room.recordingEnabled {
                 Button(room.isRecording ? "Stop recording" : "Start recording") {
                     Task { await store.toggleRecording() }
                 }
@@ -718,35 +652,30 @@ struct AudioRoomDetailView: View {
 
     private func endedView(_ room: AudioRoom) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            Text("This room has ended.")
+            Text(room.state == .cancelled ? "This room was cancelled." : "This room has ended.")
                 .font(.subheadline.weight(.semibold))
-            if room.isRecording || !store.clips.isEmpty {
+            if room.recordingEnabled || !store.clips.isEmpty {
                 Text("Recording")
                     .font(.headline)
                 if store.clips.isEmpty {
-                    Text("The recording is being prepared. Check back shortly.")
+                    Text("No clips were saved from this room.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(store.clips) { clip in
-                        Button {
-                            if let url = clip.url { openURL(url) }
-                        } label: {
-                            HStack {
-                                Image(systemName: "play.circle.fill")
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(clip.title)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                    Text(clip.durationLabel)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 0)
+                        HStack {
+                            Image(systemName: clip.isReady ? "play.circle" : "clock")
+                                .foregroundStyle(clip.isReady ? .primary : .secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(clip.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Text(clip.isReady ? clip.durationLabel : "\(clip.durationLabel) · Preparing")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
+                            Spacer(minLength: 0)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(clip.url == nil)
                     }
                 }
             } else {
@@ -758,8 +687,7 @@ struct AudioRoomDetailView: View {
                 store.dismissRoom()
                 app.navigation.open(.audioRooms(.list))
             }
-            .buttonStyle(.borderedProminent)
-            .frame(maxWidth: .infinity)
+            .buttonStyle(.modulaPrimaryWide)
         }
         .task { await store.loadClips() }
     }
@@ -771,12 +699,16 @@ struct AudioRoomSpeakerTile: View {
     let participant: AudioRoomParticipant
     var isMe = false
     var canManage = false
+    /// Host-only: promote a speaker to co-host, or demote a co-host back to
+    /// speaker. The server only lets the host change co-host roles.
+    var canPromote = false
     var onMute: () -> Void = {}
     var onRemove: () -> Void = {}
+    var onToggleCoHost: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 6) {
-            AudioRoomAvatar(party: participant.party, size: 56, isSpeaking: participant.isSpeaking)
+            AudioRoomAvatar(party: participant.party, size: 56)
             Text(isMe ? "You" : participant.party.name)
                 .font(.caption.weight(.medium))
                 .lineLimit(1)
@@ -787,10 +719,6 @@ struct AudioRoomSpeakerTile: View {
                 Label("Muted", systemImage: "mic.slash.fill")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-            } else if participant.isSpeaking {
-                Label("Speaking", systemImage: "waveform")
-                    .font(.caption2)
-                    .foregroundStyle(.green)
             }
             if canManage {
                 HStack(spacing: 8) {
@@ -800,6 +728,10 @@ struct AudioRoomSpeakerTile: View {
                         .font(.caption2)
                         .foregroundStyle(.red)
                 }
+            }
+            if canPromote {
+                Button(participant.role == .coHost ? "Make speaker" : "Make co-host", action: onToggleCoHost)
+                    .font(.caption2)
             }
         }
         .frame(maxWidth: .infinity)

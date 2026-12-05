@@ -6,41 +6,76 @@ import Foundation
 // model — host + co-hosts + speakers, 13 speaking, unlimited listeners,
 // recording + clips, scheduling, listener reactions).
 //
-// CONTRACT ASSUMPTIONS (the server room service is being built in parallel on
-// the calls signalling/ICE stack, migration 144 — these are the shapes this
-// client codes against; if the server lands different field names, only
-// `AudioRoomPayloadDecoder` and `AudioRoomRepository.Paths` change):
-//   A1  REST base is `/v1/audio-rooms`; capabilities at
-//       `GET /v1/audio-rooms/capabilities` returning an `audioRooms` block.
-//   A2  A room DTO carries id/title/description/state/revision, a host object,
-//       co-hosts, speakers and listeners arrays, a listenerCount total,
-//       a hand-raised queue (actor order), recording state, schedule times,
-//       `myRole` and `myInvitePending` for the signed-in user.
-//   A3  Roles are `host` / `co-host` (also accepted as `coHost`) / `speaker` /
-//       `listener`. At most 13 people speak at once (host + co-hosts +
-//       speakers); listeners are unlimited.
-//   A4  Live updates arrive on the room signalling socket
-//       (`/v1/audio-rooms/:id/signalling`, ticket from
-//       `POST .../signalling-ticket`, protocol v1, same frame shape as calls:
-//       `{"type": ..., "payload": {...}}`). The store ALSO polls the room
-//       every 5 s while inside it, so the UI stays correct if the socket is
-//       not live yet.
-//   A5  There is no SFU client SDK in this build (P1's LiveKit decision does
+// CONTRACT — server PR #357 (migration 144), verified field-by-field against
+// its api-contracts, route registration and room service. The client codes
+// against THAT contract, not the A1–A8 assumptions the first version guessed:
+//   C1  REST base is `/v1/audio-rooms`; capabilities at
+//       `GET /v1/audio-rooms/capabilities` returning `{capabilities: {...}}`
+//       — a flat DTO (`enabled`, `maxSpeakers`, `maxCoHosts`,
+//       `maxDurationMs`, `maxScheduleAheadMs`, `reactionKinds`, `recording`).
+//       The server sends no `signallingProtocolVersion` here: the socket
+//       speaks protocol v1 (see `CallSignalling.protocolVersion`), and the
+//       ticket response carries the server's `protocolVersion`, which the
+//       repository checks before connecting.
+//   C2  A room DTO carries `id`/`title`/`description`/`status`/`version`, a
+//       host object, `coHosts` and `speakers` participant arrays, a
+//       `speakerCount` and a `listenerCount`, `scheduledAt`/`startedAt`/
+//       `endedAt`, `recordingEnabled` and the viewer's `viewerRole`
+//       (`host` / `co_host` / `speaker` / `listener`, null when not a
+//       participant). It carries NO listeners array, NO hand-raised queue,
+//       NO `myActorId`, NO `myInvitePending`, NO `isRecording` and NO
+//       reactions — those come from elsewhere (see C4–C7) or do not exist.
+//   C3  Roles are `host` / `co_host` / `speaker` / `listener`. At most 13
+//       people speak at once (host + co-hosts + speakers); listeners are
+//       unlimited.
+//   C4  Whether a recording is running is NOT on the room DTO: it is derived
+//       from `GET .../recordings` (a recording with status `recording` and
+//       no `endedAt`). Recording is host-controlled via
+//       `POST .../recordings/start|stop|complete`; the client never uploads
+//       audio, so it never completes a recording — completion is the
+//       uploader's job.
+//   C5  Reactions are NOT on the room DTO: totals live on
+//       `GET .../reactions` (`{reactions: {totals, total}}`). Reaction kinds
+//       are the server's six: love, applause, fire, celebrate, thumbs_up,
+//       laugh.
+//   C6  Clips carry `startMs`/`endMs`/`storageKey` under `data.clips`, not a
+//       URL and duration seconds. There is no playable URL: clips are shown
+//       as title + duration + status, never opened.
+//   C7  The signalling socket speaks the shared calls hub protocol:
+//       the server sends `server.ready` (payload: `actorId`, `heartbeatMs`,
+//       `ticketTtlMs`, `room`), `audio-room.snapshot` (payload: `room`),
+//       `server.ack`, `pong` and `error`. The client sends `client.ready`
+//       and `ping` only, with `protocolVersion` 1, a `messageId` and the
+//       room id as `callId`. There are NO `room.mute` / `room.hand_raise` /
+//       `room.reaction` frames — mute, hand-raise and reactions are REST.
+//       My own actor id is learned from `server.ready`'s `actorId`
+//       (the room DTO never sends it).
+//   C8  What the server does NOT expose (so the client honestly does not
+//       show it): who raised a hand — the room DTO has no hand-raised queue
+//       and no participant list, so the host cannot be shown a queue to
+//       invite from; and a pending invite for me — the invite list is only
+//       visible to host/co-host/speaker, so the invitee cannot discover
+//       theirs. The invite endpoints are mapped correctly in the repository
+//       for when the server exposes raisers; the UI shows no fake queue and
+//       no fake invite banner. Own hand-raise state is a local bridge until
+//       the server reports it.
+//   C9  There is no SFU client SDK in this build (P1's LiveKit decision does
 //       not cover audio rooms; the server decides the media plane). The client
-//       configures a voice-chat audio session, mutes by telling the server to
-//       stop forwarding (`room.mute`), and renders speaker activity from the
-//       server-sent `speaking` flags — it never invents audio or participants.
-//   A6  Recording is host-controlled; clips are server-hosted and opened by URL.
-//   A7  Eligibility (age / follower gates) is enforced by the server at
+//       configures a voice-chat audio session and renders mute state from the
+//       server-sent `mutedByHost` flags — it never invents audio,
+//       participants or a speaking indicator (the server sends no speaking
+//       flag).
+//   C10 Eligibility (age / follower gates) is enforced by the server at
 //       create/join; the client surfaces the server's error, it does not
 //       invent a local gate.
-//   A8  Reactions are free (paid gifts come later, after P2).
+//   C11 Reactions are free (paid gifts come later, after P2).
 
 typealias AudioRoomID = String
 
-/// Server-owned room lifecycle. `scheduled -> live -> ended`.
+/// Server-owned room lifecycle. `scheduled -> live -> ended`, or `cancelled`
+/// for a scheduled room the host called off.
 enum AudioRoomState: String, Sendable, Equatable, Hashable {
-    case scheduled, live, ended
+    case scheduled, live, ended, cancelled
 
     init?(parsing raw: String?) {
         guard let raw, let value = AudioRoomState(rawValue: raw) else { return nil }
@@ -55,7 +90,7 @@ enum AudioRoomState: String, Sendable, Equatable, Hashable {
 /// (and raise a hand / react).
 enum AudioRoomRole: String, Sendable, Equatable, Hashable {
     case host
-    case coHost = "co-host"
+    case coHost = "co_host"
     case speaker
     case listener
 
@@ -63,7 +98,7 @@ enum AudioRoomRole: String, Sendable, Equatable, Hashable {
         guard let raw else { return nil }
         switch raw {
         case "host": self = .host
-        case "co-host", "coHost": self = .coHost
+        case "co_host", "co-host", "coHost": self = .coHost
         case "speaker": self = .speaker
         default: self = .listener
         }
@@ -89,46 +124,57 @@ enum AudioRoomLimits {
     static let maxDescriptionLength = 280
 }
 
-/// Free listener reactions (X Spaces model). Paid gifts come later, after P2.
+/// Free listener reactions (X Spaces model) — exactly the server's six kinds.
+/// Paid gifts come later, after P2.
 enum AudioRoomReactionKind: String, Sendable, Equatable, Hashable, CaseIterable {
-    case love, clap, laugh, fire, agree
+    case love, applause, fire, celebrate, thumbsUp = "thumbs_up", laugh
 
     var label: String {
         switch self {
         case .love: "Love"
-        case .clap: "Clap"
-        case .laugh: "Laugh"
+        case .applause: "Applause"
         case .fire: "Cheer"
-        case .agree: "Agree"
+        case .celebrate: "Celebrate"
+        case .thumbsUp: "Thumbs up"
+        case .laugh: "Laugh"
         }
     }
 
     var symbol: String {
         switch self {
         case .love: "heart.fill"
-        case .clap: "hands.clap.fill"
-        case .laugh: "face.smiling"
+        case .applause: "hands.clap.fill"
         case .fire: "flame.fill"
-        case .agree: "hand.thumbsup.fill"
+        case .celebrate: "party.popper.fill"
+        case .thumbsUp: "hand.thumbsup.fill"
+        case .laugh: "face.smiling"
         }
     }
 }
 
 /// One speaking/listening seat. `party` reuses the calls `CallParty` shape
 /// (id/handle/displayName/avatarUrl), so avatars and initials match calls.
+/// The server sends no speaking flag and no hand-raised time — only whether
+/// the host muted this seat and whether this listener raised a hand.
 struct AudioRoomParticipant: Identifiable, Sendable, Equatable, Hashable {
     let party: CallParty
     var role: AudioRoomRole
+    /// Set by the host/co-host via `POST .../participants/:actorId/mute`.
     var isMuted: Bool
-    var isSpeaking: Bool
-    /// When this listener raised a hand (nil when not raised).
-    var handRaisedAt: Date?
+    /// Server `handRaised` flag on the participant DTO.
+    var handRaised: Bool
 
     var id: String { party.id }
-    var handRaised: Bool { handRaisedAt != nil }
 }
 
-/// `audioRoom` DTO from the API.
+/// `audioRoom` DTO from the API (server `AudioRoomDto`).
+///
+/// The server sends no listeners array (only `listenerCount`), no
+/// hand-raised queue, no `myActorId`, no pending-invite flag and no
+/// reactions on the room — see C2/C8. `isRecording` / `recordingStartedAt`
+/// are NOT decoded from the room: the store derives them from the
+/// recordings list (C4). `reactionCounts` is NOT decoded from the room:
+/// the store fills it from `GET .../reactions` (C5).
 struct AudioRoom: Identifiable, Sendable, Equatable, Hashable {
     let id: AudioRoomID
     var title: String
@@ -139,25 +185,22 @@ struct AudioRoom: Identifiable, Sendable, Equatable, Hashable {
     var coHosts: [CallParty]
     /// Invited speakers only (host and co-hosts are not in here).
     var speakers: [AudioRoomParticipant]
-    /// Listeners the server included on this page (may be capped); the true
-    /// total is `listenerCount`.
-    var listeners: [AudioRoomParticipant]
+    /// True total; the server never sends listener identities.
     var listenerCount: Int
-    /// Hand-raised queue in the order hands went up.
-    var handRaised: [CallParty]
+    /// Whether the room was created with recording enabled (server
+    /// `recordingEnabled`). Whether a recording is actually running right
+    /// now is `isRecording`, derived from the recordings list.
+    var recordingEnabled: Bool
+    /// Derived from `GET .../recordings`, not from the room DTO (C4).
     var isRecording: Bool
     var recordingStartedAt: Date?
     var scheduledStartAt: Date?
     var startedAt: Date?
     var endedAt: Date?
     let createdAt: Date
-    /// The signed-in user's role in this room.
+    /// The signed-in user's role in this room (server `viewerRole`).
     var myRole: AudioRoomRole
-    /// The signed-in user's actor id (so the client can tell its own hand
-    /// raise / seat apart from everyone else's).
-    var myActorID: String?
-    /// The server invited me to speak and is waiting for my answer.
-    var myInvitePending: Bool
+    /// Filled from `GET .../reactions`, not from the room DTO (C5).
     var reactionCounts: [AudioRoomReactionKind: Int]
 
     /// Host + co-hosts + speakers currently holding a speaking slot.
@@ -165,12 +208,13 @@ struct AudioRoom: Identifiable, Sendable, Equatable, Hashable {
     var speakersFull: Bool { speakingCount >= AudioRoomLimits.maxSpeakers }
     var speakingSlotsLeft: Int { max(AudioRoomLimits.maxSpeakers - speakingCount, 0) }
 
-    /// Everyone on stage, host first, in stage order.
+    /// Everyone on stage, host first, in stage order. The server sends no
+    /// speaking flag, so stage tiles never show a speaking indicator.
     var stage: [AudioRoomParticipant] {
         var stage: [AudioRoomParticipant] = [
-            AudioRoomParticipant(party: host, role: .host, isMuted: false, isSpeaking: false, handRaisedAt: nil)
+            AudioRoomParticipant(party: host, role: .host, isMuted: false, handRaised: false)
         ]
-        stage += coHosts.map { AudioRoomParticipant(party: $0, role: .coHost, isMuted: false, isSpeaking: false, handRaisedAt: nil) }
+        stage += coHosts.map { AudioRoomParticipant(party: $0, role: .coHost, isMuted: false, handRaised: false) }
         stage += speakers
         return stage
     }
@@ -178,37 +222,82 @@ struct AudioRoom: Identifiable, Sendable, Equatable, Hashable {
     var totalReactions: Int { reactionCounts.values.reduce(0, +) }
 }
 
-/// A recorded clip of a room (server-hosted; played by opening its URL).
+/// A recorded clip of a room (server `AudioRoomClipDto`). Clips carry a
+/// `storageKey`, not a playable URL (C6): the UI shows title + duration +
+/// status and never tries to open one.
 struct AudioRoomClip: Identifiable, Sendable, Equatable, Hashable {
     let id: String
     var title: String
-    var durationSeconds: Int
-    var url: URL?
+    var startMs: Int
+    var endMs: Int
+    var storageKey: String?
+    var status: String
     let createdAt: Date
+
+    var durationSeconds: Int { max((endMs - startMs) / 1000, 0) }
 
     var durationLabel: String {
         let minutes = durationSeconds / 60
         let seconds = durationSeconds % 60
         return String(format: "%d:%02d", minutes, seconds)
     }
+
+    var isReady: Bool { status == "ready" }
 }
 
-/// `audioRooms` block of `GET /v1/audio-rooms/capabilities`. Everything
-/// defaults off: room UI only appears when the server says rooms are enabled
-/// (no fake rooms, no fake capability).
+/// A room recording (server `AudioRoomRecordingDto`). `status` is
+/// `recording` / `ready` / `failed`; a recording is still running while its
+/// status is `recording` and `endedAt` is nil (stop sets `endedAt` but the
+/// status only leaves `recording` on complete).
+struct AudioRoomRecording: Identifiable, Sendable, Equatable, Hashable {
+    let id: String
+    var status: String
+    var storageKey: String?
+    var durationMs: Int?
+    var startedAt: Date?
+    var endedAt: Date?
+    let createdAt: Date
+
+    var isActive: Bool { status == "recording" && endedAt == nil }
+}
+
+/// A speaker invite (server `AudioRoomInviteDto`). Created by
+/// `POST .../invites`, answered at `POST .../invites/:inviteId/respond`.
+struct AudioRoomInvite: Identifiable, Sendable, Equatable, Hashable {
+    let id: String
+    var roomID: String
+    var actorID: String
+    var role: AudioRoomRole
+    var status: String
+}
+
+/// Reaction totals (server `AudioRoomReactionSummaryDto`, under `data.reactions`).
+struct AudioRoomReactionSummary: Sendable, Equatable {
+    var totals: [AudioRoomReactionKind: Int]
+    var total: Int
+
+    static let empty = AudioRoomReactionSummary(totals: [:], total: 0)
+}
+
+/// `capabilities` block of `GET /v1/audio-rooms/capabilities` (server
+/// `AudioRoomCapabilitiesDto`, flat — no `audioRooms` wrapper, C1).
+/// Everything defaults off: room UI only appears when the server says rooms
+/// are enabled (no fake rooms, no fake capability).
 struct AudioRoomCapabilities: Sendable, Equatable {
     var enabled = false
     var recordingEnabled = false
     var schedulingEnabled = false
     var maxSpeakers = AudioRoomLimits.maxSpeakers
-    var signallingProtocolVersion = 0
+    var maxCoHosts = 0
+    var reactionKinds: [AudioRoomReactionKind] = AudioRoomReactionKind.allCases
 
     static let disabled = AudioRoomCapabilities()
-    static let supportedProtocolVersion = 1
 
-    /// Rooms are offered only for a protocol this build speaks.
+    /// Rooms are offered when the server has them enabled. There is no
+    /// protocol-version gate here: the server sends no version in this DTO
+    /// and the socket speaks v1, checked against the ticket at connect time.
     var canUse: Bool {
-        enabled && signallingProtocolVersion == Self.supportedProtocolVersion && maxSpeakers >= 2
+        enabled && maxSpeakers >= 2
     }
 }
 
@@ -216,13 +305,17 @@ struct AudioRoomCapabilities: Sendable, Equatable {
 
 enum AudioRoomPayloadDecoder {
     static func capabilities(_ value: JSONValue?) -> AudioRoomCapabilities {
-        guard let value = value?["audioRooms"], value["enabled"]?.bool == true else { return .disabled }
+        guard let value = value?["capabilities"], value["enabled"]?.bool == true else { return .disabled }
         var caps = AudioRoomCapabilities()
         caps.enabled = true
-        caps.recordingEnabled = value["recordingEnabled"]?.bool ?? false
-        caps.schedulingEnabled = value["schedulingEnabled"]?.bool ?? false
+        caps.recordingEnabled = value["recording"]?.bool ?? false
+        caps.schedulingEnabled = (value["maxScheduleAheadMs"]?.int ?? 0) > 0
         caps.maxSpeakers = value["maxSpeakers"]?.int ?? AudioRoomLimits.maxSpeakers
-        caps.signallingProtocolVersion = value["signallingProtocolVersion"]?.int ?? 0
+        caps.maxCoHosts = value["maxCoHosts"]?.int ?? 0
+        if let kinds = value["reactionKinds"]?.array?.compactMap({ $0.string.flatMap(AudioRoomReactionKind.init(rawValue:)) }),
+           !kinds.isEmpty {
+            caps.reactionKinds = kinds
+        }
         return caps
     }
 
@@ -230,7 +323,7 @@ enum AudioRoomPayloadDecoder {
         guard let value,
               let id = value["id"]?.string, UUID(uuidString: id) != nil,
               let title = value["title"]?.string,
-              let state = AudioRoomState(parsing: value["state"]?.string),
+              let state = AudioRoomState(parsing: value["status"]?.string),
               let hostValue = value["host"],
               let host = party(hostValue)
         else { return nil }
@@ -239,41 +332,95 @@ enum AudioRoomPayloadDecoder {
             title: title,
             description: value["description"]?.string,
             state: state,
-            revision: value["revision"]?.int ?? 0,
+            revision: value["version"]?.int ?? 0,
             host: host,
             coHosts: (value["coHosts"]?.array ?? []).compactMap { party($0) },
             speakers: (value["speakers"]?.array ?? []).compactMap { participant($0, role: .speaker) },
-            listeners: (value["listeners"]?.array ?? []).compactMap { participant($0, role: .listener) },
             listenerCount: value["listenerCount"]?.int ?? 0,
-            handRaised: (value["handRaised"]?.array ?? []).compactMap { party($0) },
-            isRecording: value["isRecording"]?.bool ?? false,
-            recordingStartedAt: date(value["recordingStartedAt"]),
-            scheduledStartAt: date(value["scheduledStartAt"]),
+            recordingEnabled: value["recordingEnabled"]?.bool ?? false,
+            isRecording: false,
+            recordingStartedAt: nil,
+            scheduledStartAt: date(value["scheduledAt"]),
             startedAt: date(value["startedAt"]),
             endedAt: date(value["endedAt"]),
             createdAt: date(value["createdAt"]) ?? Date(),
-            myRole: AudioRoomRole(parsing: value["myRole"]?.string) ?? .listener,
-            myActorID: value["myActorId"]?.string,
-            myInvitePending: value["myInvitePending"]?.bool ?? false,
-            reactionCounts: reactionCounts(value["reactions"])
+            myRole: AudioRoomRole(parsing: value["viewerRole"]?.string) ?? .listener,
+            reactionCounts: [:]
         )
     }
 
     static func list(_ value: JSONValue) -> [AudioRoom] {
-        (value["items"]?.array ?? []).compactMap { room($0) }
+        (value["rooms"]?.array ?? []).compactMap { room($0) }
     }
 
     static func clips(_ value: JSONValue) -> [AudioRoomClip] {
-        (value["items"]?.array ?? []).compactMap { item in
+        (value["clips"]?.array ?? []).compactMap { item in
             guard let id = item["id"]?.string else { return nil }
             return AudioRoomClip(
                 id: id,
                 title: item["title"]?.string ?? "Recording",
-                durationSeconds: item["durationSeconds"]?.int ?? 0,
-                url: item["url"]?.string.flatMap(URL.init(string:)),
+                startMs: item["startMs"]?.int ?? 0,
+                endMs: item["endMs"]?.int ?? 0,
+                storageKey: item["storageKey"]?.string,
+                status: item["status"]?.string ?? "processing",
                 createdAt: date(item["createdAt"]) ?? Date()
             )
         }
+    }
+
+    static func recordings(_ value: JSONValue) -> [AudioRoomRecording] {
+        (value["recordings"]?.array ?? []).compactMap { item in
+            guard let id = item["id"]?.string else { return nil }
+            return AudioRoomRecording(
+                id: id,
+                status: item["status"]?.string ?? "recording",
+                storageKey: item["storageKey"]?.string,
+                durationMs: item["durationMs"]?.int,
+                startedAt: date(item["startedAt"]),
+                endedAt: date(item["endedAt"]),
+                createdAt: date(item["createdAt"]) ?? Date()
+            )
+        }
+    }
+
+    static func recording(_ value: JSONValue?) -> AudioRoomRecording? {
+        guard let value, let id = value["id"]?.string else { return nil }
+        return AudioRoomRecording(
+            id: id,
+            status: value["status"]?.string ?? "recording",
+            storageKey: value["storageKey"]?.string,
+            durationMs: value["durationMs"]?.int,
+            startedAt: date(value["startedAt"]),
+            endedAt: date(value["endedAt"]),
+            createdAt: date(value["createdAt"]) ?? Date()
+        )
+    }
+
+    static func invite(_ value: JSONValue?) -> AudioRoomInvite? {
+        guard let value,
+              let id = value["id"]?.string,
+              let roomID = value["roomId"]?.string,
+              let actorID = value["actorId"]?.string
+        else { return nil }
+        return AudioRoomInvite(
+            id: id,
+            roomID: roomID,
+            actorID: actorID,
+            role: AudioRoomRole(parsing: value["role"]?.string) ?? .speaker,
+            status: value["status"]?.string ?? "pending"
+        )
+    }
+
+    static func reactions(_ value: JSONValue?) -> AudioRoomReactionSummary {
+        guard let totalsValue = value?["reactions"]?["totals"] else { return .empty }
+        var totals: [AudioRoomReactionKind: Int] = [:]
+        for kind in AudioRoomReactionKind.allCases {
+            if let count = totalsValue[kind.rawValue]?.int { totals[kind] = count }
+        }
+        return AudioRoomReactionSummary(
+            totals: totals,
+            total: value?["reactions"]?["total"]?.int ?? totals.values.reduce(0, +)
+        )
     }
 
     static func party(_ value: JSONValue?, fallbackID: String? = nil) -> CallParty? {
@@ -291,19 +438,9 @@ enum AudioRoomPayloadDecoder {
         return AudioRoomParticipant(
             party: party,
             role: AudioRoomRole(parsing: value?["role"]?.string) ?? role,
-            isMuted: value?["isMuted"]?.bool ?? false,
-            isSpeaking: value?["isSpeaking"]?.bool ?? false,
-            handRaisedAt: date(value?["handRaisedAt"])
+            isMuted: value?["mutedByHost"]?.bool ?? false,
+            handRaised: value?["handRaised"]?.bool ?? false
         )
-    }
-
-    private static func reactionCounts(_ value: JSONValue?) -> [AudioRoomReactionKind: Int] {
-        guard let value else { return [:] }
-        var counts: [AudioRoomReactionKind: Int] = [:]
-        for kind in AudioRoomReactionKind.allCases {
-            if let count = value[kind.rawValue]?.int { counts[kind] = count }
-        }
-        return counts
     }
 
     private static func date(_ value: JSONValue?) -> Date? {
