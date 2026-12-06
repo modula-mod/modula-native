@@ -3808,15 +3808,15 @@ struct StoryCreateView: View {
     /// the create body as an item-level reference.
     private var musicChrome: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let musicTrack {
+            if let track = musicTrack {
                 HStack(spacing: 8) {
                     Image(systemName: "music.note")
                         .font(.system(size: 13, weight: .bold))
                         .frame(width: 30, height: 30)
                         .background(accent.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(musicTrack.title).font(.caption.weight(.bold)).lineLimit(1)
-                        Text(musicTrack.artist).font(.caption2).opacity(0.75).lineLimit(1)
+                        Text(track.title).font(.caption.weight(.bold)).lineLimit(1)
+                        Text(track.artist).font(.caption2).opacity(0.75).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     Button { musicTrack = nil; HapticEngine.shared.play(.selection) } label: {
