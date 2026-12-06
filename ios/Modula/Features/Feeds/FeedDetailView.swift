@@ -12,6 +12,7 @@ struct FeedDetailView: View {
     @State private var showingBuilder = false
     @State private var showingDeleteConfirm = false
 
+    private var state: FeedDetailState { app.feeds.detailState(for: feedID) }
     private var feed: ModulaFeed? { app.feeds.feed(id: feedID) }
     /// The owner is the account that created the feed. Edit/delete are
     /// owner-only and fail closed when the owner is unknown.
