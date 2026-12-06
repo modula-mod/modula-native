@@ -502,6 +502,8 @@ struct RouteView: View {
             FeedsScreen()
         case .feeds(.feed(let id)):
             FeedDetailView(feedID: id)
+        case .audioRooms(let route):
+            AudioRoomsRouteView(route: route)
         case .community(let route):
             CommunityRootView(route: route)
         }
