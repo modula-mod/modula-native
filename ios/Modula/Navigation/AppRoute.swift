@@ -82,7 +82,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     }
     var defaultRoute: AppRoute {
         switch self {
-        case .home: .home(ModulaPreferences.feedDefaultMode)
+        case .home: .home(ModulaPreferences.feedDefaultMode.rawValue)
         case .discover: .discover(.trending)
         case .modules: .productHub(.featured)
         case .activity: .activity(.all)
@@ -235,7 +235,7 @@ enum FocusSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum PasskeysSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum TranslateSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum QRCodeSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
-enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root }
+enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root, teenSettings = "teen-settings", linkTeen = "link-teen", dashboard, limits }
 enum TimeUnitsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum KeyboardSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about }
@@ -332,7 +332,12 @@ enum StarterPackRoute: Hashable { case list, detail(String), create }
 enum AppRoute: Hashable {
     case boot
     case auth(AuthRoute)
-    case home(HomeMode)
+    /// Home, carrying the selected feed's id (`following`, `for-you`,
+    /// `modules`, `video`, `discover`, `week-summary`, …) — the segments
+    /// ARE the feeds, so the route carries a feed id, not a mode. The three
+    /// Home modes are feeds whose ids are the `HomeMode` raw values, so old
+    /// deep links (`/home/for-you`) keep working unchanged.
+    case home(String)
     case discover(DiscoverRoute)
     case search(SearchRoute)
     case post(String, PostSection)
@@ -358,6 +363,8 @@ enum AppRoute: Hashable {
     case community(CommunityRoute)
     /// Board: the widget console (t240u).
     case board
+    /// Creator Studio home: create, reply, analytics, earnings.
+    case creatorStudio
     case feeds(FeedsRoute)
     /// P11 Starter Packs (FEATURES.md §12): list, one pack, create.
     case starterPack(StarterPackRoute)
@@ -370,7 +377,7 @@ enum AppRoute: Hashable {
         case .starterPack: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
-        case .profile, .me, .saved, .collections, .drafts: .profile
+        case .profile, .me, .saved, .collections, .drafts, .creatorStudio: .profile
         default: nil
         }
     }
@@ -395,8 +402,8 @@ enum RouteParser {
             return AuthRoute(rawValue: p[1]).map(AppRoute.auth)
         case "home":
             guard p.count <= 2 else { return nil }
-            if p.count == 1 { return .home(.following) }
-            return HomeMode(rawValue: p[1]).map(AppRoute.home)
+            if p.count == 1 { return .home("following") }
+            return .home(p[1])
         case "discover":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .discover(.trending) }
@@ -460,6 +467,8 @@ enum RouteParser {
             return .command
         case "board":
             return p.count == 1 ? .board : nil
+        case "creator-studio":
+            return p.count == 1 ? .creatorStudio : nil
         case "feeds":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
@@ -664,7 +673,7 @@ enum RouteSerializer {
         switch route {
         case .boot: "/"
         case .auth(let r): path("auth", r.rawValue == "root" ? nil : r.rawValue)
-        case .home(let mode): path("home", mode.rawValue)
+        case .home(let feedID): path("home", feedID)
         case .discover(let route): path("discover", route.rawValue)
         case .search(let route):
             switch route { case .root(let q): queryPath("/search", q); case .section(let section, let q): queryPath("/search/\(section.rawValue)", q) }
@@ -724,6 +733,7 @@ enum RouteSerializer {
             case .collection(let id): "/collections/\(id)"
             }
         case .board: "/board"
+        case .creatorStudio: "/creator-studio"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
         case .starterPack(let route):

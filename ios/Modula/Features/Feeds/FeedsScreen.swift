@@ -117,8 +117,9 @@ struct FeedsScreen: View {
 }
 
 // One My Feeds row: icon, title, description, like count, pin and like
-// controls, chevron. The row opens the feed timeline; pin and like are
-// their own buttons so they never navigate by accident.
+// controls, chevron. The row selects the feed in Home, in place — the
+// pushed detail view is only for deep links and shares now. Pin and like
+// are their own buttons so they never navigate by accident.
 struct FeedRow: View {
     @Environment(AppEnvironment.self) private var app
     let feed: ModulaFeed
@@ -126,7 +127,7 @@ struct FeedRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                app.navigation.push(.feeds(.feed(feed.id)))
+                app.navigation.replaceContext(with: .home(feed.id))
                 HapticEngine.shared.play(.navigation)
             } label: {
                 HStack(spacing: 12) {
@@ -190,21 +191,25 @@ struct FeedRow: View {
     }
 
     private var pinButton: some View {
-        Button {
+        // The pin reflects segment membership, not the server pin: the
+        // server seeds no pins, so a launch feed is a segment while
+        // unpinned server-side — one tap removes it from the segments.
+        let pinned = app.feeds.isSegmentMember(feed)
+        return Button {
             guardSignedIn {
-                Task { await app.feeds.togglePin(feed) }
+                Task { await app.feeds.toggleSegmentMembership(feed) }
                 HapticEngine.shared.play(.selection)
             }
         } label: {
-            Image(systemName: feed.pinned ? "pin.fill" : "pin")
+            Image(systemName: pinned ? "pin.fill" : "pin")
                 .font(.body)
-                .foregroundStyle(feed.pinned ? app.appearance.liveAccent : .secondary)
+                .foregroundStyle(pinned ? app.appearance.liveAccent : .secondary)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(app.feeds.pinBusyID == feed.id)
-        .accessibilityLabel(feed.pinned ? "Unpin \(feed.title)" : "Pin \(feed.title)")
+        .accessibilityLabel(pinned ? "Unpin \(feed.title)" : "Pin \(feed.title)")
         .accessibilityIdentifier("feeds.row.\(feed.id).pin")
     }
 

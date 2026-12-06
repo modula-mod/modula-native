@@ -503,6 +503,22 @@ actor GreenfieldClient {
         return plan
     }
 
+    /// GUBIC install-plan (`POST /v1/gubic/games/:gameId/install-plan`).
+    /// Same `modula.package-lock.1` closure as the module plan, resolved
+    /// game-side by the server: the game-content package plus its Gubic
+    /// runtime. Games must use this endpoint, never the generic modules
+    /// plan — the modules endpoint does not scope the closure to the game.
+    func gameInstallPlan(_ gameID: String, cachedPublicDigests: [String]) async throws -> PackageInstallPlan {
+        guard cachedPublicDigests.allSatisfy(InstallDescriptorVerifier.isHex64) else {
+            throw APIError.invalidResponse
+        }
+        var body: [String: JSONValue] = ["platform": .string("ios"), "hostVersion": .string(ModulaHost.version),
+                                         "cachedPublicDigests": .array(cachedPublicDigests.map(JSONValue.string))]
+        let value: JSONValue = try await authenticated("POST", path: "/v1/gubic/games/\(GubicAPI.encode(gameID))/install-plan", body: .object(body))
+        guard let plan = PackageInstallPlan(json: value, requested: gameID) else { throw APIError.invalidResponse }
+        return plan
+    }
+
     func enableModule(_ moduleID: String, idempotencyKey: String) async throws {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         let _: JSONValue = try await authenticated("POST", path: "/v1/modules/\(path)/enable", body: .object(["idempotencyKey": .string(idempotencyKey)]))
@@ -590,6 +606,24 @@ actor GreenfieldClient {
         let value: JSONValue = try await authenticated("GET", path: "/v1/modules/\(path)/frontend")
         guard let hosted = HostedModuleFrontend(json: value) else { throw APIError.invalidResponse }
         return hosted
+    }
+
+    /// Module installation settings values (`GET /v1/modules/:id/settings`).
+    func moduleSettings(_ moduleID: String) async throws -> JSONValue {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        return try await authenticated("GET", path: "/v1/modules/\(path)/settings")
+    }
+
+    /// Module installation settings schema and defaults (`GET /v1/modules/:id/settings-schema`).
+    func moduleSettingsSchema(_ moduleID: String) async throws -> JSONValue {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        return try await authenticated("GET", path: "/v1/modules/\(path)/settings-schema")
+    }
+
+    /// Save module installation settings (`PATCH /v1/modules/:id/settings`).
+    func patchModuleSettings(_ moduleID: String, values: JSONValue) async throws -> JSONValue {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        return try await authenticated("PATCH", path: "/v1/modules/\(path)/settings", body: values)
     }
 
     /// The immutable distribution descriptor carries installation-scoped game

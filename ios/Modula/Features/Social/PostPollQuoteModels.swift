@@ -103,6 +103,8 @@ struct SocialPostPoll: Hashable, Sendable {
             }
         }
         if let single = value["viewerVote"]?.string ?? value["viewer_vote"]?.string ?? (value["viewerVote"]?.int).map(String.init) { votes.insert(single) }
+        // The live PostPollDto carries the viewer's choice as a single `viewerOptionId`.
+        if let single = value["viewerOptionId"]?.string ?? (value["viewerOptionId"]?.int).map(String.init) { votes.insert(single) }
         let question = value["question"]?.string ?? value["title"]?.string
         self.init(
             id: value["id"]?.string ?? "poll",
