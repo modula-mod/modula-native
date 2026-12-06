@@ -20,6 +20,7 @@ final class AppEnvironment {
     /// P17 — Teen Accounts + Family Centre state (teen settings, links, parent dashboard).
     let familyCentre: FamilyCentreStore
     let communities: CommunityStore
+    let channels: ChannelsStore
     let governedMissions: IntelligenceMissionsStore
     let posts: PostStateStore
     let postActions: PostActionController
@@ -121,6 +122,7 @@ final class AppEnvironment {
         feeds = FeedsStore(client: client)
         familyCentre = FamilyCentreStore(client: client)
         communities = CommunityStore(client: client)
+        channels = ChannelsStore(client: client)
         governedMissions = IntelligenceMissionsStore(client: client)
         posts = PostStateStore()
         postActions = PostActionController(client: client, state: posts)
@@ -519,6 +521,7 @@ final class AppEnvironment {
         activity.resetForAccountChange()
         discover.resetForAccountChange()
         feeds.resetForAccountChange()
+        channels.resetForAccountChange()
         profile.resetForAccountChange()
         saved.resetForAccountChange()
         messaging.resetForAccountChange()

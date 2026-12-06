@@ -80,6 +80,7 @@ enum SpatialRecents {
         case .messages(.requests): Label(title: "Message requests", symbol: "tray")
         case .developer(.studio): Label(title: "Builder", symbol: "hammer")
         case .community: Label(title: "Community", symbol: "person.3")
+        case .channel: Label(title: "Channels", symbol: "megaphone")
         case .productHub(.featured): Label(title: "Product Hub", symbol: "shippingbox")
         case .settings(let settings):
             switch settings {
