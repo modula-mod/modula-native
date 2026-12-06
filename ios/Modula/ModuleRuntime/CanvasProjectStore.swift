@@ -213,8 +213,8 @@ final class CanvasProjectStore {
             errors.append("The canvas is empty — add a block from the palette, or ask the AI chat to build one.")
         }
         for block in project.blocks {
-            let available = catalogue.first(where: { $0.kind == block.kind })
-                ?.available(forType: project.contributionType) ?? false
+            let entry = catalogue.first(where: { $0.kind == block.kind })
+            let available = entry?.available(forType: project.contributionType) ?? false
             if !available {
                 errors.append("Block “\(block.label)” is not available for a \(project.contributionType).")
             }
