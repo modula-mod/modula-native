@@ -514,6 +514,8 @@ struct RouteView: View {
             AudioRoomsRouteView(route: route)
         case .community(let route):
             CommunityRootView(route: route)
+        case .channel(let route):
+            ChannelRouteView(route: route)
         }
     }
 }
