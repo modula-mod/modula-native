@@ -480,3 +480,152 @@ final class ModulesDockFolderTests: XCTestCase {
         XCTAssertEqual(InstalledModulesFilter.folder(id: "f1", name: "Work").title, "Work")
     }
 }
+
+@MainActor
+final class SpatialSearchTests: XCTestCase {
+    // MARK: One primary layer
+
+    func testSearchIsAFourthLayer() {
+        let spatial = SpatialNavigationCoordinator()
+        spatial.openSearch()
+        XCTAssertTrue(spatial.isSearchOpen)
+        XCTAssertEqual(spatial.activeSheet, .search, "Search is a single full-body layer, not a detent")
+        XCTAssertFalse(spatial.isHome)
+    }
+
+    func testOpeningSearchClosesDockSidebarAndProfile() {
+        let spatial = SpatialNavigationCoordinator()
+        spatial.openDock(.half)
+        spatial.openSearch()
+        XCTAssertTrue(spatial.isSearchOpen)
+        XCTAssertFalse(spatial.isDockOpen)
+        spatial.openProfile(.me)
+        XCTAssertTrue(spatial.isProfileOpen)
+        XCTAssertFalse(spatial.isSearchOpen)
+        spatial.openSearch()
+        XCTAssertTrue(spatial.isSearchOpen)
+        XCTAssertFalse(spatial.isProfileOpen)
+    }
+
+    func testCloseSearchOnlyClosesSearch() {
+        let spatial = SpatialNavigationCoordinator()
+        spatial.openProfile(.me)
+        spatial.closeSearch()
+        XCTAssertTrue(spatial.isProfileOpen)
+        spatial.openSearch()
+        spatial.close(.profile)
+        XCTAssertTrue(spatial.isSearchOpen, "Closing the profile must not close Search")
+        spatial.closeSearch()
+        XCTAssertTrue(spatial.isHome)
+    }
+
+    func testReopeningSearchBumpsTheFocusToken() {
+        let spatial = SpatialNavigationCoordinator()
+        spatial.openSearch()
+        let first = spatial.searchFocusToken
+        spatial.openSearch()
+        XCTAssertGreaterThan(spatial.searchFocusToken, first, "Opening while open refocuses the field")
+        XCTAssertTrue(spatial.isSearchOpen)
+    }
+
+    // MARK: Full-body geometry
+
+    func testSearchPanelGeometryIsFullBody() {
+        // The settled panel covers the whole screen: full width, full height,
+        // top edge at the top of the screen — not the 95 % / 92 % sheet.
+        let metrics = IslandBannerMetrics.resolve(safeAreaTop: 59, containerWidth: 402)
+        let rect = SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: 402,
+                                                      panelWidth: 402, panelHeight: 852, morph: 1)
+        XCTAssertEqual(rect, CGRect(x: 0, y: 0, width: 402, height: 852))
+        // And it still grows out of the island: at morph 0 it is the seed, not a panel.
+        let seed = SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: 402,
+                                                      panelWidth: 402, panelHeight: 852, morph: 0)
+        XCTAssertEqual(seed.height, 0)
+        XCTAssertEqual(seed.width, metrics.seedWidth, accuracy: 0.5)
+    }
+
+    // MARK: NavigationCoordinator integration
+
+    func testSearchRoutesOpenTheOverlayInsteadOfSwitchingTabs() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.select(.home)
+        navigation.open(.search(.root(nil)))
+        XCTAssertEqual(navigation.selectedTab, .home, "Search never switches tabs")
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        XCTAssertTrue(navigation.path(for: .home).isEmpty, "Search never pushes on the origin stack")
+        XCTAssertTrue(navigation.isAtTabRoot)
+    }
+
+    func testSearchFromDiscoverReturnsToDiscover() {
+        // The overlay never leaves the route: opening from Discover keeps
+        // Discover selected and the stack empty; closing reveals it again.
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.select(.discover)
+        navigation.open(.search(.root(nil)))
+        XCTAssertEqual(navigation.selectedTab, .discover)
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        navigation.spatial.closeSearch()
+        XCTAssertEqual(navigation.selectedTab, .discover)
+        XCTAssertTrue(navigation.path(for: .discover).isEmpty)
+    }
+
+    func testSearchDoesNothingOverASystemSheet() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.select(.home)
+        navigation.presented = .commandCenter
+        navigation.open(.search(.root(nil)))
+        XCTAssertFalse(navigation.spatial.isSearchOpen, "Nothing opens over a system sheet")
+        XCTAssertTrue(navigation.path(for: .home).isEmpty, "And nothing pushes either")
+        navigation.presented = nil
+    }
+
+    func testSearchClosesTheDockAndTheDockClosesSearch() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.openModulesDock()
+        XCTAssertTrue(navigation.spatial.isDockOpen)
+        navigation.open(.search(.root(nil)))
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        XCTAssertFalse(navigation.spatial.isDockOpen)
+        navigation.openModulesDock()
+        XCTAssertTrue(navigation.spatial.isDockOpen)
+        XCTAssertFalse(navigation.spatial.isSearchOpen)
+    }
+
+    func testSearchDeepLinkOpensTheOverlayOverTheCurrentRoot() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.select(.home)
+        guard let route = RouteParser.parse("/search") else {
+            XCTFail("RouteParser did not parse /search")
+            return
+        }
+        navigation.open(route)
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        XCTAssertEqual(navigation.selectedTab, .home)
+    }
+
+    func testPushWhileSearchIsOpenClosesItFirst() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.select(.home)
+        navigation.open(.search(.root(nil)))
+        XCTAssertTrue(navigation.spatial.isSearchOpen)
+        navigation.push(.post("p1", .root))
+        XCTAssertFalse(navigation.spatial.isSearchOpen, "Nothing pushes underneath the layer")
+        XCTAssertEqual(navigation.path(for: .home).last, .post("p1", .root))
+    }
+
+    func testDisabledKeepsClassicSearchPush() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.select(.home)
+        navigation.open(.search(.root(nil)))
+        XCTAssertFalse(navigation.spatial.isSearchOpen)
+        XCTAssertEqual(navigation.selectedTab, .discover, "Classic routing still lands Search on Discover")
+        XCTAssertEqual(navigation.path(for: .discover).last, .search(.root(nil)))
+    }
+}

@@ -71,14 +71,17 @@ enum SpatialSheet: Hashable, Sendable {
     case sidebar
     case profile(SpatialProfileTarget)
     case dock(SpatialDockState)
+    /// Search is a full-body panel (no detents): open or not, nothing in between.
+    case search
 
-    enum Kind: Hashable, Sendable { case sidebar, profile, dock }
+    enum Kind: Hashable, Sendable { case sidebar, profile, dock, search }
 
     var kind: Kind {
         switch self {
         case .sidebar: .sidebar
         case .profile: .profile
         case .dock: .dock
+        case .search: .search
         }
     }
 }
@@ -103,7 +106,7 @@ final class SpatialNavigationCoordinator {
     private(set) var activeSheet: SpatialSheet? {
         didSet {
             guard oldValue != activeSheet else { return }
-            // Instruments: one event per layer change (sidebar / profile / dock) to line up with hitches.
+            // Instruments: one event per layer change (sidebar / profile / dock / search) to line up with hitches.
             ModulaSignpost.event("SpatialSheet", "\(String(describing: oldValue)) → \(String(describing: activeSheet))")
             lastTransition = SpatialTransition(from: oldValue, to: activeSheet)
             sheetPath = []
@@ -136,6 +139,10 @@ final class SpatialNavigationCoordinator {
         return .collapsed
     }
     var isDockOpen: Bool { dockState != .collapsed }
+    var isSearchOpen: Bool { activeSheet?.kind == .search }
+    /// Bumped every time Search is (re-)opened so the panel refocuses its field
+    /// even when it was already open (opening while open is a no-op plus focus).
+    private(set) var searchFocusToken = 0
 
     // MARK: Transitions (one primary sheet at a time)
 
@@ -149,6 +156,20 @@ final class SpatialNavigationCoordinator {
     func openSidebar() { open(.sidebar) }
     func openProfile(_ target: SpatialProfileTarget = .me) { open(.profile(target)) }
     func openDock(_ state: SpatialDockState = .half) { open(.dock(state)) }
+
+    /// Opens Search over the current route (never a push, never a tab switch).
+    /// The panel is full body, so opening always lands focused; opening while
+    /// open refocuses the field instead of stacking a second layer (Search over
+    /// Search replaces).
+    func openSearch() {
+        searchFocusToken &+= 1
+        open(.search)
+    }
+
+    /// Closes only the search layer (a stale close can't dismiss a newer sheet).
+    func closeSearch() { close(.search) }
+
+    func toggleSearch() { isSearchOpen ? closeSearch() : openSearch() }
 
     /// Moves the dock between collapsed / half / expanded. Collapsing dismisses it.
     func setDock(_ state: SpatialDockState) {
@@ -291,6 +312,7 @@ final class SpatialNavigationCoordinator {
                 < abs(dockHeight(for: $1, container: container, contentHeight: contentHeight) - target)
         } ?? state
     }
+
 }
 
 // MARK: - Layout tokens
