@@ -81,13 +81,18 @@ final class SearchOverlayUITests: XCTestCase {
         XCTAssertFalse(homeTab.isSelected, "Home tab is selected after closing Search from Discover")
     }
 
-    /// Tapping the scrim dismisses to the origin, same as the dock.
-    func testScrimDismissesToOrigin() throws {
+    /// Full body, not a sheet: the panel has no handle, no scrim and no detents.
+    /// Back still dismisses it to the origin.
+    func testSearchPanelIsFullBody() throws {
         openSearchFromHome()
-        let scrim = app.descendants(matching: .any)["spatial.search.scrim"].firstMatch
-        XCTAssertTrue(scrim.waitForExistence(timeout: 5), "Search scrim missing")
-        scrim.tap()
-        assertBackAtHome("after tapping the scrim")
+        let field = app.textFields["spatial.search.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "Search field missing in the overlay")
+        XCTAssertFalse(app.descendants(matching: .any)["spatial.search.handle"].exists,
+                       "A full-body panel has no detent handle")
+        XCTAssertFalse(app.descendants(matching: .any)["spatial.search.scrim"].exists,
+                       "A full-body panel has no scrim to tap")
+        app.buttons["spatial.search.back"].tap()
+        assertBackAtHome("after Back from the full-body Search panel")
     }
 
     /// A result tap closes the panel first, then pushes the destination on the

@@ -489,7 +489,7 @@ final class SpatialSearchTests: XCTestCase {
         let spatial = SpatialNavigationCoordinator()
         spatial.openSearch()
         XCTAssertTrue(spatial.isSearchOpen)
-        XCTAssertEqual(spatial.searchState, .full, "Opening lands on full + focused")
+        XCTAssertEqual(spatial.activeSheet, .search, "Search is a single full-body layer, not a detent")
         XCTAssertFalse(spatial.isHome)
     }
 
@@ -502,10 +502,9 @@ final class SpatialSearchTests: XCTestCase {
         spatial.openProfile(.me)
         XCTAssertTrue(spatial.isProfileOpen)
         XCTAssertFalse(spatial.isSearchOpen)
-        spatial.openSearch(.peek)
+        spatial.openSearch()
         XCTAssertTrue(spatial.isSearchOpen)
         XCTAssertFalse(spatial.isProfileOpen)
-        XCTAssertEqual(spatial.searchState, .peek)
     }
 
     func testCloseSearchOnlyClosesSearch() {
@@ -529,40 +528,20 @@ final class SpatialSearchTests: XCTestCase {
         XCTAssertTrue(spatial.isSearchOpen)
     }
 
-    func testSetSearchDoesNotRefocus() {
-        let spatial = SpatialNavigationCoordinator()
-        spatial.openSearch()
-        let token = spatial.searchFocusToken
-        spatial.setSearch(.peek)
-        XCTAssertEqual(spatial.searchFocusToken, token, "Detent changes must not steal focus back")
-        XCTAssertEqual(spatial.searchState, .peek)
-    }
+    // MARK: Full-body geometry
 
-    // MARK: Detent math
-
-    func testSearchHeights() {
-        let c: CGFloat = 852
-        // Peek caps at 55 %.
-        XCTAssertEqual(SpatialNavigationCoordinator.searchHeight(for: .peek, container: c), 469)
-        XCTAssertEqual(SpatialNavigationCoordinator.searchHeight(for: .peek, container: c, contentHeight: 300), 300)
-        XCTAssertEqual(SpatialNavigationCoordinator.searchHeight(for: .peek, container: c, contentHeight: 900), 469)
-        // Full is 92 % or the space above the keyboard, whichever is smaller.
-        XCTAssertEqual(SpatialNavigationCoordinator.searchHeight(for: .full, container: c), 784)
-        XCTAssertEqual(SpatialNavigationCoordinator.searchHeight(for: .full, container: c, keyboardHeight: 350), 502)
-    }
-
-    func testSearchSettle() {
-        let c: CGFloat = 852
-        // Drag down from peek expands to full.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledSearch(from: .peek, translation: 200, predicted: 220, container: c), .full)
-        // Small drag down from peek stays peek.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledSearch(from: .peek, translation: 40, predicted: 50, container: c), .peek)
-        // Drag up from full shrinks to peek.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledSearch(from: .full, translation: -200, predicted: -220, container: c), .peek)
-        // Strong flick up from peek dismisses (nil = melts back into the island).
-        XCTAssertNil(SpatialNavigationCoordinator.settledSearch(from: .peek, translation: -120, predicted: -400, container: c))
-        // Small drag up from peek stays peek.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledSearch(from: .peek, translation: -30, predicted: -40, container: c), .peek)
+    func testSearchPanelGeometryIsFullBody() {
+        // The settled panel covers the whole screen: full width, full height,
+        // top edge at the top of the screen — not the 95 % / 92 % sheet.
+        let metrics = IslandBannerMetrics.resolve(safeAreaTop: 59, containerWidth: 402)
+        let rect = SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: 402,
+                                                      panelWidth: 402, panelHeight: 852, morph: 1)
+        XCTAssertEqual(rect, CGRect(x: 0, y: 0, width: 402, height: 852))
+        // And it still grows out of the island: at morph 0 it is the seed, not a panel.
+        let seed = SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: 402,
+                                                      panelWidth: 402, panelHeight: 852, morph: 0)
+        XCTAssertEqual(seed.height, 0)
+        XCTAssertEqual(seed.width, metrics.seedWidth, accuracy: 0.5)
     }
 
     // MARK: NavigationCoordinator integration

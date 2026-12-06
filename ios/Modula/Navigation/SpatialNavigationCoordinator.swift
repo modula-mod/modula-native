@@ -66,19 +66,13 @@ enum SpatialDockState: Int, CaseIterable, Comparable, Sendable {
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
-/// Search overlay detents. Peek = the idle surface (saved / recent / suggested);
-/// full = keyboard-first results. The panel never has a "minimised" state.
-enum SpatialSearchState: Int, CaseIterable, Comparable, Sendable {
-    case peek, full
-    static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
-}
-
 /// The one primary layer allowed over Home at a time.
 enum SpatialSheet: Hashable, Sendable {
     case sidebar
     case profile(SpatialProfileTarget)
     case dock(SpatialDockState)
-    case search(SpatialSearchState)
+    /// Search is a full-body panel (no detents): open or not, nothing in between.
+    case search
 
     enum Kind: Hashable, Sendable { case sidebar, profile, dock, search }
 
@@ -145,10 +139,6 @@ final class SpatialNavigationCoordinator {
         return .collapsed
     }
     var isDockOpen: Bool { dockState != .collapsed }
-    var searchState: SpatialSearchState {
-        if case .search(let state) = activeSheet { return state }
-        return .peek
-    }
     var isSearchOpen: Bool { activeSheet?.kind == .search }
     /// Bumped every time Search is (re-)opened so the panel refocuses its field
     /// even when it was already open (opening while open is a no-op plus focus).
@@ -168,16 +158,13 @@ final class SpatialNavigationCoordinator {
     func openDock(_ state: SpatialDockState = .half) { open(.dock(state)) }
 
     /// Opens Search over the current route (never a push, never a tab switch).
-    /// Opening always lands on full + focused; opening while open refocuses the
-    /// field instead of stacking a second layer (Search over Search replaces).
-    func openSearch(_ state: SpatialSearchState = .full) {
+    /// The panel is full body, so opening always lands focused; opening while
+    /// open refocuses the field instead of stacking a second layer (Search over
+    /// Search replaces).
+    func openSearch() {
         searchFocusToken &+= 1
-        open(.search(state))
+        open(.search)
     }
-
-    /// Moves the search panel between peek / full without refocusing the field
-    /// (detent changes from the keyboard or the handle must not steal focus back).
-    func setSearch(_ state: SpatialSearchState) { open(.search(state)) }
 
     /// Closes only the search layer (a stale close can't dismiss a newer sheet).
     func closeSearch() { close(.search) }
@@ -326,48 +313,6 @@ final class SpatialNavigationCoordinator {
         } ?? state
     }
 
-    /// Search heights for a container height: peek is the measured idle content
-    /// (header + chips + idle sections + handle), capped at ~55 %; full is 92 %
-    /// or the space above the keyboard, whichever is smaller. Unknown content
-    /// (`nil`) keeps the 55 % fallback.
-    nonisolated static func searchHeight(
-        for state: SpatialSearchState,
-        container: CGFloat,
-        contentHeight: CGFloat? = nil,
-        keyboardHeight: CGFloat = 0
-    ) -> CGFloat {
-        switch state {
-        case .peek:
-            guard let contentHeight else { return (container * 0.55).rounded() }
-            return min(contentHeight, (container * 0.55).rounded())
-        case .full:
-            return min((container * 0.92).rounded(), max(container - keyboardHeight, 0))
-        }
-    }
-
-    /// Picks the search detent when a handle drag ends, or `nil` to dismiss
-    /// (dragged up past the peek detent, back into the island). `translation` /
-    /// `predicted` are the gesture's height values (positive = down, the panel
-    /// grows — the mirror of the dock, which grows upward).
-    nonisolated static func settledSearch(
-        from state: SpatialSearchState,
-        translation: CGFloat,
-        predicted: CGFloat,
-        container: CGFloat,
-        contentHeight: CGFloat? = nil,
-        keyboardHeight: CGFloat = 0
-    ) -> SpatialSearchState? {
-        let start = searchHeight(for: state, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight)
-        let current = start + translation
-        let projected = start + predicted
-        let target = abs(projected - current) > container * 0.18 ? projected : current
-        let peekHeight = searchHeight(for: .peek, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight)
-        if target < peekHeight * 0.5 { return nil }
-        return SpatialSearchState.allCases.min {
-            abs(searchHeight(for: $0, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight) - target)
-                < abs(searchHeight(for: $1, container: container, contentHeight: contentHeight, keyboardHeight: keyboardHeight) - target)
-        } ?? state
-    }
 }
 
 // MARK: - Layout tokens

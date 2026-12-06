@@ -903,11 +903,10 @@ private struct IslandToastMorph: View, @MainActor Animatable {
 /// Geometry shared by the search panel and its island morph, so the real panel
 /// and the entrance silhouette always agree on the same rect.
 enum SearchIslandMorphGeometry {
-    /// The panel's shape: square top edge against the status bar, rounded bottom
-    /// corners — the mirror of the dock (rounded top, square bottom).
-    static func panelShape(cornerRadius: CGFloat = SpatialSheetMetrics.cornerRadius) -> UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: cornerRadius,
-                               bottomTrailingRadius: cornerRadius, topTrailingRadius: 0, style: .continuous)
+    /// The panel's shape: full body means square corners everywhere — the panel
+    /// meets the screen edges, so there is nothing to round.
+    static func panelShape() -> Rectangle {
+        Rectangle()
     }
 
     /// The island seed rect (position only — the island itself is never painted;
@@ -918,9 +917,10 @@ enum SearchIslandMorphGeometry {
     }
 
     /// The panel body while morphing: 0 = nothing (invisible), 1 = the settled
-    /// panel, its top edge 8 pt below the island. Height stretches down from the
-    /// island (0→0.7), width widens to the panel (0.2→1) — a curtain dropping
-    /// from the island, not a toast growing out of it.
+    /// panel. Height stretches down from the island (0→0.7), width widens to the
+    /// panel (0.2→1) — a curtain dropping from the island. The top edge rises
+    /// from the island to the top of the screen as it settles, so at rest the
+    /// panel is full body: it covers the whole screen, status bar included.
     static func bodyRect(
         metrics: IslandBannerMetrics,
         containerWidth: CGFloat,
@@ -934,7 +934,7 @@ enum SearchIslandMorphGeometry {
         let widen = smoothstepToast(0.2, 1, m)
         let w = island.width + (panelWidth - island.width) * widen
         let h = panelHeight * stretch
-        let top = island.maxY + 8 * m
+        let top = island.maxY * (1 - widen)
         return CGRect(x: (containerWidth - w) / 2, y: top, width: w, height: h)
     }
 

@@ -15,9 +15,6 @@ struct SearchScreen: View {
     /// Overlay mode only: the panel's close/open-destination context, handed in
     /// by the layer that constructs this screen (nil in the pushed screen).
     var overlay: SearchOverlayContext? = nil
-    /// Overlay mode only: the panel reports its peek content height to the layer
-    /// (header + chips + scroll content) so the peek detent hugs the idle surface.
-    var onPeekContentHeight: ((CGFloat) -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @State private var query: String
     @State private var chromeScope: ChromeScope
@@ -29,13 +26,8 @@ struct SearchScreen: View {
     @State private var recentPeople: [SearchRecentPerson] = SearchRecentPeople.load()
     @Namespace private var scopeNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Overlay mode: the panel header's field. Focused on open; the layer
-    /// settles peek/full from the keyboard, not from focus.
+    /// Overlay mode: the panel header's field. Focused on open.
     @FocusState private var fieldFocused: Bool
-    /// Overlay mode: measured heights for the peek detent (header + chips, then
-    /// scroll content — the dock's measured-half pattern).
-    @State private var chromeHeight: CGFloat?
-    @State private var scrollContentHeight: CGFloat?
 
     private enum ChromeScope: Hashable, CaseIterable {
         case all, people, posts, modules, moliboos, topics
@@ -70,12 +62,10 @@ struct SearchScreen: View {
     }
 
     init(route: SearchRoute, presentation: SearchPresentation = .pushed,
-         overlay: SearchOverlayContext? = nil,
-         onPeekContentHeight: ((CGFloat) -> Void)? = nil) {
+         overlay: SearchOverlayContext? = nil) {
         self.route = route
         self.presentation = presentation
         self.overlay = overlay
-        self.onPeekContentHeight = onPeekContentHeight
         switch route {
         case .root(let query):
             _query = State(initialValue: query ?? "")
@@ -87,14 +77,6 @@ struct SearchScreen: View {
     }
 
     private var isOverlay: Bool { presentation == .overlay }
-
-    /// Peek content height (overlay only): header + chips + scroll content.
-    /// Reported to the layer whenever a measurement lands; the layer caps it
-    /// at ~55 % of the container.
-    private var peekContentHeight: CGFloat? {
-        guard let chromeHeight, let scrollContentHeight else { return nil }
-        return chromeHeight + scrollContentHeight
-    }
 
     var body: some View {
         if isOverlay {
@@ -118,10 +100,6 @@ struct SearchScreen: View {
                         .padding(.top, 10)
                         .padding(.bottom, 8)
                 }
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                    guard height > 0, abs((chromeHeight ?? -1) - height) > 0.5 else { return }
-                    chromeHeight = height
-                }
                 scrollContent(includeScopeChips: false)
             }
             .onAppear { fieldFocused = true }
@@ -129,9 +107,6 @@ struct SearchScreen: View {
                 // A second entry while open refocuses the field (Search over
                 // Search replaces, never stacks).
                 fieldFocused = true
-            }
-            .onChange(of: peekContentHeight) { _, total in
-                if let total { onPeekContentHeight?(total) }
             }
         } else {
             scrollContent(includeScopeChips: true)
@@ -198,12 +173,6 @@ struct SearchScreen: View {
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 28)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                // Overlay only: the dock's measured-content pattern — a ScrollView's
-                // content measures its own height, not the frame the panel gives it.
-                guard isOverlay, height > 0, abs((scrollContentHeight ?? -1) - height) > 0.5 else { return }
-                scrollContentHeight = height
-            }
         }
         // Enhancements-50: dragging results tucks the keyboard away; a tick confirms a submitted search.
         .scrollDismissesKeyboard(.immediately)
