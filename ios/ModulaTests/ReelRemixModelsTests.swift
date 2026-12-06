@@ -136,6 +136,7 @@ final class ReelRemixModelsTests: XCTestCase {
         XCTAssertEqual(draft.template?.slotCount, 3)
     }
 
+    @MainActor
     func testRecordWatchBucketsQuartilesAndCompletions() {
         let store = ReelRetentionStore()
         let reelID = "retention-test-\(UUID().uuidString)"
