@@ -849,11 +849,18 @@ struct ImmersivePostCard: View {
             }
             .onEnded { value in
                 var velocity = CGSize.zero
-                if case .second(true, let drag?) = value { velocity = drag.velocity }
+                var releasePoint: CGPoint?
+                if case .second(true, let drag?) = value { velocity = drag.velocity; releasePoint = drag.location }
                 let flung = velocity.height < -650
                 let target = hoveredReaction ?? (flung ? nearestReaction() : nil)
                 if let target {
                     if target == "+" { openGrid() } else { apply(.custom(target), fling: flung) }
+                } else if scrubEndedAwayFromPicker(at: releasePoint ?? fingerPoint) {
+                    // Scrubbed away and released with nothing picked: close the
+                    // picker instead of leaving it open with the feed scroll
+                    // lock latched. apply() and openGrid() already close the
+                    // picker on the target path, so only this path changes.
+                    closePicker()
                 }
                 hoveredReaction = nil
                 fingerPoint = nil
@@ -885,6 +892,17 @@ struct ImmersivePostCard: View {
                 .font(.system(size: onMedia ? 10 : 12, weight: .semibold, design: font).monospacedDigit())
                 .foregroundStyle(onMedia ? .white.opacity(0.9) : .secondary)
         }
+    }
+
+    /// True when the scrub finger ended away from every picker affordance --
+    /// off the heart and off the reaction band -- so releasing with no target
+    /// is a cancel, not an open-then-tap. A nil point (no drag observed) means
+    /// a bare long-press-and-release, which keeps the picker open for a tap.
+    private func scrubEndedAwayFromPicker(at point: CGPoint?) -> Bool {
+        guard let point else { return false }
+        if heartFrame.insetBy(dx: -8, dy: -8).contains(point) { return false }
+        if reactionBand?.contains(point) ?? false { return false }
+        return true
     }
 
     /// Band around the bar where the finger magnifies emoji; outside it, releasing cancels.
@@ -989,19 +1007,34 @@ struct ImmersivePostCard: View {
     @ViewBuilder
     private var pickerLayer: some View {
         if showsReactions {
-            GeometryReader { geo in
-                ZStack {
+            ZStack {
+                // Full-screen tap-outside scrim (same pattern as the text-card
+                // picker in PostComponents): the old card-sized scrim left no
+                // way out once the feed scroll lock latched -- a tap anywhere
+                // outside the card could not reach it, and with scrolling
+                // disabled the row could never scroll off-screen to unmount
+                // and reset. The bar stays above the scrim, so picks still land.
+                GeometryReader { geo in
+                    let origin = geo.frame(in: .global).origin
+                    let screenSize = UIScreen.main.bounds.size
                     Color.black.opacity(0.001)
                         .contentShape(Rectangle())
                         .onTapGesture { closePicker() }
-                    // Round 62: anchored to the heart (directly above it, aligned to it) and clamped
-                    // to the card's edges, instead of floating over the middle of the post.
-                    let barCenter = ImmersiveReactionPlacement.center(heart: heartFrame, barSize: barSize, container: geo.size)
-                    reactionBar
-                        .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
-                        .position(barCenter)
-                        // Grows out of the heart.
-                        .transition(calm ? .opacity : .scale(scale: 0.12, anchor: heartAnchor(barCenter: barCenter)).combined(with: .opacity))
+                        .accessibilityHidden(true)
+                        .frame(width: screenSize.width, height: screenSize.height)
+                        .offset(x: -origin.x, y: -origin.y)
+                }
+                GeometryReader { geo in
+                    ZStack {
+                        // Round 62: anchored to the heart (directly above it, aligned to it) and clamped
+                        // to the card's edges, instead of floating over the middle of the post.
+                        let barCenter = ImmersiveReactionPlacement.center(heart: heartFrame, barSize: barSize, container: geo.size)
+                        reactionBar
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
+                            .position(barCenter)
+                            // Grows out of the heart.
+                            .transition(calm ? .opacity : .scale(scale: 0.12, anchor: heartAnchor(barCenter: barCenter)).combined(with: .opacity))
+                    }
                 }
             }
             .transition(.opacity)
