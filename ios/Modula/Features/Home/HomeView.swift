@@ -38,6 +38,11 @@ struct HomeView: View {
     @State private var commentsBubble: SocialPost?
     @State private var lastCommentsPost: SocialPost?
     @State private var bubbleExpiry: Task<Void, Never>?
+    /// True while a comments-sheet dismiss is still animating: presenting
+    /// again in that window stacks a second sheet, so openComments ignores
+    /// calls until the dismiss completes. Covers reopenComments, which calls
+    /// openComments.
+    @State private var commentsDismissing = false
     @State private var feedFilter: HomeFeedFilter = HomeFeedFilter(rawValue: UserDefaults.standard.string(forKey: "home.feedFilter.default") ?? "") ?? .all
     @AppStorage("home.feedFilter.default") private var defaultFeedFilterRaw = HomeFeedFilter.all.rawValue
     @State private var editingQuickActions = false
@@ -1291,6 +1296,7 @@ struct HomeView: View {
     // MARK: Comments bubble
 
     private func openComments(_ post: SocialPost) {
+        guard !commentsDismissing else { return }
         bubbleExpiry?.cancel()
         withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { commentsBubble = nil }
         lastCommentsPost = post
@@ -1304,6 +1310,13 @@ struct HomeView: View {
     }
 
     private func collapseCommentsToBubble() {
+        // The sheet dismiss animation (~0.4s) is still in flight when
+        // onDismiss fires: ignore re-present attempts until it completes.
+        commentsDismissing = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            commentsDismissing = false
+        }
         guard let post = lastCommentsPost else { return }
         lastCommentsPost = nil
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.45, dampingFraction: 0.7)) {
