@@ -1,10 +1,16 @@
 import SwiftUI
 
-// Feeds home (design section 4): My Feeds, in pin order. Discover New
-// Feeds is NOT here yet: it needs server phase 4 (GET /v1/feeds/discover),
-// which does not exist in phase 1. Do not fake it with a static list.
+// Feeds home (design section 4): My Feeds, in pin order, plus the Feed
+// Builder entry. Featured (server phase 2, `GET /v1/feeds/featured`) and
+// Discover New Feeds (server phase 4, `GET /v1/feeds/discover`) do not
+// exist on the server yet — their sections hide themselves until the
+// endpoints answer, instead of faking a static list.
+// Tapping a row selects the feed in Home (SPEC §7: Home IS the feed); the
+// info button opens the feed detail (share / follow / edit).
 struct FeedsScreen: View {
     @Environment(AppEnvironment.self) private var app
+    @State private var showingBuilder = false
+    @State private var discoverQuery = ""
 
     var body: some View {
         ScrollView {
@@ -34,6 +40,8 @@ struct FeedsScreen: View {
                     myFeedsSection
                 }
                 starterPacksSection
+                featuredSection
+                discoverSection
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 24)
@@ -41,8 +49,34 @@ struct FeedsScreen: View {
         .modulaCanvas()
         .modulaSoftScrollEdge()
         .navigationTitle("Feeds")
-        .task { await app.feeds.loadMyFeedsIfNeeded() }
-        .refreshable { await app.feeds.refreshMyFeeds() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    guardSignedIn {
+                        showingBuilder = true
+                        HapticEngine.shared.play(.navigation)
+                    }
+                } label: {
+                    Label("New feed", systemImage: "plus")
+                }
+                .accessibilityIdentifier("feeds.new")
+            }
+        }
+        .task {
+            await app.feeds.loadMyFeedsIfNeeded()
+            await app.feeds.loadFeaturedIfNeeded()
+            await app.feeds.loadDiscoverIfNeeded()
+        }
+        .refreshable {
+            await app.feeds.refreshMyFeeds()
+            await app.feeds.refreshDiscover()
+        }
+        .sheet(isPresented: $showingBuilder) {
+            FeedBuilderView { created in
+                app.navigation.push(.feeds(.feed(created.id)))
+            }
+            .modulaSheetStyle()
+        }
         .overlay(alignment: .bottom) {
             if let message = app.feeds.actionError {
                 ModulaErrorBanner(message: message, identifier: "feeds.banner") {
@@ -51,6 +85,15 @@ struct FeedsScreen: View {
             }
         }
         .accessibilityIdentifier("feeds.list")
+    }
+
+    private func guardSignedIn(_ action: () -> Void) {
+        if app.auth.isSignedIn {
+            action()
+        } else {
+            app.navigation.requestAuthentication(returningTo: .feeds(.list))
+            HapticEngine.shared.play(.navigation)
+        }
     }
 
     private var header: some View {
@@ -114,6 +157,65 @@ struct FeedsScreen: View {
             .accessibilityIdentifier("feeds.starter-packs")
         }
     }
+
+    /// Popular With Friends (server phase 2). Hidden until the endpoint
+    /// exists — a 404 marks the section unavailable, never an error.
+    @ViewBuilder
+    private var featuredSection: some View {
+        if !app.feeds.featuredUnavailable, !app.feeds.featuredFeeds.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                ModulaSectionHeader(title: "Featured feeds", style: .compact)
+                Text("Popular with friends and the community.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                ForEach(app.feeds.featuredFeeds) { feed in
+                    FeedRow(feed: feed)
+                }
+            }
+        }
+    }
+
+    /// Discover New Feeds (server phase 4): community-built feeds, search
+    /// and pin any feed. Hidden until the endpoint exists — a 404 marks
+    /// the section unavailable, never an error, and never a static list.
+    @ViewBuilder
+    private var discoverSection: some View {
+        if !app.feeds.discoverUnavailable {
+            VStack(alignment: .leading, spacing: 10) {
+                ModulaSectionHeader(title: "Discover New Feeds", style: .compact)
+                Text("Choose your own timeline! Feeds built by the community help you find content you love.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                TextField("Search feeds", text: $discoverQuery)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit {
+                        Task { await app.feeds.refreshDiscover(query: discoverQuery) }
+                    }
+                    .padding(12)
+                    .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+                    .accessibilityIdentifier("feeds.discover.search")
+                switch app.feeds.discoverState {
+                case .loading where app.feeds.discoverFeeds.isEmpty:
+                    ProgressView()
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 12)
+                case .failed(let message) where app.feeds.discoverFeeds.isEmpty:
+                    ModulaErrorState(message: message) {
+                        Task { await app.feeds.refreshDiscover(query: discoverQuery) }
+                    }
+                case _ where app.feeds.discoverFeeds.isEmpty:
+                    Text("No community feeds to discover yet.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                default:
+                    ForEach(app.feeds.discoverFeeds) { feed in
+                        FeedRow(feed: feed)
+                    }
+                }
+            }
+        }
+    }
 }
 
 // One My Feeds row: icon, title, description, like count, pin and like
@@ -163,12 +265,31 @@ struct FeedRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel("\(feed.title). \(feed.description)")
             .accessibilityIdentifier("feeds.row.\(feed.id)")
+            detailButton
             likeButton
             pinButton
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 12)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+    }
+
+    /// Feed detail (share / follow / edit) — the row itself selects the
+    /// feed in Home, so detail is a separate, explicit target.
+    private var detailButton: some View {
+        Button {
+            app.navigation.push(.feeds(.feed(feed.id)))
+            HapticEngine.shared.play(.navigation)
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("About \(feed.title)")
+        .accessibilityIdentifier("feeds.row.\(feed.id).detail")
     }
 
     private var likeButton: some View {

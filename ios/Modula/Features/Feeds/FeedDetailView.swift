@@ -3,12 +3,23 @@ import SwiftUI
 // One feed timeline (design section 4). Items reuse the cards that exist:
 // PostCard for posts, the Discover rows for topics, modules, people and
 // media, the Reels viewer for video. No new card types in phase 1.
+// The rows live in FeedItemsTimeline so Home's feed slot renders the
+// same rows; this view owns the header (like/pin/follow/share/edit).
 struct FeedDetailView: View {
     @Environment(AppEnvironment.self) private var app
     let feedID: String
 
-    private var feed: ModulaFeed? { app.feeds.feed(id: feedID) }
+    @State private var showingBuilder = false
+    @State private var showingDeleteConfirm = false
+
     private var state: FeedDetailState { app.feeds.detailState(for: feedID) }
+    private var feed: ModulaFeed? { app.feeds.feed(id: feedID) }
+    /// The owner is the account that created the feed. Edit/delete are
+    /// owner-only and fail closed when the owner is unknown.
+    private var isOwner: Bool {
+        guard let feed, let owner = feed.ownerAccountId, let account = app.auth.account?.accountId else { return false }
+        return owner == account
+    }
 
     var body: some View {
         ScrollView {
@@ -56,6 +67,7 @@ struct FeedDetailView: View {
         .navigationTitle(feed?.title ?? "Feed")
         .task {
             await app.feeds.loadMyFeedsIfNeeded()
+            await app.feeds.loadFeedDetailIfNeeded(feedID)
             await app.feeds.loadFeedIfNeeded(feedID)
         }
         .refreshable {
@@ -68,6 +80,29 @@ struct FeedDetailView: View {
                     app.feeds.clearActionError()
                 }
             }
+        }
+        .sheet(isPresented: $showingBuilder) {
+            if let feed {
+                FeedBuilderView(feed: feed)
+                    .modulaSheetStyle()
+            }
+        }
+        .confirmationDialog(
+            "Delete this feed?",
+            isPresented: $showingDeleteConfirm,
+            titleVisibility: .visible,
+            presenting: feed
+        ) { feed in
+            Button("Delete feed", role: .destructive) {
+                Task {
+                    if await app.feeds.deleteFeed(feed) {
+                        app.navigation.close()
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("People following this feed will no longer see it. This cannot be undone.")
         }
         .accessibilityIdentifier("feeds.detail.\(feedID)")
     }
@@ -103,8 +138,103 @@ struct FeedDetailView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if let followerLabel = feed.followerCountLabel {
+                Text(followerLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            actionsRow(feed)
         }
         .padding(.top, 8)
+    }
+
+    /// Follow (custom feeds, non-owners), share (link + QR + preview via
+    /// the universal share sheet), edit/delete (owners). Built-ins cannot
+    /// be followed or edited — the server rejects both, and the buttons
+    /// never appear for them.
+    private func actionsRow(_ feed: ModulaFeed) -> some View {
+        HStack(spacing: 8) {
+            if feed.isCustom, !isOwner {
+                followButton(feed)
+            }
+            shareButton(feed)
+            if isOwner {
+                editButton
+                deleteButton
+            }
+        }
+    }
+
+    private func followButton(_ feed: ModulaFeed) -> some View {
+        Button {
+            guardSignedIn {
+                Task { await app.feeds.toggleFollow(feed) }
+                HapticEngine.shared.play(.selection)
+            }
+        } label: {
+            Label(feed.followed ? "Following" : "Follow", systemImage: feed.followed ? "checkmark" : "plus")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(feed.followed ? Color.primary : Color.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .disabled(app.feeds.followBusyID == feed.id)
+        .background(feed.followed ? Color.secondary.opacity(0.12) : app.appearance.liveAccent, in: Capsule())
+        .accessibilityLabel(feed.followed ? "Unfollow \(feed.title)" : "Follow \(feed.title)")
+        .accessibilityIdentifier("feeds.detail.\(feed.id).follow")
+    }
+
+    private func shareButton(_ feed: ModulaFeed) -> some View {
+        Button {
+            // The universal share sheet: copy link, system share, QR code
+            // and a preview — the shared link opens this feed, and
+            // following it from the link is the P3 done-looks-like step.
+            app.navigation.presented = .universalShare(.link(url: ModulaShareLink.feed(feed.id), title: feed.title))
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Label("Share", systemImage: "square.and.arrow.up")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Share \(feed.title)")
+        .accessibilityIdentifier("feeds.detail.\(feed.id).share")
+    }
+
+    private var editButton: some View {
+        Button {
+            showingBuilder = true
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Label("Edit", systemImage: "pencil")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Edit this feed")
+        .accessibilityIdentifier("feeds.detail.\(feedID).edit")
+    }
+
+    private var deleteButton: some View {
+        Button(role: .destructive) {
+            showingDeleteConfirm = true
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Label("Delete", systemImage: "trash")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.red)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .accessibilityLabel("Delete this feed")
+        .accessibilityIdentifier("feeds.detail.\(feedID).delete")
     }
 
     private func likeButton(_ feed: ModulaFeed) -> some View {

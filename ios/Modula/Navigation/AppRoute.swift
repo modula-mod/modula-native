@@ -328,6 +328,7 @@ enum DraftsRoute: Hashable { case root, posts, inMail, stories }
 enum FeedsRoute: Hashable { case list, feed(String) }
 
 enum StarterPackRoute: Hashable { case list, detail(String), create }
+enum AudioRoomsRoute: Hashable { case list, room(String) }
 
 enum AppRoute: Hashable {
     case boot
@@ -336,7 +337,8 @@ enum AppRoute: Hashable {
     /// `modules`, `video`, `discover`, `week-summary`, …) — the segments
     /// ARE the feeds, so the route carries a feed id, not a mode. The three
     /// Home modes are feeds whose ids are the `HomeMode` raw values, so old
-    /// deep links (`/home/for-you`) keep working unchanged.
+    /// deep links (`/home/for-you`) keep working unchanged. A custom feed
+    /// travels as its UUID.
     case home(String)
     case discover(DiscoverRoute)
     case search(SearchRoute)
@@ -368,13 +370,14 @@ enum AppRoute: Hashable {
     case feeds(FeedsRoute)
     /// P11 Starter Packs (FEATURES.md §12): list, one pack, create.
     case starterPack(StarterPackRoute)
+    /// Live audio rooms (P5): list / one room.
+    case audioRooms(AudioRoomsRoute)
 
     var tab: AppTab? {
         switch self {
         case .home: .home
         case .discover, .search: .discover
-        case .feeds: .discover
-        case .starterPack: .discover
+        case .feeds, .audioRooms, .starterPack: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
         case .profile, .me, .saved, .collections, .drafts, .creatorStudio: .profile
@@ -478,6 +481,10 @@ enum RouteParser {
             if p.count == 1 { return .starterPack(.list) }
             if p[1] == "create" { return .starterPack(.create) }
             return validID(p[1]) ? .starterPack(.detail(p[1])) : nil
+        case "audio-rooms":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .audioRooms(.list) }
+            return validID(p[1]) ? .audioRooms(.room(p[1])) : nil
         case "saved":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .saved(.root) }
@@ -738,6 +745,8 @@ enum RouteSerializer {
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
         case .starterPack(let route):
             switch route { case .list: "/starter-packs"; case .create: "/starter-packs/create"; case .detail(let id): "/starter-packs/\(id)" }
+        case .audioRooms(let route):
+            switch route { case .list: "/audio-rooms"; case .room(let id): "/audio-rooms/\(id)" }
         case .drafts(let route):
             switch route {
             case .root: "/drafts"

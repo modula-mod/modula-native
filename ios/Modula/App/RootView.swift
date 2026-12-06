@@ -510,6 +510,8 @@ struct RouteView: View {
             StarterPackCreateView { pack in
                 app.navigation.push(.starterPack(.detail(pack.id)))
             }
+        case .audioRooms(let route):
+            AudioRoomsRouteView(route: route)
         case .community(let route):
             CommunityRootView(route: route)
         }
