@@ -300,6 +300,10 @@ struct SpatialSurfaceContainer<Content: View>: View {
 struct SpatialSheetBackground<S: Shape>: View {
     let shape: S
     var opaque: Bool
+    /// Canvas tint over the glass. The Modules dock passes a lighter tint so the
+    /// home shows through the blur like the bottom bar; the profile sheet keeps
+    /// the default.
+    var canvasOpacity: CGFloat = 0.94
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
 
@@ -309,7 +313,7 @@ struct SpatialSheetBackground<S: Shape>: View {
             if opaque {
                 shape.fill(canvas)
             } else {
-                shape.fill(canvas.opacity(0.94)).modulaGlass(in: shape, interactive: false)
+                shape.fill(canvas.opacity(canvasOpacity)).modulaGlass(in: shape, interactive: false)
             }
         }
         .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
@@ -330,6 +334,11 @@ private struct SpatialDockLayer: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
+    /// Quick Access (U1, Q6): on regular width the dock caps at 600 pt and
+    /// centres, instead of stretching full-width like a phone sheet. The
+    /// scrim stays full-width; the ZStack's bottom alignment centres the
+    /// capped panel horizontally.
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @GestureState(resetTransaction: Transaction(animation: SpatialSheetMetrics.settleSpring))
     private var drag: CGFloat = 0
     /// Last open detent, kept while the dock animates closed.
@@ -390,8 +399,8 @@ private struct SpatialDockLayer: View {
                         .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
                 }
                 .frame(height: max(height, 1), alignment: .top)
-                .frame(maxWidth: .infinity)
-                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
+                .frame(maxWidth: horizontalSizeClass == .regular ? 600 : .infinity)
+                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency, canvasOpacity: 0.5) }
                 .clipShape(shape)
                 .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, y: -4)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom))

@@ -25,8 +25,25 @@ struct ReelsRouteView: View {
             }
             #endif
             await app.reels.loadIfNeeded()
+            // Deep link to one reel: make sure it is actually in the feed.
+            // GET /v1/reels/:id 404s while the server flag is off, so
+            // ensureDetail falls back to the list instead of failing.
+            if case .reel(let id) = route {
+                _ = await app.reels.ensureDetail(id: id)
+            }
         }
     }
+}
+
+/// P7: which reel is being Duetted / Stitched / Remixed, and with what.
+/// Shared between the feed (template picker) and the page (quick menu) so the
+/// editor always opens for the reel on screen.
+struct ReelRemixTarget: Identifiable {
+    let reel: Reel
+    let kind: ReelRemixKind
+    let template: ReelTemplate?
+
+    var id: String { reel.id + "|" + kind.rawValue + "|" + (template?.id ?? "") }
 }
 
 struct ReelFeedView: View {
@@ -46,6 +63,13 @@ struct ReelFeedView: View {
     @State private var feedTab: ReelFeedTab = .forYou
     @State private var showsLive = false
     @State private var showsLiveNow = false
+    /// P7: templates picker + remix drafts hub, from the Create menu.
+    @State private var showsTemplates = false
+    @State private var showsDrafts = false
+    /// P7: the reel being Duetted / Stitched / Remixed, with its template.
+    @State private var remixTarget: ReelRemixTarget?
+    /// P7: template picked while the picker sheet is still up; applied when it closes.
+    @State private var pendingTemplatePick: ReelRemixTarget?
 
     var body: some View {
         Group {
@@ -133,6 +157,14 @@ struct ReelFeedView: View {
                             app.navigation.composeOrigin = .reels
                             app.navigation.open(.compose(.video))
                         }
+                        Button("Reel templates", systemImage: "square.grid.3x3") {
+                            HapticEngine.shared.play(.navigation)
+                            showsTemplates = true
+                        }
+                        Button("Remix drafts", systemImage: "tray") {
+                            HapticEngine.shared.play(.navigation)
+                            showsDrafts = true
+                        }
                         if LiveFeatureFlags.isEnabled {
                             Button("Go Live", systemImage: "dot.radiowaves.left.and.right") {
                                 HapticEngine.shared.play(.navigation)
@@ -194,6 +226,24 @@ struct ReelFeedView: View {
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
         .sheet(isPresented: $showsLiveNow) { LiveNowView() }
+        .sheet(isPresented: $showsTemplates) {
+            ReelTemplatePickerView(selected: nil, kind: nil) { template in
+                guard let template, let reel = current else { return }
+                pendingTemplatePick = ReelRemixTarget(reel: reel, kind: template.kind, template: template)
+            }
+        }
+        .sheet(isPresented: $showsDrafts) {
+            ReelRemixDraftsView()
+        }
+        .sheet(item: $remixTarget) { target in
+            ReelRemixEditorView(source: target.reel, kind: target.kind, template: target.template)
+        }
+        .onChange(of: showsTemplates) { _, shown in
+            if !shown, let pick = pendingTemplatePick {
+                pendingTemplatePick = nil
+                remixTarget = pick
+            }
+        }
         .fullScreenCover(item: $expandedVideo) { attachment in
             AttachmentViewerRouter(attachment: attachment, onDismiss: { expandedVideo = nil })
         }
@@ -243,6 +293,7 @@ struct ReelFeedView: View {
                         coordinator: videoCoordinator,
                         reduceMotion: reduceMotion,
                         controlsTopInset: topBarBottom,
+                        remixTarget: $remixTarget,
                         onComment: {
                             guard reel.postID != nil else { return }
                             showsComments = true
@@ -314,12 +365,19 @@ struct ReelPageView: View {
     var coordinator: FeedVideoCoordinator
     var reduceMotion: Bool
     var controlsTopInset: CGFloat = 0
+    var remixTarget: Binding<ReelRemixTarget?>
     var onComment: () -> Void
     var onExpand: () -> Void
     var onFinished: () -> Void = {}
     @Environment(AppEnvironment.self) private var app
     @AppStorage("reels.autoScroll") private var autoScroll = false
     @AppStorage("reels.playbackRate") private var savedRate = 1.0
+    /// P7: add-to-series sheet, own-reel insights sheet, series hub sheet.
+    @State private var seriesReel: Reel?
+    @State private var insightsReel: Reel?
+    @State private var seriesDetail: ReelSeries?
+    /// P7: retention — when this page became the active one.
+    @State private var watchStart: Date?
     @State private var heartBurst = 0
     @State private var heartPoint: CGPoint? = nil
     /// Global frame of the Like button while the reaction strip is open.
@@ -401,9 +459,34 @@ struct ReelPageView: View {
             }
             if !clearDisplay, !holdPaused {
                 HStack(alignment: .bottom, spacing: 0) {
-                    ReelCaptionBlock(reel: reel, showsCaption: captionsOn, isPlaying: playback.state == .playing && isActive)
-                        .padding(.leading, 14)
-                        .padding(.bottom, 56)
+                    VStack(alignment: .leading, spacing: 8) {
+                        // P7: Series chip — "Series name · Part 2 of 5", opens the hub.
+                        if let series = ReelSeriesStore.shared.series(containing: reel.id),
+                           let episode = series.episodeNumber(of: reel.id) {
+                            Button {
+                                HapticEngine.shared.play(.navigation)
+                                seriesDetail = series
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "rectangle.stack.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text("\(series.title) · Part \(episode) of \(series.episodeCount)")
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .frame(height: 30)
+                                .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.3))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(series.title), part \(episode) of \(series.episodeCount)")
+                            .accessibilityIdentifier("reels.series.chip")
+                        }
+                        ReelCaptionBlock(reel: reel, showsCaption: captionsOn, isPlaying: playback.state == .playing && isActive)
+                    }
+                    .padding(.leading, 14)
+                    .padding(.bottom, 56)
                     Spacer(minLength: 8)
                     ReelTikTokRail(
                         reel: reel,
@@ -528,9 +611,17 @@ struct ReelPageView: View {
                         PostSharing.presentSystemSheet(items: items)
                     },
                     onRemix: {
-                        HapticEngine.shared.play(.warning)
-                        app.navigation.flash("Remix and Duet aren't available yet", symbol: "rectangle.split.2x1")
+                        HapticEngine.shared.play(.navigation)
+                        remixTarget.wrappedValue = ReelRemixTarget(reel: reel, kind: .duet, template: nil)
                     },
+                    onAddToSeries: {
+                        HapticEngine.shared.play(.navigation)
+                        seriesReel = reel
+                    },
+                    onInsights: reel.creator.id == app.profile.ownProfile?.id ? {
+                        HapticEngine.shared.play(.navigation)
+                        insightsReel = reel
+                    } : nil,
                     onSleepTimer: { minutes in
                         ReelSleepTimer.shared.set(minutes: minutes)
                         app.navigation.flash(minutes == 0 ? "Sleep timer off" : "Reels pause in \(minutes) min", symbol: "moon.zzz")
@@ -575,8 +666,35 @@ struct ReelPageView: View {
                     .padding(.bottom, 30)
             }
         }
-        .onChange(of: isActive) { _, active in if !active { reactionAnchor = nil } }
+        .onChange(of: isActive) { _, active in
+            if !active {
+                reactionAnchor = nil
+                finishWatch()
+            } else {
+                // P7 retention: a view starts when the page becomes active.
+                watchStart = Date()
+                ReelRetentionStore.shared.recordStart(reelID: reel.id)
+            }
+        }
+        .onDisappear { finishWatch() }
+        .sheet(item: $seriesReel) { target in
+            ReelAddToSeriesSheet(reel: target)
+        }
+        .sheet(item: $insightsReel) { target in
+            ReelInsightsView(reel: target)
+        }
+        .sheet(item: $seriesDetail) { series in
+            ReelSeriesDetailView(series: series) { reelID in
+                app.reels.activate(reelID)
+            }
+        }
         .onAppear {
+            // P7 retention: the first page is already active on appear, so the
+            // isActive change never fires for it — start its watch session here.
+            if isActive, watchStart == nil {
+                watchStart = Date()
+                ReelRetentionStore.shared.recordStart(reelID: reel.id)
+            }
             // Speed chosen in the quick menu sticks across reels and launches.
             if abs(Double(playback.rate) - savedRate) > 0.01 { playback.setRate(Float(savedRate)) }
         }
@@ -615,6 +733,25 @@ struct ReelPageView: View {
 
     private var resolved: SocialPost {
         app.posts.resolved(reel.asSocialPost())
+    }
+
+    /// P7 retention: close the current watch session. Only recorded once the
+    /// player knows the reel's duration, so the drop-off quartile is real.
+    private func finishWatch() {
+        guard watchStart != nil else { return }
+        watchStart = nil
+        guard playback.duration > 0 else { return }
+        // Player time, not wall clock: a paused reel must not overstate watch time.
+        let watched = min(playback.currentSeconds, playback.duration)
+        let fraction = min(max(playback.progress, 0), 1)
+        ReelRetentionStore.shared.recordWatch(reelID: reel.id, watchedSeconds: watched, fractionWatched: fraction)
+        Task {
+            await app.reels.recordServerView(
+                reelID: reel.id,
+                watchMs: Int((watched * 1000).rounded()),
+                durationMs: Int((playback.duration * 1000).rounded())
+            )
+        }
     }
 
     /// Double tap = like with a heart at the finger; single tap = pause/resume. Video layer only.

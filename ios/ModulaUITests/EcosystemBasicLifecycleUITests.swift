@@ -533,8 +533,6 @@ final class WebGameRegistryUITests: XCTestCase {
         }
         XCTAssertTrue(home.waitForExistence(timeout: 8) || modulesTab.waitForExistence(timeout: 8),
                       "QA sign-in did not reach the authenticated shell")
-        let dismissWhatsNew = app.buttons["Not now"].firstMatch
-        if dismissWhatsNew.waitForExistence(timeout: 8) { dismissWhatsNew.tap() }
         return app
     }
 
@@ -542,15 +540,11 @@ final class WebGameRegistryUITests: XCTestCase {
     private func openProduct(_ app: XCUIApplication, moduleID: String) throws -> XCUIElement {
         let hub = app.descendants(matching: .any)["product-hub"]
         if !hub.exists {
-            let dismissWhatsNew = app.buttons["Not now"].firstMatch
-            if dismissWhatsNew.exists { dismissWhatsNew.tap() }
             let modules = app.buttons["Modules"].firstMatch
             XCTAssertTrue(modules.waitForExistence(timeout: 10))
             modules.tap()
         }
         XCTAssertTrue(hub.waitForExistence(timeout: 20))
-        let dismissWhatsNew = app.buttons["Not now"].firstMatch
-        if dismissWhatsNew.waitForExistence(timeout: 3) { dismissWhatsNew.tap() }
         let card = app.buttons["product.\(moduleID)"].firstMatch
         for _ in 0..<10 where !card.isHittable { app.swipeUp() }
         XCTAssertTrue(card.waitForExistence(timeout: 12) && card.isHittable,

@@ -58,9 +58,38 @@ final class Round11Tests: XCTestCase {
         XCTAssertFalse(poll.isClosed(now: Date(timeIntervalSince1970: 50)))
     }
 
-    func testPollVotingIsOffUntilTheServerShipsIt() {
-        XCTAssertFalse(PostBackendCapabilities.production.pollVote)
+    func testPollVotingIsOnNowThatTheServerShipsIt() {
+        // P6: the server shipped post polls (migration 137, PR #338), so voting is on.
+        XCTAssertTrue(PostBackendCapabilities.production.pollVote)
         XCTAssertFalse(PostBackendCapabilities.production.quotePostCreate)
+    }
+
+    func testPollDecodesLiveDtoShape() throws {
+        // Exact PostPollDto shape the server returns (migration 137): the viewer's
+        // choice is a single `viewerOptionId`, and `voteCount` is null while results
+        // are hidden from this viewer.
+        let value: JSONValue = .object([
+            "id": .string("poll-1"),
+            "postId": .string("post-1"),
+            "question": .string("Best tab?"),
+            "options": .array([
+                .object(["id": .string("opt-a"), "text": .string("A"), "voteCount": .number(3)]),
+                .object(["id": .string("opt-b"), "text": .string("B"), "voteCount": .null])
+            ]),
+            "closesAt": .string("2030-01-01T00:00:00Z"),
+            "allowVoteChanges": .bool(false),
+            "resultsVisibility": .string("afterVote"),
+            "status": .string("open"),
+            "closed": .bool(false),
+            "viewerOptionId": .string("opt-a"),
+            "totalVotes": .number(3)
+        ])
+        let poll = try XCTUnwrap(SocialPostPoll(json: value))
+        XCTAssertEqual(poll.viewerVotes, ["opt-a"])
+        XCTAssertTrue(poll.hasVoted)
+        XCTAssertEqual(poll.options.map(\.votes), [3, 0])
+        XCTAssertEqual(poll.totalVotes, 3)
+        XCTAssertFalse(poll.isClosed())
     }
 
     // MARK: Quotes

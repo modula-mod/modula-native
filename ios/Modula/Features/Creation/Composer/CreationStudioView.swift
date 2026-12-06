@@ -150,7 +150,11 @@ struct CreationStudioView: View {
                             store.showsLocalPollEditor = false
                         },
                         onPoll: {
-                            store.showsLocalPollEditor = true
+                            if store.capabilities.pollPost, store.draft.poll == nil {
+                                store.setPoll(PollDraft.blank(optionLimit: store.capabilities.maxPollOptions ?? 4))
+                            } else if !store.capabilities.pollPost {
+                                store.showsLocalPollEditor = true
+                            }
                             store.showsLocalLinkEditor = false
                         },
                         onMentionsTip: {
@@ -340,7 +344,7 @@ struct CreationStudioView: View {
                         .padding(.horizontal, ModulaSpacing.xxs)
                     }
 
-                    if store.showsLocalPollEditor {
+                    if store.showsLocalPollEditor, !store.capabilities.pollPost {
                         CreationTextPollEditor(
                             maxOptions: store.capabilities.maxPollOptions ?? 4,
                             accent: accent,
@@ -687,8 +691,12 @@ struct CreationStudioView: View {
                             showFileImporter = true
                         }
                         if caps.pollPost {
-                            barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.showsLocalPollEditor, accent: accent) {
-                                store.showsLocalPollEditor.toggle()
+                            barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.draft.poll != nil, accent: accent) {
+                                if store.draft.poll == nil {
+                                    store.setPoll(PollDraft.blank(optionLimit: caps.maxPollOptions ?? 4))
+                                } else {
+                                    store.clearPoll()
+                                }
                                 store.showsLocalLinkEditor = false
                             }
                         }
@@ -936,7 +944,13 @@ struct CreationStudioView: View {
         app.profile.ingestPublished(post)
         let isReel = post.media.contains(where: \.isVideo)
             && (post.audience ?? store.draft.audience.greenfieldValue) == AudienceSelection.everyone.greenfieldValue
-        if isReel { app.reels.ingestPublished(post) }
+        if isReel {
+            app.reels.ingestPublished(post)
+            // Remix handoff: link the published reel back to the draft it
+            // was remixed from (and start its Trial when asked). No-op
+            // unless the remix editor handed a draft off for this publish.
+            await app.reels.linkPublishedRemix(postID: post.id)
+        }
         let routeToReels = postsToReels && isReel
         close()
         if routeToReels {
