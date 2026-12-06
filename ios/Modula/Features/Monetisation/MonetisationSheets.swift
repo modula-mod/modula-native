@@ -44,6 +44,27 @@ final class StripePaymentPresenter {
     }
 }
 
+/// Applies Stripe's `.paymentSheet` modifier only once the presenter holds
+/// a sheet. `StripePaymentPresenter.paymentSheet` is nil until `present`
+/// builds one from a server-issued clientSecret, and the Stripe modifier
+/// takes a non-optional `PaymentSheet`, so the plain call does not compile.
+/// The view re-renders when the presenter sets the sheet (it is
+/// `@Observable`), so the modifier attaches before `isPresented` flips true.
+private extension View {
+    @ViewBuilder
+    func monetisationPaymentSheet(
+        isPresented: Binding<Bool>,
+        presenter: StripePaymentPresenter,
+        onResult: @escaping (PaymentSheetResult) -> Void
+    ) -> some View {
+        if let sheet = presenter.paymentSheet {
+            self.paymentSheet(isPresented: isPresented, paymentSheet: sheet, onCompletion: onResult)
+        } else {
+            self
+        }
+    }
+}
+
 /// Subscribe to a creator's monthly tier. Tiers are fixed server config:
 /// the host passes the tiers from the creator status, plus the viewer's
 /// current subscription to this creator (if any).
@@ -142,7 +163,7 @@ struct SubscribeSheet: View {
         } message: {
             Text("You'll keep access until the end of the paid month.")
         }
-        .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
+        .monetisationPaymentSheet(isPresented: $paymentPresenter.isPresented, presenter: paymentPresenter) { result in
             finishPayment(result)
         }
     }
@@ -397,7 +418,7 @@ struct TipSheet: View {
         .onChange(of: selectedAmountMinor) { _, _ in idempotencyKey = UUID().uuidString }
         .onChange(of: customAmount) { _, _ in idempotencyKey = UUID().uuidString }
         .onChange(of: message) { _, _ in idempotencyKey = UUID().uuidString }
-        .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
+        .monetisationPaymentSheet(isPresented: $paymentPresenter.isPresented, presenter: paymentPresenter) { result in
             finishPayment(result)
         }
     }
@@ -570,7 +591,7 @@ struct GiftPickerSheet: View {
         .task { await load() }
         .onChange(of: selectedGiftId) { _, _ in idempotencyKey = UUID().uuidString }
         .onChange(of: quantity) { _, _ in idempotencyKey = UUID().uuidString }
-        .paymentSheet(isPresented: $paymentPresenter.isPresented, paymentSheet: paymentPresenter.paymentSheet) { result in
+        .monetisationPaymentSheet(isPresented: $paymentPresenter.isPresented, presenter: paymentPresenter) { result in
             finishPayment(result)
         }
     }
