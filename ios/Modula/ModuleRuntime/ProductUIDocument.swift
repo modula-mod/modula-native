@@ -21,6 +21,7 @@ struct ProductUIDocument: Equatable, Sendable {
         "stack", "row", "grid", "scroll", "recordList", "recordRow", "field", "button",
         "menu", "search", "filter", "sort", "tabs", "picker", "toolbar", "sheet",
         "emptyState", "errorState", "loadingState", "media", "progress",
+        "list", "listRow",
     ]
 
     static let advancedComponents: [String: String] = [
@@ -35,6 +36,7 @@ struct ProductUIDocument: Equatable, Sendable {
         "recordTable": "ui.recordTable@1",
         "recordBoard": "ui.recordBoard@1",
         "commandMenu": "ui.commandMenu@1",
+        "canvas": "ui.canvas@1",
     ]
 
     let productId: String
