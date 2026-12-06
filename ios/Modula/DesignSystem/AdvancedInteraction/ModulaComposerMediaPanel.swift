@@ -189,9 +189,14 @@ struct ModulaComposerMediaPanel: View {
             if new != .builtIn(.emoji) { searchActive = false }
         }
         .sheet(isPresented: $showingExtensions) {
-            ModulaMediaPanelExtensionsSheet { selected in
-                tab = selected
-                showingExtensions = false
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ModulaMediaPanelExtensionsSheet { selected in
+                        tab = selected
+                        showingExtensions = false
+                    }
+                }
             }
             .modulaSheetStyle()
         }

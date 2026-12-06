@@ -838,10 +838,29 @@ struct ProductHubInstalledRow: View {
 enum ProductHubRecents {
     static let key = "productHub.recentModules"
     static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    /// When each module was last opened, recorded alongside the order. A second
+    /// key (not the order array) so older installs keep working - modules opened
+    /// before timestamps landed simply have no date.
+    static let openedAtKey = "productHub.recentModules.openedAt"
     static func note(_ id: String) {
         var list = load().filter { $0 != id }
         list.insert(id, at: 0)
         UserDefaults.standard.set(Array(list.prefix(12)), forKey: key)
+        var openedAt = openedAtMap()
+        openedAt[id] = Date().timeIntervalSince1970
+        UserDefaults.standard.set(openedAt, forKey: openedAtKey)
+    }
+    /// When this module was last opened, if recorded.
+    static func lastOpened(_ id: String) -> Date? {
+        guard let interval = openedAtMap()[id] else { return nil }
+        return Date(timeIntervalSince1970: interval)
+    }
+    private static func openedAtMap() -> [String: Double] {
+        var map: [String: Double] = [:]
+        for (key, value) in UserDefaults.standard.dictionary(forKey: openedAtKey) ?? [:] {
+            if let number = value as? NSNumber { map[key] = number.doubleValue }
+        }
+        return map
     }
 }
 

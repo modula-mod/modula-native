@@ -218,6 +218,10 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     var poll: SocialPostPoll? = nil
     /// Round 11: the post this one quotes, only when the API sends it (`quotedPost` / `quote`).
     var quoted: SocialQuotedPost? = nil
+    /// P15: the shown community note on the post, only when the API sends one
+    /// (`communityNote`). Rendered only when the server marks it shown — the
+    /// bridging decision is server-side.
+    var communityNote: CommunityNote? = nil
 
     var liked: Bool {
         get { engagement.liked }
@@ -311,6 +315,9 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     func mergingEngagement(from other: SocialPost) -> SocialPost {
         var copy = self
         copy.engagement = other.engagement
+        // P15: the shown note is refreshed separately from the post payload
+        // (display endpoint), so the cached copy carries it.
+        copy.communityNote = other.communityNote ?? copy.communityNote
         return copy
     }
 }
@@ -566,7 +573,8 @@ enum SocialPayloadDecoder {
             location: emptyToNil(value["location"]?.string ?? value["location"]?["name"]?.string ?? value["place"]?["name"]?.string ?? value["place"]?.string),
             isPinned: value["pinned"]?.bool ?? value["isPinned"]?.bool ?? (value["pinnedAt"]?.string != nil),
             poll: value["poll"].flatMap(SocialPostPoll.init(json:)),
-            quoted: (value["quotedPost"] ?? value["quoted_post"] ?? value["quote"]).flatMap(SocialQuotedPost.init(json:))
+            quoted: (value["quotedPost"] ?? value["quoted_post"] ?? value["quote"]).flatMap(SocialQuotedPost.init(json:)),
+            communityNote: (value["communityNote"] ?? value["community_note"]).flatMap(CommunityNote.init(json:))
         )
     }
 

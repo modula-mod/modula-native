@@ -46,24 +46,81 @@ final class PostActionController {
         return summary
     }
 
-    /// Round 11: vote on a post poll. Gated on `capabilities.pollVote`; returns the server's
-    /// fresh post (nil when voting is unavailable or the request failed, so the card rolls back).
-    func votePoll(_ post: SocialPost, optionIDs: [String]) async -> SocialPost? {
+    /// P6: vote on a post poll. Gated on `capabilities.pollVote`; returns the post with the
+    /// server's fresh poll (nil when voting is unavailable or the request failed, so the card rolls back).
+    func votePoll(_ post: SocialPost, optionID: String) async -> SocialPost? {
         guard capabilities.pollVote, let poll = state.resolved(post).poll, !poll.isClosed() else { return nil }
         do {
-            let fresh = try await repository.votePostPoll(postID: post.id, optionIDs: optionIDs)
-            state.upsert(fresh)
-            return state.resolved(fresh)
+            let freshPoll = try await repository.votePostPoll(postID: post.id, optionID: optionID)
+            state.setPoll(postID: post.id, poll: freshPoll)
+            return state.post(id: post.id) ?? state.resolved(post)
         } catch {
             lastError = "Couldn't record your vote"
             return nil
         }
     }
 
+    /// P15: rate the shown note on a post. Gated on `capabilities.communityNotesRate`;
+    /// returns the server's fresh note (nil when rating is unavailable or the request
+    /// failed, so the card rolls back).
+    func rateCommunityNote(_ post: SocialPost, note: CommunityNote, rating: CommunityNoteRating) async -> CommunityNote? {
+        guard capabilities.communityNotesRate else { return nil }
+        do {
+            let fresh = try await repository.rateCommunityNote(noteID: note.id, rating: rating)
+            state.applyCommunityNote(postID: post.id, note: fresh)
+            return state.resolved(post).communityNote ?? fresh
+        } catch {
+            lastError = "Couldn't record your rating"
+            return nil
+        }
+    }
+
+    /// P15: write a note on a post. Gated on `capabilities.communityNotesCreate`;
+    /// returns the created note (nil when unavailable or the request failed).
+    func createCommunityNote(_ post: SocialPost, text: String, sources: [URL]) async -> CommunityNote? {
+        guard capabilities.communityNotesCreate else { return nil }
+        do {
+            let note = try await repository.createCommunityNote(postID: post.id, text: text, sources: sources)
+            state.applyCommunityNote(postID: post.id, note: note)
+            lastError = nil
+            return note
+        } catch {
+            lastError = (error as? APIError)?.userFacingMessage ?? "Could not post your note."
+            return nil
+        }
+    }
+
+    /// P15: fetch the shown note for a post (display endpoint) and put it in the
+    /// store, so the detail view renders it even when the post payload carries
+    /// no note. Returns the shown note, or nil when there is none / unavailable.
+    func refreshCommunityNote(_ post: SocialPost) async -> CommunityNote? {
+        guard capabilities.communityNotesRead else { return nil }
+        do {
+            guard let shown = try await repository.displayNote(postID: post.id) else { return nil }
+            state.applyCommunityNote(postID: post.id, note: shown)
+            return state.resolved(post).communityNote ?? shown
+        } catch {
+            return nil
+        }
+    }
+
+    /// P15: whether this account may write notes. Nil when the check itself
+    /// fails — the server still enforces the bar on submit.
+    func communityNoteEligibility() async -> CommunityNoteEligibility? {
+        guard capabilities.communityNotesCreate else { return nil }
+        return try? await repository.communityNoteEligibility()
+    }
+
     func loadPost(id: SocialPostID) async throws -> SocialPost {
         let post = try await repository.post(id: id)
         state.upsert(post)
-        return state.resolved(post)
+        // P6: the server never embeds the poll in post payloads, so a post's poll only
+        // arrives through this fetch (or at creation time, from the composer). A missing
+        // poll is the common case and is not an error.
+        if let poll = try? await repository.fetchPostPoll(postID: id) {
+            state.setPoll(postID: id, poll: poll)
+        }
+        return state.post(id: id) ?? state.resolved(post)
     }
 
     func toggleLike(_ post: SocialPost) async {
