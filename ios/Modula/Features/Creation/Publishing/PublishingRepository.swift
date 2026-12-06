@@ -50,6 +50,16 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         guard let scheduledAt = draft.scheduledAt, capabilities.schedulePolicy.isValid(scheduledAt) else {
             throw APIError.rejected(400, "SCHEDULED_AT_INVALID")
         }
+        // B1: a draft carrying a poll cannot be scheduled — the server's
+        // scheduled-posts contract has no poll field (server #368), so the
+        // poll would be silently dropped. Refuse with the same unavailable
+        // error the .poll kind gets below, so the draft is kept and the user
+        // sees the failure instead of a silent loss.
+        guard draft.poll == nil else {
+            throw APIError.unavailable(
+                capabilities.unavailableReason[.poll] ?? "Scheduling isn't available yet."
+            )
+        }
         switch draft.kind {
         case .post, .photo, .video, .carousel, .audio:
             guard let body = CreationPayloadEncoder.scheduleBody(from: draft) else {

@@ -127,6 +127,66 @@ final class PostComposerSchedulingTests: XCTestCase {
         )
     }
 
+    // MARK: - Scheduling a draft carrying a poll (B1)
+
+    @MainActor
+    func testScheduleRefusesMediaPostCarryingPollAndKeepsDraft() async {
+        // A media post carrying a poll cannot be scheduled: the server's
+        // scheduled-posts contract has no poll field, so scheduling it would
+        // silently drop the poll. The schedule is refused with the same
+        // unavailable error the .poll kind gets, and the draft is kept.
+        let drafts = DraftStore(autosaveMilliseconds: 1)
+        drafts.setAccountID("acct-1")
+        var draft = CreationDraft.fresh(kind: .photo, accountID: "acct-1", audience: .everyone)
+        draft.id = "media-poll-draft"
+        draft.text = "Photo with a poll"
+        draft.media = [CreationMedia(
+            id: UUID().uuidString,
+            kind: .image,
+            filename: "photo.jpg",
+            altText: "",
+            pixelWidth: nil,
+            pixelHeight: nil,
+            byteCount: 100,
+            duration: nil,
+            sensitive: false,
+            remoteAttachmentID: "att-1"
+        )]
+        draft.poll = PollDraft(
+            question: "Which one?",
+            options: [
+                .init(id: UUID().uuidString, text: "First"),
+                .init(id: UUID().uuidString, text: "Second")
+            ],
+            durationHours: 24,
+            allowsMultiple: false
+        )
+        draft.scheduledAt = Date().addingTimeInterval(3_600)
+        drafts.upsertCreation(draft, debounce: false)
+        let store = CreationStudioStore(
+            kind: .photo,
+            accountID: "acct-1",
+            originPath: "/home/following",
+            drafts: drafts,
+            mediaStore: DraftMediaStore(),
+            publisher: GreenfieldPublishingRepository(
+                client: GreenfieldClient(baseURL: nil),
+                capabilities: .production
+            ),
+            uploader: DisabledMediaUploader(),
+            capabilities: .production
+        )
+        store.draft = draft
+        let scheduled = await store.schedulePost()
+        XCTAssertNil(scheduled)
+        XCTAssertEqual(store.publishError, "Couldn't schedule your post. Your draft is safe.")
+        let kept = drafts.creationDraft(id: "media-poll-draft")
+        XCTAssertEqual(kept?.text, "Photo with a poll")
+        XCTAssertEqual(kept?.poll?.question, "Which one?")
+        XCTAssertEqual(kept?.scheduledAt, draft.scheduledAt)
+        drafts.discardPost(id: "media-poll-draft")
+    }
+
     // MARK: - Request body
 
     func testScheduleBodyUsesPublishAtNotScheduledAt() throws {
