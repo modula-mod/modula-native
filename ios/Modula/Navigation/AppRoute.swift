@@ -255,6 +255,7 @@ enum SettingsRoute: Hashable {
     case intelligence(IntelligenceSettingsRoute)
     case chats(ChatsSettingsRoute)
     case moliboo
+    case verification
     case premium(PremiumSettingsRoute)
     case audio(AudioSettingsRoute)
     case language(LanguageSettingsRoute)
@@ -615,6 +616,7 @@ enum RouteParser {
         case "integrations": return IntegrationsSettingsRoute(rawValue: tail).map { .settings(.integrations($0)) }
         case "monetisation": return MonetisationSettingsRoute(rawValue: tail).map { .settings(.monetisation($0)) }
         case "moliboo": return .settings(.moliboo)
+        case "verification": return .settings(.verification)
         case "premium": return PremiumSettingsRoute(rawValue: tail).map { .settings(.premium($0)) }
         case "chats": return ChatsSettingsRoute(rawValue: tail).map { .settings(.chats($0)) }
         case "audio": return AudioSettingsRoute(rawValue: tail).map { .settings(.audio($0)) }
@@ -817,6 +819,7 @@ enum RouteSerializer {
         case .integrations(let r): setting("integrations", r.rawValue)
         case .monetisation(let r): setting("monetisation", r.rawValue)
         case .moliboo: setting("moliboo", "root")
+        case .verification: setting("verification", "root")
         case .premium(let r): setting("premium", r.rawValue)
         case .chats(let r): setting("chats", r.rawValue)
         case .audio(let r): setting("audio", r.rawValue)

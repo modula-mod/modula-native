@@ -115,7 +115,7 @@ enum SettingsRegistry {
     private static func isRoot(_ route: SettingsRoute) -> Bool {
         switch route {
         case .root, .account(.root), .appearance(.root), .personalisation(.root),
-             .intelligence(.root), .chats(.root), .moliboo, .premium(.root), .audio(.root),
+             .intelligence(.root), .chats(.root), .moliboo, .verification, .premium(.root), .audio(.root),
              .language(.root), .media(.root), .feed(.root), .battery(.root), .safety(.root),
              .camera(.root), .gestures(.root), .finder(.root), .sharing(.root),
              .location(.root), .widgets(.root), .labs(.root), .photos(.root),
@@ -191,6 +191,7 @@ enum SettingsRegistry {
             item(.intelligence(.privacy), "Intelligence Privacy", "Local-only fail-closed policy", "hand.raised.fill", .implemented, terms: ["privacy", "local-only"]),
             item(.intelligence(.tools), "Tools", "Registered intelligence tools", "wrench.and.screwdriver", .implemented, terms: ["tools", "tool registry"]),
             item(.premium(.root), "Modula Premium", "Plans, comparison and FAQ (preview)", "sun.horizon.fill", .developerOnly, terms: ["premium", "horizon", "plus", "studio", "subscription", "membership", "upgrade", "badge"]),
+            item(.verification, "Verification", "Proof of identity, applications and appeals", "checkmark.seal.fill", .implemented, terms: ["verification", "verified", "badge", "identity", "trusted verifier", "apply", "appeal"]),
             item(.premium(.badge), "Premium badge", "Membership mark on your profile", "seal", .developerOnly, terms: ["badge", "pearl", "horizon", "obsidian", "membership mark"]),
             item(.premium(.compare), "Compare plans", "Core, Plus, Horizon, Horizon Plus and Studio", "checklist", .developerOnly, terms: ["compare", "plans", "pricing"]),
             item(.premium(.intro), "Horizon", "What Horizon adds", "sun.horizon", .developerOnly, terms: ["horizon", "intro", "reach"]),

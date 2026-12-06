@@ -539,12 +539,8 @@ struct ImmersivePostCard: View {
             Text(post.author?.displayName ?? "Modula")
                 .font(.system(.subheadline, design: font, weight: .semibold))
                 .lineLimit(large ? 3 : 1)
-            if post.author?.isVerified == true {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.blue)
-                    .accessibilityLabel("Verified")
+            if let author = post.author, author.effectiveBadge.isVerified {
+                VerificationBadgeView(badge: author.effectiveBadge, size: 13)
             }
             Text("· \(ActivityRelativeTime.string(from: post.createdAt))")
                 .font(.system(.caption, design: font))

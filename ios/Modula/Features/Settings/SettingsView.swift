@@ -261,6 +261,11 @@ struct SettingsView: View {
                             }
                             .accessibilityIdentifier("settings.premium")
                         }
+                        TelegramDivider()
+                        TelegramRow(title: "Verification", symbol: "checkmark.seal.fill", tint: .blue) {
+                            app.navigation.open(.settings(.verification))
+                        }
+                        .accessibilityIdentifier("settings.verification.open")
                     }
 
                     if query.isEmpty { SettingsRecentsCard() }
@@ -2276,7 +2281,7 @@ enum SettingsV5Category {
     static func title(for route: SettingsRoute) -> String {
         switch route {
         case .moliboo: "Moliboo"
-        case .account, .premium, .creator, .passkeys, .qrCode, .family, .monetisation: "Account & Membership"
+        case .account, .premium, .creator, .passkeys, .qrCode, .family, .monetisation, .verification: "Account & Membership"
         case .privacy, .safety: "Privacy & Security"
         case .appearance, .personalisation, .accessibility, .language, .translate, .keyboard, .timeUnits: "Appearance & Accessibility"
         case .notifications, .chats, .audio, .digests, .focus: "Notifications & Communication"

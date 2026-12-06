@@ -9,7 +9,14 @@ struct PostAuthor: Identifiable, Hashable, Sendable {
     let displayName: String
     let avatarURL: URL?
     var isVerified = false
+    var verification = VerificationBadge.unverified
     var status: String?
+
+    /// The badge to render. The server's `verification` object wins; a legacy
+    /// `isVerified: true` author falls back to the standard blue seal.
+    var effectiveBadge: VerificationBadge {
+        verification.isVerified ? verification : (isVerified ? .legacyVerified : .unverified)
+    }
 
     var initials: String {
         let parts = displayName.split(separator: " ")
@@ -169,7 +176,7 @@ enum ModulaPostMapper {
         return ModulaPost(
             id: post.id,
             author: post.author.map {
-                PostAuthor(id: $0.id, handle: $0.handle, displayName: $0.displayName, avatarURL: $0.avatarURL, isVerified: $0.isVerified)
+                PostAuthor(id: $0.id, handle: $0.handle, displayName: $0.displayName, avatarURL: $0.avatarURL, isVerified: $0.isVerified, verification: $0.verification)
             },
             createdAt: post.createdAt,
             editedAt: post.editedAt,

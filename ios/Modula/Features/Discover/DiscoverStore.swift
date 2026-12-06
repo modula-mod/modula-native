@@ -436,6 +436,7 @@ final class DiscoverStore {
                 bio: person.bio, avatarURL: person.avatarURL, followerCount: person.followerCount,
                 followingCount: person.followingCount, postCount: person.postCount,
                 isFollowing: following, followsViewer: person.followsViewer, isVerified: person.isVerified,
+                verification: person.verification,
                 joinedAt: person.joinedAt
             )
         }

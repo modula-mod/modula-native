@@ -22,7 +22,14 @@ struct DiscoverPerson: Identifiable, Hashable, Sendable {
     let isFollowing: Bool
     let followsViewer: Bool
     let isVerified: Bool
+    var verification: VerificationBadge = .unverified
     let joinedAt: Date?
+
+    /// The badge to render. The server's `verification` object wins; a legacy
+    /// `isVerified: true` person falls back to the standard blue seal.
+    var effectiveBadge: VerificationBadge {
+        verification.isVerified ? verification : (isVerified ? .legacyVerified : .unverified)
+    }
 
     var initials: String {
         let parts = displayName.split(separator: " ")
@@ -262,6 +269,7 @@ enum DiscoverPayloadDecoder {
         let display = value["displayName"]?.string ?? value["name"]?.string ?? handle ?? "Member"
         let verified = !(value["identityClaims"]?.array ?? []).isEmpty
             || value["verified"]?.bool == true
+        let badge = VerificationBadge.from(payload: value)
         return DiscoverPerson(
             id: id,
             handle: handle ?? id,
@@ -274,7 +282,8 @@ enum DiscoverPayloadDecoder {
             postCount: value["postCount"]?.int ?? value["post_count"]?.int,
             isFollowing: value["isFollowing"]?.bool ?? false,
             followsViewer: value["followsViewer"]?.bool ?? false,
-            isVerified: verified,
+            isVerified: badge.isVerified || verified,
+            verification: badge,
             joinedAt: decodeDate(value["joinedAt"]?.string ?? value["joined_at"]?.string)
         )
     }
