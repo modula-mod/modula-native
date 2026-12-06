@@ -338,7 +338,8 @@ enum AppRoute: Hashable {
     /// `modules`, `video`, `discover`, `week-summary`, …) — the segments
     /// ARE the feeds, so the route carries a feed id, not a mode. The three
     /// Home modes are feeds whose ids are the `HomeMode` raw values, so old
-    /// deep links (`/home/for-you`) keep working unchanged.
+    /// deep links (`/home/for-you`) keep working unchanged. A custom feed
+    /// travels as its UUID.
     case home(String)
     case discover(DiscoverRoute)
     case search(SearchRoute)
