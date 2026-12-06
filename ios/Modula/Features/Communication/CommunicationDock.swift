@@ -45,6 +45,9 @@ struct CommunicationDock: View {
         }
         .padding(5)
         .modulaGlass(in: Capsule(), interactive: false)
+        // Opaque backing: the glass alone is translucent by design, so list
+        // text scrolling underneath showed through the pill.
+        .background(Color(uiColor: .systemBackground), in: Capsule())
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 6)
         // The pill must be a group element: without this, the identifier set
