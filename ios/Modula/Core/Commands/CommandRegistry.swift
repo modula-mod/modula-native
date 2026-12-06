@@ -113,7 +113,7 @@ enum CommandRegistry {
                 subtitle: "Following feed",
                 icon: .init("house"),
                 category: .navigate,
-                action: .routeOpen(.home(feedID: "following")),
+                action: .routeOpen(.home("following")),
                 aliases: ["feed", "timeline"],
                 accessibilityHint: "Opens the Home tab"
             ),

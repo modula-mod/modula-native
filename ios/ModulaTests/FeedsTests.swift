@@ -456,6 +456,100 @@ final class FeedsStoreTests: XCTestCase {
         XCTAssertNotNil(store.actionError)
     }
 
+    /// The user-unpinned set lives in UserDefaults; the store reads it at
+    /// init, so each test starts from a known-empty set and restores the
+    /// previous value afterwards.
+    private func withCleanUnpinnedSet(_ body: () async throws -> Void) async rethrows {
+        let key = "modula.native.feeds.userUnpinned.v1"
+        let saved = UserDefaults.standard.stringArray(forKey: key)
+        UserDefaults.standard.set([], forKey: key)
+        defer {
+            if let saved { UserDefaults.standard.set(saved, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        try await body()
+    }
+
+    func testToggleSegmentMembershipUnpinsLaunchFeedInOneTap() async {
+        // B1: Video is a launch segment while unpinned server-side, so one
+        // tap must drop it from the segments — with no server call, because
+        // there is nothing to unpin.
+        await withCleanUnpinnedSet {
+            let repo = StubFeedsRepository()
+            await repo.setFeeds(sampleFeeds())
+            let store = FeedsStore(repository: repo)
+            await store.refreshMyFeeds()
+            let video = store.feed(id: "video")!
+            XCTAssertTrue(store.isSegmentMember(video))
+            await store.toggleSegmentMembership(video)
+            XCTAssertFalse(store.isSegmentMember(store.feed(id: "video")!))
+            XCTAssertTrue(store.userUnpinnedFeedIDs.contains("video"))
+            XCTAssertFalse(store.feed(id: "video")!.pinned)
+            let pinnedIDs = await repo.pinnedIDs
+            let unpinnedIDs = await repo.unpinnedIDs
+            XCTAssertTrue(pinnedIDs.isEmpty)
+            XCTAssertTrue(unpinnedIDs.isEmpty)
+            XCTAssertNil(store.actionError)
+        }
+    }
+
+    func testToggleSegmentMembershipPinsUnpinnedFeed() async {
+        // Discover is not a segment and not pinned server-side: one tap
+        // pins it server-side and makes it a member.
+        await withCleanUnpinnedSet {
+            let repo = StubFeedsRepository()
+            await repo.setFeeds(sampleFeeds())
+            let store = FeedsStore(repository: repo)
+            await store.refreshMyFeeds()
+            let discover = store.feed(id: "discover")!
+            XCTAssertFalse(store.isSegmentMember(discover))
+            await store.toggleSegmentMembership(discover)
+            XCTAssertTrue(store.feed(id: "discover")!.pinned)
+            XCTAssertTrue(store.isSegmentMember(store.feed(id: "discover")!))
+            let pinnedIDs = await repo.pinnedIDs
+            XCTAssertEqual(pinnedIDs, ["discover"])
+            XCTAssertNil(store.actionError)
+        }
+    }
+
+    func testToggleSegmentMembershipUnpinsServerPinnedFeed() async {
+        // A server-pinned feed leaves the segments in one tap: the local
+        // record flips and the server unpin follows.
+        await withCleanUnpinnedSet {
+            let repo = StubFeedsRepository()
+            var feeds = sampleFeeds()
+            feeds[0] = ModulaFeed(id: "discover", title: "Discover", description: "", icon: nil, kind: .curated, author: "Modula", likeCount: 0, liked: false, installCount: nil, pinned: true, installed: true)
+            await repo.setFeeds(feeds)
+            let store = FeedsStore(repository: repo)
+            await store.refreshMyFeeds()
+            let discover = store.feed(id: "discover")!
+            XCTAssertTrue(store.isSegmentMember(discover))
+            await store.toggleSegmentMembership(discover)
+            XCTAssertFalse(store.feed(id: "discover")!.pinned)
+            XCTAssertFalse(store.isSegmentMember(store.feed(id: "discover")!))
+            XCTAssertTrue(store.userUnpinnedFeedIDs.contains("discover"))
+            let unpinnedIDs = await repo.unpinnedIDs
+            XCTAssertEqual(unpinnedIDs, ["discover"])
+            XCTAssertNil(store.actionError)
+        }
+    }
+
+    func testToggleSegmentMembershipRevertsOnFailure() async {
+        await withCleanUnpinnedSet {
+            let repo = StubFeedsRepository()
+            await repo.setFeeds(sampleFeeds())
+            await repo.setPinError(StubError())
+            let store = FeedsStore(repository: repo)
+            await store.refreshMyFeeds()
+            let discover = store.feed(id: "discover")!
+            await store.toggleSegmentMembership(discover)
+            XCTAssertFalse(store.feed(id: "discover")!.pinned)
+            XCTAssertFalse(store.isSegmentMember(store.feed(id: "discover")!))
+            XCTAssertFalse(store.userUnpinnedFeedIDs.contains("discover"))
+            XCTAssertNotNil(store.actionError)
+        }
+    }
+
     func testToggleLikeAppliesServerState() async {
         let repo = StubFeedsRepository()
         await repo.setFeeds(sampleFeeds())

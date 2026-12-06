@@ -45,6 +45,9 @@ enum PostContextActions {
         if capabilities.muteAuthor {
             items.append(.init(id: "mute-author", title: "Mute author", systemImage: "speaker.slash"))
         }
+        if capabilities.communityNotesCreate {
+            items.append(.init(id: "community-note", title: "Add a Community Note", systemImage: "megaphone"))
+        }
         if capabilities.reportPost {
             items.append(.init(id: "report", title: "Report post", systemImage: "flag", role: .destructive))
             items.append(.init(id: "spam", title: "Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive))
@@ -177,6 +180,9 @@ struct PostOptionsMenuContent: View {
                 Button("Hide post", systemImage: "rectangle.slash") { onSelect("hide") }
             } label: {
                 Label("Not interested", systemImage: "eye.slash")
+            }
+            if capabilities.communityNotesCreate {
+                Button("Add a Community Note", systemImage: "megaphone") { onSelect("community-note") }
             }
             Section {
                 Menu {
@@ -890,7 +896,13 @@ enum PostMenuExecutor {
         case "notify":
             app.navigation.flash("Post notifications are coming soon", symbol: "bell.badge")
         case "community-note":
-            app.navigation.flash("Community Notes are coming soon", symbol: "megaphone")
+            // P15: open the composer when the server supports it; otherwise the
+            // honest placeholder until Greenfield ships notes (migration 152).
+            if app.postActions.capabilities.communityNotesCreate {
+                app.navigation.presented = .communityNoteComposer(postID: post.id)
+            } else {
+                app.navigation.flash("Community Notes are coming soon", symbol: "megaphone")
+            }
         case "lists-author":
             app.navigation.flash("Lists are coming soon", symbol: "list.bullet.rectangle")
         case "not-interested":

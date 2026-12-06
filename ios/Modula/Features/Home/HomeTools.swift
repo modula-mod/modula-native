@@ -136,21 +136,36 @@ enum ModulaPlural {
 struct HomeSummarySheet: View {
     @Environment(AppEnvironment.self) private var app
 
-    /// The selected feed id; the summary aggregates the HomeStore timeline,
-    /// so a server feed falls back to For You (its items live in FeedsStore).
     private var feedID: String {
         if case .home(let feedID) = app.navigation.currentRoute { return feedID }
         return "following"
     }
 
+    /// The social mode behind the current feed; the summary is a social-feed
+    /// summary, so a server feed aggregates its own loaded posts instead.
     private var mode: HomeMode { HomeMode(rawValue: feedID) ?? .forYou }
+    private var isServerFeed: Bool { HomeMode(rawValue: feedID) == nil }
 
     private var feedTitle: String {
-        app.feeds.feed(id: feedID)?.title ?? mode.heroSubtitle
+        if let feed = app.feeds.feed(id: feedID) { return feed.title }
+        // Before the feed list loads, the title comes from the feed id
+        // itself — never another feed's title (For You) and never the raw id.
+        return HomeFeedSegment.unloaded(id: feedID).title
+    }
+
+    private var summary: FeedSummary {
+        if isServerFeed {
+            let posts = app.feeds.detailState(for: feedID).items.compactMap { item -> SocialPost? in
+                if case .post(let post) = item.payload { return post }
+                return nil
+            }
+            return FeedSummary.aggregate(from: posts, rankingVersion: nil)
+        }
+        return app.home.summary(for: mode)
     }
 
     var body: some View {
-        let summary = app.home.summary(for: mode)
+        let summary = self.summary
         ModulaGlassSheetScaffold(
             title: "\(feedTitle) at a glance",
             subtitle: summary.postCount == 0 ? nil : "Across the \(ModulaPlural.count(summary.postCount, "post")) loaded right now.",
@@ -216,55 +231,75 @@ struct HomeFeedsSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    /// The selected feed id from the current route (`following` / `for-you`
-    /// / `modules`, or a server feed id). The sheet manages every feed, not
-    /// just the three Home modes.
+    /// The feed the sheet manages, by id — display options are per feed,
+    /// not per mode.
     private var feedID: String {
         if case .home(let feedID) = app.navigation.currentRoute { return feedID }
         return "following"
     }
 
-    private var mode: HomeMode? { HomeMode(rawValue: feedID) }
+    private var feedTitle: String {
+        if let feed = app.feeds.feed(id: feedID) { return feed.title }
+        // Before the feed list loads, the title comes from the feed id
+        // itself — never the raw id ("video") and never another feed's title.
+        return HomeFeedSegment.unloaded(id: feedID).title
+    }
 
-    /// Sheet cards: the three Home modes, then pinned feeds in pin order
-    /// (the same list as the switcher). Tapping a card selects the feed
-    /// in Home, in place, and dismisses.
-    private var segments: [HomeFeedSegment] {
-        HomeFeedSegment.allSegments(feeds: app.feeds.myFeeds)
+    /// One card in the sheet: a feed's title + blurb + symbol, and whether
+    /// it is in the Home segments (`nil` before the feed list loads, when
+    /// membership is unknown and the toggle is hidden).
+    private struct SheetFeedCard: Identifiable {
+        let id: String
+        let title: String
+        let blurb: String
+        let symbol: String
+        let pinned: Bool?
+    }
+
+    /// All My Feeds in pin order; before the list loads, the three Home
+    /// modes, as today.
+    private var sheetCards: [SheetFeedCard] {
+        if app.feeds.myFeeds.isEmpty {
+            return HomeMode.allCases.map {
+                SheetFeedCard(id: $0.rawValue, title: $0.heroSubtitle, blurb: $0.feedBlurb, symbol: $0.feedSymbol, pinned: nil)
+            }
+        }
+        return app.feeds.myFeeds.map { feed in
+            let blurb = HomeMode(rawValue: feed.id)?.feedBlurb ?? feed.description
+            return SheetFeedCard(id: feed.id, title: feed.title, blurb: blurb, symbol: feed.symbol, pinned: app.feeds.isSegmentMember(feed))
+        }
     }
 
     var body: some View {
-        let options = mode.map { app.home.displayOptions(for: $0) } ?? HomeFeedDisplayOptions()
+        let options = app.home.displayOptions(for: feedID)
         ModulaGlassSheetScaffold(title: "Feeds", identifier: "home.feeds") {
             ModulaGlassGroup(spacing: 10) {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(segments) { segment in feedCard(segment) }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(sheetCards) { card in feedCard(card) }
                 }
             }
-            if let mode {
-                ModulaGlassSheetSection(title: "Show in \(mode.heroSubtitle)") {
-                    ModulaGlassToggleRow(title: "Media only", detail: "Photos and videos", symbol: "photo.on.rectangle", isOn: Binding(
-                        get: { options.mediaOnly },
-                        set: { value in
-                            var next = options
-                            next.mediaOnly = value
-                            app.home.setDisplayOptions(next, for: mode)
-                            HapticEngine.shared.play(.selection)
-                        }
-                    ))
-                    .accessibilityIdentifier("home.feeds.media-only")
-                    ModulaGlassRowDivider()
-                    ModulaGlassToggleRow(title: "Hide module posts", detail: "Only posts from people", symbol: "shippingbox", isOn: Binding(
-                        get: { options.hideModules },
-                        set: { value in
-                            var next = options
-                            next.hideModules = value
-                            app.home.setDisplayOptions(next, for: mode)
-                            HapticEngine.shared.play(.selection)
-                        }
-                    ))
-                    .accessibilityIdentifier("home.feeds.hide-modules")
-                }
+            ModulaGlassSheetSection(title: "Show in \(feedTitle)") {
+                ModulaGlassToggleRow(title: "Media only", detail: "Photos and videos", symbol: "photo.on.rectangle", isOn: Binding(
+                    get: { options.mediaOnly },
+                    set: { value in
+                        var next = options
+                        next.mediaOnly = value
+                        app.home.setDisplayOptions(next, for: feedID)
+                        HapticEngine.shared.play(.selection)
+                    }
+                ))
+                .accessibilityIdentifier("home.feeds.media-only")
+                ModulaGlassRowDivider()
+                ModulaGlassToggleRow(title: "Hide module posts", detail: "Only posts from people", symbol: "shippingbox", isOn: Binding(
+                    get: { options.hideModules },
+                    set: { value in
+                        var next = options
+                        next.hideModules = value
+                        app.home.setDisplayOptions(next, for: feedID)
+                        HapticEngine.shared.play(.selection)
+                    }
+                ))
+                .accessibilityIdentifier("home.feeds.hide-modules")
             }
             ModulaGlassSheetSection {
                 ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true) {
@@ -299,46 +334,79 @@ struct HomeFeedsSheet: View {
                 .accessibilityIdentifier("home.feeds.all-feeds")
             }
         }
+        .task { await app.feeds.loadMyFeedsIfNeeded() }
     }
 
-    private func feedCard(_ segment: HomeFeedSegment) -> some View {
-        let selected = segment.feedID == feedID
+    /// Tapping a card selects the feed in Home, in place, and dismisses;
+    /// the pin button is a sibling (never nested inside the card button),
+    /// so pinning never selects by accident. The pin reflects segment
+    /// membership, not the server pin, so one tap adds or removes the feed
+    /// from the segments.
+    private func feedCard(_ card: SheetFeedCard) -> some View {
+        let selected = card.id == feedID
         let accent = app.appearance.liveAccent
-        // Modes carry their blurb; server feeds carry their description.
-        let blurb = segment.mode?.feedBlurb ?? app.feeds.feed(id: segment.feedID)?.description ?? ""
-        return Button {
-            app.navigation.replaceContext(with: .home(feedID: segment.feedID))
-            HapticEngine.shared.play(.navigation)
-            dismiss()
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: segment.symbol)
-                    .font(.headline)
-                    .foregroundStyle(selected ? .white : accent)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(selected ? AnyShapeStyle(accent.gradient) : AnyShapeStyle(accent.opacity(0.12))))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(segment.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
-                    // No truncation: the blurb wraps to as many lines as it needs (was cut at two).
-                    Text(blurb).font(.caption2).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        return ZStack(alignment: .bottomTrailing) {
+            Button {
+                app.navigation.replaceContext(with: .home(card.id))
+                HapticEngine.shared.play(.navigation)
+                dismiss()
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Image(systemName: card.symbol)
+                        .font(.headline)
+                        .foregroundStyle(selected ? .white : accent)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(selected ? AnyShapeStyle(accent.gradient) : AnyShapeStyle(accent.opacity(0.12))))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(card.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
+                        // No truncation: the blurb wraps to as many lines as it needs (was cut at two).
+                        Text(card.blurb).font(.caption2).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-            .padding(12)
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.subheadline).foregroundStyle(.primary).padding(10)
+                .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                .padding(12)
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill").font(.subheadline).foregroundStyle(.primary).padding(10)
+                    }
                 }
+                .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .buttonStyle(.plain)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true,
+                         tint: selected ? accent.opacity(0.18) : nil)
+            .accessibilityLabel("\(card.title). \(card.blurb)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("home.feeds.\(card.id)")
+            if let pinned = card.pinned {
+                Button {
+                    toggleSegmentMembership(card)
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(pinned ? accent : .secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.secondary.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .disabled(app.feeds.pinBusyID == card.id)
+                .accessibilityLabel(pinned ? "Unpin \(card.title)" : "Pin \(card.title)")
+                .accessibilityIdentifier("home.feeds.\(card.id).pin")
+                .padding(8)
+            }
         }
-        .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true,
-                     tint: selected ? accent.opacity(0.18) : nil)
-        .accessibilityLabel("\(segment.title). \(blurb)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("home.feeds.\(segment.feedID)")
+    }
+
+    private func toggleSegmentMembership(_ card: SheetFeedCard) {
+        guard let feed = app.feeds.feed(id: card.id) else { return }
+        if app.auth.isSignedIn {
+            Task { await app.feeds.toggleSegmentMembership(feed) }
+            HapticEngine.shared.play(.selection)
+        } else {
+            app.navigation.requestAuthentication(returningTo: .home(card.id))
+            HapticEngine.shared.play(.navigation)
+        }
     }
 }
 

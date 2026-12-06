@@ -119,8 +119,8 @@ enum ShellQuickTab: String, CaseIterable, Identifiable {
 
     static func current(_ route: AppRoute) -> ShellQuickTab? {
         switch route {
-        case .home(feedID: "following"): .following
-        case .home(feedID: "for-you"): .forYou
+        case .home("following"): .following
+        case .home("for-you"): .forYou
         case .discover: .discover
         case .productHub: .modules
         default: nil
@@ -133,7 +133,7 @@ enum ShellQuickTab: String, CaseIterable, Identifiable {
         case .following, .forYou:
             navigation.select(.home)
             navigation.binding(for: .home).wrappedValue = []
-            navigation.replaceContext(with: .home(feedID: self == .following ? "following" : "for-you"))
+            navigation.replaceContext(with: .home(self == .following ? "following" : "for-you"))
         case .discover:
             navigation.select(.discover)
         case .modules:
@@ -625,6 +625,10 @@ struct ShellAccessoryHost: View {
             nativeHosted: nativeHosted,
             opaque: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
         )
+        // Quick Access (U1): the pull-up cue — a small grabber at the top
+        // centre of the bar, marking the swipe-up that opens the Modules
+        // Dock. Visual only; the gesture keeps ownership.
+        .overlay(alignment: .top) { QuickAccessBarGrabber() }
         .dynamicTypeSize(...DynamicTypeSize.large)
         .contentTransition(.interpolate)
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: page)
@@ -1368,6 +1372,10 @@ struct InstalledModulesPanel: View {
                         if app.auth.isSignedIn, installed.count > 0 { chipRow }
                     }
                     content
+                    if !isHalfDock {
+                        QuickAccessRecentChats(closePanel: closePanel)
+                        QuickAccessMoreGrid(closePanel: closePanel)
+                    }
                     if !isHalfDock, app.auth.isSignedIn {
                         ConnectDockTile {
                             closePanel()
@@ -1433,15 +1441,23 @@ struct InstalledModulesPanel: View {
     /// Shared-sheet step 2: one close button, no bare "+" circle — the explore
     /// banner below is the labelled add path at every detent. Sort is restored
     /// in the expanded dock header (the toolbar sort is hidden while dock-hosted).
+    /// Quick Access (U1): the header gains the Teal New chat pill in the
+    /// trailing, next to the close button, and the Moliboo row underneath —
+    /// both at every detent, so the peek already answers "who am I chatting
+    /// with, and how do I start".
     private var header: some View {
-        ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
-            if dockState != nil {
-                ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
-                                  identifier: "spatial.dock.close") { closePanel() }
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
+                QuickAccessNewChatButton(closePanel: closePanel)
+                if dockState != nil {
+                    ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
+                                      identifier: "spatial.dock.close") { closePanel() }
+                }
+                if dockState == .expanded {
+                    sortMenu
+                }
             }
-            if dockState == .expanded {
-                sortMenu
-            }
+            QuickAccessMolibooRow(closePanel: closePanel)
         }
     }
 
@@ -1532,10 +1548,43 @@ struct InstalledModulesPanel: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Loading modules")
         } else if shown.isEmpty {
-            Text("No modules match “\(query)”.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 120)
+            // Quick Access (U1): module search stays module search, but a
+            // no-match offers the everything-search as a link, not a second
+            // search engine.
+            let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                Text("No modules match “\(query)”.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                Button {
+                    closePanel()
+                    app.navigation.open(.search(.root(needle)))
+                    HapticEngine.shared.play(.navigation)
+                } label: {
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(app.appearance.liveAccent)
+                        Text("Search everything for “\(needle)”")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(ModulaSpacing.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search everything for \(needle)")
+                .accessibilityIdentifier("accessory.modules.searchEverything")
+            }
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4), spacing: 18) {
                 ForEach(shown) { product in

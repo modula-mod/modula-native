@@ -88,7 +88,7 @@ final class InMailInboxUITests: XCTestCase {
         let (_, firstRow) = try openInbox()
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'inmail.row.'"))
-        XCTAssertGreaterThanOrEqual(rows.count, 4, "Expected the six fixture threads")
+        XCTAssertGreaterThanOrEqual(rows.count, 4, "Expected the seven fixture threads")
         XCTAssertTrue(firstRow.label.contains("Ms Joy"), "First row should name the external sender, got: \(firstRow.label)")
         XCTAssertTrue(firstRow.label.contains("Testing again"), "First row should show the fixture subject, got: \(firstRow.label)")
         XCTAssertTrue(firstRow.label.contains("Has attachments"), "First fixture thread carries an attachment, got: \(firstRow.label)")
@@ -214,23 +214,65 @@ final class InMailInboxUITests: XCTestCase {
         captureScreenshot("inmail-a6-preferences")
     }
 
-    /// A8: the trailing swipe "Open" action still opens the thread (with the
-    /// A7 hero source attached). The swipe tints/haptics themselves are
+    /// A8: the trailing swipe no longer offers "Open" — tapping the row
+    /// opens the thread, so it was pure redundancy taking a slot triage
+    /// needs (with the A7 hero source attached). Swipe left shows the
+    /// triage set — Archive, Mark read, Move — and no Open; tapping the
+    /// row still opens the thread. The swipe tints/haptics themselves are
     /// verified by eye on the simulator, not assertable here.
-    func testSwipeOpenOpensThread() throws {
-        let (_, firstRow) = try openInbox()
+    func testTrailingSwipeShowsTriageSetAndRowTapOpensThread() throws {
+        let (category, firstRow) = try openInbox()
         firstRow.swipeLeft()
-        let open = app.buttons["Open"]
-        XCTAssertTrue(open.waitForExistence(timeout: 10), "Swipe Open action did not appear")
-        open.tap()
+        for label in ["Archive", "Mark read", "Move"] {
+            XCTAssertTrue(
+                app.buttons[label].waitForExistence(timeout: 10),
+                "Trailing swipe action missing: \(label)"
+            )
+        }
+        XCTAssertFalse(app.buttons["Open"].exists, "Trailing swipe must no longer offer Open")
+        // Dismiss the revealed actions, then tap the row: tapping still
+        // opens the thread.
+        category.tap()
+        firstRow.tap()
         let thread = app.descendants(matching: .any)["inmail.thread.fx-inmail-1"]
-        XCTAssertTrue(thread.waitForExistence(timeout: 30), "Thread did not open from swipe Open")
+        XCTAssertTrue(thread.waitForExistence(timeout: 30), "Thread did not open from row tap")
+    }
+
+    /// A8b: the leading swipe offers Important/Pin. The fixture's first
+    /// thread is important and unpinned, so the leading set is Unmark +
+    /// Pin. A full swipe would fire the first action (allowsFullSwipe),
+    /// so the actions are revealed with a short drag, not swipeRight.
+    /// Pin is also asserted through the thread menu, which offers the
+    /// same Pin/Unpin action as the leading swipe.
+    func testLeadingSwipeShowsUnmarkAndPin() throws {
+        let (category, firstRow) = try openInbox()
+        let start = firstRow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = firstRow.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+        start.press(forDuration: 0.5, thenDragTo: end)
+        XCTAssertTrue(
+            app.buttons["Unmark"].waitForExistence(timeout: 10),
+            "Leading swipe action missing: Unmark"
+        )
+        XCTAssertTrue(
+            app.buttons["Pin"].waitForExistence(timeout: 10),
+            "Leading swipe action missing: Pin"
+        )
+        // Dismiss the revealed actions, open the thread and check the
+        // thread menu offers the same Pin action as the leading swipe.
+        category.tap()
+        firstRow.tap()
+        let thread = app.descendants(matching: .any)["inmail.thread.fx-inmail-1"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 30), "Thread did not open from row tap")
+        let actions = app.buttons["inmail.thread.actions"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 10), "Thread actions menu is missing")
+        actions.tap()
+        XCTAssertTrue(app.buttons["Pin"].waitForExistence(timeout: 10), "Thread menu is missing Pin")
     }
 
     /// A2: the category row is the shared segmented control in scrolling
     /// mode — every category reachable by tap (the control auto-scrolls the
     /// selection into view), and the selection follows the tap. Fixture mode
-    /// serves all six threads regardless of filter, so row counts are not
+    /// serves all seven threads regardless of filter, so row counts are not
     /// asserted here; the re-filter path itself is covered by
     /// InMailDomainTests (`testStoreSendsSelectedFilterToRepository`).
     func testCategoryControlReachesEveryCategory() throws {
@@ -256,7 +298,7 @@ final class InMailInboxUITests: XCTestCase {
         let (category, _) = try openInbox()
         let rows = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'inmail.row.'"))
-        XCTAssertGreaterThanOrEqual(rows.count, 4, "Expected the six fixture threads")
+        XCTAssertGreaterThanOrEqual(rows.count, 4, "Expected the seven fixture threads")
         var top = CGFloat.greatestFiniteMagnitude
         for row in rows.allElementsBoundByIndex {
             print("PROBE row \(row.identifier) frame: \(row.frame)")

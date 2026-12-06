@@ -14,7 +14,6 @@ struct DiscoverDashboardView: View {
     var onPost: (DiscoverPost) -> Void
     var onModule: (CatalogueProduct) -> Void
     var onSeeModules: () -> Void
-    var onFeeds: () -> Void
     var onReel: ((Reel) -> Void)? = nil
 
     private var shelfPeople: [DiscoverPerson] {
@@ -63,29 +62,8 @@ struct DiscoverDashboardView: View {
         LazyVStack(alignment: .leading, spacing: 28) {
             DiscoverHeroCarousel(items: [.welcome] + heroItems, onTopic: onTopic, onPost: onPost, onModule: onModule, onExplore: onSeeModules)
                 .modulaPageEntrance()
-            Button {
-                onFeeds()
-                HapticEngine.shared.play(.navigation)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "rectangle.stack")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
-                        .background(Circle().fill(Color.secondary.opacity(0.12)))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Feeds").font(.body.weight(.semibold))
-                        Text("Your saved timelines, in one place.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                .padding(.vertical, 10)
-                .padding(.horizontal, 12)
-            }
-            .buttonStyle(.plain)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
-            .accessibilityIdentifier("discover.feeds.entry")
+            // No Feeds card here any more: feeds live on Home's segments,
+            // not routed through Discover.
             // Round 27: jump straight to a shelf.
             DiscoverJumpBar(sections: jumpSections, proxy: proxy)
             if !dashboard.topics.isEmpty {

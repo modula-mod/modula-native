@@ -90,7 +90,7 @@ import UIKit
         let expected: Set<String> = route == "profile" ? ["route", "userId"] : route == "post" ? ["route", "postId"] : ["route"]
         guard Set(params.keys) == expected else { return nil }
         switch route {
-        case "home": return .home(feedID: "following")
+        case "home": return .home("following")
         case "settings": return .settings(.root)
         case "productHub": return .productHub(.featured)
         case "profile":
