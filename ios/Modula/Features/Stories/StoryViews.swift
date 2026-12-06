@@ -64,7 +64,19 @@ struct StoryAvatar: View {
     var body: some View {
         ZStack {
             StoryRing(state: group.ring, size: size, accent: accent, showsAddBadge: group.isComposerPlaceholder)
-            ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: size - 2)
+            if group.author.avatarURL == nil, group.isOwn {
+                // No photo of your own: your Moliboo's face, not a monogram. The Moliboo is
+                // yours (resolved from your stored kind, Premium-gated to Pip), so this is a
+                // real face, never a fabricated photo. Other people without a photo get the
+                // Teal-tinted monogram from ModulaAvatar — the server's rail payload carries
+                // no per-author Moliboo, so there is nothing real to render for them.
+                MolibooEmptyArt(mood: .happy, size: (size - 2) * 0.4, animated: false)
+                    .frame(width: size - 2, height: size - 2)
+                    .clipShape(Circle())
+                    .background(Circle().fill(Color(hex: "#369CAA").opacity(0.10)))
+            } else {
+                ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: size - 2)
+            }
         }
         .frame(width: size + 8, height: size + 8)
         .overlay(alignment: .topTrailing) {
