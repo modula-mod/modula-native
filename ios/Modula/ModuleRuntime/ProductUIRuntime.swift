@@ -95,6 +95,22 @@ final class ProductUIRuntime {
     var pendingMediaAttachment: ProductUIMediaAttachmentRequest?
     var pendingMediaOpen: ProductUIMediaOpenRequest?
     var pendingMediaDetachment: ProductUIMediaDetachmentRequest?
+    /// Host-owned canvas projects, keyed by capability binding id. The
+    /// project lives here — not in the module — so the canvas editor
+    /// works offline and the module never holds editing state.
+    var canvasStores: [String: CanvasProjectStore] = [:]
+    /// Host-owned AI conversations, keyed by capability binding id.
+    var conversations: [String: AiConversationStore] = [:]
+    /// `ai.generate@1` provider availability, resolved by the host view
+    /// when a view that needs it appears. `.unknown` until checked.
+    var aiGenerateAvailability: AiGenerateAvailability = .unknown
+    /// The resolved real model provider for `ai.generate@1`, if any.
+    /// Never the deterministic fixture provider.
+    var aiGenerateProvider: (any IntelligenceProvider)?
+    /// The packaged Forge draft the host should submit. Nil while idle.
+    var pendingCanvasDraft: CanvasDraftSubmission?
+    /// The last submitted draft, shown in the canvas view.
+    var canvasDraftResult: String?
     /// The account-backed share the host should present. Nil while idle.
     var pendingShare: ProductUIShareRequest?
     /// Settings values loaded for this installation, keyed by setting id.
@@ -253,9 +269,16 @@ final class ProductUIRuntime {
                 let items = serverRecords["\(type)|media|\(recordID)"] ?? []
                 records[id] = items
                 if items.isEmpty { emptyRecordBindings += 1 }
+            } else if source == "capability" {
+                resolveCapabilityBinding(binding)
             }
         }
-        if waitingForRecords {
+        if viewRequiresAiGenerate, case .unavailable = aiGenerateAvailability {
+            // The chat view needs a model provider to render its
+            // conversation. With none available the host says so instead
+            // of showing a chat that cannot answer.
+            viewState = "capabilityUnavailable"
+        } else if waitingForRecords {
             viewState = "loading"
         } else if recordBindings > 0, emptyRecordBindings == recordBindings, view["kind"]?.string == "collection" {
             viewState = "empty"
@@ -370,6 +393,14 @@ final class ProductUIRuntime {
             goBack()
         case "capability.invoke":
             let capability = action["capability"]?.string ?? ""
+            if capability == "ui.canvas@1" {
+                performCanvasInvoke(action: action)
+                return
+            }
+            if capability == "ai.generate@1" {
+                performAiGenerate(action: action)
+                return
+            }
             let result = ModuleCapabilityBroker.invoke(
                 capability, session: session, localOnly: action["localOnly"]?.bool == true
             )
@@ -467,6 +498,297 @@ final class ProductUIRuntime {
         default:
             lastError = "Unsupported action family \(family)."
         }
+    }
+
+    // MARK: - Host capabilities (ui.canvas@1, ai.generate@1)
+
+    /// Whether the open view declares an `ai.generate@1` capability
+    /// binding. The chat view needs a model provider to render; other
+    /// views do not.
+    private var viewRequiresAiGenerate: Bool {
+        currentView?["bindings"]?.array?.contains {
+            $0["source"]?.string == "capability" && $0["capability"]?.string == "ai.generate@1"
+        } == true
+    }
+
+    func canvasStore(for bindingId: String) -> CanvasProjectStore {
+        if let store = canvasStores[bindingId] { return store }
+        let store = CanvasProjectStore()
+        canvasStores[bindingId] = store
+        return store
+    }
+
+    func conversationStore(for bindingId: String) -> AiConversationStore {
+        if let store = conversations[bindingId] { return store }
+        let store = AiConversationStore()
+        conversations[bindingId] = store
+        return store
+    }
+
+    /// The open view's `ui.canvas@1` binding id, if it declares one.
+    func canvasBindingId() -> String? {
+        currentView?["bindings"]?.array?.first {
+            $0["source"]?.string == "capability" && $0["capability"]?.string == "ui.canvas@1"
+        }?["id"]?.string
+    }
+
+    /// Resolve a capability binding into records + a selected record, so
+    /// the product's declarative nodes read host-owned state through the
+    /// same `bindingRecords` / `boundText` paths as record bindings.
+    private func resolveCapabilityBinding(_ binding: JSONValue) {
+        guard let id = binding["id"]?.string,
+              let capability = binding["capability"]?.string else { return }
+        switch capability {
+        case "ui.canvas@1":
+            let store = canvasStore(for: id)
+            store.catalogue = canvasCatalogue()
+            records[id] = store.blockRecords()
+            selected[id] = store.projectRecord(id: id)
+        case "ai.generate@1":
+            let conversation = conversationStore(for: id)
+            applyAiAvailability(to: conversation)
+            records[id] = conversation.messageRecords()
+            selected[id] = conversation.metaRecord(id: id)
+        default:
+            break
+        }
+    }
+
+    /// The palette catalogue from the open view's canvas node children:
+    /// each palette row contributes a kind (from its `addBlock` action's
+    /// `input.defaults`), a label and a description (from its Text
+    /// children). The host never invents catalogue entries.
+    func canvasCatalogue() -> [CanvasBlockKind] {
+        guard let view = currentView else { return [] }
+        var canvas: JSONValue?
+        func walk(_ node: JSONValue) {
+            if canvas != nil { return }
+            if node["type"]?.string == "canvas" { canvas = node; return }
+            node["children"]?.array?.forEach(walk)
+        }
+        if let root = view["root"] { walk(root) } else { walk(view) }
+        guard let canvas else { return [] }
+        return (canvas["children"]?.array ?? []).compactMap { row in
+            guard let actionId = row["action"]?.string,
+                  let action = document.action(id: actionId),
+                  action["family"]?.string == "capability.invoke",
+                  action["capability"]?.string == "ui.canvas@1",
+                  action["input"]?["defaults"]?["operation"]?.string == "addBlock",
+                  let kind = action["input"]?["defaults"]?["kind"]?.string,
+                  !kind.isEmpty else { return nil }
+            let texts = row["children"]?.array ?? []
+            let label = texts.first.map { boundText($0) } ?? kind
+            let description = texts.dropFirst().first.map { boundText($0) } ?? ""
+            let types = action["input"]?["defaults"]?["types"]?.array?.compactMap { $0.string } ?? []
+            return CanvasBlockKind(kind: kind, label: label, description: description, types: types)
+        }
+    }
+
+    private func applyAiAvailability(to conversation: AiConversationStore) {
+        switch aiGenerateAvailability {
+        case .unknown:
+            conversation.providerId = ""
+            conversation.providerLabel = "Checking for a model provider…"
+        case .available(let providerID, let providerLabel):
+            conversation.providerId = providerID
+            conversation.providerLabel = providerLabel
+        case .unavailable(let reason):
+            conversation.providerId = ""
+            conversation.providerLabel = "AI unavailable — \(reason)"
+        }
+    }
+
+    /// Resolve the `ai.generate@1` provider from the host's intelligence
+    /// registry, then refresh so the conversation meta and the view state
+    /// pick up the result. Called by the host view when a view appears.
+    func refreshAiCapabilities(intelligence: ModulaIntelligence) async {
+        let providers = await intelligence.providers.providers(capableOf: .generate)
+        let availability = await AiGenerateService().resolve(from: providers)
+        aiGenerateAvailability = availability
+        if case .available(let providerID, _) = availability {
+            aiGenerateProvider = providers.first { $0.id == providerID }
+        } else {
+            aiGenerateProvider = nil
+        }
+        refresh()
+    }
+
+    /// Draft values for a form binding, keyed by field id. The form node
+    /// carries the binding; its descendant Field nodes carry the ids.
+    func formValues(_ bindingId: String?) -> [String: String] {
+        guard let bindingId, let view = currentView else { return [:] }
+        var form: JSONValue?
+        func walk(_ node: JSONValue) {
+            if form != nil { return }
+            if node["binding"]?.string == bindingId { form = node; return }
+            node["children"]?.array?.forEach(walk)
+        }
+        if let root = view["root"] { walk(root) } else { walk(view) }
+        guard let form else { return [:] }
+        var values: [String: String] = [:]
+        for field in ProductUIRecords.fieldNodes(in: form) {
+            if let id = field["id"]?.string { values[id] = drafts[id] ?? "" }
+        }
+        return values
+    }
+
+    /// `capability.invoke` for `ui.canvas@1`: `addBlock` appends a block
+    /// from the palette; `submitDraft` validates the project and hands
+    /// the packaged draft to the host view for the Forge submit.
+    private func performCanvasInvoke(action: JSONValue) {
+        let defaults = action["input"]?["defaults"]
+        let operation = defaults?["operation"]?.string ?? ""
+        guard let bindingId = canvasBindingId() else {
+            lastError = "This screen has no canvas to edit."
+            return
+        }
+        let store = canvasStore(for: bindingId)
+        switch operation {
+        case "addBlock":
+            guard let kind = defaults?["kind"]?.string, !kind.isEmpty else {
+                lastError = "That block cannot be added to this project."
+                return
+            }
+            var props: [String: String] = [:]
+            if case .object(let object) = defaults?["props"] {
+                for (key, value) in object {
+                    if let string = value.string { props[key] = string }
+                    else if let number = value.number { props[key] = String(number) }
+                    else if let bool = value.bool { props[key] = bool ? "true" : "false" }
+                }
+            }
+            guard store.addBlock(kind: kind, props: props) else {
+                lastError = "That block cannot be added to this project."
+                return
+            }
+            capabilityResults["ui.canvas@1"] = "ok"
+            refresh()
+        case "submitDraft":
+            let errors = store.validationErrors()
+            guard errors.isEmpty else {
+                lastError = errors.joined(separator: " ")
+                return
+            }
+            pendingCanvasDraft = CanvasDraftSubmission(
+                idempotencyKey: UUID().uuidString,
+                body: store.draftBody()
+            )
+            capabilityResults["ui.canvas@1"] = "ok"
+        default:
+            lastError = "Unsupported canvas operation \(operation)."
+        }
+    }
+
+    /// `capability.invoke` for `ai.generate@1`: read the prompt from the
+    /// action's `inputBinding` form, append it to the conversation, and
+    /// generate a plan from the model provider. The plan lands on the
+    /// canvas binding named by `input.defaults.canvasBinding`.
+    private func performAiGenerate(action: JSONValue) {
+        let defaults = action["input"]?["defaults"]
+        guard defaults?["operation"]?.string == "generate" else {
+            lastError = "Unsupported AI operation."
+            return
+        }
+        let values = formValues(action["inputBinding"]?.string)
+        let prompt = values.values.first {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !prompt.isEmpty else {
+            lastError = "Describe what you want to build first."
+            return
+        }
+        guard let canvasBinding = defaults?["canvasBinding"]?.string,
+              !canvasBinding.isEmpty else {
+            lastError = "This chat has no canvas to build on."
+            return
+        }
+        guard let provider = aiGenerateProvider else {
+            if case .unavailable(let reason) = aiGenerateAvailability {
+                lastError = "AI unavailable — \(reason)"
+            } else {
+                lastError = "Checking for a model provider — try again in a moment."
+            }
+            return
+        }
+        let store = canvasStore(for: canvasBinding)
+        guard let conversationBinding = currentView?["bindings"]?.array?.first(where: {
+            $0["source"]?.string == "capability" && $0["capability"]?.string == "ai.generate@1"
+        })?["id"]?.string else {
+            lastError = "This chat has no conversation to write to."
+            return
+        }
+        let conversation = conversationStore(for: conversationBinding)
+        conversation.appendUser(prompt)
+        conversation.setPending(true)
+        for key in values.keys { drafts[key] = "" }
+        capabilityResults["ai.generate@1"] = "ok"
+        refresh()
+        Task {
+            do {
+                let plan = try await AiGenerateService().generate(
+                    prompt: prompt,
+                    contributionType: store.project.contributionType,
+                    existingBlocks: store.project.blocks,
+                    catalogue: store.catalogue,
+                    provider: provider
+                )
+                let added = store.applyPlan(plan)
+                conversation.appendAssistant(plan.summary)
+                if added == 0 {
+                    conversation.appendAssistant("No blocks were added — refine the description and try again.")
+                }
+                conversation.setPending(false)
+                lastError = nil
+                refresh()
+            } catch is CancellationError {
+                conversation.setPending(false)
+                refresh()
+            } catch {
+                conversation.setPending(false)
+                conversation.appendAssistant("That did not work: \(error.localizedDescription)")
+                refresh()
+            }
+        }
+    }
+
+    // MARK: - Canvas host operations
+
+    /// Called by the canvas editor view for move/remove/select/property
+    /// edits. These are host UI inside the surface, not product actions,
+    /// so they run here instead of through `perform`.
+    func canvasSelectBlock(bindingId: String, blockId: String?) {
+        canvasStore(for: bindingId).selectBlock(id: blockId)
+        refresh()
+    }
+
+    func canvasMoveBlock(bindingId: String, blockId: String, direction: CanvasMoveDirection) {
+        canvasStore(for: bindingId).moveBlock(id: blockId, direction: direction)
+        refresh()
+    }
+
+    func canvasRemoveBlock(bindingId: String, blockId: String) {
+        canvasStore(for: bindingId).removeBlock(id: blockId)
+        refresh()
+    }
+
+    func canvasUpdateBlock(bindingId: String, blockId: String, label: String?, props: [String: String]) {
+        canvasStore(for: bindingId).updateBlock(id: blockId, label: label, props: props)
+        refresh()
+    }
+
+    func canvasRemoveBlockProp(bindingId: String, blockId: String, key: String) {
+        canvasStore(for: bindingId).removeBlockProp(id: blockId, key: key)
+        refresh()
+    }
+
+    func canvasUpdateIdentity(bindingId: String, field: String, value: String) {
+        canvasStore(for: bindingId).updateIdentity(field: field, value: value)
+        refresh()
+    }
+
+    func canvasSetType(bindingId: String, type: String) {
+        canvasStore(for: bindingId).setContributionType(type)
+        refresh()
     }
 
     func bindingRecords(_ id: String?) -> [ProductUIRecord] {

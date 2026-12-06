@@ -258,6 +258,7 @@
 		22CC6AB6F1DCAECE01085714 /* ActivityScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E0D5A04B04831431C46FFA /* ActivityScreen.swift */; };
 		2EB8E6563046CB7FD4D651AD /* ModulaHostBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 11C7225BC261899B6AA2414A /* ModulaHostBridge.mm */; };
 		2EEAA0F73DFB8DA7C4592A74 /* LI02IntelligenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 834A240ED776595650758ACA /* LI02IntelligenceTests.swift */; };
+		H70100000000000000000001 /* HostCapabilitiesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = H60100000000000000000001 /* HostCapabilitiesTests.swift */; };
 		31481FAA55613DA55B530A41 /* NodusMemoryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E435D0DE95F2C71A8C5D51 /* NodusMemoryModels.swift */; };
 		36217ECF8FA82AEF220905B2 /* ModuleSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90EAE77878B8E7792468645E /* ModuleSession.swift */; };
 		3AD8D6231F5274974F54F780 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37BECD2968D22B6943830857 /* SignInView.swift */; };
@@ -304,6 +305,9 @@
 		M90100000000000000000005 /* ProductUIRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000005 /* ProductUIRuntime.swift */; };
 		M90100000000000000000006 /* ModuleCapabilityBroker.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000006 /* ModuleCapabilityBroker.swift */; };
 		M90100000000000000000007 /* ModuleActionBroker.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000007 /* ModuleActionBroker.swift */; };
+		M9010000000000000000000A /* CanvasProjectStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = M8010000000000000000000A /* CanvasProjectStore.swift */; };
+		M9010000000000000000000B /* AiGenerateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M8010000000000000000000B /* AiGenerateService.swift */; };
+		M9010000000000000000000C /* ProductUICanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = M8010000000000000000000C /* ProductUICanvasView.swift */; };
 		M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000008 /* ModuleProjectGenerator.swift */; };
 		M90100000000000000000009 /* DeveloperStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000009 /* DeveloperStudioView.swift */; };
 		93AFDE81000E32DA131CDFB4 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46F14EB7791E789BBE2A473A /* HomeView.swift */; };
@@ -1022,6 +1026,7 @@
 		803B42B4BF6BF7A874EF51D3 /* IntelligencePrivacy.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligencePrivacy.swift; path = Core/Intelligence/Contracts/IntelligencePrivacy.swift; sourceTree = "<group>"; };
 		81CF3ED26A6B285D330D7448 /* NodusSearchSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusSearchSettingsView.swift; path = Features/Developer/Nodus/NodusSearchSettingsView.swift; sourceTree = "<group>"; };
 		834A240ED776595650758ACA /* LI02IntelligenceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LI02IntelligenceTests.swift; sourceTree = "<group>"; };
+		H60100000000000000000001 /* HostCapabilitiesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostCapabilitiesTests.swift; sourceTree = "<group>"; };
 		87FAF528B548627542BBEB0D /* Pods-Modula-ModulaTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Modula-ModulaTests.debug.xcconfig"; path = "Target Support Files/Pods-Modula-ModulaTests/Pods-Modula-ModulaTests.debug.xcconfig"; sourceTree = "<group>"; };
 		8BB4C8A7DBAF1068946F2678 /* ActivityStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ActivityStore.swift; path = Features/Activity/ActivityStore.swift; sourceTree = "<group>"; };
 		8E9539623085AAA12077638F /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsView.swift; path = Features/Settings/SettingsView.swift; sourceTree = "<group>"; };
@@ -1128,6 +1133,9 @@
 		M80100000000000000000005 /* ProductUIRuntime.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUIRuntime.swift; path = ModuleRuntime/ProductUIRuntime.swift; sourceTree = "<group>"; };
 		M80100000000000000000006 /* ModuleCapabilityBroker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleCapabilityBroker.swift; path = ModuleRuntime/ModuleCapabilityBroker.swift; sourceTree = "<group>"; };
 		M80100000000000000000007 /* ModuleActionBroker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleActionBroker.swift; path = ModuleRuntime/ModuleActionBroker.swift; sourceTree = "<group>"; };
+		M8010000000000000000000A /* CanvasProjectStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CanvasProjectStore.swift; path = ModuleRuntime/CanvasProjectStore.swift; sourceTree = "<group>"; };
+		M8010000000000000000000B /* AiGenerateService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AiGenerateService.swift; path = ModuleRuntime/AiGenerateService.swift; sourceTree = "<group>"; };
+		M8010000000000000000000C /* ProductUICanvasView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUICanvasView.swift; path = ModuleRuntime/ProductUICanvasView.swift; sourceTree = "<group>"; };
 		M80100000000000000000008 /* ModuleProjectGenerator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleProjectGenerator.swift; path = Features/Developer/ModuleProjectGenerator.swift; sourceTree = "<group>"; };
 		M80100000000000000000009 /* DeveloperStudioView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DeveloperStudioView.swift; path = Features/Developer/DeveloperStudioView.swift; sourceTree = "<group>"; };
 		AD892F52CC60A67EF80BCB01 /* IntelligenceError.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceError.swift; path = Core/Intelligence/Contracts/IntelligenceError.swift; sourceTree = "<group>"; };
@@ -1713,6 +1721,7 @@
 				A6010000000000000000000D /* Nodus01Tests.swift */,
 				CF7E2A43B8AEB5467D475D1F /* Nodus02ATests.swift */,
 				F8010000000000000000000C /* MCAT02Tests.swift */,
+				H60100000000000000000001 /* HostCapabilitiesTests.swift */,
 			);
 			path = ModulaTests;
 			sourceTree = "<group>";
@@ -2211,6 +2220,9 @@
 				M80100000000000000000005 /* ProductUIRuntime.swift */,
 				M80100000000000000000006 /* ModuleCapabilityBroker.swift */,
 				M80100000000000000000007 /* ModuleActionBroker.swift */,
+				M8010000000000000000000A /* CanvasProjectStore.swift */,
+				M8010000000000000000000B /* AiGenerateService.swift */,
+				M8010000000000000000000C /* ProductUICanvasView.swift */,
 				90EAE77878B8E7792468645E /* ModuleSession.swift */,
 				736C8CEB3F723FE3824B717E /* ModuleCompatibility.swift */,
 				A632D57B46DA145ADCE10292 /* ReactNativeContainer.swift */,
@@ -2818,6 +2830,7 @@
 				A7010000000000000000000D /* Nodus01Tests.swift in Sources */,
 				E423D28883AE5B3B8E115FCA /* Nodus02ATests.swift in Sources */,
 				F8020000000000000000000C /* MCAT02Tests.swift in Sources */,
+				H70100000000000000000001 /* HostCapabilitiesTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3209,6 +3222,9 @@
 				M90100000000000000000005 /* ProductUIRuntime.swift in Sources */,
 				M90100000000000000000006 /* ModuleCapabilityBroker.swift in Sources */,
 				M90100000000000000000007 /* ModuleActionBroker.swift in Sources */,
+				M9010000000000000000000A /* CanvasProjectStore.swift in Sources */,
+				M9010000000000000000000B /* AiGenerateService.swift in Sources */,
+				M9010000000000000000000C /* ProductUICanvasView.swift in Sources */,
 				M90100000000000000000008 /* ModuleProjectGenerator.swift in Sources */,
 				M90100000000000000000009 /* DeveloperStudioView.swift in Sources */,
 				36217ECF8FA82AEF220905B2 /* ModuleSession.swift in Sources */,
