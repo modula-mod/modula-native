@@ -202,7 +202,7 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(coordinator.currentRoute, .profile("sophia", .posts))
         XCTAssertFalse(coordinator.isAtTabRoot)
         coordinator.close()
-        XCTAssertEqual(coordinator.currentRoute, .home(.following))
+        XCTAssertEqual(coordinator.currentRoute, .home("following"))
     }
 
     @MainActor

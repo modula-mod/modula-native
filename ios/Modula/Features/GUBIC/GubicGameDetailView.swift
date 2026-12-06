@@ -80,6 +80,7 @@ struct GubicGameDetailView: View {
     private func actions(_ game: GubicGame) -> some View {
         VStack(spacing: ModulaSpacing.sm) {
             // Install and launch go through the verified Product Hub package flow (WebGameHost).
+            // The install plan for a game comes from the GUBIC install-plan endpoint, not the generic modules one.
             ModulaButton(title: "Get or open", symbol: "arrow.down.circle") {
                 app.navigation.open(.productHub(.module(game.id, .overview)))
             }

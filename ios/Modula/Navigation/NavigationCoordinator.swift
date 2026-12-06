@@ -264,7 +264,7 @@ final class NavigationCoordinator {
             false
         }
     }
-    func home() { spatial.close(); selectedTab = .home; paths[.home] = []; roots[.home] = .home(.following) }
+    func home() { spatial.close(); selectedTab = .home; paths[.home] = []; roots[.home] = .home("following") }
 
     /// Sign-out / account switch: drop EVERY tab's navigation state, not just Home's.
     /// `home()` only clears the home tab, so a pushed chat (with its live 4 s poll loop)
@@ -280,7 +280,7 @@ final class NavigationCoordinator {
         selectedTab = .home
         paths = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, [AppRoute]()) })
         roots = Dictionary(uniqueKeysWithValues: AppTab.allCases.map { ($0, $0.defaultRoute) })
-        roots[.home] = .home(.following)
+        roots[.home] = .home("following")
     }
 
     /// Authenticated destinations call this instead of opening login ad-hoc.
@@ -322,6 +322,7 @@ enum AppPresentation: Identifiable, Hashable {
     case createPicker
     case universalShare(SharePayload)
     case collectionPicker(postID: String)
+    case communityNoteComposer(postID: String)
     case draftRestore
     var id: String { String(describing: self) }
 }

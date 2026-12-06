@@ -59,9 +59,8 @@ struct RootView: View {
         .overlay(alignment: .top) {
             if debugOverlays { ModulaDebugOverlay(route: navigation.currentRoute) }
         }
-        // Ideas30 #18: offline banner. #27: one-time "What's new" sheet (opens the 30-ideas gallery).
+        // Ideas30 #18: offline banner.
         .overlay(alignment: .top) { Lab30OfflineBanner() }
-        .modifier(Lab30WhatsNewPresenter())
         #if DEBUG
         .modifier(DebugCommentsSheetPresenter())
         #endif
@@ -449,7 +448,7 @@ struct RouteView: View {
         switch route {
         case .boot: BootSplashView()
         case .auth(let route): AuthRouteView(route: route)
-        case .home(let mode): HomeView(mode: mode)
+        case .home(let feedID): HomeView(feedID: feedID)
         case .discover: DiscoverScreen()
         case .search(let route): SearchScreen(route: route)
         case .post(let id, let section): PostDetailView(postID: id, section: section)
@@ -505,8 +504,20 @@ struct RouteView: View {
             FeedsScreen()
         case .feeds(.feed(let id)):
             FeedDetailView(feedID: id)
+        case .starterPack(.list):
+            StarterPacksScreen()
+        case .starterPack(.detail(let id)):
+            StarterPackDetailView(packID: id)
+        case .starterPack(.create):
+            StarterPackCreateView { pack in
+                app.navigation.push(.starterPack(.detail(pack.id)))
+            }
+        case .audioRooms(let route):
+            AudioRoomsRouteView(route: route)
         case .community(let route):
             CommunityRootView(route: route)
+        case .channel(let route):
+            ChannelRouteView(route: route)
         }
     }
 }
@@ -545,6 +556,7 @@ struct PresentationView: View {
         case .createPicker: CreateActionPicker()
         case .universalShare(let payload): ModulaShareSheet(payload: payload)
         case .collectionPicker(let postID): CollectionPicker(postID: postID)
+        case .communityNoteComposer(let postID): CommunityNoteComposerView(postID: postID)
         case .draftRestore: DraftRestorePrompt(
             onContinue: {},
             onStartNew: {
@@ -583,11 +595,6 @@ struct DevelopmentRouteView: View {
             .navigationTitle(title)
     }
 }
-struct ComposerFoundationView: View {
-    let route: ComposeRoute
-    var body: some View { CreationStudioView(route: route) }
-}
-
 /// Hides the system tab bar for a tab's content when Modula draws its own bottom chrome.
 /// Leaves per-route visibility (`.toolbar(... for: .tabBar)` in Reels, Messages, Post) alone
 /// when Modula is using the system bar.
@@ -623,7 +630,8 @@ extension AppPresentation {
         case .share, .universalShare,
              .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
              .activitySummary, .activityFilter,
-             .installedModules, .commandCenter, .collectionPicker, .createPicker: .form
+             .installedModules, .commandCenter, .collectionPicker, .createPicker,
+             .communityNoteComposer: .form
         // Destinations: full editors, chat, and long settings pages.
         // Exhaustive on purpose (no `default:`): a future case must get an
         // explicit sizing instead of silently falling back to `.full`.

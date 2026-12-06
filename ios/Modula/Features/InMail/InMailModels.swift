@@ -96,6 +96,11 @@ enum InMailFolderFilter: Hashable, Sendable {
 }
 
 /// One list request: folder + (inbox only) category + important/unread flags.
+/// `groupsOnly` is client-side only — there is no server `?groups=` param,
+/// so the store filters the loaded page locally (the same as search).
+/// Group mail is rare today (compose is single-recipient), so the filter is
+/// usually empty; it still belongs here, because a group thread must be
+/// findable when one exists.
 /// `nil` as a whole means "no folder params" — the plain unfiltered list the
 /// server serves while the folders flag is off.
 struct InMailListFilter: Hashable, Sendable, Equatable {
@@ -103,6 +108,7 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
     var category: InMailCategory? = .primary
     var importantOnly = false
     var unreadOnly = false
+    var groupsOnly = false
 
     /// Copy for the inbox empty state, narrowed to the filter actually
     /// showing. Nil means the plain inbox - the caller keeps the global
@@ -126,6 +132,9 @@ struct InMailListFilter: Hashable, Sendable, Equatable {
                 return ("All caught up", "No unread mail in \(category.title).")
             }
             return ("All caught up", "No unread mail in this view.")
+        }
+        if filter.groupsOnly {
+            return ("No group mail", "Threads with more than one person will show up here.")
         }
         if case .system(.sent) = filter.folder {
             return ("No sent mail yet", "Mail you send will show up here.")
@@ -352,7 +361,9 @@ struct InMailThread: Identifiable, Hashable, Sendable {
     let subject: String
     let participants: [ConversationParticipant]
     let preview: String
-    let unread: Bool
+    /// Mutable so the store can flip read state optimistically (mark read /
+    /// mark unread swipes) and revert on failure — same as `important`.
+    var unread: Bool
     let updatedAt: Date
     /// Server folder state (migration 106). Absent on older payloads.
     var folder: String? = nil
@@ -619,6 +630,11 @@ struct InMailBackendCapabilities: Sendable, Equatable {
         static func folder(_ id: String) -> String { "/v1/in-mail/folders/\(escape(id))" }
         static func move(_ id: String) -> String { "/v1/in-mail/\(escape(id))/move" }
         static func important(_ id: String) -> String { "/v1/in-mail/\(escape(id))/important" }
+        /// A12: mark read (ungated) and mark unread (server-gated by
+        /// MODULA_MESSAGING_MARK_UNREAD_ENABLED — 403 CAPABILITY_DISABLED
+        /// when off). GET /v1/in-mail/:id already marks read silently.
+        static func read(_ id: String) -> String { "/v1/in-mail/\(escape(id))/read" }
+        static func unread(_ id: String) -> String { "/v1/in-mail/\(escape(id))/unread" }
 
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value

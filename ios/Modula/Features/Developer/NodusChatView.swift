@@ -595,7 +595,7 @@ struct NodusChatView: View {
                     Button(placement?.important == true ? "Unmark Important" : "Mark Important", systemImage: "flag") {
                         Task { await model.setImportant(conversation, important: placement?.important != true) }
                     }
-                    Button(placement?.favorite == true ? "Unfavorite" : "Favorite", systemImage: "star") {
+                    Button(placement?.favorite == true ? "Unfavourite" : "Favourite", systemImage: "star") {
                         Task { await model.setFavorite(conversation, favorite: placement?.favorite != true) }
                     }
                     Button(conversation.pinned ? "Unpin" : "Pin", systemImage: "pin") {

@@ -16,6 +16,8 @@ protocol InMailRepository: Sendable {
     /// The account's own Modula mailbox identity (A9). Nil when the
     /// account has no mail identity yet.
     func mailIdentity() async throws -> InMailMailIdentity?
+    func markRead(thread id: InMailThreadID) async throws
+    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool
 }
 
 extension InMailRepository {
@@ -31,6 +33,11 @@ extension APIError {
     /// production. Folder routes answer 403 CAPABILITY_DISABLED; the UI
     /// degrades to the unfiltered inbox instead of failing.
     var isFoldersDisabled: Bool { code == "CAPABILITY_DISABLED" }
+
+    /// Any 403 CAPABILITY_DISABLED — a server feature flag is off
+    /// (folders, mark-unread, …). The caller names the feature; the code
+    /// alone does not say which one.
+    var isCapabilityDisabled: Bool { code == "CAPABILITY_DISABLED" }
 
     /// 409 from the send-as path when the caller's mailbox has no usable
     /// credential (DESIGN.md §3): the UI says the mailbox isn't connected
@@ -238,6 +245,31 @@ actor GreenfieldInMailRepository: InMailRepository {
         log(op: "mail-identity", id: nil, started: started)
         if value == .null { return nil }
         return InMailPayloadDecoder.mailIdentity(value)
+    }
+
+    /// A12: mark read for the caller only. Ungated server-side.
+    func markRead(thread id: InMailThreadID) async throws {
+        let started = Date()
+        let _: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: InMailBackendCapabilities.Paths.read(id)
+        )
+        log(op: "read", id: id, started: started)
+    }
+
+    /// A12: mark unread for the caller only. The server answers
+    /// CAPABILITY_DISABLED while MODULA_MESSAGING_MARK_UNREAD_ENABLED is
+    /// off; the store turns that into honest copy instead of a silent
+    /// no-op. Returns the server's `markedUnread` when present.
+    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool {
+        let started = Date()
+        let value: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: InMailBackendCapabilities.Paths.unread(id),
+            body: .object(["unread": .bool(unread)])
+        )
+        log(op: "unread", id: id, started: started)
+        return value["markedUnread"]?.bool ?? unread
     }
 
     private func log(op: String, id: String?, started: Date) {

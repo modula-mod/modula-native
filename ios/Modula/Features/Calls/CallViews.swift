@@ -1685,7 +1685,15 @@ struct CallsFavouritesList: View {
                 }
             }
         }
-        .sheet(isPresented: $picking) { picker(contacts) }
+        .sheet(isPresented: $picking) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    picker(contacts)
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 
     private func editRow(_ conversationID: String, person: ConversationParticipant) -> some View {
@@ -1730,7 +1738,6 @@ struct CallsFavouritesList: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { picking = false } } }
         }
-        .modulaSheetStyle()
     }
 
     private func tile(_ conversationID: String, person: ConversationParticipant) -> some View {
@@ -1948,7 +1955,15 @@ struct CallsContactsList: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(isPresented: $importing) { CallsDeviceContactsSheet() }
+        .sheet(isPresented: $importing) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallsDeviceContactsSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 
     private func sectionTitle(_ text: String) -> some View {
@@ -2429,7 +2444,6 @@ struct CallsDeviceContactsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
-        .modulaSheetStyle()
     }
 
     private func load() async {

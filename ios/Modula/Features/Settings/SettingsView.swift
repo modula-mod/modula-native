@@ -168,6 +168,8 @@ struct SettingsView: View {
     @State private var showsQR = false
     @State private var intelligenceStatus = "Checking local providers"
     @State private var showsPrivacyDashboard = false
+    /// Pack 3.5.2: sign out asks first — the root sign-out row only arms this.
+    @State private var confirmSignOut = false
     /// Round 47: "Changed by you": how many device settings differ from their defaults.
     @State private var changedCount = 0
     @State private var showsChanged = false
@@ -211,8 +213,7 @@ struct SettingsView: View {
                                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
                                     SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol, highlight: query) {
                                         SettingsRecentSearches.add(query)
-                                        app.navigation.settingsFocusAnchor = item.anchor
-                                        app.navigation.open(.settings(item.route))
+                                        openSearchResult(item)
                                     }
                                     if index < group.items.count - 1 { SettingsDivider() }
                                 }
@@ -294,6 +295,19 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.calls.open")
                     }
 
+                    settingsSection("Privacy & Security") {
+                        TelegramRow(title: "Privacy and Security", symbol: "lock.fill", tint: .gray) { app.navigation.open(.settings(.privacy(.root))) }
+                        TelegramDivider()
+                        TelegramRow(title: "Security Center", symbol: "lock.shield.fill", tint: .indigo) { app.navigation.open(.settings(.privacy(.security))) }
+                            .accessibilityIdentifier("settings.security-center.open")
+                        TelegramDivider()
+                        TelegramRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands", tint: .orange) { app.navigation.open(.settings(.family(.root))) }
+                            .accessibilityIdentifier("settings.family-centre.open")
+                        TelegramDivider()
+                        TelegramRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill", tint: .indigo) { showsPrivacyDashboard = true }
+                            .accessibilityIdentifier("settings.privacy-dashboard.open")
+                    }
+
                     settingsSection("Content, Social & Activity") {
                         TelegramRow(title: "Saved", symbol: "bookmark.fill", tint: .blue) { app.navigation.open(.saved(.root)) }
                         TelegramDivider()
@@ -359,11 +373,35 @@ struct SettingsView: View {
                         SettingsDivider()
                         tinted("Monetisation (preview)", "creditcard.fill", .green, .monetisation(.root))
                         SettingsDivider()
-                        tinted("Family (preview)", "figure.2.and.child.holdinghands", .orange, .family(.root))
-                        SettingsDivider()
                         tinted("Widgets & Location (preview)", "location.square.fill", .purple, .widgets(.root))
                     }
                     #endif
+
+                    // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
+                    // The Account page keeps its own copies; this is the findable one.
+                    if app.auth.account != nil {
+                        settingsSection("Session") {
+                            Button("Sign Out", role: .destructive) {
+                                confirmSignOut = true
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            .disabled(app.auth.busy)
+                            .accessibilityIdentifier("settings.sign-out")
+                            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                                Button("Sign Out", role: .destructive) {
+                                    Task { await app.performSignOut(resetAppLock: true) }
+                                }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Signing out clears the session on this device. You can sign back in any time.")
+                            }
+                            TelegramDivider()
+                            TelegramRow(title: "Delete Account", symbol: "trash.fill", tint: .red, titleColor: .red) {
+                                app.navigation.open(.settings(.account(.deleteAccount)))
+                            }
+                            .accessibilityIdentifier("settings.delete-account")
+                        }
+                    }
 
                     Text(versionSummary)
                         .font(.caption)
@@ -624,8 +662,9 @@ struct SettingsView: View {
     }
 
     private static let sectionOrder = [
-        "Account & Membership", "Privacy & Security", "Appearance & Accessibility",
-        "Notifications & Communication", "Content, Social & Activity", "Modules & Intelligence",
+        "Account & Membership", "Appearance & Accessibility", "Notifications & Communication",
+        "Privacy & Security", "Content, Social & Activity", "Modules & Intelligence",
+        "Devices, Storage & Sync", "Help, Legal & About",
     ]
 
     /// Developer rows: each gets its own symbol and colour tile (they all looked like the same puzzle piece).
@@ -681,7 +720,7 @@ struct SettingsView: View {
     }
 
     private func searchItems(for query: String) -> [SettingsSearchItem] {
-        SettingsRegistry.search(query: query, includeDeveloper: {
+        var items = SettingsRegistry.search(query: query, includeDeveloper: {
             #if DEBUG
             true
             #else
@@ -696,6 +735,16 @@ struct SettingsView: View {
         }.map {
             SettingsSearchItem($0.title, $0.subtitle, $0.symbol, $0.route, $0.anchor, unavailable: $0.availability == .capabilityUnavailable)
         }
+        // Saved and Recent Activity are root rows, not settings pages, so the registry
+        // never covers them — without these, "saved" and "activity" found nothing.
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if q.count >= 3, "saved".contains(q) {
+            items.append(SettingsSearchItem(appRoute: .saved(.root), title: "Saved", subtitle: "Posts, modules and links you kept", symbol: "bookmark.fill", category: "Content, Social & Activity"))
+        }
+        if q.count >= 3, ("recent activity".contains(q) || "activity".contains(q)) {
+            items.append(SettingsSearchItem(appRoute: .activity(.all), title: "Recent Activity", subtitle: "Likes, follows, comments and mentions", symbol: "clock.fill", category: "Content, Social & Activity"))
+        }
+        return items
     }
 
     private func refreshIntelligenceStatus() async {
@@ -766,8 +815,7 @@ struct SettingsView: View {
         guard let item = groups.lazy.flatMap(\.items).first(where: { !$0.unavailable }) else { return }
         HapticEngine.shared.play(.selection)
         SettingsRecentSearches.add(text)
-        app.navigation.settingsFocusAnchor = item.anchor
-        app.navigation.open(.settings(item.route))
+        openSearchResult(item)
     }
 
     private var themeSubtitle: String {
@@ -868,11 +916,22 @@ struct SettingsView: View {
         ("Moliboo", "pawprint.fill"), ("Storage", "internaldrive.fill"), ("Accessibility", "accessibility")
     ]
 
+    /// Opens a search result: a top-level route for Saved / Recent Activity, else the
+    /// settings page (with the focus anchor when the destination can scroll to it).
+    private func openSearchResult(_ item: SettingsSearchItem) {
+        if let appRoute = item.appRoute {
+            app.navigation.open(appRoute)
+        } else if let route = item.route {
+            app.navigation.settingsFocusAnchor = item.anchor
+            app.navigation.open(.settings(route))
+        }
+    }
+
     private func groupedSearchItems(for query: String) -> [(category: String, items: [SettingsSearchItem])] {
         var order: [String] = []
         var buckets: [String: [SettingsSearchItem]] = [:]
         for item in searchItems(for: query) {
-            let category = SettingsV5Category.title(for: item.route)
+            let category = item.category ?? item.route.map(SettingsV5Category.title(for:)) ?? "Settings"
             if buckets[category] == nil { order.append(category) }
             buckets[category, default: []].append(item)
         }
@@ -991,7 +1050,12 @@ private struct SettingsSearchItem: Identifiable {
     let title: String
     let subtitle: String
     let symbol: String
-    let route: SettingsRoute
+    /// Settings destination, when the result is a settings page.
+    let route: SettingsRoute?
+    /// Top-level destination (Saved, Recent Activity), when the result lives outside Settings.
+    let appRoute: AppRoute?
+    /// Grouping category; defaults to the settings category of `route`.
+    let category: String?
     let anchor: String?
     var unavailable = false
 
@@ -1002,7 +1066,21 @@ private struct SettingsSearchItem: Identifiable {
         self.subtitle = subtitle
         self.symbol = symbol
         self.route = route
+        self.appRoute = nil
+        self.category = nil
         self.anchor = anchor
+    }
+
+    /// A result that opens a top-level route instead of a settings page.
+    init(appRoute: AppRoute, title: String, subtitle: String, symbol: String, category: String) {
+        id = RouteSerializer.serialize(appRoute)
+        self.title = title
+        self.subtitle = subtitle
+        self.symbol = symbol
+        self.route = nil
+        self.appRoute = appRoute
+        self.category = category
+        self.anchor = nil
     }
 }
 
@@ -1676,7 +1754,7 @@ struct AppearancePreviewScreen: View {
                 AppearancePreviewView()
                 ModulaSection(title: "Navigation accessory") {
                     VStack(alignment: .leading, spacing: 8) {
-                        ModulaTabAccessory(route: .home(.following))
+                        ModulaTabAccessory(route: .home("following"))
                         Text("The live system tab bar remains visible below and minimizes with this accessory while scrolling.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -1835,7 +1913,7 @@ struct ComponentCatalogView: View {
                 }
                 catalog("Global navigation accessory") {
                     VStack(alignment: .leading, spacing: 8) {
-                        ShellAccessoryDock(route: .home(.following))
+                        ShellAccessoryDock(route: .home("following"))
                         Text("The five-item native tab bar is the live shell chrome below this catalog. AI Mode is a pull-from-top action beside Search, Refresh, and Command.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -2195,10 +2273,10 @@ private struct SettingsGlassSearchBar: View {
 /// Atlas v5 category names used as search breadcrumbs. Presentation only: routes are unchanged.
 enum SettingsV5Category {
     static let order = [
-        "Moliboo", "Account & Membership", "Privacy & Security", "Appearance & Accessibility",
-        "Notifications & Communication", "Content, Social & Activity", "Modules & Marketplace",
-        "Intelligence & Agents", "Connections & Automations", "Devices, Storage & Sync",
-        "Help, Legal & About", "Developer & Labs"
+        "Moliboo", "Account & Membership", "Appearance & Accessibility",
+        "Notifications & Communication", "Privacy & Security", "Content, Social & Activity",
+        "Modules & Marketplace", "Intelligence & Agents", "Connections & Automations",
+        "Devices, Storage & Sync", "Help, Legal & About", "Developer & Labs"
     ]
 
     static func rank(_ title: String) -> Int { order.firstIndex(of: title) ?? order.count }

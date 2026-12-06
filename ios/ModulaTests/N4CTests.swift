@@ -3196,6 +3196,8 @@ final class FakeInMailRepository: InMailRepository {
     var lastFilter: InMailListFilter?
     var lastMove: (thread: InMailThreadID, folder: InMailFolderFilter, category: InMailCategory?)?
     var lastImportant: (thread: InMailThreadID, important: Bool)?
+    var markedReadThreadIDs: [InMailThreadID] = []
+    var lastUnread: (thread: InMailThreadID, unread: Bool)?
     var createdFolderNames: [String] = []
     var deletedFolderIDs: [InMailFolderID] = []
     var sendError: Error?
@@ -3311,6 +3313,15 @@ final class FakeInMailRepository: InMailRepository {
         if let foldersError { throw foldersError }
         lastImportant = (thread: id, important: important)
         return important
+    }
+
+    func markRead(thread id: InMailThreadID) async throws {
+        markedReadThreadIDs.append(id)
+    }
+
+    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool {
+        lastUnread = (thread: id, unread: unread)
+        return unread
     }
 }
 

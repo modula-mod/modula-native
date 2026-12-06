@@ -26,6 +26,16 @@ struct CreatorInsightsView: View {
             case .reach: point.reach
             }
         }
+
+        /// View metrics only exist once view tracking has started;
+        /// until then they are not offered at all — no zero charts,
+        /// no apology.
+        var requiresViewTracking: Bool {
+            switch self {
+            case .postViews, .profileViews, .reach: true
+            default: false
+            }
+        }
     }
 
     var body: some View {
@@ -81,13 +91,20 @@ struct CreatorInsightsView: View {
         }
     }
 
+    /// Metrics the chart picker offers: view metrics only once view
+    /// tracking has started. No tile may display a metric the app
+    /// does not measure.
+    private func availableMetrics(_ insights: CreatorInsightsResponse) -> [Metric] {
+        Metric.allCases.filter { !$0.requiresViewTracking || insights.viewTrackingSince != nil }
+    }
+
     private func chart(_ insights: CreatorInsightsResponse) -> some View {
         let values = insights.series.map(metric.value)
         let trend = CreatorInsightsResponse.trend(values)
         return SettingsGroup(title: metric.rawValue, subtitle: trend.map { Self.trendLabel($0) } ?? "Daily, \(window) days") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Picker("Metric", selection: $metric) {
-                    ForEach(Metric.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(availableMetrics(insights)) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
                 if values.allSatisfy({ $0 == 0 }) {

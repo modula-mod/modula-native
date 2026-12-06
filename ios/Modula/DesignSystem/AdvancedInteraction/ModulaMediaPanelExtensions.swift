@@ -152,7 +152,6 @@ struct ModulaMediaPanelExtensionsSheet: View {
                 .accessibilityIdentifier("composer.panel.extensions.done")
         }
         .padding(ModulaSpacing.md)
-        .presentationDetents([.medium])
     }
 }
 

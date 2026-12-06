@@ -693,8 +693,7 @@ struct ProfileView: View {
             .padding(.bottom, 14)
     }
 
-    /// Own-profile entry point for the Studio: analytics, inspiration,
-    /// LIVE and earnings in one place.
+    /// Own-profile entry point for the Studio: create, reply, analytics, inspiration, LIVE and earnings in one place.
     private var creatorStudioRow: some View {
         Button {
             HapticEngine.shared.play(.navigation)
@@ -707,7 +706,7 @@ struct ProfileView: View {
                     .background(app.appearance.liveAccent.opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Creator Studio").font(.subheadline.weight(.semibold))
-                    Text("Analytics, inspiration, LIVE and earnings").font(.caption).foregroundStyle(.secondary)
+                    Text("Create, reply, analytics, inspiration and earnings").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
