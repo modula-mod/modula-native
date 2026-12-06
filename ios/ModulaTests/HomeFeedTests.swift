@@ -17,6 +17,10 @@ final class HomeFeedTests: XCTestCase {
             let route = AppRoute.home(feedID)
             XCTAssertEqual(RouteParser.parse(RouteSerializer.serialize(route)), route)
         }
+        // A custom feed id round-trips as a Home route: Home IS the feed.
+        let customID = "550e8400-e29b-41d4-a716-446655440000"
+        XCTAssertEqual(RouteParser.parse("/home/" + customID), .home(customID))
+        XCTAssertEqual(RouteSerializer.serialize(.home(customID)), "/home/" + customID)
     }
 
     func testHomeGreetingUsesClockAndProfileName() {
