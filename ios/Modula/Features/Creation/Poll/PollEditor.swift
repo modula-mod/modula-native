@@ -7,7 +7,8 @@ struct PollEditor: View {
     var maxOptions: Int
     var onChange: (PollDraft) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private static let optionLimit = 80
+    /// Server cap (migration 137): poll options are at most 25 characters.
+    private static let optionLimit = 25
     private static let durations: [(Int, String)] = [(1, "1h"), (6, "6h"), (24, "1 day"), (72, "3 days"), (168, "7 days")]
 
     private var spring: Animation? { reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8) }

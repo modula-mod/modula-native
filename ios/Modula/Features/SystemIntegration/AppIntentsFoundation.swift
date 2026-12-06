@@ -8,7 +8,7 @@ enum ModulaAppIntentBridge {
     static func route(for intentIdentifier: String, parameter: String?) -> AppRoute? {
         switch intentIdentifier {
         case "open.modula":
-            return .home(.following)
+            return .home("following")
         case "open.messages":
             return .messages(.inbox)
         case "create.post":

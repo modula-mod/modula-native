@@ -31,7 +31,8 @@ final class CreationCapabilityTests: XCTestCase {
         XCTAssertTrue(caps.canPublish(.carousel))
         XCTAssertTrue(caps.canPublish(.video))
         XCTAssertFalse(caps.canPublish(.link))
-        XCTAssertFalse(caps.canPublish(.poll))
+        // P6: post polls are live in Greenfield (migration 137), so poll posts publish.
+        XCTAssertTrue(caps.canPublish(.poll))
         XCTAssertTrue(caps.canPublish(.audio))
         XCTAssertFalse(caps.canPublish(.movie))
         XCTAssertFalse(caps.canPublish(.story))
@@ -189,7 +190,12 @@ final class CreationValidationTests: XCTestCase {
         XCTAssertNil(CreationValidator.problem(for: draft, capabilities: caps))
         draft.kind = .poll
         draft.poll = PollDraft.blank()
-        XCTAssertEqual(CreationValidator.problem(for: draft, capabilities: caps), .kindUnavailable(.poll))
+        // P6: poll posts publish now, so a blank poll fails on its missing question;
+        // the unavailable case only fires when the capability itself is off.
+        XCTAssertEqual(CreationValidator.problem(for: draft, capabilities: caps), .pollMissingQuestion)
+        var noPollCaps = caps
+        noPollCaps.pollPost = false
+        XCTAssertEqual(CreationValidator.problem(for: draft, capabilities: noPollCaps), .kindUnavailable(.poll))
     }
 
     func testPayloadEncoderKeys() {

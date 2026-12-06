@@ -5,6 +5,9 @@ import XCTest
 /// Reduce Motion is seeded from the shell before the run
 /// (`simctl spawn <udid> defaults write com.apple.Accessibility ReduceMotion -bool true`);
 /// the test then verifies the sheet still presents and dismisses.
+///
+/// Step 7: height measurement lives in `SheetHeightAssertions` (shared with
+/// the Browser and In-Mail sheet tests); this file keeps only the lab flow.
 final class SharedSheetUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
@@ -24,56 +27,14 @@ final class SharedSheetUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Present sheet"].waitForExistence(timeout: 10), "Present sheet button")
     }
 
-    private func sheetElement(_ app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)["modula.sheet"].firstMatch
-    }
-
     private func presentSheet(_ app: XCUIApplication) {
         app.buttons["Present sheet"].tap()
-        XCTAssertTrue(sheetElement(app).waitForExistence(timeout: 10), "sheet presents")
-    }
-
-    /// The sheet's container: the `Other` element whose frame is the sheet
-    /// itself. The `modula.sheet` identifier propagates to every child of the
-    /// sheet root, so `sheetElement` resolves to the drag-indicator capsule
-    /// (34.6 x 4.8 pt) — never the sheet. The container is the smallest
-    /// `Other` that contains the capsule and is shorter than the screen (the
-    /// full-screen `Other`s are app chrome). On iOS 27 it is inset 8 pt on
-    /// each side, and a `.medium` sheet renders ~14 pt taller than the
-    /// detent (drag-zone / safe-area chrome), which the `.form` assertion's
-    /// tolerance absorbs.
-    private func sheetContainer(_ app: XCUIApplication) -> XCUIElement {
-        let handle = sheetElement(app).frame
-        let screen = screenHeight(app)
-        let candidates = app.descendants(matching: .other).allElementsBoundByIndex.filter {
-            $0.frame.height > 100 && $0.frame.height < screen && $0.frame.contains(handle)
-        }
-        return candidates.first ?? sheetElement(app)
-    }
-
-    /// Sheet height from the container's frame, after the sheet settles: the
-    /// measured `.content` detent animates in from the medium fallback, so
-    /// the container moves for the first second.
-    private func sheetHeight(_ app: XCUIApplication) -> CGFloat {
-        var last = sheetContainer(app).frame.minY
-        let deadline = Date().addingTimeInterval(6)
-        while Date() < deadline {
-            usleep(400_000)
-            let container = sheetContainer(app)
-            let now = container.frame.minY
-            if abs(now - last) <= 1 { return container.frame.height }
-            last = now
-        }
-        return sheetContainer(app).frame.height
-    }
-
-    private func screenHeight(_ app: XCUIApplication) -> CGFloat {
-        app.windows.firstMatch.frame.height
+        XCTAssertTrue(SheetHeightAssertions.sheetElement(app).waitForExistence(timeout: 10), "sheet presents")
     }
 
     private func dismissSheet(_ app: XCUIApplication) {
         app.buttons["Close"].tap()
-        XCTAssertTrue(waitForDisappearance(sheetElement(app)), "sheet dismisses")
+        XCTAssertTrue(waitForDisappearance(SheetHeightAssertions.sheetElement(app)), "sheet dismisses")
     }
 
     private func waitForDisappearance(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
@@ -112,10 +73,7 @@ final class SharedSheetUITests: XCTestCase {
         let app = launch()
         openSheetsLab(app)
         presentSheet(app)
-        let height = sheetHeight(app)
-        let screen = screenHeight(app)
-        XCTAssertLessThan(height, screen * 0.5, "content-sized sheet is shorter than medium")
-        XCTAssertGreaterThan(height, 200, "sheet still fits its content")
+        SheetHeightAssertions.assertSheetIsContentSized(app)
         shot("sheet-content-default")
         XCTAssertTrue(app.staticTexts["Sheet Lab"].exists, "shared header title")
         XCTAssertTrue(app.buttons["Close"].exists, "single inline close button")
@@ -131,7 +89,7 @@ final class SharedSheetUITests: XCTestCase {
         openSheetsLab(app)
         selectSizing(app, "Form")
         presentSheet(app)
-        XCTAssertEqual(sheetHeight(app), screenHeight(app) * 0.5, accuracy: 20, "form opens at medium")
+        SheetHeightAssertions.assertSheetOpensAtDetent(app, fraction: 0.5)
         shot("sheet-form")
         dismissSheet(app)
     }
@@ -142,10 +100,39 @@ final class SharedSheetUITests: XCTestCase {
         openSheetsLab(app)
         selectSizing(app, "Card")
         presentSheet(app)
-        let height = sheetHeight(app)
-        XCTAssertLessThan(height, screenHeight(app) * 0.5, "card is shorter than medium")
-        XCTAssertGreaterThan(height, 200, "card still fits its content")
+        SheetHeightAssertions.assertSheetIsContentSized(app)
         shot("sheet-card")
+        dismissSheet(app)
+    }
+
+    /// `.full` opens at large: editors, galleries and media take the screen.
+    /// A `.large` sheet renders ~62 pt shorter than the screen on iPhone 18
+    /// Pro (status bar + drag zone + safe-area chrome above the sheet), so
+    /// the assertion is a bound, not an exact detent.
+    func testFullSizingOpensAtLarge() {
+        let app = launch()
+        openSheetsLab(app)
+        selectSizing(app, "Full")
+        presentSheet(app)
+        let height = SheetHeightAssertions.settledSheetHeight(app)
+        let screen = SheetHeightAssertions.screenHeight(app)
+        XCTAssertGreaterThan(height, screen * 0.9, "full sheet takes (nearly) the whole screen")
+        XCTAssertLessThan(height, screen, "full sheet fits on screen")
+        shot("sheet-full")
+        dismissSheet(app)
+    }
+
+    /// `.content` capped at medium never exceeds half height, even when the
+    /// content would be taller — the cap, not the content, governs.
+    func testContentCappedAtMedium() {
+        let app = launch()
+        openSheetsLab(app)
+        selectSizing(app, "Content · capped at medium")
+        presentSheet(app)
+        let height = SheetHeightAssertions.settledSheetHeight(app)
+        XCTAssertLessThanOrEqual(height, SheetHeightAssertions.screenHeight(app) * 0.5 + 20, "capped content sheet never exceeds medium")
+        XCTAssertGreaterThan(height, 200, "capped sheet still fits its content")
+        shot("sheet-content-capped-medium")
         dismissSheet(app)
     }
 
@@ -155,8 +142,8 @@ final class SharedSheetUITests: XCTestCase {
         let app = launch(extraArgs: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityLarge"])
         openSheetsLab(app)
         presentSheet(app)
-        let height = sheetHeight(app)
-        XCTAssertLessThan(height, screenHeight(app), "accessibility sheet fits on screen")
+        let height = SheetHeightAssertions.settledSheetHeight(app)
+        XCTAssertLessThan(height, SheetHeightAssertions.screenHeight(app), "accessibility sheet fits on screen")
         XCTAssertGreaterThan(height, 200, "accessibility sheet fits its content")
         shot("sheet-content-accessibility")
         dismissSheet(app)
@@ -167,8 +154,22 @@ final class SharedSheetUITests: XCTestCase {
         let app = launch()
         openSheetsLab(app)
         presentSheet(app)
-        XCTAssertGreaterThan(sheetHeight(app), 200, "sheet fits its content with Reduce Motion on")
+        XCTAssertGreaterThan(SheetHeightAssertions.settledSheetHeight(app), 200, "sheet fits its content with Reduce Motion on")
         shot("sheet-content-reduce-motion")
+        dismissSheet(app)
+    }
+
+    /// Dark mode: the sheet still presents, fits its content, and the glass
+    /// chrome stays legible (screenshot is the evidence — the assertion is
+    /// the same content-sized bound as in light mode).
+    func testContentSizedSheetInDarkMode() {
+        XCUIDevice.shared.appearance = .dark
+        addTeardownBlock { XCUIDevice.shared.appearance = .light }
+        let app = launch()
+        openSheetsLab(app)
+        presentSheet(app)
+        SheetHeightAssertions.assertSheetIsContentSized(app)
+        shot("sheet-content-dark")
         dismissSheet(app)
     }
 }

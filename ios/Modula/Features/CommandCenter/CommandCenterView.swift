@@ -313,9 +313,13 @@ struct CommandCenterView: View {
         let route = underlyingRoute
         dismiss()
         switch route {
-        case .home(let mode):
+        case .home(let feedID):
             Task {
-                await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                if let mode = HomeMode(rawValue: feedID) {
+                    await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                } else {
+                    await app.feeds.refreshFeed(feedID)
+                }
                 await app.stories.refresh()
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
@@ -554,6 +558,20 @@ struct CreateActionPicker: View {
                     }
                     .accessibilityIdentifier("create.live")
                 }
+                Button {
+                    dismiss()
+                    app.navigation.open(.audioRooms(.list))
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Start an audio room")
+                            Text("Live voice with speakers and listeners").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "waveform").foregroundStyle(.orange)
+                    }
+                }
+                .accessibilityIdentifier("create.audioRoom")
             }
             .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
             .modulaSoftScrollEdge()
