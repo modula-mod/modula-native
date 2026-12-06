@@ -593,7 +593,16 @@ final class ProductHubStore {
         let shared = SharedWebRuntimeStore(moduleCacheRoot: ModuleArtifactStore().root)
         let digests = shared.installedDigests().filter { (try? shared.verifiedEngine(sha256: $0)) != nil }
         do {
-            let plan = try await client.packageInstallPlan(id, version: version, cachedPublicDigests: digests)
+            // Games resolve their install closure through the GUBIC
+            // endpoint, not the generic modules one: the game plan pins the
+            // game-content package plus its Gubic runtime. Validation, disk
+            // check, install and activation below are shared and unchanged.
+            let plan: PackageInstallPlan
+            if product(id)?.productKind == "game" {
+                plan = try await client.gameInstallPlan(id, cachedPublicDigests: digests)
+            } else {
+                plan = try await client.packageInstallPlan(id, version: version, cachedPublicDigests: digests)
+            }
             try validateSupportedPackagePlan(plan, moduleID: id)
             try requireDiskCapacity(for: plan)
             return plan
