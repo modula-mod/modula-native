@@ -1029,7 +1029,7 @@ struct ProductUINode: View {
     /// host-owned record (chat messages, canvas blocks), using its first
     /// child as the row template. Lists bound to anything else keep the
     /// existing behaviour: their children render once, as declared.
-    private var capabilityList: some View {
+    @ViewBuilder private var capabilityList: some View {
         let bindingID = node["binding"]?.string
         let isCapabilityBinding = bindingID.flatMap { id in
             runtime.currentView?["bindings"]?.array?.first { $0["id"]?.string == id }
