@@ -1385,7 +1385,9 @@ struct InstalledModulesPanel: View {
                     // Shared-sheet step 2: the explore banner is the labelled add
                     // path at EVERY detent — it was hidden at half, leaving the
                     // unexplained white "+" as the only discovery path.
-                    exploreBanner
+                    if isHalfDock || exploreProducts.isEmpty {
+                        exploreBanner
+                    }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, ModulaSpacing.xxs)
@@ -1532,7 +1534,7 @@ struct InstalledModulesPanel: View {
             )
         } else if installed.isEmpty {
             // Skeleton tiles in the grid's shape instead of a bare spinner.
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 4), spacing: 18) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 18) {
                 ForEach(0..<8, id: \.self) { _ in
                     VStack(spacing: 6) {
                         RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
@@ -1585,88 +1587,286 @@ struct InstalledModulesPanel: View {
                 .accessibilityLabel("Search everything for \(needle)")
                 .accessibilityIdentifier("accessory.modules.searchEverything")
             }
+        } else if isZoned {
+            zonesView
         } else {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4), spacing: 18) {
-                ForEach(shown) { product in
-                    Button {
-                        closePanel()
-                        app.navigation.open(.module(product.moduleId, localPath: nil))
-                        HapticEngine.shared.play(.navigation)
-                    } label: {
-                        VStack(spacing: 6) {
-                            ProductArtwork(product: product, size: 58)
-                                .overlay(alignment: .topTrailing) {
-                                    if app.catalogue.installations[product.moduleId]?.status == "updateAvailable" {
-                                        Circle().fill(app.appearance.liveAccent)
-                                            .frame(width: 12, height: 12)
-                                            .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
-                                            .offset(x: 3, y: -3)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
-                            Text(product.name)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-                    .accessibilityLabel(product.name)
-                    .accessibilityHint("Opens \(product.name)")
-                    .accessibilityIdentifier("accessory.module.\(product.moduleId)")
-                    // Long-press: pin / arrange, with a card preview (registry metadata only).
-                    .contextMenu {
-                        let isPinned = pinned.contains(product.moduleId)
-                        Button(isPinned ? "Unpin from Dock" : "Pin to Dock",
-                               systemImage: isPinned ? "pin.slash" : "pin") { togglePin(product.moduleId) }
-                        if isPinned {
-                            Button("Move Earlier", systemImage: "arrow.left") { movePin(product.moduleId, by: -1) }
-                            Button("Move Later", systemImage: "arrow.right") { movePin(product.moduleId, by: 1) }
-                        }
-                        Menu("Add to Folder", systemImage: "folder.badge.plus") {
-                            ForEach(folders) { folder in
-                                Button(folder.name) { addToFolder(product.moduleId, folderID: folder.id) }
-                            }
-                            Button("New Folder…", systemImage: "plus") { newFolderFor = product.moduleId }
-                        }
-                        if case .folder(let id, let name) = filter {
-                            Button("Remove from \(name)", systemImage: "folder.badge.minus") {
-                                removeFromFolder(product.moduleId, folderID: id)
-                            }
-                        }
-                        Button("Open", systemImage: "arrow.up.forward.app") {
-                            closePanel()
-                            app.navigation.open(.module(product.moduleId, localPath: nil))
-                        }
-                    } preview: {
-                        HStack(spacing: ModulaSpacing.sm) {
-                            ProductArtwork(product: product, size: 58)
-                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                Text(product.name).font(.headline)
-                                Text(product.publisherName).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(ModulaSpacing.md)
-                        .frame(width: 280, alignment: .leading)
-                        .environment(app)   // preview host has no app environment (ProductArtwork reads it)
-                    }
-                    // Expanded launcher: drag a module onto another to arrange (persisted order).
-                    .draggable(product.moduleId) {
-                        ProductArtwork(product: product, size: 58)
-                            .environment(app)
-                    }
-                    .dropDestination(for: String.self) { items, _ in
-                        guard canArrange, let dragged = items.first else { return false }
-                        withAnimation(.snappy(duration: 0.22)) { arrange(dragged, onto: product.moduleId) }
-                        return true
+            installedGrid(products: shown)
+        }
+    }
+
+    /// Three zones, in order, for the expanded sheet only: Recently used, Installed,
+    /// Explore. The half detent keeps its peek (pinned + recents, max 8); search text
+    /// or a non-All filter chip keeps the flat filtered list.
+    private var isZoned: Bool {
+        !isHalfDock && filter == .all && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Last 2-3 opened installed modules, newest first (on-device recents).
+    private var recentProducts: [CatalogueProduct] {
+        let byID = Dictionary(installed.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+        return Array(ProductHubRecents.load().compactMap { byID[$0] }.prefix(3))
+    }
+
+    /// Discoverable modules with real registry art, for the Explore zone. Modules
+    /// without art are never shown here - the zone carries the screen, so it must
+    /// not lead with a placeholder tile.
+    private var exploreProducts: [CatalogueProduct] {
+        let discoverable = ProductHubCatalogue.discoverable(app.catalogue.products, installed: app.catalogue.installedIDs)
+        let withArt = discoverable.filter { app.moduleArtwork($0.moduleId, product: $0).icon != nil }
+        return Array(withArt.prefix(3))
+    }
+
+    /// One line of purpose for lists: the registry description, trimmed to a
+    /// single line. Blank when the registry carries no description - never
+    /// invented copy.
+    private func purposeLine(for product: CatalogueProduct) -> String {
+        product.description.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// "Opened today" / "Opened yesterday" / "Opened 2 days ago", from the
+    /// timestamp recorded when the module was opened. Nil for modules opened
+    /// before timestamps landed - the row then shows no hint rather than a guess.
+    private func recentOpenedLabel(for id: String) -> String? {
+        guard let date = ProductHubRecents.lastOpened(id) else { return nil }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .full
+        formatter.locale = Locale(identifier: "en-GB")
+        let relative = formatter.localizedString(for: date, relativeTo: Date())
+        return "Opened " + relative.prefix(1).uppercased() + relative.dropFirst()
+    }
+
+    /// Opens an installed module from the sheet and records the open, so the
+    /// Recently used zone reflects launches from here as well as from the Hub.
+    private func openModule(_ product: CatalogueProduct) {
+        ProductHubRecents.note(product.moduleId)
+        closePanel()
+        app.navigation.open(.module(product.moduleId, localPath: nil))
+        HapticEngine.shared.play(.navigation)
+    }
+
+    /// Opens a not-installed module's page in Product Hub.
+    private func openModulePage(_ product: CatalogueProduct) {
+        ProductHubRecents.note(product.moduleId)
+        closePanel()
+        app.navigation.open(.productHub(.module(product.moduleId, .overview)))
+        HapticEngine.shared.play(.navigation)
+    }
+
+    private func sectionHeader(_ title: String, identifier: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier(identifier)
+    }
+
+    private var zonesView: some View {
+        let shown = self.shown
+        let recentIDs = Set(recentProducts.map(\.moduleId))
+        // The grid shows the rest of the installed set: modules already in the
+        // Recently used zone above are not repeated on the same screen.
+        let rest = shown.filter { !recentIDs.contains($0.moduleId) }
+        return VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
+            if !recentProducts.isEmpty {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    sectionHeader("Recently used", identifier: "accessory.modules.recent.title")
+                    VStack(spacing: 0) {
+                        ForEach(recentProducts) { product in recentRow(product) }
                     }
                 }
             }
-            .padding(.top, ModulaSpacing.xxs)
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                sectionHeader("Installed", identifier: "accessory.modules.installed.title")
+                installedGrid(products: rest)
+            }
+            if !exploreProducts.isEmpty {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    sectionHeader("Explore", identifier: "accessory.modules.explore.title")
+                    VStack(spacing: 0) {
+                        ForEach(exploreProducts) { product in exploreRow(product) }
+                    }
+                    browseAllRow
+                }
+            }
         }
+    }
+
+    private func recentRow(_ product: CatalogueProduct) -> some View {
+        Button { openModule(product) } label: {
+            HStack(spacing: ModulaSpacing.sm) {
+                ProductArtwork(product: product, size: 44)
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                    Text(product.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let hint = recentOpenedLabel(for: product.moduleId) {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(product.name), \(recentOpenedLabel(for: product.moduleId) ?? "recently opened")")
+        .accessibilityHint("Opens \(product.name)")
+        .accessibilityIdentifier("accessory.modules.recent.\(product.moduleId)")
+        .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
+    }
+
+    private func exploreRow(_ product: CatalogueProduct) -> some View {
+        Button { openModulePage(product) } label: {
+            HStack(spacing: ModulaSpacing.sm) {
+                ProductArtwork(product: product, size: 44)
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                    Text(product.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !purposeLine(for: product).isEmpty {
+                        Text(purposeLine(for: product))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(product.name)
+        .accessibilityHint("Opens \(product.name) in Product Hub")
+        .accessibilityIdentifier("accessory.modules.explore.\(product.moduleId)")
+    }
+
+    private var browseAllRow: some View {
+        Button(action: openHub) {
+            HStack(spacing: ModulaSpacing.sm) {
+                Text("Browse all in Product Hub")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Browse all in Product Hub")
+        .accessibilityIdentifier("accessory.modules.explore.all")
+    }
+
+    /// The installed grid: 3 columns, real icon + name + one line of purpose.
+    /// Three columns, not four: at 390 pt a purpose line under a 4-column cell
+    /// is unreadable, and the cell needs room for the description.
+    private func installedGrid(products: [CatalogueProduct]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3), spacing: 18) {
+            ForEach(products) { product in moduleCell(product) }
+        }
+        .padding(.top, ModulaSpacing.xxs)
+    }
+
+    private func moduleCell(_ product: CatalogueProduct) -> some View {
+        Button { openModule(product) } label: {
+            VStack(spacing: 6) {
+                ProductArtwork(product: product, size: 58)
+                    .overlay(alignment: .topTrailing) {
+                        if app.catalogue.installations[product.moduleId]?.status == "updateAvailable" {
+                            Circle().fill(app.appearance.liveAccent)
+                                .frame(width: 12, height: 12)
+                                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                                .offset(x: 3, y: -3)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                Text(product.name)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if !purposeLine(for: product).isEmpty {
+                    Text(purposeLine(for: product))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+        .accessibilityLabel(product.name)
+        .accessibilityHint("Opens \(product.name)")
+        .accessibilityIdentifier("accessory.module.\(product.moduleId)")
+        // Long-press: pin / arrange, with a card preview (registry metadata only).
+        .contextMenu { moduleContextMenu(product) } preview: { modulePreview(product) }
+        // Expanded launcher: drag a module onto another to arrange (persisted order).
+        .draggable(product.moduleId) {
+            ProductArtwork(product: product, size: 58)
+                .environment(app)
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard canArrange, let dragged = items.first else { return false }
+            withAnimation(.snappy(duration: 0.22)) { arrange(dragged, onto: product.moduleId) }
+            return true
+        }
+    }
+
+    /// The long-press manage menu, shared by grid cells and recent rows.
+    @ViewBuilder
+    private func moduleContextMenu(_ product: CatalogueProduct) -> some View {
+        let isPinned = pinned.contains(product.moduleId)
+        Button(isPinned ? "Unpin from Dock" : "Pin to Dock",
+               systemImage: isPinned ? "pin.slash" : "pin") { togglePin(product.moduleId) }
+        if isPinned {
+            Button("Move Earlier", systemImage: "arrow.left") { movePin(product.moduleId, by: -1) }
+            Button("Move Later", systemImage: "arrow.right") { movePin(product.moduleId, by: 1) }
+        }
+        Menu("Add to Folder", systemImage: "folder.badge.plus") {
+            ForEach(folders) { folder in
+                Button(folder.name) { addToFolder(product.moduleId, folderID: folder.id) }
+            }
+            Button("New Folder…", systemImage: "plus") { newFolderFor = product.moduleId }
+        }
+        if case .folder(let id, let name) = filter {
+            Button("Remove from \(name)", systemImage: "folder.badge.minus") {
+                removeFromFolder(product.moduleId, folderID: id)
+            }
+        }
+        Button("Open", systemImage: "arrow.up.forward.app") { openModule(product) }
+    }
+
+    private func modulePreview(_ product: CatalogueProduct) -> some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            ProductArtwork(product: product, size: 58)
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                Text(product.name).font(.headline)
+                Text(product.publisherName).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(ModulaSpacing.md)
+        .frame(width: 280, alignment: .leading)
+        .environment(app)   // preview host has no app environment (ProductArtwork reads it)
     }
 
     private var exploreBanner: some View {
