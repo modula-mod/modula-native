@@ -972,6 +972,13 @@ struct SharedFeedPostCard: View {
             onShare: { PostSharing.share(resolved, app: app) }
         ))
         .accessibilityIdentifier("\(identifierPrefix).post.\(resolved.id)")
+        .onAppear {
+            CreatorImpressionTracker.shared.recordPost(
+                resolved.id,
+                isOwn: resolved.author?.id == app.auth.account?.accountId,
+                app: app
+            )
+        }
     }
 
     private func open(_ post: SocialPost, _ section: PostSection) {

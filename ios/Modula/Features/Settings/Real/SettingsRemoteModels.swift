@@ -45,6 +45,7 @@ struct CreatorInsightsResponse: Decodable, Sendable, Equatable {
     struct Totals: Decodable, Sendable, Equatable {
         let likes: Int, reactions: Int, comments: Int, shares: Int, saves: Int
         let newFollowers: Int, posts: Int, storyViews: Int, followers: Int
+        let postViews: Int = 0, profileViews: Int = 0, reach: Int = 0
         var engagement: Int { likes + reactions + comments + shares + saves }
     }
     struct Point: Decodable, Sendable, Equatable, Identifiable {
@@ -52,6 +53,7 @@ struct CreatorInsightsResponse: Decodable, Sendable, Equatable {
         let date: String
         let likes: Int, reactions: Int, comments: Int, shares: Int, saves: Int
         let newFollowers: Int, posts: Int, storyViews: Int
+        let postViews: Int = 0, profileViews: Int = 0, reach: Int = 0
         var engagement: Int { likes + reactions + comments + shares + saves }
         var day: Date { CreatorInsightsResponse.dayFormatter.date(from: date) ?? .distantPast }
     }
@@ -62,6 +64,7 @@ struct CreatorInsightsResponse: Decodable, Sendable, Equatable {
         let excerpt: String
         let createdAt: String
         let likes: Int, reactions: Int, replies: Int, reposts: Int, shares: Int, saves: Int
+        let views: Int = 0
         var interactions: Int { likes + reactions + replies + reposts + shares + saves }
     }
     let days: Int
@@ -70,6 +73,9 @@ struct CreatorInsightsResponse: Decodable, Sendable, Equatable {
     let series: [Point]
     let topPosts: [TopPost]
     let notTracked: [String]
+    /// First day any view was recorded for this author. Null until the
+    /// first view lands; series before this date are untracked, not zero.
+    let viewTrackingSince: String? = nil
 
     nonisolated(unsafe) static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()

@@ -579,6 +579,12 @@ struct ProfileView: View {
             }
         }
         .task(id: profile.id) {
+            CreatorImpressionTracker.shared.recordProfile(
+                profile.id,
+                isOwn: isOwnProfile,
+                previewingAsVisitor: app.profile.visitorPreviewActive,
+                app: app
+            )
             await loadMutuals(profile)
         }
     }
@@ -646,6 +652,8 @@ struct ProfileView: View {
                 if isOwnProfile, !app.profile.visitorPreviewActive {
                     ProfileShowcaseShelf()
                         .modulaPageEntrance(delay: 0.13)
+                    creatorStudioRow
+                        .modulaPageEntrance(delay: 0.14)
                 }
 
                 if !session.modules.items.isEmpty {
@@ -683,6 +691,33 @@ struct ProfileView: View {
             .padding(.trailing, trailingInteractionInset)
             .padding(.top, 14)
             .padding(.bottom, 14)
+    }
+
+    /// Own-profile entry point for the Studio: create, reply, analytics
+    /// and earnings in one place.
+    private var creatorStudioRow: some View {
+        Button {
+            HapticEngine.shared.play(.navigation)
+            app.navigation.open(.creatorStudio)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "chart.line.uptrend.xyaxis")
+                    .foregroundStyle(.primary)
+                    .frame(width: 28, height: 28)
+                    .background(app.appearance.liveAccent.opacity(0.12), in: Circle())
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Creator Studio").font(.subheadline.weight(.semibold))
+                    Text("Create, reply, analytics and earnings").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("profile.creator-studio")
     }
 
     private func hero(_ profile: ModulaProfile) -> some View {
