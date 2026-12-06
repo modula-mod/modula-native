@@ -84,10 +84,10 @@ final class AudioRoomStore {
     func refreshCurrentRoom() async {
         guard let id = currentRoom?.id else { return }
         do {
-            async let room = repository.room(id)
-            async let summary = repository.reactionSummary(id)
-            let room = try await room
-            let summary = try? await summary
+            async let roomTask = repository.room(id)
+            async let summaryTask = repository.reactionSummary(id)
+            let room = try await roomTask
+            let summary = try? await summaryTask
             apply(room)
             if let summary, var current = currentRoom, current.id == id {
                 current.reactionCounts = summary.totals
