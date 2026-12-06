@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import QuickLook
 
@@ -91,6 +92,7 @@ struct ProductUIHostView: View {
                 app.runtime.ready(session)
             }
             await loadInstalledRecords()
+            await loadModuleSettings()
         }
         .task(id: "\(runtime.query)|\(runtime.sort)") {
             try? await Task.sleep(for: .milliseconds(250))
@@ -148,6 +150,10 @@ struct ProductUIHostView: View {
             guard mutationId != nil, let mutation = runtime.serverMutation else { return }
             Task { await performRecordWrite(mutation) }
         }
+        .onChange(of: runtime.pendingSettingsPatch) { _, patch in
+            guard patch != nil else { return }
+            Task { await saveModuleSettings() }
+        }
         .fileImporter(
             isPresented: $showsFileImporter,
             allowedContentTypes: [.image, .pdf, .plainText, .text, .audio, .data],
@@ -164,6 +170,16 @@ struct ProductUIHostView: View {
                 }
             case .failure(let error):
                 runtime.lastError = error.localizedDescription
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { runtime.pendingShare != nil },
+            set: { if !$0 { runtime.pendingShare = nil } }
+        )) {
+            if let share = runtime.pendingShare {
+                ModuleShareSheet(items: [share.text.isEmpty ? share.title : "\(share.title)\n\n\(share.text)"]) {
+                    runtime.pendingShare = nil
+                }
             }
         }
         .accessibilityIdentifier("module.host.product-ui")
@@ -330,6 +346,47 @@ struct ProductUIHostView: View {
             } catch {
                 runtime.lastError = "Couldn’t save this record."
             }
+        }
+    }
+
+    /// Loads this installation's module settings (and schema defaults) when the
+    /// open view is a settings view. Values seed the form drafts; the server
+    /// merges on save, so the host only ever sends changed, known keys.
+    private func loadModuleSettings() async {
+        guard let accountID = app.auth.account?.accountId,
+              runtime.currentView?["kind"]?.string == "settings",
+              GreenfieldClient.modulePath(session.manifest.id) != nil else { return }
+        do {
+            let schema = try await app.client.moduleSettingsSchema(session.manifest.id)
+            let stored = try await app.client.moduleSettings(session.manifest.id)
+            guard app.auth.account?.accountId == accountID,
+                  runtime.currentView?["kind"]?.string == "settings" else { return }
+            if case .object(let defaults) = schema["defaults"] { runtime.settingsDefaults = defaults }
+            if case .object(let values) = stored["values"] { runtime.settingsValues = values }
+            runtime.refresh()
+        } catch let error as APIError {
+            runtime.lastError = error.userFacingMessage
+        } catch {
+            runtime.lastError = "Your settings could not be loaded."
+        }
+    }
+
+    /// Sends the pending settings patch, then reloads so the form shows the saved values.
+    private func saveModuleSettings() async {
+        guard let patch = runtime.pendingSettingsPatch,
+              let accountID = app.auth.account?.accountId else { return }
+        runtime.pendingSettingsPatch = nil
+        do {
+            let _: JSONValue = try await app.client.patchModuleSettings(session.manifest.id, values: .object(patch))
+            guard app.auth.account?.accountId == accountID else { return }
+            runtime.lastError = nil
+            runtime.settingsValues.merge(patch) { _, new in new }
+            runtime.clearSavedDraft()
+            runtime.refresh()
+        } catch let error as APIError {
+            runtime.lastError = error.userFacingMessage
+        } catch {
+            runtime.lastError = "Your settings could not be saved."
         }
     }
 
@@ -518,6 +575,21 @@ struct ProductUIHostView: View {
             runtime.lastError = "More records could not be loaded. Try again."
         }
     }
+}
+
+/// Native share sheet for a Product UI `share` action. The host owns the items;
+/// the module never sees the share destination.
+private struct ModuleShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    let onComplete: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in onComplete() }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 private struct ModuleAttachmentPreview: UIViewControllerRepresentable {

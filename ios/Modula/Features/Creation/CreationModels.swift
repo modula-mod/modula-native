@@ -321,6 +321,9 @@ enum CreationValidation: Equatable, Sendable {
     case invalidURL
     case pollTooFewOptions
     case pollMissingQuestion
+    case pollQuestionTooLong
+    case pollOptionTooLong
+    case pollDuplicateOptions
     case missingAccount
     case offlinePublishDisabled
 
@@ -333,6 +336,9 @@ enum CreationValidation: Equatable, Sendable {
         case .invalidURL: "Enter a valid link."
         case .pollTooFewOptions: "Polls need at least two options."
         case .pollMissingQuestion: "Add a poll question."
+        case .pollQuestionTooLong: "Poll questions can be up to 200 characters."
+        case .pollOptionTooLong: "Poll options can be up to 25 characters each."
+        case .pollDuplicateOptions: "Poll options must be different from each other."
         case .missingAccount: "Sign in to publish."
         case .offlinePublishDisabled: "Publishing needs a connection. Your draft is safe."
         }
@@ -348,12 +354,18 @@ enum CreationValidator {
                 return .invalidURL
             }
         }
-        if draft.kind == .poll {
+        // A poll can ride on a poll post or on a post with media — validate it whenever
+        // the draft carries one, against the server's X-model limits (migration 137).
+        if draft.kind == .poll || draft.poll != nil {
+            let question = draft.poll?.question.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let options = draft.poll?.options.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } ?? []
-            if draft.poll?.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            if question.isEmpty {
                 return .pollMissingQuestion
             }
+            if question.count > 200 { return .pollQuestionTooLong }
             if options.count < PollDraft.minimumOptions { return .pollTooFewOptions }
+            if options.contains(where: { $0.count > 25 }) { return .pollOptionTooLong }
+            if Set(options.map { $0.lowercased() }).count != options.count { return .pollDuplicateOptions }
         }
         if !draft.media.isEmpty {
             if draft.media.contains(where: { $0.kind == .video }) && !capabilities.videoPost {

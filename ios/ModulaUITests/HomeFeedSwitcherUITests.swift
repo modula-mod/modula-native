@@ -34,6 +34,10 @@ final class HomeFeedSwitcherUITests: XCTestCase {
         let forYou = app.buttons["home.feed.for-you"].firstMatch
         XCTAssertTrue(forYou.waitForExistence(timeout: 10), "For You segment exists")
         XCTAssertTrue(forYou.isSelected, "Control reflects the current mode")
+        // Video joins the segments once the feed list loads: the launch
+        // set is the three modes + Video, pinned by default.
+        let video = app.buttons["home.feed.video"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout: 15), "Video segment joins after the feed list loads")
         shot("home-feed-switcher-for-you", app: app)
     }
 }
