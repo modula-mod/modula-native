@@ -327,7 +327,8 @@ enum CreationValidation: Equatable, Sendable {
     case pollMissingQuestion
     case missingAccount
     case offlinePublishDisabled
-    /// P13: the scheduled time is less than 5 minutes from now.
+    /// P13: the scheduled time is earlier than the schedule policy allows
+    /// (1 minute out under the server policy, 5 minutes on fallback).
     case scheduledTooSoon
     /// P13: the scheduled time is more than 30 days from now.
     case scheduledTooFar
@@ -345,7 +346,7 @@ enum CreationValidation: Equatable, Sendable {
         case .pollMissingQuestion: "Add a poll question."
         case .missingAccount: "Sign in to publish."
         case .offlinePublishDisabled: "Publishing needs a connection. Your draft is safe."
-        case .scheduledTooSoon: "Choose a time at least 5 minutes from now."
+        case .scheduledTooSoon: "Choose a time further in the future."
         case .scheduledTooFar: "Schedule up to 30 days ahead."
         case .schedulingUnavailable: "Scheduling isn’t available yet. Your draft is safe."
         }

@@ -57,7 +57,7 @@ final class PostComposerSchedulingTests: XCTestCase {
         XCTAssertEqual(post.editsRemaining, 5)
     }
 
-    // MARK: - Schedule window (5 min – 30 days)
+    // MARK: - Schedule window (fallback 5 min – 30 days; server 1 min – 30 days)
 
     func testSchedulePolicyFallbackBounds() {
         // Hardcoded fallback (5 min – 30 days): used until the composer reads
