@@ -500,6 +500,10 @@
 		3EBDD266EFC9027DF212AF7B /* FeedsRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */; };
 		EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */; };
 		3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C10C1790002279D7D437A3 /* FeedsScreen.swift */; };
+		738767E0866D6EF68B33DD6C /* StarterPackViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00D55C3B5A8DC389E999C97 /* StarterPackViews.swift */; };
+		5C1D06484069D087272FB774 /* StarterPackStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73FA5C188929E420BF0C92B0 /* StarterPackStore.swift */; };
+		D13E1DBD24B3980AE84622DA /* StarterPackRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D77F0028517EF34E4CC87A /* StarterPackRepository.swift */; };
+		F745AFB90EE2751070C381D6 /* StarterPackModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC8E8B3CC76301D0BBBF9D0 /* StarterPackModels.swift */; };
 		F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */; };
 		6C4B47119A194708804D3B86 /* ChannelModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2016255B19E2445494D208EF /* ChannelModels.swift */; };
 		BFB7E320ED7A406FB2129509 /* ChannelsRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38481D5F89C54DE5BEC9B928 /* ChannelsRepository.swift */; };
@@ -511,6 +515,7 @@
 		ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */; };
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
 		96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9C588C6426638EC06E1C7 /* FeedsTests.swift */; };
+		C8094A1BC8EFB7A23595ED5D /* StarterPackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C352287D9604A85DA290D06B /* StarterPackTests.swift */; };
 		0D9C63FB02FC4F6FBEDA54EB /* ChannelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */; };
 		0A7B1F007B134DEEA27C8B64 /* FamilyCentreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EA4A06EC9644DF9903AFABC /* FamilyCentreTests.swift */; };
 		703FAB9AF59340ADA494A53A /* ModulaMediaPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */; };
@@ -1265,6 +1270,10 @@
 		12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsRepository.swift; path = Features/Feeds/FeedsRepository.swift; sourceTree = "<group>"; };
 		B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsStore.swift; path = Features/Feeds/FeedsStore.swift; sourceTree = "<group>"; };
 		31C10C1790002279D7D437A3 /* FeedsScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsScreen.swift; path = Features/Feeds/FeedsScreen.swift; sourceTree = "<group>"; };
+		D00D55C3B5A8DC389E999C97 /* StarterPackViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StarterPackViews.swift; path = Features/StarterPacks/StarterPackViews.swift; sourceTree = "<group>"; };
+		73FA5C188929E420BF0C92B0 /* StarterPackStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StarterPackStore.swift; path = Features/StarterPacks/StarterPackStore.swift; sourceTree = "<group>"; };
+		00D77F0028517EF34E4CC87A /* StarterPackRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StarterPackRepository.swift; path = Features/StarterPacks/StarterPackRepository.swift; sourceTree = "<group>"; };
+		5AC8E8B3CC76301D0BBBF9D0 /* StarterPackModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StarterPackModels.swift; path = Features/StarterPacks/StarterPackModels.swift; sourceTree = "<group>"; };
 		98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedDetailView.swift; path = Features/Feeds/FeedDetailView.swift; sourceTree = "<group>"; };
 		2016255B19E2445494D208EF /* ChannelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChannelModels.swift; path = Features/Channels/ChannelModels.swift; sourceTree = "<group>"; };
 		38481D5F89C54DE5BEC9B928 /* ChannelsRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChannelsRepository.swift; path = Features/Channels/ChannelsRepository.swift; sourceTree = "<group>"; };
@@ -1276,6 +1285,7 @@
 		B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchResultGroups.swift; path = Features/Search/SearchResultGroups.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
 		84F9C588C6426638EC06E1C7 /* FeedsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsTests.swift; sourceTree = "<group>"; };
+		C352287D9604A85DA290D06B /* StarterPackTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StarterPackTests.swift; sourceTree = "<group>"; };
 		3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChannelsTests.swift; sourceTree = "<group>"; };
 		0EA4A06EC9644DF9903AFABC /* FamilyCentreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FamilyCentreTests.swift; sourceTree = "<group>"; };
 		F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModulaMediaPanelTests.swift; sourceTree = "<group>"; };
@@ -1754,6 +1764,7 @@
 				2C93B691F063193F45B27F87 /* Round27Tests.swift */,
 				E1010000000000000000000A /* DiscoverTests.swift */,
 				84F9C588C6426638EC06E1C7 /* FeedsTests.swift */,
+				C352287D9604A85DA290D06B /* StarterPackTests.swift */,
 				3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */,
 				0EA4A06EC9644DF9903AFABC /* FamilyCentreTests.swift */,
 				F335ED77BFAE46ADA766A6A1 /* ModulaMediaPanelTests.swift */,
@@ -2364,6 +2375,10 @@
 				12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */,
 				B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */,
 				31C10C1790002279D7D437A3 /* FeedsScreen.swift */,
+				D00D55C3B5A8DC389E999C97 /* StarterPackViews.swift */,
+				73FA5C188929E420BF0C92B0 /* StarterPackStore.swift */,
+				00D77F0028517EF34E4CC87A /* StarterPackRepository.swift */,
+				5AC8E8B3CC76301D0BBBF9D0 /* StarterPackModels.swift */,
 				98A76CBE961B9CCD9BB8DDB0 /* FeedDetailView.swift */,
 				2016255B19E2445494D208EF /* ChannelModels.swift */,
 				38481D5F89C54DE5BEC9B928 /* ChannelsRepository.swift */,
@@ -2871,6 +2886,7 @@
 				F063193F45B27F8759AEDB07 /* Round27Tests.swift in Sources */,
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
 				96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */,
+				C8094A1BC8EFB7A23595ED5D /* StarterPackTests.swift in Sources */,
 				0D9C63FB02FC4F6FBEDA54EB /* ChannelsTests.swift in Sources */,
 				0A7B1F007B134DEEA27C8B64 /* FamilyCentreTests.swift in Sources */,
 				703FAB9AF59340ADA494A53A /* ModulaMediaPanelTests.swift in Sources */,
@@ -3380,6 +3396,10 @@
 				3EBDD266EFC9027DF212AF7B /* FeedsRepository.swift in Sources */,
 				EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */,
 				3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */,
+				738767E0866D6EF68B33DD6C /* StarterPackViews.swift in Sources */,
+				5C1D06484069D087272FB774 /* StarterPackStore.swift in Sources */,
+				D13E1DBD24B3980AE84622DA /* StarterPackRepository.swift in Sources */,
+				F745AFB90EE2751070C381D6 /* StarterPackModels.swift in Sources */,
 				F19BC362A4911BCECEDFE1D6 /* FeedDetailView.swift in Sources */,
 				6C4B47119A194708804D3B86 /* ChannelModels.swift in Sources */,
 				BFB7E320ED7A406FB2129509 /* ChannelsRepository.swift in Sources */,

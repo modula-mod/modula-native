@@ -17,6 +17,7 @@ final class AppEnvironment {
     let activity: ActivityStore
     let discover: DiscoverStore
     let feeds: FeedsStore
+    let starterPacks: StarterPackStore
     /// P17 — Teen Accounts + Family Centre state (teen settings, links, parent dashboard).
     let familyCentre: FamilyCentreStore
     let communities: CommunityStore
@@ -120,6 +121,7 @@ final class AppEnvironment {
         activity = ActivityStore(client: client)
         discover = DiscoverStore(client: client)
         feeds = FeedsStore(client: client)
+        starterPacks = StarterPackStore(client: client)
         familyCentre = FamilyCentreStore(client: client)
         communities = CommunityStore(client: client)
         channels = ChannelsStore(client: client)
@@ -521,6 +523,7 @@ final class AppEnvironment {
         activity.resetForAccountChange()
         discover.resetForAccountChange()
         feeds.resetForAccountChange()
+        starterPacks.resetForAccountChange()
         channels.resetForAccountChange()
         profile.resetForAccountChange()
         saved.resetForAccountChange()

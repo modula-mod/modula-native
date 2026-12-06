@@ -331,6 +331,7 @@ enum DraftsRoute: Hashable { case root, posts, inMail, stories }
 
 enum FeedsRoute: Hashable { case list, feed(String) }
 
+enum StarterPackRoute: Hashable { case list, detail(String), create }
 enum AudioRoomsRoute: Hashable { case list, room(String) }
 
 enum AppRoute: Hashable {
@@ -372,6 +373,8 @@ enum AppRoute: Hashable {
     /// Creator Studio home: create, reply, analytics, earnings.
     case creatorStudio
     case feeds(FeedsRoute)
+    /// P11 Starter Packs (FEATURES.md §12): list, one pack, create.
+    case starterPack(StarterPackRoute)
     /// Live audio rooms (P5): list / one room.
     case audioRooms(AudioRoomsRoute)
 
@@ -379,7 +382,7 @@ enum AppRoute: Hashable {
         switch self {
         case .home: .home
         case .discover, .search: .discover
-        case .feeds, .audioRooms: .discover
+        case .feeds, .audioRooms, .starterPack: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
         case .profile, .me, .saved, .collections, .drafts, .creatorStudio: .profile
@@ -478,6 +481,11 @@ enum RouteParser {
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
             return validID(p[1]) ? .feeds(.feed(p[1])) : nil
+        case "starter-packs":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .starterPack(.list) }
+            if p[1] == "create" { return .starterPack(.create) }
+            return validID(p[1]) ? .starterPack(.detail(p[1])) : nil
         case "audio-rooms":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .audioRooms(.list) }
@@ -746,6 +754,8 @@ enum RouteSerializer {
         case .creatorStudio: "/creator-studio"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
+        case .starterPack(let route):
+            switch route { case .list: "/starter-packs"; case .create: "/starter-packs/create"; case .detail(let id): "/starter-packs/\(id)" }
         case .audioRooms(let route):
             switch route { case .list: "/audio-rooms"; case .room(let id): "/audio-rooms/\(id)" }
         case .drafts(let route):
