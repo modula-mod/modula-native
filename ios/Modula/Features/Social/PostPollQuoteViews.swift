@@ -38,7 +38,9 @@ struct PostPollCard: View {
         let percents = poll.percentages()
         let leaders = poll.leaders
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            if let question = poll.question {
+            // When the composer used the question as the post text (empty body), the
+            // question is already showing above — don't print it twice.
+            if let question = poll.question, question.trimmingCharacters(in: .whitespacesAndNewlines) != post.text?.trimmingCharacters(in: .whitespacesAndNewlines) {
                 Text(question)
                     .font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
@@ -130,9 +132,8 @@ struct PostPollCard: View {
         voting = true
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { poll.applyVote(option.id) }
         HapticEngine.shared.play(.selection)
-        let ids = Array(poll.viewerVotes)
         Task {
-            let fresh = await app.postActions.votePoll(post, optionIDs: ids)
+            let fresh = await app.postActions.votePoll(post, optionID: option.id)
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
                 if let freshPoll = fresh?.poll { poll = freshPoll } else if fresh == nil { poll = before }
             }

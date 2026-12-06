@@ -46,14 +46,14 @@ final class PostActionController {
         return summary
     }
 
-    /// Round 11: vote on a post poll. Gated on `capabilities.pollVote`; returns the server's
-    /// fresh post (nil when voting is unavailable or the request failed, so the card rolls back).
-    func votePoll(_ post: SocialPost, optionIDs: [String]) async -> SocialPost? {
+    /// P6: vote on a post poll. Gated on `capabilities.pollVote`; returns the post with the
+    /// server's fresh poll (nil when voting is unavailable or the request failed, so the card rolls back).
+    func votePoll(_ post: SocialPost, optionID: String) async -> SocialPost? {
         guard capabilities.pollVote, let poll = state.resolved(post).poll, !poll.isClosed() else { return nil }
         do {
-            let fresh = try await repository.votePostPoll(postID: post.id, optionIDs: optionIDs)
-            state.upsert(fresh)
-            return state.resolved(fresh)
+            let freshPoll = try await repository.votePostPoll(postID: post.id, optionID: optionID)
+            state.setPoll(postID: post.id, poll: freshPoll)
+            return state.post(id: post.id) ?? state.resolved(post)
         } catch {
             lastError = "Couldn't record your vote"
             return nil
@@ -114,7 +114,13 @@ final class PostActionController {
     func loadPost(id: SocialPostID) async throws -> SocialPost {
         let post = try await repository.post(id: id)
         state.upsert(post)
-        return state.resolved(post)
+        // P6: the server never embeds the poll in post payloads, so a post's poll only
+        // arrives through this fetch (or at creation time, from the composer). A missing
+        // poll is the common case and is not an error.
+        if let poll = try? await repository.fetchPostPoll(postID: id) {
+            state.setPoll(postID: id, poll: poll)
+        }
+        return state.post(id: id) ?? state.resolved(post)
     }
 
     func toggleLike(_ post: SocialPost) async {

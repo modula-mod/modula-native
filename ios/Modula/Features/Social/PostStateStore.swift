@@ -80,6 +80,16 @@ final class PostStateStore {
         bump()
     }
 
+    /// P6: attach (or clear with nil) a post's poll. The server never sends the poll
+    /// inside post payloads, so this is how a fetched or freshly created poll lands
+    /// in shared state.
+    func setPoll(postID: SocialPostID, poll: SocialPostPoll?) {
+        guard var post = posts[postID] else { return }
+        post.poll = poll
+        posts[postID] = post
+        bump()
+    }
+
     /// P15: replace the shown note on a post (after rating / creating one).
     func applyCommunityNote(postID: SocialPostID, note: CommunityNote) {
         guard var post = posts[postID] else { return }

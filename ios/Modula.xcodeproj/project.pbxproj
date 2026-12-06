@@ -734,6 +734,9 @@
 		PU5H00000000000000000011 /* PushNotificationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = PU5H00000000000000000001 /* PushNotificationController.swift */; };
 		PU5H00000000000000000012 /* PushNotificationSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PU5H00000000000000000002 /* PushNotificationSettingsView.swift */; };
 		R50100000000000000000010 /* SettingsCreatorPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000010 /* SettingsCreatorPages.swift */; };
+		CS2000000000000000000001 /* CreatorStudioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS1000000000000000000001 /* CreatorStudioView.swift */; };
+		CS2000000000000000000002 /* CreatorStudioEngagement.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS1000000000000000000002 /* CreatorStudioEngagement.swift */; };
+		CS2000000000000000000003 /* CreatorImpressionTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CS1000000000000000000003 /* CreatorImpressionTracker.swift */; };
 		R50100000000000000000009 /* SettingsAccountPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000009 /* SettingsAccountPages.swift */; };
 		R50100000000000000000008 /* SettingsRemoteModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000008 /* SettingsRemoteModels.swift */; };
 		R50100000000000000000007 /* ModulaCameraCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000007 /* ModulaCameraCapture.swift */; };
@@ -1504,6 +1507,9 @@
 		PU5H00000000000000000002 /* PushNotificationSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PushNotificationSettingsView.swift; path = Features/Settings/Real/PushNotificationSettingsView.swift; sourceTree = "<group>"; };
 		PU5H00000000000000000004 /* Modula.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = Modula.entitlements; path = Modula.entitlements; sourceTree = "<group>"; };
 		R40100000000000000000010 /* SettingsCreatorPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsCreatorPages.swift; path = Features/Settings/Real/SettingsCreatorPages.swift; sourceTree = "<group>"; };
+		CS1000000000000000000001 /* CreatorStudioView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioView.swift; path = Features/CreatorStudio/CreatorStudioView.swift; sourceTree = "<group>"; };
+		CS1000000000000000000002 /* CreatorStudioEngagement.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorStudioEngagement.swift; path = Features/CreatorStudio/CreatorStudioEngagement.swift; sourceTree = "<group>"; };
+		CS1000000000000000000003 /* CreatorImpressionTracker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorImpressionTracker.swift; path = Features/CreatorStudio/CreatorImpressionTracker.swift; sourceTree = "<group>"; };
 		R40100000000000000000009 /* SettingsAccountPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsAccountPages.swift; path = Features/Settings/Real/SettingsAccountPages.swift; sourceTree = "<group>"; };
 		R40100000000000000000008 /* SettingsRemoteModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SettingsRemoteModels.swift; path = Features/Settings/Real/SettingsRemoteModels.swift; sourceTree = "<group>"; };
 		R40100000000000000000007 /* ModulaCameraCapture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaCameraCapture.swift; path = Features/Creation/Media/ModulaCameraCapture.swift; sourceTree = "<group>"; };
@@ -2146,6 +2152,9 @@
 				PU5H00000000000000000002 /* PushNotificationSettingsView.swift */,
 				PU5H00000000000000000004 /* Modula.entitlements */,
 				R40100000000000000000010 /* SettingsCreatorPages.swift */,
+				CS1000000000000000000001 /* CreatorStudioView.swift */,
+				CS1000000000000000000002 /* CreatorStudioEngagement.swift */,
+				CS1000000000000000000003 /* CreatorImpressionTracker.swift */,
 				R40100000000000000000009 /* SettingsAccountPages.swift */,
 				R40100000000000000000008 /* SettingsRemoteModels.swift */,
 				R40100000000000000000007 /* ModulaCameraCapture.swift */,
@@ -3143,6 +3152,9 @@
 				PU5H00000000000000000011 /* PushNotificationController.swift in Sources */,
 				PU5H00000000000000000012 /* PushNotificationSettingsView.swift in Sources */,
 				R50100000000000000000010 /* SettingsCreatorPages.swift in Sources */,
+				CS2000000000000000000001 /* CreatorStudioView.swift in Sources */,
+				CS2000000000000000000002 /* CreatorStudioEngagement.swift in Sources */,
+				CS2000000000000000000003 /* CreatorImpressionTracker.swift in Sources */,
 				R50100000000000000000009 /* SettingsAccountPages.swift in Sources */,
 				R50100000000000000000008 /* SettingsRemoteModels.swift in Sources */,
 				R50100000000000000000007 /* ModulaCameraCapture.swift in Sources */,
