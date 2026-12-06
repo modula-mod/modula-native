@@ -45,17 +45,19 @@ struct CallsFrequentStrip: View {
     var body: some View {
         let entries = CallsFrequent.top(records)
         if entries.count >= 2 {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 ModulaSectionHeader(title: "Frequent", symbol: "star.circle.fill", style: .caption)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
+                    HStack(spacing: 10) {
                         ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                             tile(entry)
                                 .modulaAppear(delay: reduceMotion ? 0 : Double(index) * 0.05)
                         }
                     }
-                    .padding(.vertical, 4)
                 }
+                // No rubber-band when the content fits: the strip must not
+                // drift or bounce over the call list below it.
+                .scrollBounceBehavior(.basedOnSize)
                 .scrollClipDisabled()
             }
             .accessibilityElement(children: .contain)
@@ -64,8 +66,8 @@ struct CallsFrequentStrip: View {
     }
 
     private func tile(_ entry: CallsFrequentEntry) -> some View {
-        VStack(spacing: 6) {
-            ModulaAvatar(initials: entry.party.initials, url: entry.party.avatarURL, size: 56, name: entry.party.name)
+        VStack(spacing: 4) {
+            ModulaAvatar(initials: entry.party.initials, url: entry.party.avatarURL, size: 40, name: entry.party.name)
                 .overlay(alignment: .bottomTrailing) {
                     Button {
                         HapticEngine.shared.play(.selection)
@@ -94,6 +96,6 @@ struct CallsFrequentStrip: View {
                 .foregroundStyle(.secondary)
                 .contentTransition(.numericText(value: Double(entry.count)))
         }
-        .frame(width: 76)
+        .frame(width: 60)
     }
 }
