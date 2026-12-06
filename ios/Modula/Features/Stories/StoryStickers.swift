@@ -367,7 +367,7 @@ struct StoryStickerResponse: Identifiable, Hashable, Sendable {
 // MARK: - Sticker codec
 
 enum StoryStickerCodec {
-    private static let isoFormatter: ISO8601DateFormatter = {
+    nonisolated(unsafe) private static let isoFormatter: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         return formatter
