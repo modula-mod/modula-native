@@ -17,6 +17,9 @@ enum ModulaShareLink {
     static func story(_ id: String) -> URL { link("stories", id) }
     static func reel(_ id: String) -> URL { link("reels", id) }
     static func conversation(_ id: String) -> URL { link("messages", id) }
+    /// Feed page — the shared-link target (`GET /v1/feeds/:feedId`).
+    /// A feed opened from this link can be followed from the detail view.
+    static func feed(_ id: String) -> URL { link("feeds", id) }
 
     static func url(for route: AppRoute) -> URL {
         switch route {
@@ -27,6 +30,7 @@ enum ModulaShareLink {
         case .reels(.reel(let id)): reel(id)
         case .messages(.conversation(let id)): conversation(id)
         case .productHub(.module(let id, _)): module(id)
+        case .feeds(.feed(let id)): feed(id)
         default: base
         }
     }

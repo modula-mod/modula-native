@@ -109,6 +109,10 @@ struct CreatorSettingsHost: View {
                         SettingsNavigationRow(title: "Insights", subtitle: "Reach overview", symbol: "chart.line.uptrend.xyaxis") {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Create, reply, analytics and earnings", symbol: "chart.line.uptrend.xyaxis") {
+                            app.navigation.open(.creatorStudio)
+                        }
                     }
                 }
                 SettingsAPIFootnote(text: "These are defaults for new posts. Insights appear only when real data is available.")
@@ -289,28 +293,24 @@ struct QRCodeSettingsHost: View {
 
 // MARK: - Family
 
+/// P17 — Teen Accounts + Family Centre. The placeholder "not available"
+/// canvas is gone: the real screens live in Features/FamilyCentre and
+/// say so honestly themselves when the server routes have not shipped.
 struct FamilySettingsHost: View {
     let route: FamilySettingsRoute
 
     var body: some View {
         switch route {
         case .root:
-            SettingsDesignedUnavailableCanvas(
-                title: "Family",
-                subtitle: "Shared plans and parental controls.",
-                symbol: "figure.2.and.child.holdinghands",
-                tiles: [
-                    ("Members", "People in the group", "person.3"),
-                    ("Plan", "Shared subscription", "creditcard"),
-                    ("Approvals", "Purchase asks", "checkmark.seal"),
-                    ("Screen time", "Limits", "hourglass")
-                ],
-                previewRows: [
-                    ("Invite", "Send a family invite", "paperplane"),
-                    ("Leave family", "Remove this account", "rectangle.portrait.and.arrow.right")
-                ],
-                apiNote: "Family controls aren’t available yet."
-            )
+            FamilyCentreView()
+        case .teenSettings:
+            TeenSafetySettingsView()
+        case .linkTeen:
+            FamilyLinkTeenView()
+        case .dashboard:
+            FamilyDashboardView()
+        case .limits:
+            FamilyLimitsEditorView()
         }
     }
 }

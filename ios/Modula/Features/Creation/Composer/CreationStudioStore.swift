@@ -557,6 +557,12 @@ final class CreationStudioStore {
         persist()
     }
 
+    func clearPoll() {
+        draft.poll = nil
+        if draft.kind == .poll { draft.kind = .post }
+        persist()
+    }
+
     func persist(debounce: Bool = true) {
         guard !draft.accountID.isEmpty, draft.state != .published, draft.state != .discarded else { return }
         drafts.upsertCreation(draft, debounce: debounce)
@@ -607,6 +613,12 @@ final class CreationStudioStore {
         }
         do {
             HapticEngine.shared.play(.confirmation)
+            // P6: the server requires post text unless media is attached, and the poll
+            // question is the post text in Greenfield's model — use it when the body
+            // is empty, so a bare poll still publishes on both publish paths.
+            if draft.trimmedText.isEmpty, let question = draft.poll?.question.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty {
+                draft.text = question
+            }
             if !draft.media.isEmpty {
                 draft.state = .uploading
                 persist(debounce: false)
@@ -615,7 +627,19 @@ final class CreationStudioStore {
             draft.state = .publishing
             uploadFraction = nil
             persist(debounce: false)
-            let post = try await drafts.publish(draft, fallback: publisher)
+            var post = try await drafts.publish(draft, fallback: publisher)
+            do {
+                post = try await attachPollIfNeeded(to: post)
+            } catch {
+                // The post is already live; only the poll failed. Fail the publish so
+                // Retry re-runs it — the post re-POST dedupes on its idempotency key and
+                // the poll create tolerates the 409 of a poll that landed after a lost response.
+                draft.state = .failed
+                persist(debounce: false)
+                publishError = "Your post is live, but the poll didn't attach. Retry to add it."
+                HapticEngine.shared.play(.failure)
+                return nil
+            }
             draft.state = .published
             publishError = nil
             HapticEngine.shared.play(.success)
@@ -670,6 +694,18 @@ final class CreationStudioStore {
             HapticEngine.shared.play(.failure)
             return nil
         }
+    }
+
+    /// P6: the poll is a second call — posts carry no poll in their create body. Runs
+    /// after the post exists on both publish paths (direct + server drafts), so the
+    /// composer round-trips: create post, attach poll, return the post with its poll.
+    private func attachPollIfNeeded(to post: SocialPost) async throws -> SocialPost {
+        guard capabilities.pollPost, let poll = draft.poll, let client else { return post }
+        let options = poll.options.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !poll.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, options.count >= PollDraft.minimumOptions else { return post }
+        var published = post
+        published.poll = try await GreenfieldPostRepository(client: client).createPostPoll(postID: post.id, poll: poll)
+        return published
     }
 
     /// Uploads pending attachments up to `maxConcurrentUploads` at a time.

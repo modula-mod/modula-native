@@ -593,7 +593,16 @@ final class ProductHubStore {
         let shared = SharedWebRuntimeStore(moduleCacheRoot: ModuleArtifactStore().root)
         let digests = shared.installedDigests().filter { (try? shared.verifiedEngine(sha256: $0)) != nil }
         do {
-            let plan = try await client.packageInstallPlan(id, version: version, cachedPublicDigests: digests)
+            // Games resolve their install closure through the GUBIC
+            // endpoint, not the generic modules one: the game plan pins the
+            // game-content package plus its Gubic runtime. Validation, disk
+            // check, install and activation below are shared and unchanged.
+            let plan: PackageInstallPlan
+            if product(id)?.productKind == "game" {
+                plan = try await client.gameInstallPlan(id, cachedPublicDigests: digests)
+            } else {
+                plan = try await client.packageInstallPlan(id, version: version, cachedPublicDigests: digests)
+            }
             try validateSupportedPackagePlan(plan, moduleID: id)
             try requireDiskCapacity(for: plan)
             return plan
@@ -1930,38 +1939,6 @@ struct ProductCategoryChips: View {
     }
 }
 
-struct ProductRankedList: View {
-    var title: String; var subtitle: String? = nil
-    var products: [CatalogueProduct]; var installedIDs: Set<String>
-    var action: (CatalogueProduct) -> Void
-    @Environment(AppEnvironment.self) private var app
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ModulaSectionHeader(title: title, subtitle: subtitle)
-            ForEach(Array(products.enumerated()), id: \.element.id) { index, product in
-                Button { action(product) } label: {
-                    HStack(spacing: 12) {
-                        Text("\(index + 1)").font(.title3.weight(.bold)).monospacedDigit()
-                            .foregroundStyle(index < 3 ? app.appearance.liveAccent : .secondary).frame(width: 28)
-                        ProductArtwork(product: product, size: 52)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(product.name).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.75)
-                            Text(product.publisherName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 6)
-                        ProductGetOpenControl(product: product, installed: installedIDs.contains(product.id))
-                    }
-                    .padding(12)
-                    .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
-                }
-                .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
-                .modulaScrollReveal()
-                .accessibilityLabel("\(index + 1). \(product.name)")
-            }
-        }
-    }
-}
-
 struct ProductShelf: View {
     var title: String
     var subtitle: String? = nil
@@ -2261,187 +2238,6 @@ struct ProductHubView: View {
     private func open(_ product: CatalogueProduct) {
         ProductHubRecents.note(product.id)
         app.navigation.open(.productHub(.module(product.id, .overview)))
-    }
-}
-
-struct ModuleDetailView: View {
-    let moduleID: String
-    let section: ModuleDetailSection
-    @Environment(AppEnvironment.self) private var app
-
-    private var product: CatalogueProduct? { app.catalogue.product(moduleID) }
-    private var bundled: Bool { app.runtime.manifests.contains { $0.id == moduleID } }
-
-    var body: some View {
-        Group {
-            if let product {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ZStack(alignment: .bottomLeading) {
-                            ProductBackdrop(product: product)
-                                .frame(height: 330)
-                            ProductArtwork(product: product, size: 104)
-                                .offset(y: 48)
-                                .padding(.leading, 20)
-                        }
-                        VStack(alignment: .leading, spacing: 16) {
-                            VStack(alignment: .leading, spacing: 7) {
-                                ModulaText(text: product.name, role: .hero)
-                                PublisherLabel(name: product.publisherName)
-                                Text(product.displayDescription)
-                                    .font(.body)
-                                    .foregroundStyle(.secondary)
-                            }
-                            FlowLayout(spacing: 8) {
-                                ProductBadge(title: product.productKind.capitalized)
-                                ModuleHealthBadge(available: product.installable)
-                                if bundled { ModulaBadge(title: "Bundled launcher", symbol: "iphone") }
-                            }
-                            InstallStateButton(product: product, installed: app.catalogue.installedIDs.contains(moduleID)) {
-                                app.navigation.open(.module(moduleID, localPath: nil))
-                            }
-                            ProductMetadata(product: product)
-                            sectionView(product)
-                            related(product)
-                        }
-                        .padding(.horizontal, ModulaLayout.contentInset)
-                        .padding(.top, 62)
-                        .padding(.bottom, 30)
-                    }
-                }
-                .ignoresSafeArea(edges: .top)
-                .modulaSoftScrollEdge()
-                .modulaCanvas()
-            } else if app.catalogue.loading {
-                ModulaLoadingState(title: "Loading module…")
-            } else {
-                ModulaErrorState(message: "This module couldn’t be found.") {
-                    Task { await app.catalogue.load() }
-                }
-            }
-        }
-        .modulaSoftScrollEdge()
-        .navigationTitle(product?.name ?? "Module")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                ModulaHeaderActionGroup {
-                    ShareLink(item: ModulaShareLink.module(moduleID)) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    Menu {
-                        Button("Version History", systemImage: "clock.arrow.circlepath") {
-                            app.navigation.open(.productHub(.module(moduleID, .versionHistory)))
-                        }
-                        Button("Compatibility", systemImage: "checkmark.seal") {
-                            app.navigation.open(.productHub(.module(moduleID, .compatibility)))
-                        }
-                        Button("Support", systemImage: "questionmark.circle") {
-                            app.navigation.open(.productHub(.module(moduleID, .support)))
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                    }
-                }
-            }
-        }
-        .accessibilityIdentifier("module-detail.\(moduleID)")
-    }
-
-    @ViewBuilder private func sectionView(_ product: CatalogueProduct) -> some View {
-        ModulaSection(title: sectionTitle) {
-            switch section {
-            case .overview:
-                ModulaCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ModulaText(text: "About this module", role: .headline)
-                        Text(product.displayDescription)
-                        Divider()
-                        ModulaListRow(title: "Permissions & privacy", subtitle: "Review available declarations", symbol: "hand.raised") {
-                            app.navigation.open(.productHub(.module(moduleID, .permissions)))
-                        }
-                    }
-                }
-            case .permissions:
-                truthCard("Permissions", "This module hasn’t listed any permissions.", "hand.raised")
-            case .privacy:
-                truthCard("Privacy", "The publisher hasn’t provided privacy details yet.", "lock.shield")
-            case .compatibility:
-                truthCard("Compatibility", product.platforms.isEmpty ? "No platform compatibility is declared." : "Declared platforms: \(product.platforms.joined(separator: ", ")).", "checkmark.seal")
-            case .whatsNew, .versionHistory:
-                truthCard("Release information", product.latestVersion.map { "Latest version: \($0). No release notes yet." } ?? "No published release is available.", "clock.arrow.circlepath")
-            case .screenshots:
-                truthCard("Screenshots", "This module doesn’t have screenshots yet.", "photo.on.rectangle")
-            default:
-                truthCard(sectionTitle, "Nothing here yet.", "info.circle")
-            }
-        }
-    }
-
-    private func truthCard(_ title: String, _ text: String, _ symbol: String) -> some View {
-        ModulaCard {
-            VStack(alignment: .leading, spacing: 8) {
-                Label(title, systemImage: symbol).font(.headline)
-                Text(text).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func related(_ product: CatalogueProduct) -> some View {
-        let products = app.catalogue.products.filter {
-            $0.id != product.id && ($0.moduleId.hasPrefix("digital.modula.vault") || $0.productKind == "module")
-        }
-        return ProductShelf(
-            title: "Related modules",
-            products: Array(products.prefix(3)),
-            installedIDs: app.catalogue.installedIDs
-        ) { related in
-            app.navigation.open(.productHub(.module(related.id, .overview)))
-        }
-    }
-
-    private var sectionTitle: String {
-        section.rawValue.replacingOccurrences(of: "-", with: " ").capitalized
-    }
-}
-
-/// A compact wrapping layout keeps truthful badges readable at large Dynamic Type.
-private struct FlowLayout: Layout {
-    var spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if width > 0, width + spacing + size.width > maxWidth {
-                height += rowHeight + spacing
-                width = 0
-                rowHeight = 0
-            }
-            width += (width == 0 ? 0 : spacing) + size.width
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: maxWidth.isFinite ? maxWidth : width, height: height + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }
 

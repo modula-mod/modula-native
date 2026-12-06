@@ -17,6 +17,8 @@ final class AppEnvironment {
     let activity: ActivityStore
     let discover: DiscoverStore
     let feeds: FeedsStore
+    /// P17 — Teen Accounts + Family Centre state (teen settings, links, parent dashboard).
+    let familyCentre: FamilyCentreStore
     let communities: CommunityStore
     let governedMissions: IntelligenceMissionsStore
     let posts: PostStateStore
@@ -30,6 +32,7 @@ final class AppEnvironment {
     let inMail: InMailStore
     let stories: StoryStore
     let reels: ReelStore
+    let audioRooms: AudioRoomStore
     let commandRecents: CommandRecentsStore
     let saved: SavedStore
     let collections: CollectionStore
@@ -116,6 +119,7 @@ final class AppEnvironment {
         activity = ActivityStore(client: client)
         discover = DiscoverStore(client: client)
         feeds = FeedsStore(client: client)
+        familyCentre = FamilyCentreStore(client: client)
         communities = CommunityStore(client: client)
         governedMissions = IntelligenceMissionsStore(client: client)
         posts = PostStateStore()
@@ -126,6 +130,7 @@ final class AppEnvironment {
         inMail = InMailStore(client: client)
         stories = StoryStore(client: client)
         reels = ReelStore(client: client)
+        audioRooms = AudioRoomStore(client: client)
         commandRecents = CommandRecentsStore()
         saved = SavedStore(client: client, state: posts)
         collections = CollectionStore(client: client)
@@ -439,7 +444,7 @@ final class AppEnvironment {
             navigation.home()
         }
         if gate.state == .ready, let pending = gate.takePendingDestination() {
-            navigation.open(pending == .boot ? .home(.following) : pending)
+            navigation.open(pending == .boot ? .home("following") : pending)
         }
         refreshQuickActions()
     }
@@ -464,7 +469,7 @@ final class AppEnvironment {
     }
 
     func openRouted(_ route: AppRoute) {
-        let resolved = route == .boot ? AppRoute.home(.following) : route
+        let resolved = route == .boot ? AppRoute.home("following") : route
         if gate.state != .ready {
             if resolved.isPreAuthSurface {
                 navigation.open(resolved)
