@@ -355,8 +355,14 @@ enum DiscoverPayloadDecoder {
         let excerpt = emptyToNil(value["excerpt"]?.string)
         let person: DiscoverPerson?
         if entityType == "profile" {
+            // The search document id (entityId) is the profile ROW id, but the
+            // person is the actor: actor-scoped calls (Close Friends add, and
+            // anything else that POSTs this id as an actorId) need ownerId.
+            // Sending the profile row id fails NOT_FOUND on the server.
+            // ownerId is absent only on stale index rows; fall back to the
+            // document id so the hit still decodes.
             person = DiscoverPerson(
-                id: id,
+                id: value["ownerId"]?.string ?? id,
                 handle: handle ?? id,
                 displayName: title,
                 kind: meta?["kind"]?.string,

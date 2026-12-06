@@ -655,6 +655,7 @@
 		P90200000000000000000006 /* CameraEffectBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = P90100000000000000000006 /* CameraEffectBrowser.swift */; };
 		N50100000000000000000FFE /* StoryVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000FFE /* StoryVideo.swift */; };
 		N5010000000000000000000D /* StoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000D /* StoryViews.swift */; };
+		B8A11CE5F001000000000002 /* StoryStickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8A11CE5F001000000000001 /* StoryStickers.swift */; };
 		C0F11D1A0000000000000A01 /* PhotoFilterDial.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F11D1A0000000000000A02 /* PhotoFilterDial.swift */; };
 		C0F11D1A0000000000000B01 /* PhotoFilterDialTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */; };
 		C0MM00010000000000000011 /* CommunityModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0MM00010000000000000012 /* CommunityModels.swift */; };
@@ -1441,6 +1442,7 @@
 		P90100000000000000000006 /* CameraEffectBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CameraEffectBrowser.swift; path = Features/Effects/CameraEffectBrowser.swift; sourceTree = "<group>"; };
 		N40100000000000000000FFE /* StoryVideo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StoryVideo.swift; path = Features/Stories/StoryVideo.swift; sourceTree = "<group>"; };
 		N4010000000000000000000D /* StoryViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StoryViews.swift; path = Features/Stories/StoryViews.swift; sourceTree = "<group>"; };
+		B8A11CE5F001000000000001 /* StoryStickers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StoryStickers.swift; path = Features/Stories/StoryStickers.swift; sourceTree = "<group>"; };
 		C0F11D1A0000000000000A02 /* PhotoFilterDial.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PhotoFilterDial.swift; path = Features/Stories/PhotoFilterDial.swift; sourceTree = "<group>"; };
 		C0F11D1A0000000000000B02 /* PhotoFilterDialTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PhotoFilterDialTests.swift; sourceTree = "<group>"; };
 		C0MM00010000000000000012 /* CommunityModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommunityModels.swift; path = Features/Community/CommunityModels.swift; sourceTree = "<group>"; };
@@ -1939,6 +1941,7 @@
 				N4010000000000000000000B /* InMailViews.swift */,
 				N4010000000000000000000C /* StoryModels.swift */,
 				N4010000000000000000000D /* StoryViews.swift */,
+				B8A11CE5F001000000000001 /* StoryStickers.swift */,
 				C0F11D1A0000000000000A02 /* PhotoFilterDial.swift */,
 				C0MM00010000000000000012 /* CommunityModels.swift */,
 				C0MM00010000000000000022 /* CommunityHubViews.swift */,
@@ -3025,6 +3028,7 @@
 				N5010000000000000000000B /* InMailViews.swift in Sources */,
 				N5010000000000000000000C /* StoryModels.swift in Sources */,
 				N5010000000000000000000D /* StoryViews.swift in Sources */,
+				B8A11CE5F001000000000002 /* StoryStickers.swift in Sources */,
 				C0F11D1A0000000000000A01 /* PhotoFilterDial.swift in Sources */,
 				C0MM00010000000000000011 /* CommunityModels.swift in Sources */,
 				C0MM00010000000000000021 /* CommunityHubViews.swift in Sources */,
