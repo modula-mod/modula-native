@@ -51,6 +51,7 @@ enum SettingsChangedDefaults {
         Entry(key: K.focusAllowMentions, title: "Allow Mentions in Focus", symbol: "at", route: .focus(.root), fallback: .bool(true)),
         Entry(key: K.gesturesDoubleTapLike, title: "Double‑Tap to Like", symbol: "heart", route: .gestures(.root), fallback: .bool(true)),
         Entry(key: K.gesturesEdgeBack, title: "Edge Swipe to Go Back", symbol: "hand.draw.fill", route: .gestures(.root), fallback: .bool(true)),
+        Entry(key: K.gesturesPostSwipeActions, title: "Swipe Posts to Save or Share", symbol: "arrow.left.arrow.right", route: .gestures(.root), fallback: .bool(true)),
         Entry(key: K.gesturesShakeUndo, title: "Shake to Undo", symbol: "iphone.radiowaves.left.and.right", route: .gestures(.root), fallback: .bool(false)),
         Entry(key: K.gesturesSwipeReply, title: "Swipe to Reply", symbol: "arrowshape.turn.up.left.fill", route: .gestures(.root), fallback: .bool(true)),
         Entry(key: K.keyboardCapsLock, title: "Auto‑Capitalise", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),

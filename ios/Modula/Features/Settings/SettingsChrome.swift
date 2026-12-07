@@ -805,6 +805,9 @@ enum SettingsAudit {
 struct GeneralBehaviourSettingsPage: View {
     @AppStorage("settings.gestures.edgeBack") private var edgeBack = true
     @AppStorage("settings.gestures.shakeUndo") private var shakeUndo = false
+    /// Same key `PostSwipeActions` reads (`gestures.postSwipeActions`, no
+    /// `settings.` prefix): the toggle and the feed read one stored value.
+    @AppStorage("gestures.postSwipeActions") private var postSwipeActions = true
     @AppStorage("settings.keyboard.periodShortcut") private var autocorrect = true
     @AppStorage("settings.keyboard.capsLock") private var autoCaps = true
     @AppStorage("settings.finder.includeModules") private var includeModules = true
@@ -824,6 +827,8 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsTileToggle(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
                 SettingsDivider()
                 SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo)
+                SettingsDivider()
+                SettingsTileToggle(title: "Swipe posts to save or share", symbol: "arrow.left.arrow.right", isOn: $postSwipeActions).settingsAnchor("gestures.postSwipeActions")
             }
             SettingsGroup(title: "Typing") {
                 SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect)
