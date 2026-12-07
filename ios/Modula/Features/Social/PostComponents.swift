@@ -162,8 +162,9 @@ struct PostCard: View {
         // can morph out of the actual link. Simultaneous so scrolling and the body's
         // own tap gesture are unaffected; onChanged fires on touch-down, before the
         // link's openURL action runs.
+        // minimumDistance 8: see the card tap tracker.
         .simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .onChanged { value in
                     frameBox.tapPoint = value.location
                     frameBox.tapDate = Date()
