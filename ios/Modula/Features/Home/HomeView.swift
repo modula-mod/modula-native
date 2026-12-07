@@ -1645,6 +1645,17 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
             }
             return false
         }
+
+        /// Let the feed's vertical ScrollView pan recognize alongside this pan:
+        /// without it the ScrollView claims every drag first and this pan is
+        /// forced to fail, so swipe-to-save/share never fires. The swipe only
+        /// reads horizontal translation, so a vertical scroll leaves it idle.
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            if let scroll = other.view as? UIScrollView, other == scroll.panGestureRecognizer {
+                return true
+            }
+            return false
+        }
     }
 }
 
