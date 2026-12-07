@@ -300,6 +300,21 @@ final class PostActionController {
     }
 
     func editPost(_ post: SocialPost, text: String) async -> SocialPost? {
+        // P13: never send an edit the server must reject. The editor already
+        // disables Save; this is the backstop for stale state (e.g. the window
+        // closed while the editor was open).
+        switch PostEditPolicy.availability(createdAt: post.createdAt, editCount: post.editCount) {
+        case .windowClosed:
+            lastError = "You can no longer edit this post. Posts can be edited for 1 hour."
+            HapticEngine.shared.play(.failure)
+            return nil
+        case .limitReached:
+            lastError = "This post has already been edited 5 times."
+            HapticEngine.shared.play(.failure)
+            return nil
+        case .available:
+            break
+        }
         do {
             let updated = try await repository.editPost(postID: post.id, text: text)
             state.upsert(updated)
