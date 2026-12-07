@@ -180,9 +180,42 @@ struct ImmersivePostCard: View {
     private var calm: Bool { reduceMotion || ModulaPreferences.extraMotionReduction }
 
     var body: some View {
+        withPostAccessibility(cardBody)
+        .sheet(isPresented: $showsReactionGrid) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ReactionGridSheet { emoji in
+                        showsReactionGrid = false
+                        apply(.custom(emoji))
+                    }
+                }
+            }
+            .modulaSheetStyle()
+            .modulaGlassPresentation()
+        }
+        .fullScreenCover(item: $viewer) { item in
+            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
+                .environment(app)
+                .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
+        }
+        .environment(\.modulaLinkSource, linkSource)
+        .environment(\.openURL, OpenURLAction { url in
+            if let route = PostTextLinks.route(for: url) {
+                app.navigation.push(route)
+                return .handled
+            }
+            return ModulaLinkRouter.handle(url, source: linkSource)
+        })
+    }
+
+    /// The post card before its VoiceOver annotations: media/text content plus
+    /// the overlays, gestures and the swipe-takeover observer. Extracted from
+    /// `body` so the compiler type-checks it as its own expression.
+    private var cardBody: some View {
         let canonical = ModulaPostMapper.map(post)
         let pages = Self.mediaPages(canonical)
-        Group {
+        return Group {
             if pages.isEmpty {
                 textCard(canonical)
             } else {
@@ -220,45 +253,28 @@ struct ImmersivePostCard: View {
         .onReceive(NotificationCenter.default.publisher(for: .modulaPostSwipeTookOver)) { _ in
             if showsReactions { closePicker() }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(post.voiceOverSummary)
-        .accessibilityIdentifier("home.post.\(post.id)")
-        .accessibilityAction(named: "React", onLike)
-        .accessibilityAction(named: "Choose reaction") { showsReactions = true }
-        .accessibilityAction(named: "Comment", onComment)
-        .accessibilityAction(named: "Save", onSave)
-        .accessibilityAction(named: "Share") { share() }
-        .accessibilityAction(named: "Open Author", onOpenAuthor)
-        .accessibilityAction(named: "Copy Link") {
-            PostMenuExecutor.run("copy-link", request: menuRequest(anchor: .zero), app: app)
-        }
-        .accessibilityAction(named: "Who reacted") { openReactors() }
-        .sheet(isPresented: $showsReactionGrid) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    ReactionGridSheet { emoji in
-                        showsReactionGrid = false
-                        apply(.custom(emoji))
-                    }
-                }
+    }
+
+    /// Post-card VoiceOver: element, label, identifier and actions. Kept in its
+    /// own function so the compiler type-checks the long accessibility chain as
+    /// a separate, smaller expression — a single chained expression this long in
+    /// `body` exceeds the type-checker's reasonable-time budget (the swipe-sticks
+    /// fix added one more modifier above this chain and CI failed to build).
+    private func withPostAccessibility<V: View>(_ view: V) -> some View {
+        view
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(post.voiceOverSummary)
+            .accessibilityIdentifier("home.post.\(post.id)")
+            .accessibilityAction(named: "React", onLike)
+            .accessibilityAction(named: "Choose reaction") { showsReactions = true }
+            .accessibilityAction(named: "Comment", onComment)
+            .accessibilityAction(named: "Save", onSave)
+            .accessibilityAction(named: "Share") { share() }
+            .accessibilityAction(named: "Open Author", onOpenAuthor)
+            .accessibilityAction(named: "Copy Link") {
+                PostMenuExecutor.run("copy-link", request: menuRequest(anchor: .zero), app: app)
             }
-            .modulaSheetStyle()
-            .modulaGlassPresentation()
-        }
-        .fullScreenCover(item: $viewer) { item in
-            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
-                .environment(app)
-                .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
-        }
-        .environment(\.modulaLinkSource, linkSource)
-        .environment(\.openURL, OpenURLAction { url in
-            if let route = PostTextLinks.route(for: url) {
-                app.navigation.push(route)
-                return .handled
-            }
-            return ModulaLinkRouter.handle(url, source: linkSource)
-        })
+            .accessibilityAction(named: "Who reacted") { openReactors() }
     }
 
     private var linkSource: ModulaBrowserSource {
