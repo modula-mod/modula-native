@@ -211,6 +211,15 @@ struct ImmersivePostCard: View {
         )
         // Gate post share/save pans while the dock or full emoji grid is up.
         .postReactionPickerPresented(showsReactions || showsReactionGrid)
+        // A swipe pan took over the touch while the picker was open: the pan's
+        // arena win can cancel the scrub gesture, so its onEnded close never
+        // runs and the picker (and the feed scroll lock) stays latched until a
+        // tap or the 10s watchdog. Close deterministically on the takeover
+        // signal instead (H-S1). The picker lives here, so this one observer
+        // covers the Home, Profile and Discover/Search call sites.
+        .onReceive(NotificationCenter.default.publisher(for: .modulaPostSwipeTookOver)) { _ in
+            if showsReactions { closePicker() }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(post.voiceOverSummary)
         .accessibilityIdentifier("home.post.\(post.id)")
