@@ -93,9 +93,9 @@ actor GreenfieldDraftRepository {
         return .object(result)
     }
 
-    nonisolated private static func bodyObject(_ draft: PostDraft) -> [String: JSONValue] {
+    nonisolated static func bodyObject(_ draft: PostDraft) -> [String: JSONValue] {
         let payload = payload(draft)
-        return [
+        var result: [String: JSONValue] = [
             "text": .string(payload.text),
             "feed": .string(payload.feed),
             "audience": .string(payload.audience),
@@ -109,6 +109,12 @@ actor GreenfieldDraftRepository {
             }),
             "publishToAtproto": .bool(payload.publishToATProto),
         ]
+        // P13: `scheduledAt` is local-only: it stays on the draft on this
+        // device, but it is stripped from the wire body — the server rejects
+        // it as an unknown field (VALIDATION_FAILED). Scheduling sends
+        // `publishAt` on POST /v1/me/scheduled-posts instead
+        // (see PublishingRepository).
+        return result
     }
 
     nonisolated private static func content(_ draft: PostDraft) -> [GreenfieldDraftContent] {
@@ -142,7 +148,9 @@ actor GreenfieldDraftRepository {
             id: id, idempotencyKey: value["idempotencyKey"]?.string, text: text,
             feed: feed, audience: audience, replyPermission: replyPermission, content: content,
             publishToATProto: value["publishToAtproto"]?.bool ?? false, state: state,
-            publishedPostID: value["publishedPostId"]?.string, version: version,
+            publishedPostID: value["publishedPostId"]?.string,
+            scheduledAt: SocialPayloadDecoder.decodeDate(value["scheduledAt"]?.string),
+            version: version,
             createdAt: createdAt, updatedAt: updatedAt
         )
     }
@@ -647,7 +655,8 @@ final class DraftStore {
             idempotencyKey: server.idempotencyKey ?? existing?.idempotencyKey ?? UUID().uuidString,
             originPath: existing?.originPath, feed: server.feed, replyPermission: server.replyPermission,
             publishToATProto: server.publishToATProto, serverID: server.id, serverVersion: server.version,
-            serverUpdatedAt: server.updatedAt, publishedPostID: server.publishedPostID, syncState: .synced
+            serverUpdatedAt: server.updatedAt, publishedPostID: server.publishedPostID,
+            scheduledAt: server.scheduledAt, syncState: .synced
         )
     }
 

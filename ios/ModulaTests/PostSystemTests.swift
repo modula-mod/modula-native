@@ -274,10 +274,11 @@ final class PostSystemTests: XCTestCase {
         let own = PostContextActions.menu(isOwn: true, saved: false, capabilities: .production)
         XCTAssertFalse(own.contains { $0.id == "mute-author" })
         XCTAssertTrue(own.contains { $0.id == "copy-link" })
-        XCTAssertFalse(own.contains { $0.id == "edit-post" }) // editOwnPost false in production caps
+        // P13: editOwnPost is true in production caps (PATCH /v1/posts/:id, server
+        // migration 151); the edit entry is in the own-post menu.
+        XCTAssertTrue(own.contains { $0.id == "edit-post" })
 
         var caps = PostBackendCapabilities.production
-        caps.editOwnPost = true
         caps.deleteOwnPost = true
         let ownEnabled = PostContextActions.menu(isOwn: true, saved: true, capabilities: caps)
         XCTAssertTrue(ownEnabled.contains { $0.id == "edit-post" })
