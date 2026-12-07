@@ -38,6 +38,11 @@ struct HomeView: View {
     @State private var commentsBubble: SocialPost?
     @State private var lastCommentsPost: SocialPost?
     @State private var bubbleExpiry: Task<Void, Never>?
+    /// True while a comments-sheet dismiss is still animating: presenting
+    /// again in that window stacks a second sheet, so openComments ignores
+    /// calls until the dismiss completes. Covers reopenComments, which calls
+    /// openComments.
+    @State private var commentsDismissing = false
     @State private var feedFilter: HomeFeedFilter = HomeFeedFilter(rawValue: UserDefaults.standard.string(forKey: "home.feedFilter.default") ?? "") ?? .all
     @AppStorage("home.feedFilter.default") private var defaultFeedFilterRaw = HomeFeedFilter.all.rawValue
     @State private var editingQuickActions = false
@@ -1291,6 +1296,7 @@ struct HomeView: View {
     // MARK: Comments bubble
 
     private func openComments(_ post: SocialPost) {
+        guard !commentsDismissing else { return }
         bubbleExpiry?.cancel()
         withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) { commentsBubble = nil }
         lastCommentsPost = post
@@ -1304,6 +1310,13 @@ struct HomeView: View {
     }
 
     private func collapseCommentsToBubble() {
+        // The sheet dismiss animation (~0.4s) is still in flight when
+        // onDismiss fires: ignore re-present attempts until it completes.
+        commentsDismissing = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            commentsDismissing = false
+        }
         guard let post = lastCommentsPost else { return }
         lastCommentsPost = nil
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.45, dampingFraction: 0.7)) {
@@ -1482,6 +1495,20 @@ extension HomeView {
 /// clearly horizontal movement away from both screen edges (back-swipe + Edge Picker).
 /// Nested horizontal scroll views (PDF pages, galleries) keep priority.
 /// Disabled while a reaction/emoji picker is presented (`PostReactionPickerPresentedKey`).
+///
+/// Swipe-stick fixes (H-S1/H-S2/H-S3):
+/// - H-S1: when the pan takes over a touch while the picker is open, the card's
+///   scrub gesture may never deliver its onEnded close, which left the picker open
+///   and the feed scroll-locked until a tap or the 10s watchdog. The pan now posts
+///   `.modulaPostSwipeTookOver` so the card closes the picker deterministically.
+/// - H-S2: the pan recognizes simultaneously with the feed ScrollView pan, and only
+///   horizontal-dominant movement drives it, so a diagonal scroll cannot commit.
+/// - H-S3: `offset` stays @State on purpose — it is a *rendered* value (the card
+///   slides with the finger), unlike `heartFrame`, which is only read on tap and
+///   could move to a reference box. The state lives in this modifier, not in the
+///   card, so per-move writes re-run only the modifier body and `.offset` is
+///   layout-neutral; the spring-back is a single state set, interpolated at render
+///   time, not per-frame body re-runs.
 struct PostSwipeActions: ViewModifier {
     var enabled: Bool
     var saved: Bool
@@ -1493,9 +1520,30 @@ struct PostSwipeActions: ViewModifier {
     @State private var offset: CGFloat = 0
     @State private var armed = false
     @State private var reactionPickerPresented = false
+    /// True once this pan has posted the swipe-takeover close signal; reset on
+    /// every terminal path so the next pan can post again.
+    @State private var takeoverNotified = false
     private var threshold: CGFloat { PostGestureThresholds.swipeCommitDistance }
     /// Share/save pan is live only when settings allow it and no reaction picker is up.
     private var swipeArmed: Bool { enabled && allowed && !reactionPickerPresented }
+
+    /// Horizontal dominance, mirroring `PostSwipePan.Coordinator`
+    /// `gestureRecognizerShouldBegin` (velocity ratio 2): a drag only counts as a
+    /// swipe when its horizontal translation is at least twice its vertical one.
+    /// A diagonal scroll (near 45 degrees) never satisfies this, so it can neither
+    /// slide the card nor commit a save/share.
+    private func isHorizontalDominant(_ translation: CGPoint) -> Bool {
+        abs(translation.x) > abs(translation.y) * 2
+    }
+
+    /// Tell the card to close the reaction picker (H-S1). Posted at most once per
+    /// pan: the card owns `showsReactions` and this modifier cannot close it
+    /// directly. Never commits anything — it only unsticks the feed.
+    private func postSwipeTakeover() {
+        guard !takeoverNotified else { return }
+        takeoverNotified = true
+        NotificationCenter.default.post(name: .modulaPostSwipeTookOver, object: nil)
+    }
 
     func body(content: Content) -> some View {
         Group {
@@ -1533,6 +1581,8 @@ struct PostSwipeActions: ViewModifier {
             if presented {
                 armed = false
                 offset = 0
+            } else {
+                takeoverNotified = false
             }
         }
     }
@@ -1553,8 +1603,25 @@ struct PostSwipeActions: ViewModifier {
         .accessibilityHidden(true)
     }
 
-    private func changed(_ dx: CGFloat) {
-        guard !reactionPickerPresented else { return }
+    private func changed(_ translation: CGPoint) {
+        // Picker is up and the finger is moving horizontally: the swipe pan owns
+        // the touch now. Close the picker deterministically (H-S1) instead of
+        // letting the pan die and the feed stay scroll-locked. Never moves the
+        // card or arms a commit while the picker is presented.
+        if reactionPickerPresented {
+            if abs(translation.x) > PostGestureThresholds.dragActivationDistance {
+                postSwipeTakeover()
+            }
+            return
+        }
+        // Diagonal drift while scrolling must not slide the card or arm a commit:
+        // only horizontal-dominant movement drives the swipe (H-S2 guard).
+        guard isHorizontalDominant(translation) else {
+            if offset != 0 { offset = 0 }
+            if armed { armed = false }
+            return
+        }
+        let dx = translation.x
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.3) : dx
         let now = abs(dx) > threshold
         if now != armed {
@@ -1563,14 +1630,25 @@ struct PostSwipeActions: ViewModifier {
         }
     }
 
-    private func ended(_ dx: CGFloat, _ velocity: CGFloat) {
-        // Picker took over — never commit share/save from a cancelled or leftover pan.
-        guard !reactionPickerPresented else {
+    private func ended(_ translation: CGPoint, _ velocity: CGPoint) {
+        // Pan ended or was cancelled while the picker is up: the swipe pan took
+        // the touch, so the card's scrub gesture may never deliver its onEnded
+        // close. Close the picker deterministically (H-S1) and never commit
+        // share/save from a cancelled or leftover pan.
+        if reactionPickerPresented {
+            postSwipeTakeover()
             armed = false
             offset = 0
+            takeoverNotified = false
             return
         }
-        let commit = abs(dx) > threshold || (abs(dx) > 50 && abs(velocity) > 1000)
+        takeoverNotified = false
+        let dx = translation.x
+        // Commit only when the whole drag was horizontal-dominant (H-S2 guard):
+        // a diagonal scroll that drifted past the commit distance must not save
+        // or share. Cancelled/failed pans arrive as zero translation and never commit.
+        let commit = isHorizontalDominant(translation)
+            && (abs(dx) > threshold || (abs(dx) > 50 && abs(velocity.x) > 1000))
         if commit {
             if dx < 0 { onShare() } else { onSave() }
         }
@@ -1581,8 +1659,8 @@ struct PostSwipeActions: ViewModifier {
 
 struct PostSwipePan: UIGestureRecognizerRepresentable {
     var isEnabled: Bool = true
-    var onChange: (CGFloat) -> Void
-    var onEnd: (CGFloat, CGFloat) -> Void
+    var onChange: (CGPoint) -> Void
+    var onEnd: (CGPoint, CGPoint) -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
@@ -1600,11 +1678,13 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        let dx = recognizer.translation(in: recognizer.view).x
+        // Full translation, not just .x: the commit decision needs vertical
+        // movement too, so a diagonal scroll cannot commit a save/share (H-S2).
+        let translation = recognizer.translation(in: recognizer.view)
         switch recognizer.state {
-        case .changed: onChange(dx)
-        case .ended: onEnd(dx, recognizer.velocity(in: recognizer.view).x)
-        case .cancelled, .failed: onEnd(0, 0)
+        case .changed: onChange(translation)
+        case .ended: onEnd(translation, recognizer.velocity(in: recognizer.view))
+        case .cancelled, .failed: onEnd(.zero, .zero)
         default: break
         }
     }
@@ -1629,6 +1709,19 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
             if let scroll = other.view as? UIScrollView, other == scroll.panGestureRecognizer {
                 return scroll.contentSize.width > scroll.bounds.width + 1
+            }
+            return false
+        }
+
+        /// Let the feed's vertical ScrollView pan recognize alongside this pan:
+        /// without it the ScrollView claims every drag first and this pan is
+        /// forced to fail, so swipe-to-save/share never fires. Simultaneous
+        /// recognition is safe because the swipe only acts on horizontal-dominant
+        /// movement (`isHorizontalDominant` in `changed`/`ended`): a vertical or
+        /// diagonal scroll leaves it idle and can never commit a save/share.
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            if let scroll = other.view as? UIScrollView, other == scroll.panGestureRecognizer {
+                return true
             }
             return false
         }

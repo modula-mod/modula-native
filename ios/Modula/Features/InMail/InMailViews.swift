@@ -55,10 +55,6 @@ struct InMailInboxView: View {
             .onChange(of: activeFilter) { _, filter in
                 Task { await app.inMail.applyFilter(filter) }
             }
-            .modulaRefreshable {
-                await app.inMail.loadFoldersIfNeeded()
-                await app.inMail.refresh()
-            }
             .accessibilityIdentifier("inmail.inbox")
             .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.inbox))))
             .sheet(item: $moveRequest) { request in
@@ -91,9 +87,7 @@ struct InMailInboxView: View {
     private var listContent: some View {
         VStack(spacing: 0) {
             search
-            if showsFolderPicker {
-                folderBar
-            }
+            folderBar
             triageChips
             if showCategoryTabs, activeFilter.folder.isInbox, !app.inMail.foldersDisabled {
                 categoryTabs
@@ -136,20 +130,34 @@ struct InMailInboxView: View {
     }
 
     private var folderBar: some View {
-        Menu {
-            folderMenuItems
-        } label: {
-            // The shared chip fill (ModulaChipFill): glass capsule, the
-            // same language as the triage chips below it and the segmented
-            // category row — no bespoke pill tint.
-            Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .modifier(ModulaChipFill(selected: false, interactive: true))
+        Group {
+            if showsFolderPicker {
+                Menu {
+                    folderMenuItems
+                } label: {
+                    // The shared chip fill (ModulaChipFill): glass capsule, the
+                    // same language as the triage chips below it and the segmented
+                    // category row — no bespoke pill tint.
+                    Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .modifier(ModulaChipFill(selected: false, interactive: true))
+                }
+                .disabled(app.inMail.foldersDisabled)
+                .accessibilityIdentifier("inmail.folder.menu")
+            } else {
+                // Locked view (Sent, Important): the folder is fixed, so the
+                // pill is a non-interactive label in the same chip language
+                // instead of being omitted entirely.
+                Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .modifier(ModulaChipFill(selected: false, interactive: false))
+                    .accessibilityIdentifier("inmail.folder.label")
+            }
         }
-        .disabled(app.inMail.foldersDisabled)
-        .accessibilityIdentifier("inmail.folder.menu")
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xxs)
     }
@@ -158,37 +166,38 @@ struct InMailInboxView: View {
     /// menu. The triage is single-select — All / Unread / Groups — while
     /// Important is an independent flag that combines with any triage.
     /// Unread is the server `?unread=` filter; Groups is local-only (no
-    /// server param). The row scrolls horizontally so the chips never
-    /// squeeze on a narrow phone.
+    /// server param). The row is a fixed HStack at the page inset — the four
+    /// caption-size chips fit a phone width, so it never drifts sideways.
     private var triageChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                filterChip(title: "All", symbol: "tray.2", active: triage == .all) {
-                    activeFilter.unreadOnly = false
-                    activeFilter.groupsOnly = false
-                }
-                filterChip(title: "Unread", symbol: "envelope.badge", active: triage == .unread) {
-                    activeFilter.unreadOnly = true
-                    activeFilter.groupsOnly = false
-                }
-                filterChip(title: "Groups", symbol: "person.2", active: triage == .groups) {
-                    activeFilter.unreadOnly = false
-                    activeFilter.groupsOnly = true
-                }
-                filterChip(title: "Important", symbol: activeFilter.importantOnly ? "star.fill" : "star", active: activeFilter.importantOnly) {
-                    activeFilter.importantOnly.toggle()
-                }
+        HStack(spacing: 8) {
+            filterChip(title: "All", symbol: "tray.2", active: triage == .all) {
+                activeFilter.unreadOnly = false
+                activeFilter.groupsOnly = false
             }
-            .padding(.horizontal, ModulaLayout.contentInset)
+            filterChip(title: "Unread", symbol: "envelope.badge", active: triage == .unread) {
+                activeFilter.unreadOnly = true
+                activeFilter.groupsOnly = false
+            }
+            filterChip(title: "Groups", symbol: "person.2", active: triage == .groups) {
+                activeFilter.unreadOnly = false
+                activeFilter.groupsOnly = true
+            }
+            filterChip(title: "Important", symbol: activeFilter.importantOnly ? "star.fill" : "star", active: activeFilter.importantOnly) {
+                activeFilter.importantOnly.toggle()
+            }
         }
+        .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xxs)
     }
 
     /// The triage selection derived from the active filter: unread and
-    /// groups are mutually exclusive; neither set means All.
+    /// groups are mutually exclusive; neither set means All — unless the
+    /// Important flag is on, in which case no triage chip is selected and
+    /// only the Important chip lights.
     private var triage: InMailTriage {
         if activeFilter.unreadOnly { return .unread }
         if activeFilter.groupsOnly { return .groups }
+        if activeFilter.importantOnly { return .none }
         return .all
     }
 
@@ -244,9 +253,10 @@ struct InMailInboxView: View {
         .accessibilityIdentifier("inmail.filter.\(title.lowercased())")
     }
 
-    /// Category filter as the shared segmented control in scrolling mode
-    /// (D4): the same control Drafts uses for its 5-segment filter. The
-    /// control applies its own `modulaHorizontalRail` internally, so the
+    /// Category filter as the shared segmented control in its fixed mode:
+    /// five segments is exactly the control's fixed maximum, so it renders
+    /// as a pinned row instead of a scrolling rail that drifted sideways.
+    /// The control applies its own `modulaHorizontalRail` internally, so the
     /// rail fix A1 needed on the bespoke pills is not repeated here.
     /// `activeFilter.category` is nil outside the inbox (where this row is
     /// hidden); the binding reads nil as `.primary`, the filter default.
@@ -257,7 +267,6 @@ struct InMailInboxView: View {
                 get: { activeFilter.category ?? .primary },
                 set: { activeFilter.category = $0 }
             ),
-            forceScroll: true,
             accessibilityLabel: "Mail categories",
             identifier: { "inmail.category.\($0.rawValue)" }
         )
@@ -388,9 +397,14 @@ struct InMailInboxView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modulaSoftScrollEdge()
-            // A10: rows fade under the filter chrome on the shared
-            // progressive edge blur, not a new effect.
-            .modulaEdgeBlur(.top, height: ModulaEdgeBlur.restingFade)
+            // Pull-to-refresh lives on the List itself (not the outer
+            // VStack), so the system spinner renders in the refresh area
+            // above the list. The top edge blur overlay is dropped here:
+            // it sat over the spinner region and faded it out.
+            .modulaRefreshable {
+                await app.inMail.loadFoldersIfNeeded()
+                await app.inMail.refresh()
+            }
             // A10: rows morph when the list changes (filter, search,
             // load-more) instead of swapping instantly. Animating on ids
             // plus the pinned set: read-state flips keep the same value
@@ -415,9 +429,10 @@ private struct InMailMoveRequest: Identifiable {
 
 /// The inbox triage selection: All / Unread / Groups. Unread and Groups
 /// are mutually exclusive; neither set means All. Important is a separate
-/// flag that combines with any triage.
+/// flag that combines with any triage; on its own it selects no triage
+/// chip, so "All" and "Important" are never lit together.
 private enum InMailTriage {
-    case all, unread, groups
+    case all, unread, groups, none
 }
 
 struct InMailRow: View {

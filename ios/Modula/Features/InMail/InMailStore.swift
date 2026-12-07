@@ -287,7 +287,9 @@ final class InMailStore {
         let hasContent = !threads.isEmpty
         loadState = hasContent ? .refreshing : .loading
         do {
-            let page = try await repository.threads(cursor: nil, filter: requestFilter)
+            // One retry on a transient failure before landing in .failed:
+            // a single dropped request used to stick the inbox there.
+            let page = try await fetchThreadsRetryingTransient()
             threads = page.items
             nextCursor = page.nextCursor
             hasMore = page.hasMore
@@ -307,6 +309,35 @@ final class InMailStore {
         } catch {
             loadState = hasContent ? .loaded : .failed("Couldn't load messages.")
         }
+    }
+
+    /// One fetch with a single retry on a transient failure only (dropped
+    /// connection, 5xx). Auth, validation and other 4xx failures throw at
+    /// once — retrying those would just repeat the same answer.
+    private func fetchThreadsRetryingTransient() async throws -> InMailPage {
+        do {
+            return try await repository.threads(cursor: nil, filter: requestFilter)
+        } catch {
+            guard Self.isTransientListError(error) else { throw error }
+            return try await repository.threads(cursor: nil, filter: requestFilter)
+        }
+    }
+
+    private static func isTransientListError(_ error: any Error) -> Bool {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut, .networkConnectionLost, .notConnectedToInternet,
+                 .cannotConnectToHost, .dnsLookupFailed:
+                return true
+            default:
+                return false
+            }
+        }
+        if let apiError = error as? APIError,
+           case .rejected(let status, let code) = apiError {
+            return status >= 500 || code == "SERVER_UNAVAILABLE"
+        }
+        return false
     }
 
     /// Loads the next page of inbox threads, mirroring `SavedStore.loadMore()`.

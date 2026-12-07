@@ -17,9 +17,11 @@ final class AppEnvironment {
     let activity: ActivityStore
     let discover: DiscoverStore
     let feeds: FeedsStore
+    let starterPacks: StarterPackStore
     /// P17 — Teen Accounts + Family Centre state (teen settings, links, parent dashboard).
     let familyCentre: FamilyCentreStore
     let communities: CommunityStore
+    let channels: ChannelsStore
     let governedMissions: IntelligenceMissionsStore
     let posts: PostStateStore
     let postActions: PostActionController
@@ -38,6 +40,8 @@ final class AppEnvironment {
     let collections: CollectionStore
     let drafts: DraftStore
     let draftMedia: DraftMediaStore
+    /// P13: pending scheduled posts (Drafts → Scheduled).
+    let scheduledPosts: ScheduledPostsStore
     let publishing: GreenfieldPublishingRepository
     let mediaUploader: any MediaUploading
     let attachmentDownloads: AttachmentDownloadManager
@@ -119,8 +123,10 @@ final class AppEnvironment {
         activity = ActivityStore(client: client)
         discover = DiscoverStore(client: client)
         feeds = FeedsStore(client: client)
+        starterPacks = StarterPackStore(client: client)
         familyCentre = FamilyCentreStore(client: client)
         communities = CommunityStore(client: client)
+        channels = ChannelsStore(client: client)
         governedMissions = IntelligenceMissionsStore(client: client)
         posts = PostStateStore()
         postActions = PostActionController(client: client, state: posts)
@@ -136,6 +142,7 @@ final class AppEnvironment {
         collections = CollectionStore(client: client)
         draftMedia = DraftMediaStore()
         drafts = DraftStore(client: client, mediaStore: draftMedia)
+        scheduledPosts = ScheduledPostsStore(repository: GreenfieldScheduledPostRepository(client: client))
         publishing = GreenfieldPublishingRepository(client: client, capabilities: .production)
         mediaUploader = GreenfieldMediaUploader(client: client)
         attachmentDownloads = AttachmentDownloadManager(downloader: GreenfieldAttachmentDownloader(client: client))
@@ -519,6 +526,8 @@ final class AppEnvironment {
         activity.resetForAccountChange()
         discover.resetForAccountChange()
         feeds.resetForAccountChange()
+        starterPacks.resetForAccountChange()
+        channels.resetForAccountChange()
         profile.resetForAccountChange()
         saved.resetForAccountChange()
         messaging.resetForAccountChange()

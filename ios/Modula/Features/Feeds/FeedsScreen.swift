@@ -39,6 +39,7 @@ struct FeedsScreen: View {
                 default:
                     myFeedsSection
                 }
+                starterPacksSection
                 featuredSection
                 discoverSection
             }
@@ -114,6 +115,46 @@ struct FeedsScreen: View {
             ForEach(app.feeds.myFeeds) { feed in
                 FeedRow(feed: feed)
             }
+        }
+    }
+
+    // P11 entry point: Starter Packs live next to My Feeds.
+    private var starterPacksSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ModulaSectionHeader(title: "Starter Packs", style: .compact)
+            Button {
+                app.navigation.push(.starterPack(.list))
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.2.badge.plus")
+                        .font(.headline)
+                        .foregroundStyle(app.appearance.liveAccent)
+                        .frame(width: 40, height: 40)
+                        .background(Circle().fill(app.appearance.liveAccent.opacity(0.12)))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Starter Packs")
+                            .font(.body.weight(.semibold))
+                            .lineLimit(1)
+                        Text("Bundles of accounts and feeds — follow a whole pack with one tap.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .accessibilityIdentifier("feeds.starter-packs")
         }
     }
 

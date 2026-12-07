@@ -62,6 +62,7 @@ struct ReelFeedView: View {
     @State private var topBarWidth: CGFloat = .infinity
     @State private var feedTab: ReelFeedTab = .forYou
     @State private var showsLive = false
+    @State private var showsLiveNow = false
     /// P7: templates picker + remix drafts hub, from the Create menu.
     @State private var showsTemplates = false
     @State private var showsDrafts = false
@@ -165,9 +166,13 @@ struct ReelFeedView: View {
                             showsDrafts = true
                         }
                         if LiveFeatureFlags.isEnabled {
-                            Button("Go Live (dev preview)", systemImage: "dot.radiowaves.left.and.right") {
+                            Button("Go Live", systemImage: "dot.radiowaves.left.and.right") {
                                 HapticEngine.shared.play(.navigation)
                                 showsLive = true
+                            }
+                            Button("Watch live", systemImage: "play.tv") {
+                                HapticEngine.shared.play(.navigation)
+                                showsLiveNow = true
                             }
                         }
                     } label: {
@@ -220,6 +225,7 @@ struct ReelFeedView: View {
             }
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
+        .sheet(isPresented: $showsLiveNow) { LiveNowView() }
         .sheet(isPresented: $showsTemplates) {
             ReelTemplatePickerView(selected: nil, kind: nil) { template in
                 guard let template, let reel = current else { return }
