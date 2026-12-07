@@ -155,7 +155,14 @@ struct ImmersivePostCard: View {
     /// Feed → viewer: the cover zooms out of this card's media stage (iOS 18 zoom; off with Reduce Motion).
     @Namespace private var viewerZoom
     @State private var reactionFrames: [String: CGRect] = [:]
-    @State private var heartFrame: CGRect = .zero
+    /// Heart frame (card space) for picker placement. A reference box, not
+    /// @State: the heart geometry is reported while scrolling and must not
+    /// re-render the card on every frame.
+    @State private var heartFrameBox = ModulaFrameBox()
+    private var heartFrame: CGRect {
+        get { heartFrameBox.frame }
+        nonmutating set { heartFrameBox.frame = newValue }
+    }
     @State private var suppressHeartTap = false
     @State private var captionExpanded = false
     @State private var pinchScale: CGFloat = 1
@@ -202,8 +209,10 @@ struct ImmersivePostCard: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { linkBox.frame = $0 }
         // Tap tracker (see PostCard): the touch-down point lets a link tap morph
         // out of the actual link. Simultaneous so scrolling is unaffected.
+        // minimumDistance 8: a zero-distance drag claims the touch before
+        // the ScrollView pan and can starve the list.
         .simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .onChanged { value in
                     linkBox.tapPoint = value.location
                     linkBox.tapDate = Date()
