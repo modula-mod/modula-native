@@ -1460,11 +1460,14 @@ struct CallsRecentsList: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                // Pull-to-refresh lives on the List: on the outer VStack it
+                // leaked into the Frequent strip's horizontal ScrollView
+                // and made the strip vertically pullable.
+                .refreshable { await app.calls.loadRecents() }
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
             }
         }
         .task { await app.calls.loadRecents() }
-        .refreshable { await app.calls.loadRecents() }
         .confirmationDialog("Clear all recents on this iPhone?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear All Recents", role: .destructive) {
                 withAnimation(reduceMotion ? nil : .snappy) {
