@@ -133,6 +133,9 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
     /// Custom profile tabs (DESIGN §10): additive — nil when the server is
     /// too old to send them; the strip falls back to the canonical five.
     let tabs: [ProfileTabDto]?
+    /// Profile badges (identity-transfer DESIGN §7): additive — empty when
+    /// the server is too old to send them; renders nothing when empty.
+    let badges: [ProfileBadge]
     var isFollowing: Bool
     var followsViewer: Bool
     let version: Int?
@@ -166,6 +169,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         links: [ProfileLink],
         featuredModuleIds: [String],
         tabs: [ProfileTabDto]? = nil,
+        badges: [ProfileBadge] = [],
         isFollowing: Bool,
         followsViewer: Bool,
         version: Int?,
@@ -198,6 +202,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         self.links = links
         self.featuredModuleIds = featuredModuleIds
         self.tabs = tabs
+        self.badges = badges
         self.isFollowing = isFollowing
         self.followsViewer = followsViewer
         self.version = version
@@ -262,6 +267,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
             links: publicLinks,
             featuredModuleIds: featuredModuleIds,
             tabs: tabs,
+            badges: badges,
             isFollowing: isFollowing,
             followsViewer: followsViewer,
             version: version,
@@ -401,6 +407,7 @@ enum ProfilePayloadDecoder {
             featuredModuleIds: (payload["featuredModuleIds"]?.array ?? payload["featured_module_ids"]?.array ?? [])
                 .compactMap(\.string),
             tabs: payload["tabs"].map { ProfileTabDto.decodeList($0) },
+            badges: ProfileBadge.decodeList(payload["badges"]),
             isFollowing: payload["isFollowing"]?.bool ?? payload["is_following"]?.bool ?? false,
             followsViewer: payload["followsViewer"]?.bool ?? payload["follows_viewer"]?.bool ?? false,
             version: payload["version"]?.int,

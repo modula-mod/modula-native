@@ -583,6 +583,9 @@ struct ImmersivePostCard: View {
             if let author = post.author, author.effectiveBadge.isVerified {
                 VerificationBadgeView(badge: author.effectiveBadge, size: 13)
             }
+            if let author = post.author {
+                ProfileBadgeBylineIcon(badges: author.badges, size: 13)
+            }
             Text("· \(ActivityRelativeTime.string(from: post.createdAt))")
                 .font(.system(.caption, design: font))
                 .foregroundStyle(onMedia ? Color.white.opacity(0.9) : Color.primary.opacity(0.62))

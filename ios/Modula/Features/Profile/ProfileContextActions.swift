@@ -34,6 +34,7 @@ enum ProfileContextActions {
             items.append(.init(id: "saved", title: "Saved", systemImage: "bookmark"))
             items.append(.init(id: "drafts", title: "Drafts", systemImage: "doc.text"))
             items.append(.init(id: "profiles", title: "Profiles", systemImage: "person.crop.rectangle.stack"))
+            items.append(.init(id: "identities", title: "Identities", systemImage: "person.2.badge.gearshape"))
             if capabilities.canShowModulaCode {
                 items.append(.init(id: "modula-code", title: "My Modula Code", systemImage: "qrcode"))
             }

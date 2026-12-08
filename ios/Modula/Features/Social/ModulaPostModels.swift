@@ -10,6 +10,7 @@ struct PostAuthor: Identifiable, Hashable, Sendable {
     let avatarURL: URL?
     var isVerified = false
     var verification = VerificationBadge.unverified
+    var badges: [ProfileBadge] = []
     var status: String?
 
     /// The badge to render. The server's `verification` object wins; a legacy
@@ -176,7 +177,7 @@ enum ModulaPostMapper {
         return ModulaPost(
             id: post.id,
             author: post.author.map {
-                PostAuthor(id: $0.id, handle: $0.handle, displayName: $0.displayName, avatarURL: $0.avatarURL, isVerified: $0.isVerified, verification: $0.verification)
+                PostAuthor(id: $0.id, handle: $0.handle, displayName: $0.displayName, avatarURL: $0.avatarURL, isVerified: $0.isVerified, verification: $0.verification, badges: $0.badges)
             },
             createdAt: post.createdAt,
             editedAt: post.editedAt,

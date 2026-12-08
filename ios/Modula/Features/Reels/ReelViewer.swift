@@ -989,6 +989,9 @@ struct ReelOverlay: View {
                         if let author = reel.author, author.effectiveBadge.isVerified {
                             VerificationBadgeView(badge: author.effectiveBadge, size: 12)
                         }
+                        if let author = reel.author {
+                            ProfileBadgeBylineIcon(badges: author.badges, size: 12)
+                        }
                     }
                     if let handle = reel.author?.handle, !handle.isEmpty {
                         Text("@\(handle)")
