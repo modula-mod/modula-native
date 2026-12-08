@@ -42,6 +42,8 @@ struct RootView: View {
         .overlay { ModulaPullOverlayHost() }
         // Liquid Glass post menu: above tabs and chrome so it can blur the whole screen.
         .overlay { PostMenuHost() }
+        // P16: in-feed Moliboo assistant host (capability load + Ask sheet).
+        .overlay { InFeedAssistantHost() }
         .overlay { CelebrationHost() }
         // Persistent mini player (video dock): above every screen, below sheets.
         .overlay { ModulaVideoDockHost() }

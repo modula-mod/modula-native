@@ -25,6 +25,9 @@ struct CreationStudioView: View {
     @State private var mediaStage: ComposeMediaStage = .collapsed
     @State private var showFileImporter = false
     @State private var showMoreOptions = false
+    /// P16: caption help sheet (capability-gated Moliboo entry point).
+    @State private var showsCaptionHelp = false
+    @State private var assistantCenter = InFeedAssistantCenter.shared
     /// P13: schedule picker sheet.
     @State private var showsScheduleSheet = false
     @AppStorage(ModulaMascotSettings.key(for: .other)) private var mascotShown = ModulaMascotSettings.defaultShown(.other)
@@ -68,6 +71,17 @@ struct CreationStudioView: View {
         .onChange(of: app.auth.account?.accountId) { _, id in
             app.drafts.setAccountID(id)
         }
+    }
+
+    /// P16: the caption endpoint sees the media kind only, never the
+    /// pixels (design §3.3).
+    private func captionMediaKind(_ store: CreationStudioStore) -> String {
+        if store.draft.kind == .reel { return "reel" }
+        if store.draft.kind == .story { return "story" }
+        if let media = store.draft.media.first {
+            return media.kind == .video ? "video" : "photo"
+        }
+        return "text"
     }
 
     @ViewBuilder
@@ -170,6 +184,25 @@ struct CreationStudioView: View {
                     )
                 }
                 }
+            .modulaSheetStyle()
+        }
+        // P16: caption help. Options insert as editable draft text; the
+        // assistant never posts (design §3.3).
+        .sheet(isPresented: $showsCaptionHelp) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    InFeedCaptionView(
+                        draftText: store.draft.text,
+                        mediaKind: captionMediaKind(store),
+                        altText: store.draft.media.first?.altText,
+                        onPick: { text in store.textChanged(text) },
+                        onHashtag: { tag in
+                            let separator = store.draft.text.isEmpty || store.draft.text.hasSuffix(" ") ? "" : " "
+                            store.textChanged(store.draft.text + separator + "#" + tag)
+                        }
+                    )
+                }
+            }
             .modulaSheetStyle()
         }
         // P13: schedule picker. Saves the date on the draft (persisted); the post
@@ -773,6 +806,19 @@ struct CreationStudioView: View {
                             barIcon("calendar.badge.clock", "Schedule post", id: "compose.tool.schedule", active: store.draft.scheduledAt != nil, accent: accent) {
                                 editorFocused = false
                                 showsScheduleSheet = true
+                            }
+                        }
+                        // P16: caption help from the user's Moliboo.
+                        // Renders when ready (with a draft or media),
+                        // and also in the cloud-opt-in-required and
+                        // not-born states (§5.3 point 3, §6.3): the
+                        // sheet then explains the state and offers the
+                        // opt-in, instead of the button disappearing
+                        // and opt-in being unreachable.
+                        if assistantCenter.showsEntryPoint, !store.draft.text.isEmpty || !store.draft.media.isEmpty || !assistantCenter.isAvailable {
+                            barIcon("sparkles", "Help me write this", id: "compose.tool.captionHelp", accent: accent) {
+                                editorFocused = false
+                                showsCaptionHelp = true
                             }
                         }
                         barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {

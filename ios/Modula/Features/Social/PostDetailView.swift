@@ -101,6 +101,8 @@ struct PostDetailView: View {
                                     .modulaAppear(delay: 0.08)
                                 giftRow(resolved)
                                     .modulaAppear(delay: 0.12)
+                                InFeedAssistantSection(post: resolved)
+                                    .modulaAppear(delay: 0.16)
                                 Divider().opacity(0.45)
                             }
                         ),

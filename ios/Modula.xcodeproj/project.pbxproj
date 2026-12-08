@@ -597,6 +597,8 @@
 		E4010000000000000000000B /* ModulaMediaViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3010000000000000000000B /* ModulaMediaViewer.swift */; };
 		E40100000000000000000010 /* PostGestureThresholds.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000010 /* PostGestureThresholds.swift */; };
 		E40100000000000000000011 /* PostBackendCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000011 /* PostBackendCapabilities.swift */; };
+		E40100000000000000000091 /* InFeedAssistantAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000091 /* InFeedAssistantAPI.swift */; };
+		E40100000000000000000092 /* InFeedAssistantViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000092 /* InFeedAssistantViews.swift */; };
 		E40100000000000000000012 /* PostStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000012 /* PostStateStore.swift */; };
 		E40100000000000000000013 /* PostRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000013 /* PostRepository.swift */; };
 		E40100000000000000000014 /* PostActionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000014 /* PostActionController.swift */; };
@@ -1431,6 +1433,8 @@
 		F8010000000000000000000C /* MCAT02Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MCAT02Tests.swift; sourceTree = "<group>"; };
 		E30100000000000000000010 /* PostGestureThresholds.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostGestureThresholds.swift; path = Features/Social/PostGestureThresholds.swift; sourceTree = "<group>"; };
 		E30100000000000000000011 /* PostBackendCapabilities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostBackendCapabilities.swift; path = Features/Social/PostBackendCapabilities.swift; sourceTree = "<group>"; };
+		E30100000000000000000091 /* InFeedAssistantAPI.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InFeedAssistantAPI.swift; path = Features/Social/InFeedAssistantAPI.swift; sourceTree = "<group>"; };
+		E30100000000000000000092 /* InFeedAssistantViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = InFeedAssistantViews.swift; path = Features/Social/InFeedAssistantViews.swift; sourceTree = "<group>"; };
 		E30100000000000000000012 /* PostStateStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostStateStore.swift; path = Features/Social/PostStateStore.swift; sourceTree = "<group>"; };
 		E30100000000000000000013 /* PostRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostRepository.swift; path = Features/Social/PostRepository.swift; sourceTree = "<group>"; };
 		E30100000000000000000014 /* PostActionController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PostActionController.swift; path = Features/Social/PostActionController.swift; sourceTree = "<group>"; };
@@ -2020,6 +2024,8 @@
 				E30100000000000000000003 /* PostDetailView.swift */,
 				E30100000000000000000010 /* PostGestureThresholds.swift */,
 				E30100000000000000000011 /* PostBackendCapabilities.swift */,
+				E30100000000000000000091 /* InFeedAssistantAPI.swift */,
+				E30100000000000000000092 /* InFeedAssistantViews.swift */,
 				E30100000000000000000012 /* PostStateStore.swift */,
 				E30100000000000000000013 /* PostRepository.swift */,
 				E30100000000000000000014 /* PostActionController.swift */,
@@ -3169,6 +3175,8 @@
 				E40100000000000000000003 /* PostDetailView.swift in Sources */,
 				E40100000000000000000010 /* PostGestureThresholds.swift in Sources */,
 				E40100000000000000000011 /* PostBackendCapabilities.swift in Sources */,
+				E40100000000000000000091 /* InFeedAssistantAPI.swift in Sources */,
+				E40100000000000000000092 /* InFeedAssistantViews.swift in Sources */,
 				E40100000000000000000012 /* PostStateStore.swift in Sources */,
 				E40100000000000000000013 /* PostRepository.swift in Sources */,
 				E40100000000000000000014 /* PostActionController.swift in Sources */,
