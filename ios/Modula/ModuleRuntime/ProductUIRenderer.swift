@@ -919,6 +919,7 @@ struct ProductUINode: View {
             Button("Cancel", role: .cancel) {}
         }
         .accessibilityIdentifier("product-ui.button.\(node["action"]?.string ?? "none")")
+        .disabled(actionId == nil)
         if compact {
             button.buttonStyle(.bordered).controlSize(.small)
         } else if isSecondaryNavigation {

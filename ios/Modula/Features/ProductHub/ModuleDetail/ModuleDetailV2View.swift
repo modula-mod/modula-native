@@ -212,9 +212,6 @@ struct ModuleDetailV2View: View {
     /// The ••• menu, shared by the toolbar and the floating bottom bar: same actions,
     /// one definition.
     @ViewBuilder private func moreMenu(_ product: CatalogueProduct) -> some View {
-        Button("Share", systemImage: "square.and.arrow.up") {
-            app.navigation.presented = .universalShare(.module(id: moduleID, name: product.name, publisher: product.publisherName))
-        }
         if installed {
             Button("Configure", systemImage: "slider.horizontal.3") {
                 app.navigation.open(.settings(.modules(.module(moduleID, .general))))
