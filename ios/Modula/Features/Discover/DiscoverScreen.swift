@@ -14,6 +14,8 @@ struct DiscoverScreen: View {
     @State private var expandedHeaderHeight: CGFloat = 0
     /// Round 52: people you marked "Not interested" (on this iPhone).
     @AppStorage(DiscoverHiddenPeople.storageKey) private var hiddenPeopleRaw = ""
+    /// P10 — "Your Algorithm" sheet.
+    @State private var showingAlgorithm = false
     @Namespace private var glassNS
 
     private var section: DiscoverRoute {
@@ -70,6 +72,7 @@ struct DiscoverScreen: View {
             await app.discover.loadIfNeeded(section)
         }
         .onAppear { app.discover.markVisited(section) }
+        .sheet(isPresented: $showingAlgorithm) { YourAlgorithmSheet() }
         .accessibilityIdentifier("discover.\(section.rawValue)")
         .accessibilityValue(RouteSerializer.serialize(.discover(section)))
     }
@@ -196,6 +199,7 @@ struct DiscoverScreen: View {
     private func content(for scope: DiscoverRoute) -> some View {
         switch scope {
         case .trending: trendingContent
+        case .explore: exploreContent
         case .people: peopleContent
         case .topics: topicsContent
         case .posts: postsContent
@@ -220,7 +224,7 @@ struct DiscoverScreen: View {
         default:
             if let dashboard = state.dashboard {
                 DiscoverDashboardView(
-                    dashboard: Self.personalised(dashboard),
+                    dashboard: Self.personalised(dashboard, preferences: app.discover.topicPreferences),
                     previewPosts: state.previewPosts,
                     // Settings → Personalisation → Recommendations → "Suggested modules".
                     featuredProducts: ModulaPreferences.showsModuleSuggestions ? featuredProducts : [],
@@ -233,23 +237,46 @@ struct DiscoverScreen: View {
                     onPost: openPost,
                     onModule: openModule,
                     onSeeModules: { app.navigation.replaceContext(with: .discover(.modules)) },
-                    onReel: { reel in
-                        guard reel.attachment != nil else {
-                            // Module-backed / non-video item: open its post instead of a blank player.
-                            if let postID = reel.postID {
-                                app.postActions.ingest(reel.asSocialPost())
-                                app.navigation.push(.post(postID, .root))
-                                HapticEngine.shared.play(.navigation)
-                            }
-                            return
-                        }
-                        app.reels.ingest(seed: dashboard.reels)
-                        app.navigation.push(.reels(.reel(reel.id)))
-                        HapticEngine.shared.play(.navigation)
-                    }
+                    onReel: { reel in self.openReel(reel, seed: dashboard.reels) }
                 )
             }
         }
+    }
+
+    /// P10 — Explore grid tab: ranked photos and reels. Pull-to-refresh and the
+    /// header collapse are owned by `scopeScroll`, like every other scope.
+    @ViewBuilder private var exploreContent: some View {
+        let state = app.discover.explore
+        ExploreGridView(
+            state: state,
+            onPost: openPost,
+            onReel: { reel in
+                let seed = state.items.compactMap { item -> Reel? in
+                    if case .reel(let r) = item { return r }
+                    return nil
+                }
+                openReel(reel, seed: seed)
+            },
+            onRetry: { Task { await app.discover.refresh(.explore) } },
+            onLoadMore: { Task { await app.discover.loadMore(.explore) } },
+            onAlgorithm: { showingAlgorithm = true }
+        )
+    }
+
+    /// Shared reel opener (Trending shelf + Explore grid): module-backed /
+    /// non-video items open their post instead of a blank player.
+    private func openReel(_ reel: Reel, seed: [Reel]) {
+        guard reel.attachment != nil else {
+            if let postID = reel.postID {
+                app.postActions.ingest(reel.asSocialPost())
+                app.navigation.push(.post(postID, .root))
+                HapticEngine.shared.play(.navigation)
+            }
+            return
+        }
+        app.reels.ingest(seed: seed)
+        app.navigation.push(.reels(.reel(reel.id)))
+        HapticEngine.shared.play(.navigation)
     }
 
     @ViewBuilder private var peopleContent: some View {
@@ -305,6 +332,10 @@ struct DiscoverScreen: View {
 
     @ViewBuilder private var topicsContent: some View {
         let state = app.discover.topics
+        // P10 — the Topics tab lists the server's curated topic feeds
+        // (`GET /v1/topics`). Algorithm controls never hide these feeds — the
+        // server applies them to Explore ranking only — so every feed shows.
+        let items = state.items
         switch state.loadState {
         case .loading where state.items.isEmpty:
             LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
@@ -313,17 +344,51 @@ struct DiscoverScreen: View {
         case .failed(let message) where state.items.isEmpty:
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.topics) } }
                 .padding(.top, 40)
-        case _ where state.items.isEmpty:
-            ModulaEmptyState(title: "Nothing trending here yet.", message: "Check back soon.", symbol: "number")
-                .padding(.top, 28)
+        case _ where items.isEmpty:
+            ModulaEmptyState(
+                title: "Nothing trending here yet.",
+                message: "Check back soon.",
+                symbol: "number"
+            )
+            .padding(.top, 28)
         default:
-            LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
-                ForEach(Array(state.items.enumerated()), id: \.element.id) { item in
-                    DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { openTopic(item.element) }
-                        .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 12) {
+                algorithmEntry
+                LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { item in
+                        DiscoverTopicCard(topic: item.element, rank: item.offset + 1, fillsWidth: true) { openTopicFeed(item.element) }
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             }
         }
+    }
+
+    /// P10 — entry to "Your Algorithm" from the Topics tab.
+    private var algorithmEntry: some View {
+        Button {
+            showingAlgorithm = true
+            HapticEngine.shared.play(.contextOpen)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.subheadline.weight(.semibold))
+                Text("Your Algorithm")
+                    .font(.subheadline.weight(.semibold))
+                Text("Tune what you see")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        .accessibilityIdentifier("discover.topics.algorithm")
     }
 
     @ViewBuilder private var postsContent: some View {
@@ -430,14 +495,21 @@ struct DiscoverScreen: View {
 
     /// Settings → Personalisation → Recommendations: drop suggested people / modules
     /// from Trending when switched off. Search and the People/Modules tabs still work.
+    /// P10: "Your Algorithm" hidden topics are dropped from the dashboard too.
     static func personalised(
         _ dashboard: DiscoverDashboard,
         suggestedPeople: Bool = ModulaPreferences.showsSuggestedPeople,
-        moduleSuggestions: Bool = ModulaPreferences.showsModuleSuggestions
+        moduleSuggestions: Bool = ModulaPreferences.showsModuleSuggestions,
+        preferences: [String: TopicPreference] = [:]
     ) -> DiscoverDashboard {
         var copy = dashboard
         if !suggestedPeople { copy.people = [] }
         if !moduleSuggestions { copy.featuredModules = [] }
+        if !preferences.isEmpty {
+            copy.topics = copy.topics.filter {
+                TopicPreferences.preference(for: $0.hashtagTag, in: preferences) != .hidden
+            }
+        }
         return copy
     }
 
@@ -467,7 +539,16 @@ struct DiscoverScreen: View {
     }
 
     private func openTopic(_ topic: DiscoverTopic) {
-        app.navigation.open(.search(.section(.topics, topic.query)))
+        // P10 — a dashboard trending topic IS a hashtag in Modula: tapping one
+        // opens its timeline.
+        app.navigation.open(.hashtag(topic.hashtagTag))
+        HapticEngine.shared.play(.navigation)
+    }
+
+    private func openTopicFeed(_ topic: DiscoverTopic) {
+        // P10 — a curated topic feed (GET /v1/topics) opens its own feed detail
+        // (`GET /v1/topics/:slug/items`), not a hashtag timeline.
+        app.navigation.open(.topicFeed(topic.id))
         HapticEngine.shared.play(.navigation)
     }
 
