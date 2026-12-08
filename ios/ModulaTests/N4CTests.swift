@@ -3550,6 +3550,27 @@ final class ReelDomainTests: XCTestCase {
         #endif
     }
 
+    /// Account switch: AudioRoomStore reset returns the store to its
+    /// initial state — no current room, no lists, no preview, no actor
+    /// id — so the next account never lands inside the previous
+    /// account's audio room. (In-room teardown past this surface — poll
+    /// task, signalling, server leave — needs a live session and is
+    /// covered by the Mac compile-check / device pass, not this unit test.)
+    func testAudioRoomResetForAccountChangeReturnsToInitialState() {
+        let store = AudioRoomStore(client: GreenfieldClient(baseURL: URL(string: "https://example.invalid")))
+        store.resetForAccountChange()
+        XCTAssertNil(store.currentRoom)
+        XCTAssertFalse(store.isInRoom)
+        XCTAssertTrue(store.liveRooms.isEmpty)
+        XCTAssertTrue(store.scheduledRooms.isEmpty)
+        XCTAssertNil(store.previewRoom)
+        XCTAssertNil(store.myActorID)
+        XCTAssertFalse(store.handRaised)
+        XCTAssertFalse(store.isMuted)
+        XCTAssertFalse(store.isSpeakerOn)
+        XCTAssertNil(store.errorMessage)
+    }
+
     func testDiscoverDashboardDecodesReelsWithoutFabricatingFeed() {
         let payload: JSONValue = .object([
             "suggestedProfiles": .array([]),

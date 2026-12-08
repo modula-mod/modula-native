@@ -198,7 +198,7 @@ enum SettingsRegistry {
             item(.premium(.dashboard), "Premium dashboard", "Your plan on this device", "square.grid.2x2", .developerOnly, terms: ["dashboard", "horizon"]),
             item(.premium(.features), "Choose features", "What each plan includes", "checklist", .developerOnly, terms: ["features"]),
             item(.premium(.manage), "Manage subscription", "Plan, invoices and badge", "creditcard", .developerOnly, terms: ["manage", "cancel", "subscription"]),
-            item(.premium(.studio), "Studio", "Teams, coming soon", "building.2", .developerOnly, terms: ["studio", "teams"]),
+            item(.premium(.studio), "Studio", "Premium workspace tools", "building.2", .developerOnly, terms: ["studio"]),
             item(.premium(.storage), "Storage & Files", "Catalogue allowance", "internaldrive", .developerOnly, terms: ["storage", "files"]),
             item(.premium(.visitors), "Visitor insights", "Profile visitors are coming soon", "chart.bar", .developerOnly, terms: ["visitors", "insights"]),
             item(.premium(.creator), "Creator tools", "Analytics and payouts", "paintbrush.pointed", .developerOnly, terms: ["creator", "storefront"]),

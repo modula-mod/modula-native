@@ -195,7 +195,7 @@ struct QuietHoursSettingsView: View {
                     DatePicker("Until", selection: timeBinding($end), displayedComponents: .hourAndMinute)
                 }
             } footer: {
-                Text("While quiet hours are on, the Activity badge stays hidden and no digest is emailed. Modula doesn’t send push notifications yet; when it does, they’ll be held during this window too. Saved to your account in your current time zone (\(TimeZone.current.identifier)).")
+                Text("While quiet hours are on, the Activity badge stays hidden and no digest is emailed. Push notifications have their own quiet-hours window — set it in Push Notifications. Saved to your account in your current time zone (\(TimeZone.current.identifier)).")
             }
             if let error = model.error {
                 Text(error).font(.footnote).foregroundStyle(.red)

@@ -105,10 +105,10 @@ enum PremiumRemote {
         return result
     }
 
-    /// `GET /v1/commerce/billing-adapters`. No declared response fields, so no card or wallet is shown.
-    static func loadBillingAdapters(client: GreenfieldClient) async throws {
-        let _: JSONValue = try await client.authenticatedJSON("GET", path: PremiumAPI.billingAdapters)
-    }
+    // No billing-adapter loader: `GET /v1/commerce/billing-adapters` returns only
+    // adapter registrations (adapter / state / last_verified_at) — never a member's
+    // payment method or billing date — so there is nothing truthful to show from it.
+    // Apple manages the payment method for a Premium subscription.
 
     /// `GET /v1/creator/insights` with no query. Profile visitors are not part of this model.
     /// `GET /v1/me/verification`. Verification is never a premium purchase, and the response schema is not declared.
@@ -176,6 +176,10 @@ struct PremiumMembershipSnapshot: Equatable, Sendable {
     let status: PremiumSubscriptionStatus
     let entitlementSource: String
     let effectiveAt: Date?
+    /// Server `expiresAt` on the membership record: when the current paid
+    /// period ends. The server explicitly reports renewal as unknown
+    /// (`renewal: {known: false}`), so this is never shown as a billing date.
+    let expiresAt: Date?
     let membershipSince: Date?
     let badgeVisible: Bool
     let revision: Int
@@ -194,6 +198,7 @@ struct PremiumMembershipSnapshot: Equatable, Sendable {
         self.status = status
         entitlementSource = source
         effectiveAt = Self.date(json["effectiveAt"]?.string)
+        expiresAt = Self.date(json["expiresAt"]?.string)
         membershipSince = Self.date(json["membershipSince"]?.string)
         self.badgeVisible = badgeVisible
         self.revision = revision
@@ -293,7 +298,7 @@ enum PremiumPlan: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
 
     /// Why Horizon is recommended — the recommendation always says why (default effect, honestly used).
     var recommendationReason: String? {
-        self == .recommended ? "Recommended: In-Mail, profile visitors and unlimited modules cover what most people upgrade for." : nil
+        self == .recommended ? "Recommended: In-Mail, counted activity insights and unlimited modules cover what most people upgrade for." : nil
     }
 
     var isPaid: Bool { self != .core }
@@ -515,6 +520,7 @@ final class PremiumEntitlementStore {
     private(set) var serverStatus: PremiumSubscriptionStatus = .core
     private(set) var serverSource = "platform_default"
     private(set) var serverSince: Date?
+    private(set) var serverExpiresAt: Date?
     private(set) var serverRevision = 0
     private(set) var debugOverride: PremiumPlan?
     private(set) var debugSince: Date?
@@ -593,6 +599,7 @@ final class PremiumEntitlementStore {
         serverStatus = membership.status
         serverSource = membership.entitlementSource
         serverSince = membership.membershipSince ?? membership.effectiveAt
+        serverExpiresAt = membership.expiresAt
         serverRevision = membership.revision
         badgeVisible = membership.badgeVisible
     }
@@ -602,6 +609,7 @@ final class PremiumEntitlementStore {
         serverStatus = .core
         serverSource = "platform_default"
         serverSince = nil
+        serverExpiresAt = nil
         serverRevision = 0
         badgeVisible = true
     }
@@ -643,7 +651,7 @@ enum PremiumCatalog {
         .init(area: "Modules", symbol: "shippingbox", values: ["Up to 5 installed", "Up to 10", "Unlimited", "Unlimited + early access", "Team modules, shared CRM"]),
         .init(area: "Messaging", symbol: "envelope.badge", values: ["Unlimited DMs, message requests", "3 In-Mail a month", "10 In-Mail, scheduled send", "25 In-Mail, priority filters", "50 In-Mail per seat, team inbox"]),
         .init(area: "Moliboos", symbol: "pawprint", values: ["All 115 as today, Studio", "Monthly wardrobe drop", "Exclusive scenes, seasonal outfits", "New characters (#116+), Legend scenes", "Brand Moliboo colourway"]),
-        .init(area: "Analytics", symbol: "chart.bar", values: ["Post counts", "30-day visitor count", "90-day visitors, post insights", "365-day, audience insights", "Team dashboards"]),
+        .init(area: "Analytics", symbol: "chart.bar", values: ["Post counts", "30-day post insights", "90-day post insights", "365-day, audience insights", "Team dashboards"]),
         .init(area: "Storage", symbol: "internaldrive", values: ["5 GB", "50 GB", "200 GB", "1 TB", "1 TB pooled per seat"]),
         .init(area: "AI · Nodus", symbol: "brain", values: ["On-device Nodus", "On-device composer assist", "Opt-in cloud Nodus", "Higher cloud limits", "Team AI, admin controls"]),
         .init(area: "Creator tools", symbol: "sparkles.rectangle.stack", values: ["3 scheduled posts", "10 scheduled posts", "Unlimited scheduling", "Creator subscriptions, storefront", "Catalogue, roles, invoices"]),
@@ -724,7 +732,7 @@ enum PremiumActivation {
         guard plan.isPaid else { return [] }
         var steps: [PremiumActivationStep] = [
             .init(id: "wardrobe", day: 0, title: "Claim a wardrobe item", detail: "Pick one \(plan.shortTitle) item for your Moliboo. It’s yours to keep.", plan: "When I open my Moliboo, I’ll try the new item."),
-            .init(id: "visitors", day: 1, title: "See who stopped by", detail: "Profile visitors are unlocked.", plan: "When I finish a post, I’ll check who saw my profile."),
+            .init(id: "visitors", day: 1, title: "Check your counted activity", detail: "Counted post and profile activity is live in Creator insights. Profile visitors aren’t tracked.", plan: "When I finish a post, I’ll check its counted activity."),
             .init(id: "inmail", day: 2, title: "Send your first In-Mail", detail: "The credit comes back if they reply.", plan: "When I find someone I want to work with, I’ll send an In-Mail."),
         ]
         if plan.includes(.horizon) {

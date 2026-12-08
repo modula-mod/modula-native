@@ -90,6 +90,19 @@ final class PremiumTests: XCTestCase {
         XCTAssertFalse(store.showsOwnBadge)
     }
 
+    func testMembershipSnapshotParsesServerExpiresAt() throws {
+        let snapshot = try XCTUnwrap(PremiumMembershipSnapshot(json: membership(
+            tier: "horizon", status: "active", badgeVisible: true, revision: 1
+        )))
+        XCTAssertEqual(snapshot.expiresAt, ModulaISODate.parse("2026-12-03T12:00:00.000Z"))
+
+        let store = PremiumEntitlementStore(defaults: defaults, isDebugBuild: true)
+        store.apply(snapshot)
+        XCTAssertEqual(store.serverExpiresAt, snapshot.expiresAt)
+        store.resetServerState()
+        XCTAssertNil(store.serverExpiresAt)
+    }
+
     func testAppleTransactionResponseMustMatchSandboxContract() throws {
         let accepted = try XCTUnwrap(PremiumAppleTransactionResult(json: .object([
             "accepted": .bool(true), "replay": .bool(false), "environment": .string("sandbox"),

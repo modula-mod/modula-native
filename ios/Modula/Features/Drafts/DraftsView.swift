@@ -140,7 +140,7 @@ struct DraftsView: View {
                         message: "Unfinished posts, stories and letters appear here.",
                         symbol: "doc.text",
                         primaryTitle: "Start a post",
-                        primaryAction: { app.navigation.presented = .composer(.post) },
+                        primaryAction: { app.presentComposer(.post) },
                         fillsHeight: false
                     )
                     .listRowInsets(EdgeInsets())
@@ -431,11 +431,14 @@ struct DraftRow: View {
     }
 }
 
-/// Offered when opening compose with an existing draft.
+/// Offered when opening compose with an existing draft (presented via
+/// `AppEnvironment.presentComposer` as the `.draftRestore` sheet).
+/// The handlers own the presentation state: each one replaces this sheet
+/// with the composer (or clears it), so the buttons must not also call
+/// `dismiss()` — that would clear the presentation the handler just set.
 struct DraftRestorePrompt: View {
     var onContinue: () -> Void
     var onStartNew: () -> Void
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
@@ -446,14 +449,12 @@ struct DraftRestorePrompt: View {
             HStack {
                 Button("Start New") {
                     onStartNew()
-                    dismiss()
                 }
                 .buttonStyle(.modulaSecondary)
                 Spacer()
                 Button {
                     HapticEngine.shared.play(.navigation)
                     onContinue()
-                    dismiss()
                 } label: {
                     Text("Continue Draft").font(.body.weight(.semibold))
                         .padding(.horizontal, ModulaSpacing.lg).frame(minHeight: 44)

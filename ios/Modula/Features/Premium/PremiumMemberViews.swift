@@ -36,7 +36,7 @@ struct PremiumDashboardView: View {
                 dashboardCard("Visitor insights", "Coming soon", "chart.bar") { open(.visitors) }
                 dashboardCard("Storage", "\(store.plan.storageGB) GB in the catalogue", "internaldrive") { open(.storage) }
                 dashboardCard("Premium badge", store.plan.shortTitle, "seal") { open(.badge) }
-                dashboardCard("In-Mail", "Coming soon", "envelope") { open(.creator) }
+                dashboardCard("In-Mail", "In Creator tools", "envelope") { open(.creator) }
             }
 
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
@@ -202,7 +202,7 @@ struct PremiumManageView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var store = PremiumEntitlementStore.shared
     @State private var confirming = false
-    @State private var billingNote = "Payment method is coming soon."
+    @State private var billingNote = "Apple manages your subscription, including its payment method."
 
     var body: some View {
         SettingsScrollCanvas {
@@ -223,11 +223,12 @@ struct PremiumManageView: View {
             .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
 
             TelegramSettingsCard {
-                manageRow("Next billing date", "Coming soon", "calendar") {}
-                    .disabled(true)
+                periodRow
                 TelegramDivider()
-                manageRow("Payment method", "Coming soon", "creditcard") {}
-                    .disabled(true)
+                manageRow("Payment method", store.plan.isPaid ? "Managed by Apple" : "No paid plan", "creditcard") {
+                    Task { await openAppleSubscriptions() }
+                }
+                .disabled(!store.plan.isPaid || store.isPreviewing)
                 TelegramDivider()
                 manageRow("Change plan", "Compare plans", "arrow.left.arrow.right") {
                     app.navigation.open(.settings(.premium(.compare)))
@@ -300,7 +301,31 @@ struct PremiumManageView: View {
         .navigationTitle("Manage subscription")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.manage")
-        .task { await loadBilling() }
+        .task { await app.premiumPurchases.refreshMembership() }
+    }
+
+    /// The current paid period's end, from the server membership record
+    /// (`expiresAt`). The server reports renewal as unknown, so this is
+    /// never labelled a billing date.
+    private var periodRow: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Image(systemName: "calendar").frame(width: 24).foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                Text("Current period ends").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Text(periodSubtitle).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var periodSubtitle: String {
+        if store.isPreviewing { return "Preview on this device — no paid period" }
+        guard store.plan.isPaid else { return "No paid plan" }
+        guard let expires = store.serverExpiresAt else { return "Not on your membership record" }
+        return expires.formatted(date: .abbreviated, time: .omitted)
     }
 
     private func manageRow(_ title: String, _ subtitle: String, _ symbol: String, action: @escaping () -> Void) -> some View {
@@ -319,16 +344,6 @@ struct PremiumManageView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func loadBilling() async {
-        guard app.auth.isSignedIn else { return }
-        do {
-            try await PremiumRemote.loadBillingAdapters(client: app.client)
-            billingNote = "Billing adapters responded. No payment method is shown — that response has no declared fields. Coming soon."
-        } catch {
-            billingNote = "Payment method is coming soon."
-        }
     }
 
     private func openAppleSubscriptions() async {
@@ -581,9 +596,9 @@ struct PremiumCreatorView: View {
                 subtitle: "Create. Grow. Earn. Tools without a route say coming soon."
             )
             TelegramSettingsCard {
-                creatorRow("Scheduled posts", true, nil)
+                creatorRow("Scheduled posts", false, .drafts(.root))
                 TelegramDivider()
-                creatorRow("Creator subscriptions", true, nil)
+                creatorRow("Creator subscriptions", false, .settings(.monetisation(.dashboard)))
                 TelegramDivider()
                 creatorRow("Storefront", true, nil)
                 TelegramDivider()

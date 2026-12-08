@@ -72,6 +72,7 @@ struct ReelBackendCapabilities: Sendable, Equatable {
 
     enum Paths {
         static let seed = "/v1/reels"
+        static func feed(scope: ReelFeedTab) -> String { "/v1/reels?scope=\(scope.rawValue)" }
         static func reel(_ id: String) -> String { "/v1/reels/\(escape(id))" }
         /// P7 contract (sibling server PR 366, migration 141). Every call
         /// below treats a 404 as "not live yet" and falls back to on-device
@@ -160,15 +161,24 @@ actor GreenfieldReelRepository {
         self.capabilities = capabilities
     }
 
-    func cached() -> ReelPage? { memory }
+    /// The scope the in-memory page was fetched for, so a failed refresh
+    /// never falls back to another scope's reels.
+    private var memoryScope: ReelFeedTab = .forYou
 
-    func feed() async throws -> ReelPage {
+    func cached(scope: ReelFeedTab) -> ReelPage? { memoryScope == scope ? memory : nil }
+
+    /// `scope=following` returns only reels from accounts the viewer
+    /// follows (empty when the viewer is signed out). `client.json` sends
+    /// the bearer when a session exists and falls back to a public fetch
+    /// otherwise, so For You keeps working signed out.
+    func feed(scope: ReelFeedTab) async throws -> ReelPage {
         guard capabilities.seedList || capabilities.rankedFeed else {
             throw APIError.unavailable("Couldn't load this reel.")
         }
-        let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.seed)
+        let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.feed(scope: scope))
         let page = ReelPayloadDecoder.page(from: value)
         memory = page
+        memoryScope = scope
         return page
     }
 
@@ -284,6 +294,8 @@ final class ReelStore {
     let capabilities: ReelBackendCapabilities
     private(set) var items: [Reel] = []
     private(set) var loadState: MessagingLoadState = .idle
+    /// The feed scope the items on screen were loaded for (Following / For You).
+    private(set) var scope: ReelFeedTab = .forYou
     private(set) var activeID: ReelID?
     var restoredID: ReelID?
 
@@ -351,15 +363,24 @@ final class ReelStore {
     }
 
     func refresh() async {
+        await refresh(scope: scope)
+    }
+
+    /// Reload the feed for one scope. Following shows exactly what the
+    /// server returns for it — the viewer's own just-posted reels are NOT
+    /// pinned into it (that pin is a For You affordance) — and a failed
+    /// load only falls back to the cache of the same scope.
+    func refresh(scope: ReelFeedTab) async {
+        self.scope = scope
         loadState = items.isEmpty ? .loading : .refreshing
         do {
-            let page = try await repository.feed()
-            items = mergingPending(page.items)
+            let page = try await repository.feed(scope: scope)
+            items = scope == .following ? page.items : mergingPending(page.items)
             loadState = .loaded
             if !items.contains(where: { $0.id == activeID }) { activeID = items.first?.id }
         } catch {
-            if let cached = await repository.cached(), !cached.items.isEmpty {
-                items = mergingPending(cached.items)
+            if let cached = await repository.cached(scope: scope), !cached.items.isEmpty {
+                items = scope == .following ? cached.items : mergingPending(cached.items)
                 loadState = .loaded
             } else {
                 loadState = .failed("Couldn't load this reel.")

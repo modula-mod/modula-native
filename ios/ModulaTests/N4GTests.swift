@@ -88,7 +88,7 @@ final class N4GChromeContractTests: XCTestCase {
     }
 
     func testOnboardingStillHasFiveStepsAndThreeValueRows() {
-        XCTAssertEqual(OnboardingStep.count, 6)
+        XCTAssertEqual(OnboardingStep.count, 5)
         XCTAssertLessThanOrEqual(OnboardingStep.intro.points.count, 3)
         XCTAssertEqual(OnboardingStep.intro.next, .you)
         XCTAssertNil(OnboardingStep.finale.next)

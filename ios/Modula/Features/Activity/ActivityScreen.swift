@@ -430,3 +430,201 @@ struct ActivityFilterSheet: View {
     }
 }
 
+
+/// The outcome of resolving a notification id against the loaded timelines.
+/// The not-found case is only reachable after every searched timeline has
+/// actually loaded: a failed load or a signed-out session must never be
+/// presented as "this notification isn't in your recent activity".
+enum NotificationDetailResolution: Equatable {
+    case found(ActivityEvent, ActivityMode)
+    case notFound
+    case loadFailed(String?)
+    case signedOut
+}
+
+/// Pure resolution logic for `NotificationDetailView`, kept separate from
+/// the view so the detail states are unit-testable.
+enum NotificationDetailResolver {
+    /// Every timeline the detail screen searches, in search order. All of
+    /// these must be loaded before a not-found claim is honest.
+    static let searchedModes: [ActivityMode] = [.all, .mentions, .requests]
+
+    static func resolve(
+        notificationID: String?,
+        signedIn: Bool,
+        states: [ActivityMode: ActivityModeState]
+    ) -> NotificationDetailResolution {
+        guard let notificationID, !notificationID.isEmpty else { return .notFound }
+        for mode in searchedModes {
+            if let found = states[mode]?.events.first(where: { $0.id == notificationID }) {
+                return .found(found, mode)
+            }
+        }
+        guard signedIn else { return .signedOut }
+        let allLoaded = searchedModes.allSatisfy { states[$0]?.loadState == .loaded }
+        guard !allLoaded else { return .notFound }
+        let failureMessage = searchedModes
+            .compactMap { mode -> String? in
+                guard case .failed(let message) = states[mode]?.loadState else { return nil }
+                return message
+            }
+            .first
+        return .loadFailed(failureMessage)
+    }
+}
+
+/// E-D2: the `.notification(id)` deep-link route used to land on the honest
+/// placeholder page. A notification's own payload is the ActivityEvent the
+/// timeline already carries, so this screen resolves the event from the
+/// loaded timeline (loading it first when needed), shows the full payload,
+/// marks it read, and offers its real destination when it has one. An id
+/// that is not in the timeline gets an honest not-found state — nothing is
+/// fabricated for it. That state is shown only after the timelines loaded
+/// successfully; a failed load gets an error/retry state instead.
+struct NotificationDetailView: View {
+    let notificationID: String?
+    @Environment(AppEnvironment.self) private var app
+    @State private var event: ActivityEvent?
+    @State private var resolution: NotificationDetailResolution?
+
+    var body: some View {
+        Group {
+            if let event {
+                content(event)
+            } else if let resolution {
+                switch resolution {
+                case .notFound:
+                    ContentUnavailableView {
+                        Label("Notification not found", systemImage: "bell.slash")
+                    } description: {
+                        Text("This notification isn't in your recent activity, so there's nothing to show for it here.")
+                    }
+                case .loadFailed(let message):
+                    ContentUnavailableView {
+                        Label("Couldn't load this notification", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(message ?? "Your activity couldn't be loaded, so this notification can't be checked right now.")
+                    } actions: {
+                        Button("Try Again") { Task { await resolve(forceRefresh: true) } }
+                    }
+                case .signedOut:
+                    ContentUnavailableView {
+                        Label("Sign in to see this notification", systemImage: "bell.badge")
+                    } description: {
+                        Text("Notifications appear here after you sign in.")
+                    } actions: {
+                        Button("Sign In") {
+                            app.navigation.requestAuthentication(returningTo: .notification(notificationID))
+                        }
+                    }
+                case .found:
+                    ProgressView("Loading…")
+                }
+            } else {
+                ProgressView("Loading…")
+            }
+        }
+        .modulaCanvas()
+        .navigationTitle("Notification")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
+        .accessibilityIdentifier("notification.detail")
+        .task { await resolve() }
+    }
+
+    private func content(_ event: ActivityEvent) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        Circle().fill(app.appearance.liveAccent.opacity(0.15))
+                        Text(event.primaryActors.first?.initials ?? "M")
+                            .font(.headline)
+                            .foregroundStyle(app.appearance.liveAccent)
+                    }
+                    .frame(width: 48, height: 48)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(event.primaryActors.map(\.displayName).joined(separator: ", "))
+                            .font(.headline)
+                            .lineLimit(2)
+                        Text(ActivityRelativeTime.string(from: event.createdAt))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(event.descriptionText)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subject = event.subject, let title = subject.title, !title.isEmpty {
+                    Label(title, systemImage: "doc.text")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                if let preview = event.preview?.text, !preview.isEmpty {
+                    Text(preview)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let route = destinationRoute(for: event) {
+                    Button {
+                        app.navigation.push(route)
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        Label("Open", systemImage: "arrow.up.forward.app")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.modulaPrimary)
+                }
+                Text(event.isRead ? "Read" : "Unread")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+        }
+    }
+
+    /// The event's real destination, unless it points back at this screen.
+    private func destinationRoute(for event: ActivityEvent) -> AppRoute? {
+        guard let route = event.destination.route else { return nil }
+        if case .notification = route { return nil }
+        return route
+    }
+
+    private func resolve() async {
+        await resolve(forceRefresh: false)
+    }
+
+    private func resolve(forceRefresh: Bool) async {
+        guard let notificationID, !notificationID.isEmpty else { resolution = .notFound; return }
+        // Load every timeline that will be searched — including .requests,
+        // which holds follow-request and invite notifications (B1).
+        for mode in NotificationDetailResolver.searchedModes {
+            if forceRefresh, app.activity.state(for: mode).loadState != .loaded {
+                await app.activity.refresh(mode, signedIn: app.auth.isSignedIn)
+            } else {
+                await app.activity.loadIfNeeded(mode, signedIn: app.auth.isSignedIn)
+            }
+        }
+        let states = Dictionary(uniqueKeysWithValues: NotificationDetailResolver.searchedModes.map {
+            ($0, app.activity.state(for: $0))
+        })
+        let result = NotificationDetailResolver.resolve(
+            notificationID: notificationID,
+            signedIn: app.auth.isSignedIn,
+            states: states
+        )
+        resolution = result
+        if case .found(let found, let mode) = result {
+            event = found
+            await app.activity.markRead(found, mode: mode)
+            // N1: markRead replaces the event inside the store (and reverts
+            // on failure), so re-read the local copy from the store — the
+            // footer must agree with the store's read state.
+            if let updated = app.activity.state(for: mode).events.first(where: { $0.id == notificationID }) {
+                event = updated
+            }
+        }
+    }
+}

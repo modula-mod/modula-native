@@ -8,10 +8,11 @@ struct MolibooLivingStudioView: View {
     let characterID: String
 
     enum Panel: String, Identifiable, CaseIterable {
-        case wardrobe, outfits, style, faces, care
+        case wardrobe, outfits, style, faces, care, certificates
         var id: String { rawValue }
         /// Outfits / Care are the Moliboo game systems; hidden until their backend is live (MolibooGameFlags).
-        static var visible: [Panel] { MolibooGameFlags.enabled ? allCases : [.wardrobe, .style, .faces] }
+        /// Certificates are not a game system: the Genesis panel is always visible.
+        static var visible: [Panel] { MolibooGameFlags.enabled ? allCases : [.wardrobe, .style, .faces, .certificates] }
         var title: String {
             switch self {
             case .style: "Style"
@@ -19,6 +20,7 @@ struct MolibooLivingStudioView: View {
             case .outfits: "Outfits"
             case .faces: "Faces"
             case .care: "Care"
+            case .certificates: "Certificates"
             }
         }
         var symbol: String {
@@ -28,6 +30,7 @@ struct MolibooLivingStudioView: View {
             case .outfits: "rectangle.stack.person.crop.fill"
             case .faces: "face.smiling"
             case .care: "heart.circle.fill"
+            case .certificates: "seal.fill"
             }
         }
     }
@@ -434,6 +437,8 @@ struct MolibooLivingStudioView: View {
             MolibooOutfitsPanel(characterID: characterID)
         case .care:
             MolibooCareQuestsPanel(characterID: characterID)
+        case .certificates:
+            MolibooGenesisCertificatesPanel(characterID: characterID)
         }
     }
 

@@ -1036,10 +1036,9 @@ struct ImmersivePostCard: View {
         if app.postActions.capabilities.reactionsList || app.postActions.capabilities.reactionsSummary {
             app.navigation.push(.post(post.id, .reactions))
             HapticEngine.shared.play(.navigation)
-        } else if app.postActions.capabilities.likesList {
-            app.navigation.push(.post(post.id, .likes))
-            HapticEngine.shared.play(.navigation)
         }
+        // No likes people-list exists (F-D3): the old capability-gated push to
+        // the placeholder .likes section was removed with the section.
     }
 
     private func openGrid() {

@@ -1414,8 +1414,6 @@ struct HomeView: View {
             app.postActions.hideLocally(post)
             app.home.syncVisibleEngagement()
             app.navigation.flash("You’ll see fewer posts like this", symbol: "eye.slash")
-        case "notify":
-            app.navigation.flash("Post notifications aren’t available yet", symbol: "bell.slash")
         case "report":
             reportTarget = post
             HapticEngine.shared.play(.warning)
@@ -1427,8 +1425,6 @@ struct HomeView: View {
                     }
                 }
             }
-        case "lists-author":
-            app.navigation.flash("Lists aren’t available yet", symbol: "list.bullet.rectangle")
         case "mute-author":
             if let author = post.author {
                 Task {

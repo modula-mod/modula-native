@@ -458,11 +458,6 @@ struct CommunityBuildersView: View {
                     }
                 }
             }
-        case .projects:
-            CommunityPanel {
-                Text("No projects have been published in this community.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
         case .events:
             if app.communities.events.isEmpty {
                 ModulaEmptyState(title: CommunityCopy.eventsEmpty, message: "Upcoming events will be listed here.", symbol: "calendar")

@@ -31,7 +31,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .drafts: "Unfinished posts"
         case .communities: "Your communities"
         case .channels: "Broadcast channels from creators you follow"
-        case .teams: "Teams you belong to"
+        case .teams: "No longer available"
         case .phone: "Calls, contacts and keypad"
         case .inMail: "Longer messages"
         case .moliboo: "Your Moliboo world"
@@ -97,7 +97,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .drafts: .drafts(.root)
         case .communities: .community(.hub)
         case .channels: .channel(.list)
-        case .teams: .teams(.root)
+        case .teams: .home(ModulaPreferences.feedDefaultMode.rawValue) // Legacy stored bars only: Teams was erased (E-D1); a pinned Teams tab lands on Home.
         case .phone: .messages(.calls)
         case .inMail: .messages(.inMail(.inbox))
         case .moliboo: .settings(.moliboo)
@@ -110,7 +110,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     /// the sidebar, or the VoiceOver "Open Profile" action.
     static let defaultBar: [AppTab] = [.home, .discover, .modules, .activity]
     /// Everything the user can put in the bar, in picker order (Home always first).
-    static let barCandidates: [AppTab] = [.home, .discover, .modules, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .teams, .phone, .inMail, .moliboo, .connect, .board]
+    static let barCandidates: [AppTab] = [.home, .discover, .modules, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .phone, .inMail, .moliboo, .connect, .board]
     static let minBarCount = 2
     static let maxBarCount = 5
 
@@ -137,7 +137,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case (.messages, .messages(.calls)), (.messages, .messages(.inMail)):
             false
         case (.messages, .messages), (.search, .search), (.reels, .reels), (.saved, .saved),
-             (.drafts, .drafts), (.communities, .community), (.channels, .channel), (.teams, .teams):
+             (.drafts, .drafts), (.communities, .community), (.channels, .channel):
             true
         default:
             false
@@ -151,7 +151,7 @@ enum SearchSection: String, CaseIterable, Codable, Hashable { case people, posts
 enum ActivityMode: String, CaseIterable, Codable, Hashable { case all, mentions, requests }
 enum ProfileSection: String, CaseIterable, Codable, Hashable { case overview, posts, modules, followers, following, connections, links, edit }
 enum ComposeRoute: String, CaseIterable, Codable, Hashable { case post, photo, video, link, poll, carousel, audio, movie }
-enum PostSection: String, CaseIterable, Codable, Hashable { case root, comments, likes, reactions, shares, edit }
+enum PostSection: String, CaseIterable, Codable, Hashable { case root, comments, reactions, edit }
 enum AuthRoute: String, CaseIterable, Codable, Hashable { case root, login, register, verify, forgotPassword = "forgot-password", resetPassword = "reset-password", welcome }
 enum ModuleDetailSection: String, CaseIterable, Codable, Hashable {
     case overview, whatsNew = "whats-new", permissions, privacy, information, screenshots
@@ -322,8 +322,6 @@ enum InMailRoute: Hashable {
 }
 enum StoriesRoute: Hashable { case root, create, story(String) }
 enum ReelsRoute: Hashable { case feed, reel(String) }
-enum TeamsRoute: Hashable { case root, create, team(String, TeamSection) }
-enum TeamSection: String, CaseIterable, Codable, Hashable { case overview, members, roles, modules, settings }
 enum DeveloperRoute: String, CaseIterable, Codable, Hashable { case components, appearance, modules, runtime, bridge, diagnostics, studio, callScreens = "call-screens" }
 enum SearchRoute: Hashable { case root(String?), section(SearchSection, String?) }
 enum SavedRoute: Hashable { case root, posts, modules, links }
@@ -365,7 +363,6 @@ enum AppRoute: Hashable {
     case messages(MessagesRoute)
     case stories(StoriesRoute)
     case reels(ReelsRoute)
-    case teams(TeamsRoute)
     case developer(DeveloperRoute)
     /// Transient Command Center surface — not a sixth root tab.
     case command
@@ -475,13 +472,6 @@ enum RouteParser {
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .reels(.feed) }
             return validID(p[1]) ? .reels(.reel(p[1])) : nil
-        case "teams":
-            guard p.count <= 3 else { return nil }
-            if p.count == 1 { return .teams(.root) }
-            if p[1] == "create" && p.count == 2 { return .teams(.create) }
-            guard validID(p[1]) else { return nil }
-            let section = p.count == 2 ? TeamSection.overview : TeamSection(rawValue: p[2])
-            return section.map { .teams(.team(p[1], $0)) }
         case "developer":
             guard p.count == 2, let route = DeveloperRoute(rawValue: p[1]) else { return nil }
             return .developer(route)
@@ -752,8 +742,6 @@ enum RouteSerializer {
             case .feed: "/reels"
             case .reel(let id): "/reels/\(id)"
             }
-        case .teams(let route):
-            switch route { case .root: "/teams"; case .create: "/teams/create"; case .team(let id, let section): path("teams", id, section.rawValue) }
         case .developer(let route): path("developer", route.rawValue)
         case .command: "/command"
         case .saved(let route):

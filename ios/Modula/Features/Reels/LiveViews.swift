@@ -184,17 +184,3 @@ struct LiveCameraPreview: UIViewRepresentable {
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     }
 }
-
-enum LiveLook: String, CaseIterable, Identifiable {
-    case natural, warm, cool, vivid
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-    var tint: Color? {
-        switch self {
-        case .natural: nil
-        case .warm: Color.orange.opacity(0.35)
-        case .cool: Color.blue.opacity(0.3)
-        case .vivid: Color.pink.opacity(0.25)
-        }
-    }
-}

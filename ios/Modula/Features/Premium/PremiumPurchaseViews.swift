@@ -516,10 +516,11 @@ struct PremiumMemberSettingsView: View {
                     app.navigation.open(.settings(.premium(.manage)))
                 }
                 TelegramDivider()
-                TelegramRow(title: "Payment method", symbol: "creditcard", tint: .gray, value: "Coming soon") {}
-                    .disabled(true)
+                TelegramRow(title: "Payment method", symbol: "creditcard", tint: app.appearance.liveAccent, value: "Managed by Apple") {
+                    app.navigation.open(.settings(.premium(.manage)))
+                }
             }
-            Text("Payment method is coming soon. Hiding the badge never removes features.")
+            Text("Apple manages the payment method for your subscription; change it from Manage subscription. Hiding the badge never removes features.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let next = Self.upsell(from: store.plan) {
