@@ -360,7 +360,7 @@ struct StoryRootPlaceholder: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
-                StoryCenteredCarousel(groups: app.stories.trayGroups, onSelect: open, onCreate: create)
+                StoryCenteredCarousel(groups: app.stories.trayGroups, onSelect: open, onCreate: { create(.camera) })
                     .padding(.top, 4)
                 quickActions
                 if !unseen.isEmpty {
@@ -402,7 +402,7 @@ struct StoryRootPlaceholder: View {
 
     private func open(_ group: StoryGroup) {
         HapticEngine.shared.play(.selection)
-        if group.isComposerPlaceholder { create(); return }
+        if group.isComposerPlaceholder { create(.camera); return }
         Task {
             if let route = await app.stories.destination(for: group) {
                 app.navigation.push(route)
@@ -410,25 +410,28 @@ struct StoryRootPlaceholder: View {
         }
     }
 
-    private func create() {
+    private func create(_ mode: StoryCreateMode) {
         HapticEngine.shared.play(.navigation)
+        app.stories.pendingCreateMode = mode
         app.navigation.push(.stories(.create))
     }
 
-    /// Three big, equal targets (Fitts + Hick): every entry point opens the real composer.
+    /// Three big, equal targets (Fitts + Hick). Each tile starts the composer
+    /// in its own mode (A-D1): Camera on the capture stage, Text as a text
+    /// story, Photo with the library picker open.
     private var quickActions: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Create").font(.headline)
             HStack(spacing: 10) {
-                quickTile("Camera", symbol: "camera.fill", tint: accent)
-                quickTile("Text", symbol: "textformat", tint: Color(hex: "#FF2D87"))
-                quickTile("Photo", symbol: "photo.on.rectangle.angled", tint: Color(hex: "#FFB020"))
+                quickTile("Camera", symbol: "camera.fill", tint: accent, mode: .camera)
+                quickTile("Text", symbol: "textformat", tint: Color(hex: "#FF2D87"), mode: .text)
+                quickTile("Photo", symbol: "photo.on.rectangle.angled", tint: Color(hex: "#FFB020"), mode: .photo)
             }
         }
     }
 
-    private func quickTile(_ title: String, symbol: String, tint: Color) -> some View {
-        Button(action: create) {
+    private func quickTile(_ title: String, symbol: String, tint: Color, mode: StoryCreateMode) -> some View {
+        Button { create(mode) } label: {
             VStack(spacing: 8) {
                 Image(systemName: symbol)
                     .font(.system(size: 18, weight: .semibold))
@@ -2759,6 +2762,7 @@ struct StoryCreateView: View {
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var collagePickerItems: [PhotosPickerItem] = []
     @State private var showsCamera = true
+    @State private var showsLibraryPicker = false
     @State private var sourceImage: UIImage?
     @State private var filteredPreview: UIImage?
     @State private var filterThumbs: [String: UIImage] = [:]
@@ -2901,6 +2905,7 @@ struct StoryCreateView: View {
         .toolbar(.hidden, for: .navigationBar)
         // The system back chevron was still drawn under our own close (X) — one control only.
         .navigationBarBackButtonHidden(true)
+        .photosPicker(isPresented: $showsLibraryPicker, selection: $pickerItems, maxSelectionCount: 1, matching: .images)
         .onChange(of: cutoutItems) { _, items in
             Task { await loadCutout(items) }
         }
@@ -2912,6 +2917,19 @@ struct StoryCreateView: View {
         }
         .task {
             await restoreDraft()
+            // A-D1: start in the mode the entry point asked for. Skipped when
+            // a draft was restored — the draft's own state wins, and the text
+            // path would clear its media.
+            if !restored, let mode = app.stories.takeCreateMode() {
+                switch mode {
+                case .camera:
+                    break
+                case .text:
+                    startTextStory()
+                case .photo:
+                    showsLibraryPicker = true
+                }
+            }
             // P8: a tapped Add Yours sticker lands here with its prompt.
             if let prompt = app.stories.takeAddYoursPrompt() {
                 if hasMedia {

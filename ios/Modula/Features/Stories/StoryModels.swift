@@ -732,6 +732,15 @@ struct StoryBackendRepository: Sendable {
     }
 }
 
+/// How the story composer should start, chosen by the entry point that opened
+/// it (A-D1): the Stories root tiles used to all run one identical create, so
+/// "Text" did not start a text story and "Photo" did not open the library.
+/// The mode rides the store (same pattern as the Add Yours prompt) because
+/// the route itself carries no mode.
+enum StoryCreateMode: String, Sendable {
+    case camera, text, photo
+}
+
 @MainActor @Observable
 final class StoryStore {
     private var repository: StoryBackendRepository
@@ -780,6 +789,7 @@ final class StoryStore {
         viewedItemIDs = []
         loadState = .idle
         pendingAddYoursPrompt = nil
+        pendingCreateMode = nil
     }
 
     func viewers(itemID: StoryID, cursor: String? = nil) async -> StoryViewerPage? {
@@ -815,6 +825,14 @@ final class StoryStore {
     func takeAddYoursPrompt() -> String? {
         defer { pendingAddYoursPrompt = nil }
         return pendingAddYoursPrompt
+    }
+
+    /// The create mode chosen at the entry point, waiting for the composer.
+    var pendingCreateMode: StoryCreateMode?
+
+    func takeCreateMode() -> StoryCreateMode? {
+        defer { pendingCreateMode = nil }
+        return pendingCreateMode
     }
 
     func canEditStory(_ item: StoryItem) -> Bool {
