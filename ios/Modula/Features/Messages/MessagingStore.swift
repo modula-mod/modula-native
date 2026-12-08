@@ -1207,6 +1207,12 @@ final class MessagingStore {
     }
 
     func retry(message: Message, viewer: ConversationParticipant) async {
+        // Voice notes carry no text draft, so the draft path below can never
+        // fire for them — they retry from the locally stored recording.
+        if message.kind == .voice {
+            await retryVoice(message: message, viewer: viewer)
+            return
+        }
         guard message.delivery == .failed, let draft = message.localDraft, !draft.isEmpty else { return }
         remove(messageID: message.id, in: message.conversationID)
         drafts[message.conversationID] = draft
@@ -1214,6 +1220,40 @@ final class MessagingStore {
         // at send time); minting a fresh one here would duplicate a send
         // that actually committed server-side.
         await send(conversation: message.conversationID, viewer: viewer, clientMessageId: message.clientMessageId)
+    }
+
+    /// Retry a failed voice note. The optimistic bubble stored everything
+    /// the retry needs at send time: the recording's local file URL on its
+    /// audio attachment, its duration and waveform, and the original
+    /// `clientMessageId`. The stored idempotency key is reused exactly as
+    /// text retry does — minting a fresh one would duplicate a send that
+    /// actually committed server-side (the PR #482 bug). If the recording
+    /// is gone (temporary files are not guaranteed to survive), the bubble
+    /// stays failed and the failure is surfaced instead of silently
+    /// dropping the note or sending an empty one.
+    func retryVoice(message: Message, viewer: ConversationParticipant) async {
+        guard message.delivery == .failed else { return }
+        guard let note = Self.voiceNote(forRetryOf: message),
+              let clientMessageId = message.clientMessageId, !clientMessageId.isEmpty else {
+            actionError = "Couldn't retry this voice note."
+            HapticEngine.shared.play(.failure)
+            return
+        }
+        guard FileManager.default.fileExists(atPath: note.fileURL.path) else {
+            actionError = "Couldn't retry this voice note — the recording is no longer on this device."
+            HapticEngine.shared.play(.failure)
+            return
+        }
+        await sendVoice(note, conversation: message.conversationID, viewer: viewer,
+                        clientMessageId: clientMessageId, retryMessageID: message.id)
+    }
+
+    /// Rebuild the recorded note from a failed voice message's stored
+    /// attachment, or nil when the bubble doesn't carry a local recording.
+    static func voiceNote(forRetryOf message: Message) -> ModulaVoiceNote? {
+        guard message.kind == .voice, let attachment = message.voiceAttachment,
+              let url = attachment.url, let durationMs = attachment.durationMs, durationMs > 0 else { return nil }
+        return ModulaVoiceNote(fileURL: url, durationMs: durationMs, waveform: attachment.waveformPercents)
     }
 
     func loadRequestsIfNeeded() async {
@@ -1525,6 +1565,16 @@ final class MessagingStore {
             items.append(message)
         }
         threads[conversation] = items
+    }
+
+    private func markSending(localID: MessageID, in conversation: ConversationID) {
+        var items = threads[conversation] ?? []
+        if let index = items.firstIndex(where: { $0.id == localID }) {
+            var sending = items[index]
+            sending.delivery = .sending
+            items[index] = sending
+            threads[conversation] = items
+        }
     }
 
     private func markFailed(localID: MessageID, in conversation: ConversationID) {
@@ -2272,7 +2322,7 @@ extension MessagingStore {
 
     /// Upload a recorded note through the existing attachment pipeline, then send `kind: "voice"`.
     /// Photo/video sending is never enabled here.
-    func sendVoice(_ note: ModulaVoiceNote, conversation id: ConversationID, viewer: ConversationParticipant) async -> Message? {
+    func sendVoice(_ note: ModulaVoiceNote, conversation id: ConversationID, viewer: ConversationParticipant, clientMessageId: String? = nil, retryMessageID: MessageID? = nil) async -> Message? {
         guard capabilities.voiceNotes, capabilities.send else {
             actionError = "Voice notes aren't available on this server yet."
             return nil
@@ -2288,21 +2338,30 @@ extension MessagingStore {
             actionError = "This voice note format isn't supported."
             return nil
         }
-        let localID = "local-\(UUID().uuidString)"
-        let waveform = note.waveform.map { min(1, max(0, Double($0) / 100)) }
         // Same idempotency rule as text sends: mint the key once and store
         // it on the optimistic bubble instead of generating it at post time.
-        let clientMessageId = freshClientMessageId()
-        let optimistic = Message(
-            id: localID, conversationID: id, sender: viewer, body: .text(""),
-            sentAt: Date(), delivery: .sending, isOwn: true, localDraft: nil,
-            kind: .voice,
-            attachments: [MessageAttachment(id: localID, kind: .audio, mimeType: mime, byteSize: 0, durationMs: note.durationMs, waveform: waveform, width: nil, height: nil, url: note.fileURL)],
-            clientMessageId: clientMessageId
-        )
-        var items = threads[id] ?? []
-        items.append(optimistic)
-        threads[id] = items
+        // A retry passes the failed attempt's stored key back in (never a
+        // fresh one) and flips its existing bubble back to sending instead
+        // of appending a duplicate bubble.
+        let clientMessageId = clientMessageId ?? freshClientMessageId()
+        let waveform = note.waveform.map { min(1, max(0, Double($0) / 100)) }
+        let localID: MessageID
+        if let retryMessageID, (threads[id] ?? []).contains(where: { $0.id == retryMessageID }) {
+            localID = retryMessageID
+            markSending(localID: localID, in: id)
+        } else {
+            localID = "local-\(UUID().uuidString)"
+            let optimistic = Message(
+                id: localID, conversationID: id, sender: viewer, body: .text(""),
+                sentAt: Date(), delivery: .sending, isOwn: true, localDraft: nil,
+                kind: .voice,
+                attachments: [MessageAttachment(id: localID, kind: .audio, mimeType: mime, byteSize: 0, durationMs: note.durationMs, waveform: waveform, width: nil, height: nil, url: note.fileURL)],
+                clientMessageId: clientMessageId
+            )
+            var items = threads[id] ?? []
+            items.append(optimistic)
+            threads[id] = items
+        }
         sendingIDs.insert(localID)
         do {
             let data = try Data(contentsOf: note.fileURL)
