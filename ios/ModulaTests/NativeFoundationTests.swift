@@ -190,6 +190,15 @@ final class NativeFoundationTests: XCTestCase {
         }
     }
 
+    func testSanitizedBarDropsStoredTeamsTab() {
+        // E-D1: a stored bar still decodes with the legacy teams tab, but
+        // sanitizing must drop it — teams is not in barCandidates.
+        XCTAssertEqual(AppTab(rawValue: "teams"), .teams)
+        let sanitized = AppTab.sanitizedBar([.home, .teams, .discover, .activity])
+        XCTAssertFalse(sanitized.contains(.teams))
+        XCTAssertEqual(sanitized, [.home, .discover, .activity])
+    }
+
     func testShellChromeAndIndependentTabState() {
         let coordinator = NavigationCoordinator()
         coordinator.open(.post("home-post", .root))
