@@ -135,4 +135,13 @@ struct MolibooGenesisCompletionStore: Sendable {
     func clear(accountID: String) {
         defaults.removeObject(forKey: prefix + accountID)
     }
+
+    /// Account change: removes EVERY account's completion flag. The keys
+    /// are per-account by construction, so without this the prefix family
+    /// accumulates one entry per departed identity on the device.
+    func removeAllCompletions() {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
 }

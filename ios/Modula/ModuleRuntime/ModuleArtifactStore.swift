@@ -297,6 +297,21 @@ final class ModuleArtifactStore: @unchecked Sendable {
         if fileManager.fileExists(atPath: url.path) { try fileManager.removeItem(at: url) }
     }
 
+    /// Drops EVERY account's cached releases (account change: one identity
+    /// per device, so no departed account's bundle directory may remain).
+    /// Mirrors `purgeAccount`'s semantics per child directory — no
+    /// WebGameSessionPins guard, exactly as `purgeAccount` has none; runtime
+    /// sessions are revoked on every account-change route before this runs.
+    /// `SharedWebRuntimes` is shared device-level runtime bytes, not an
+    /// account directory, and is left in place.
+    func purgeAllAccounts() throws {
+        guard fileManager.fileExists(atPath: root.path) else { return }
+        for item in try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            if item.lastPathComponent == "SharedWebRuntimes" { continue }
+            try fileManager.removeItem(at: item)
+        }
+    }
+
     private func atomicWrite(_ data: Data, to url: URL) throws {
         let temp = url.appendingPathExtension("tmp")
         try data.write(to: temp, options: .atomic)

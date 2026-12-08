@@ -924,6 +924,20 @@ final class MolibooOwnershipStore {
 
     func clear() { setAccountID(nil) }
 
+    /// Account change: `setAccountID` clears memory and then loads the
+    /// incoming account's cached file — but the shared purge deletes every
+    /// account's ownership file, so that reloaded cache must be dropped
+    /// too, or a later `persist()` (equip/refresh) would resurrect it.
+    /// `refresh()` re-fetches the incoming account's ownership from the
+    /// server.
+    func resetForAccountChange() {
+        ownership = []
+        outfit = .init(revision: 0, items: [])
+        ownershipConfirmedOnline = false
+        loading = false
+        error = nil
+    }
+
     func owns(characterID: String) -> Bool {
         ownership.contains { !$0.revoked && $0.wearable && $0.character?.characterId == characterID }
     }
