@@ -245,7 +245,7 @@ struct ProductHubVariantView: View {
                     .modulaGlass(in: Capsule(), interactive: false)
                 Spacer()
                 Button(action: onUpdates) {
-                    Label("Manage", systemImage: "slider.horizontal.3")
+                    Label("Updates", systemImage: "arrow.triangle.2.circlepath")
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 12).frame(height: 34)
                         .frame(minHeight: 44)
@@ -259,7 +259,6 @@ struct ProductHubVariantView: View {
                     ProductHubInstalledRow(product: product, version: installations[product.id]?.version ?? product.latestVersion, onOpen: onOpen)
                 }
             }
-            updatesButton
         }
         categorySprout
     }
@@ -276,12 +275,11 @@ struct ProductHubVariantView: View {
             ProductHero(product: featured) { onOpen(featured) }
         }
         if !installed.isEmpty {
-            sectionHeader("Installed", action: "Manage all", handler: onUpdates)
+            sectionHeader("Installed", action: "Updates", handler: onUpdates)
             Text("Your modules, ready to open").font(.subheadline).foregroundStyle(.secondary)
             ForEach(installed) { product in
                 ProductCard(product: product, installed: true) { onOpen(product) }
             }
-            updatesButton
         }
         if !discover.isEmpty {
             sectionHeader("Discover something new")
@@ -302,7 +300,7 @@ struct ProductHubVariantView: View {
         switch segment {
         case .discover:
             if !installed.isEmpty {
-                sectionHeader("Ready when you are", action: "Manage all", handler: onUpdates)
+                sectionHeader("Ready when you are", action: "Updates", handler: onUpdates)
                 LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                     ForEach(installed.prefix(4)) { product in
                         ProductHubInstalledTile(product: product, installed: true) { onOpen(product) }
@@ -367,11 +365,10 @@ struct ProductHubVariantView: View {
             .scrollClipDisabled()
         }
         if !installed.isEmpty {
-            sectionHeader("Installed \(installed.count)", action: "Manage all", handler: onUpdates)
+            sectionHeader("Installed \(installed.count)", action: "Updates", handler: onUpdates)
             ForEach(installed) { product in
                 ProductHubVersionRow(product: product, installation: installations[product.id]) { onOpen(product) }
             }
-            updatesButton
         }
     }
 

@@ -148,7 +148,6 @@ struct ModuleHost: View {
                     }
                     #endif
                     Menu {
-                        Button("Module info", systemImage: "info.circle") { showsModuleInfo = true }
                         Button("Close module", systemImage: "xmark") { app.navigation.close() }
                     } label: {
                         Image(systemName: "ellipsis")

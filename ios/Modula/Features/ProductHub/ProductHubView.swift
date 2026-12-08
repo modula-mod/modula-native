@@ -2125,10 +2125,6 @@ struct ProductHubView: View {
                                 app.navigation.open(.developer(.studio))
                             }
                             .accessibilityIdentifier("product-hub.developer-studio")
-                            Button("Create Module", systemImage: "plus.square.on.square") {
-                                app.navigation.open(.developer(.studio))
-                            }
-                            .accessibilityIdentifier("product-hub.create-module")
                             Button("Web Studio", systemImage: "safari") {
                                 app.openDeveloperStudio()
                             }
