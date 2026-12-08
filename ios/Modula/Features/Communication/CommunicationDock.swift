@@ -45,6 +45,9 @@ struct CommunicationDock: View {
         }
         .padding(5)
         .modulaGlass(in: Capsule(), interactive: false)
+        // Opaque backing: the glass alone is translucent by design, so list
+        // text scrolling underneath showed through the pill.
+        .background(Color(uiColor: .systemBackground), in: Capsule())
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 6)
         // The pill must be a group element: without this, the identifier set
@@ -201,7 +204,8 @@ struct CommunicationMailImportantView: View {
         InMailInboxView(
             lockedFilter: InMailListFilter(folder: .system(.inbox), importantOnly: true),
             showsFolderPicker: false,
-            showsNavigationTitle: false
+            showsNavigationTitle: false,
+            showsHeaderActions: true
         )
         .accessibilityIdentifier("communication.mail.important")
     }
@@ -216,7 +220,8 @@ struct CommunicationMailSentView: View {
         InMailInboxView(
             lockedFilter: InMailListFilter(folder: .system(.sent)),
             showsFolderPicker: false,
-            showsNavigationTitle: false
+            showsNavigationTitle: false,
+            showsHeaderActions: true
         )
         .accessibilityIdentifier("communication.mail.sent")
     }
@@ -270,6 +275,11 @@ struct CommunicationMailMoreView: View {
             }
         }
         .modulaSoftScrollEdge()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                CommunicationHeaderActions(dockState: dockState)
+            }
+        }
         // NOTE: a List exposes itself as a CollectionView under the
         // destination page identifier, so there is no otherElements entry
         // for "communication.mail.more" -- the test keys on the Drafts row

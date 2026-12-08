@@ -27,6 +27,8 @@ struct PostCard: View {
     /// Reference box: updated on scroll without invalidating the card's body.
     @State private var frameBox = ModulaFrameBox()
     @State private var heartBurst = 0
+    /// P12: the article reader for this card's post, when it carries one.
+    @State private var articleReader: SocialPost? = nil
 
     private var resolved: SocialPost {
         app.posts.resolved(post)
@@ -162,8 +164,9 @@ struct PostCard: View {
         // can morph out of the actual link. Simultaneous so scrolling and the body's
         // own tap gesture are unaffected; onChanged fires on touch-down, before the
         // link's openURL action runs.
+        // minimumDistance 8: see the card tap tracker.
         .simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .onChanged { value in
                     frameBox.tapPoint = value.location
                     frameBox.tapDate = Date()
@@ -177,6 +180,11 @@ struct PostCard: View {
             }
             return ModulaLinkRouter.handle(url, source: linkSource(for: post))
         })
+        .fullScreenCover(item: $articleReader) { post in
+            if let article = post.article {
+                ArticleReaderView(post: post, article: article)
+            }
+        }
     }
 
     private func linkSource(for post: SocialPost) -> ModulaBrowserSource {
@@ -210,7 +218,12 @@ struct PostCard: View {
     /// Button so inline links and "Show more" keep their own hit testing.
     @ViewBuilder
     private func postBody(_ post: SocialPost) -> some View {
-        if post.text?.isEmpty == false {
+        if post.article != nil {
+            // P12: long-form posts render as an article card that opens the reader.
+            ArticleCard(post: post) { articleReader = post }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAction(named: "Open Article") { articleReader = post }
+        } else if post.text?.isEmpty == false {
             PostBody(post: post)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -531,7 +544,7 @@ enum PostTextLinks {
               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "value" })?.value,
               !value.isEmpty else { return nil }
         switch url.host {
-        case "hashtag": return .search(.section(.posts, "#\(value)"))
+        case "hashtag": return .hashtag(value)  // P10 — hashtag taps open the timeline.
         case "mention": return .profile(value, .overview)
         default: return nil
         }
@@ -972,6 +985,13 @@ struct SharedFeedPostCard: View {
             onShare: { PostSharing.share(resolved, app: app) }
         ))
         .accessibilityIdentifier("\(identifierPrefix).post.\(resolved.id)")
+        .onAppear {
+            CreatorImpressionTracker.shared.recordPost(
+                resolved.id,
+                isOwn: resolved.author?.id == app.auth.account?.accountId,
+                app: app
+            )
+        }
     }
 
     private func open(_ post: SocialPost, _ section: PostSection) {

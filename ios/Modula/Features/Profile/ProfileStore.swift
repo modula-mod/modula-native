@@ -818,7 +818,8 @@ private extension ModulaProfile {
             isFollowing: isFollowing,
             followsViewer: followsViewer,
             version: version,
-            visibility: visibility
+            visibility: visibility,
+            verification: verification
         )
     }
 }

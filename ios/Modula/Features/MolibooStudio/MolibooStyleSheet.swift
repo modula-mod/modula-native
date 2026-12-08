@@ -52,7 +52,11 @@ struct MolibooStyleSheet: View {
                     }
                 }
 
-                if let controller, controller.isSupported(wardrobeItemID: capID) {
+                // 3D-stage only: with native 3D retired the controller's entity graph is never
+                // loaded, so equipping through it does nothing on the 2D stage (and the save
+                // below could strip the cap from the 2D outfit). The 2D Wardrobe sheet owns
+                // cap equip in the shipping configuration.
+                if let controller, MolibooFeatureFlags.native3DEnabled, controller.isSupported(wardrobeItemID: capID) {
                     let on = controller.equipped[capID] != nil
                     Button {
                         Task {
@@ -71,7 +75,9 @@ struct MolibooStyleSheet: View {
                     .accessibilityIdentifier("studio.style.cap")
                 }
 
-                if let controller {
+                // Position applies to the 3D stage root; the 2D stage ignores the pose,
+                // so the sliders are dead controls unless native 3D is enabled.
+                if let controller, MolibooFeatureFlags.native3DEnabled {
                     positionControls(controller)
                 }
             }

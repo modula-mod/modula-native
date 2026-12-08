@@ -146,6 +146,11 @@ struct CommunicationModeSwitcher: View {
     /// The dropdown is rendered by the shell (above the dock); the switcher only
     /// owns the open state so the shell and the button stay in sync.
     var body: some View {
+        // Selected only on the mode's home page (no per-mode tab open):
+        // dock items already derive from the per-mode tab, so an
+        // unconditionally selected switcher lit two pills at once (e.g.
+        // "In-Mail" + "Sent" when Sent was reached via the dock).
+        let isHome = dockState.tabs[dockState.mode] == nil
         Button {
             HapticEngine.shared.play(.selection)
             withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22)) {
@@ -154,7 +159,7 @@ struct CommunicationModeSwitcher: View {
         } label: {
             VStack(spacing: 3) {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: dockState.mode.selectedSymbol)
+                    Image(systemName: isHome ? dockState.mode.selectedSymbol : dockState.mode.symbol)
                         .font(.system(size: 19, weight: .semibold))
                     if CommunicationUnread.total(app: app) > 0 {
                         ModulaUnreadIndicator(count: CommunicationUnread.total(app: app), tone: .accent, maximum: 99)
@@ -174,13 +179,13 @@ struct CommunicationModeSwitcher: View {
                         .rotationEffect(.degrees(dockState.switcherOpen ? 180 : 0))
                 }
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(isHome ? Color.primary : Color.secondary)
             .frame(maxWidth: .infinity, minHeight: 52)
-            .background { Capsule().fill(Color.primary.opacity(0.1)) }
+            .background { if isHome { Capsule().fill(Color.primary.opacity(0.1)) } }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(.isSelected)
+        .accessibilityAddTraits(isHome ? .isSelected : [])
         .accessibilityLabel("Communication mode, \(dockState.mode.title). \(CommunicationUnread.total(app: app)) unread in total.")
         .accessibilityIdentifier("communication.mode.switcher")
     }

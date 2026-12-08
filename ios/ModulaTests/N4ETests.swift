@@ -79,7 +79,7 @@ final class AppGateTests: XCTestCase {
 
     func testBootRouteIsNotHome() {
         XCTAssertEqual(RouteParser.parse("/"), .boot)
-        XCTAssertNotEqual(RouteParser.parse("/"), .home(.following))
+        XCTAssertNotEqual(RouteParser.parse("/"), .home("following"))
     }
 }
 
@@ -95,7 +95,7 @@ final class OnboardingTests: XCTestCase {
     func testOnboardingIsNotAuthentication() {
         XCTAssertTrue(AppRoute.auth(.welcome).isPreAuthSurface)
         XCTAssertTrue(AppRoute.auth(.login).isPreAuthSurface)
-        XCTAssertTrue(AppRoute.home(.following).requiresAuthenticatedShell)
+        XCTAssertTrue(AppRoute.home("following").requiresAuthenticatedShell)
     }
 }
 
@@ -285,7 +285,7 @@ final class ReactionV2Tests: XCTestCase {
             "like", "love", "laugh", "wow", "support", "sad", "angry"
         ])
         XCTAssertEqual(ReactionKind(parsing: "fire"), .wow)
-        XCTAssertFalse(ReactionBackendCapabilities.multiReactionHTTP)
+        XCTAssertTrue(ReactionBackendCapabilities.multiReactionHTTP)
     }
 
     func testSummaryDoesNotFabricate() {
@@ -303,7 +303,7 @@ final class ReactionV2Tests: XCTestCase {
 
     func testLiveGreenfieldByTypeSummary() {
         XCTAssertTrue(ReactionBackendCapabilities.breakdownHTTP)
-        XCTAssertFalse(ReactionBackendCapabilities.multiReactionHTTP)
+        XCTAssertTrue(ReactionBackendCapabilities.multiReactionHTTP)
         let summary = ReactionSummary.decode(from: .object([
             "viewerReaction": .null,
             "total": .number(0),
@@ -319,6 +319,18 @@ final class ReactionV2Tests: XCTestCase {
         XCTAssertEqual(populated?.viewerReaction, .love)
         XCTAssertEqual(populated?.count(for: .like), 3)
         XCTAssertEqual(populated?.count(for: .love), 2)
+    }
+
+    func testSummaryAccumulatesKindsThatCollapseOntoOneCase() {
+        // fire, insightful and curious all parse as .wow; their counts must add
+        // up in that bucket instead of overwriting each other.
+        let summary = ReactionSummary.decode(from: .object([
+            "viewerReaction": .null,
+            "total": .number(6),
+            "byType": .object(["fire": .number(2), "insightful": .number(3), "curious": .number(1)])
+        ]))
+        XCTAssertEqual(summary?.count(for: .wow), 6)
+        XCTAssertEqual(summary?.breakdown.values.reduce(0, +), summary?.total)
     }
 }
 

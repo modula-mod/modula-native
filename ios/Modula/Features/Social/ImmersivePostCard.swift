@@ -155,7 +155,14 @@ struct ImmersivePostCard: View {
     /// Feed → viewer: the cover zooms out of this card's media stage (iOS 18 zoom; off with Reduce Motion).
     @Namespace private var viewerZoom
     @State private var reactionFrames: [String: CGRect] = [:]
-    @State private var heartFrame: CGRect = .zero
+    /// Heart frame (card space) for picker placement. A reference box, not
+    /// @State: the heart geometry is reported while scrolling and must not
+    /// re-render the card on every frame.
+    @State private var heartFrameBox = ModulaFrameBox()
+    private var heartFrame: CGRect {
+        get { heartFrameBox.frame }
+        nonmutating set { heartFrameBox.frame = newValue }
+    }
     @State private var suppressHeartTap = false
     @State private var captionExpanded = false
     @State private var pinchScale: CGFloat = 1
@@ -174,15 +181,55 @@ struct ImmersivePostCard: View {
     @State private var linkBox = ModulaFrameBox()
     @State private var barSize: CGSize = .zero
     @State private var bursts: [ReactionBurst] = []
+    /// P12: the article reader for this card's post, when it carries one.
+    @State private var articleReader: SocialPost? = nil
 
     private var radius: CGFloat { isDetail ? 0 : 24 }
     private var space: String { "immersive.\(post.id)" }
     private var calm: Bool { reduceMotion || ModulaPreferences.extraMotionReduction }
 
     var body: some View {
+        withPostAccessibility(cardBody)
+        .sheet(isPresented: $showsReactionGrid) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    ReactionGridSheet { emoji in
+                        showsReactionGrid = false
+                        apply(.custom(emoji))
+                    }
+                }
+            }
+            .modulaSheetStyle()
+            .modulaGlassPresentation()
+        }
+        .fullScreenCover(item: $viewer) { item in
+            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
+                .environment(app)
+                .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
+        }
+        .fullScreenCover(item: $articleReader) { post in
+            if let article = post.article {
+                ArticleReaderView(post: post, article: article)
+            }
+        }
+        .environment(\.modulaLinkSource, linkSource)
+        .environment(\.openURL, OpenURLAction { url in
+            if let route = PostTextLinks.route(for: url) {
+                app.navigation.push(route)
+                return .handled
+            }
+            return ModulaLinkRouter.handle(url, source: linkSource)
+        })
+    }
+
+    /// The post card before its VoiceOver annotations: media/text content plus
+    /// the overlays, gestures and the swipe-takeover observer. Extracted from
+    /// `body` so the compiler type-checks it as its own expression.
+    private var cardBody: some View {
         let canonical = ModulaPostMapper.map(post)
         let pages = Self.mediaPages(canonical)
-        Group {
+        return Group {
             if pages.isEmpty {
                 textCard(canonical)
             } else {
@@ -202,8 +249,10 @@ struct ImmersivePostCard: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { linkBox.frame = $0 }
         // Tap tracker (see PostCard): the touch-down point lets a link tap morph
         // out of the actual link. Simultaneous so scrolling is unaffected.
+        // minimumDistance 8: a zero-distance drag claims the touch before
+        // the ScrollView pan and can starve the list.
         .simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .onChanged { value in
                     linkBox.tapPoint = value.location
                     linkBox.tapDate = Date()
@@ -211,45 +260,37 @@ struct ImmersivePostCard: View {
         )
         // Gate post share/save pans while the dock or full emoji grid is up.
         .postReactionPickerPresented(showsReactions || showsReactionGrid)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(post.voiceOverSummary)
-        .accessibilityIdentifier("home.post.\(post.id)")
-        .accessibilityAction(named: "React", onLike)
-        .accessibilityAction(named: "Choose reaction") { showsReactions = true }
-        .accessibilityAction(named: "Comment", onComment)
-        .accessibilityAction(named: "Save", onSave)
-        .accessibilityAction(named: "Share") { share() }
-        .accessibilityAction(named: "Open Author", onOpenAuthor)
-        .accessibilityAction(named: "Copy Link") {
-            PostMenuExecutor.run("copy-link", request: menuRequest(anchor: .zero), app: app)
+        // A swipe pan took over the touch while the picker was open: the pan's
+        // arena win can cancel the scrub gesture, so its onEnded close never
+        // runs and the picker (and the feed scroll lock) stays latched until a
+        // tap or the 10s watchdog. Close deterministically on the takeover
+        // signal instead (H-S1). The picker lives here, so this one observer
+        // covers the Home, Profile and Discover/Search call sites.
+        .onReceive(NotificationCenter.default.publisher(for: .modulaPostSwipeTookOver)) { _ in
+            if showsReactions { closePicker() }
         }
-        .accessibilityAction(named: "Who reacted") { openReactors() }
-        .sheet(isPresented: $showsReactionGrid) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    ReactionGridSheet { emoji in
-                        showsReactionGrid = false
-                        apply(.custom(emoji))
-                    }
-                }
+    }
+
+    /// Post-card VoiceOver: element, label, identifier and actions. Kept in its
+    /// own function so the compiler type-checks the long accessibility chain as
+    /// a separate, smaller expression — a single chained expression this long in
+    /// `body` exceeds the type-checker's reasonable-time budget (the swipe-sticks
+    /// fix added one more modifier above this chain and CI failed to build).
+    private func withPostAccessibility<V: View>(_ view: V) -> some View {
+        view
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(post.voiceOverSummary)
+            .accessibilityIdentifier("home.post.\(post.id)")
+            .accessibilityAction(named: "React", onLike)
+            .accessibilityAction(named: "Choose reaction") { showsReactions = true }
+            .accessibilityAction(named: "Comment", onComment)
+            .accessibilityAction(named: "Save", onSave)
+            .accessibilityAction(named: "Share") { share() }
+            .accessibilityAction(named: "Open Author", onOpenAuthor)
+            .accessibilityAction(named: "Copy Link") {
+                PostMenuExecutor.run("copy-link", request: menuRequest(anchor: .zero), app: app)
             }
-            .modulaSheetStyle()
-            .modulaGlassPresentation()
-        }
-        .fullScreenCover(item: $viewer) { item in
-            AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
-                .environment(app)
-                .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
-        }
-        .environment(\.modulaLinkSource, linkSource)
-        .environment(\.openURL, OpenURLAction { url in
-            if let route = PostTextLinks.route(for: url) {
-                app.navigation.push(route)
-                return .handled
-            }
-            return ModulaLinkRouter.handle(url, source: linkSource)
-        })
+            .accessibilityAction(named: "Who reacted") { openReactors() }
     }
 
     private var linkSource: ModulaBrowserSource {
@@ -539,12 +580,8 @@ struct ImmersivePostCard: View {
             Text(post.author?.displayName ?? "Modula")
                 .font(.system(.subheadline, design: font, weight: .semibold))
                 .lineLimit(large ? 3 : 1)
-            if post.author?.isVerified == true {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.blue)
-                    .accessibilityLabel("Verified")
+            if let author = post.author, author.effectiveBadge.isVerified {
+                VerificationBadgeView(badge: author.effectiveBadge, size: 13)
             }
             Text("· \(ActivityRelativeTime.string(from: post.createdAt))")
                 .font(.system(.caption, design: font))
@@ -655,23 +692,25 @@ struct ImmersivePostCard: View {
             if !chips.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(Array(chips.enumerated()), id: \.offset) { index, chip in
-                        Button {
-                            if chip.0 == "shippingbox.fill", let module = canonical.context.module {
+                        // Only the module and location chips have destinations; the
+                        // audio chip used to be a Button whose action did nothing.
+                        if chip.0 == "shippingbox.fill", let module = canonical.context.module {
+                            Button {
                                 onOpenModule?(module)
-                            } else if chip.0 == "mappin.and.ellipse" {
-                                app.navigation.push(.search(.section(.posts, chip.1)))
+                            } label: {
+                                chipLabel(chip)
                             }
-                        } label: {
-                            Label(chip.1, systemImage: chip.0)
-                                .font(.system(.caption2, design: font, weight: .semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                                .labelStyle(TightLabelStyle())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .modulaGlass(in: Capsule(), interactive: true)
+                            .buttonStyle(.plain)
+                        } else if chip.0 == "mappin.and.ellipse" {
+                            Button {
+                                app.navigation.push(.search(.section(.posts, chip.1)))
+                            } label: {
+                                chipLabel(chip)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            chipLabel(chip)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -702,6 +741,17 @@ struct ImmersivePostCard: View {
         .padding(.bottom, isVideo ? 64 : 48)
     }
 
+    private func chipLabel(_ chip: (String, String)) -> some View {
+        Label(chip.1, systemImage: chip.0)
+            .font(.system(.caption2, design: font, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .labelStyle(TightLabelStyle())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .modulaGlass(in: Capsule(), interactive: true)
+    }
+
     // MARK: Rail
 
     private var reacted: Bool { post.liked || post.viewerReaction != nil }
@@ -723,7 +773,9 @@ struct ImmersivePostCard: View {
                 onSave()
             }
                 .accessibilityIdentifier("home.action.save.\(post.id)")
-            railButton("Share", symbol: "paperplane.fill", count: post.repostCount, active: false) {
+            // No count: the repost count belongs to Repost (see the pill row and
+            // PostActionRail, where Share carries no count).
+            railButton("Share", symbol: "paperplane.fill", count: 0, active: false) {
                 HapticEngine.shared.play(.contextOpen)
                 share()
             }
@@ -849,11 +901,18 @@ struct ImmersivePostCard: View {
             }
             .onEnded { value in
                 var velocity = CGSize.zero
-                if case .second(true, let drag?) = value { velocity = drag.velocity }
+                var releasePoint: CGPoint?
+                if case .second(true, let drag?) = value { velocity = drag.velocity; releasePoint = drag.location }
                 let flung = velocity.height < -650
                 let target = hoveredReaction ?? (flung ? nearestReaction() : nil)
                 if let target {
                     if target == "+" { openGrid() } else { apply(.custom(target), fling: flung) }
+                } else if scrubEndedAwayFromPicker(at: releasePoint ?? fingerPoint) {
+                    // Scrubbed away and released with nothing picked: close the
+                    // picker instead of leaving it open with the feed scroll
+                    // lock latched. apply() and openGrid() already close the
+                    // picker on the target path, so only this path changes.
+                    closePicker()
                 }
                 hoveredReaction = nil
                 fingerPoint = nil
@@ -885,6 +944,17 @@ struct ImmersivePostCard: View {
                 .font(.system(size: onMedia ? 10 : 12, weight: .semibold, design: font).monospacedDigit())
                 .foregroundStyle(onMedia ? .white.opacity(0.9) : .secondary)
         }
+    }
+
+    /// True when the scrub finger ended away from every picker affordance --
+    /// off the heart and off the reaction band -- so releasing with no target
+    /// is a cancel, not an open-then-tap. A nil point (no drag observed) means
+    /// a bare long-press-and-release, which keeps the picker open for a tap.
+    private func scrubEndedAwayFromPicker(at point: CGPoint?) -> Bool {
+        guard let point else { return false }
+        if heartFrame.insetBy(dx: -8, dy: -8).contains(point) { return false }
+        if reactionBand?.contains(point) ?? false { return false }
+        return true
     }
 
     /// Band around the bar where the finger magnifies emoji; outside it, releasing cancels.
@@ -989,19 +1059,34 @@ struct ImmersivePostCard: View {
     @ViewBuilder
     private var pickerLayer: some View {
         if showsReactions {
-            GeometryReader { geo in
-                ZStack {
+            ZStack {
+                // Full-screen tap-outside scrim (same pattern as the text-card
+                // picker in PostComponents): the old card-sized scrim left no
+                // way out once the feed scroll lock latched -- a tap anywhere
+                // outside the card could not reach it, and with scrolling
+                // disabled the row could never scroll off-screen to unmount
+                // and reset. The bar stays above the scrim, so picks still land.
+                GeometryReader { geo in
+                    let origin = geo.frame(in: .global).origin
+                    let screenSize = UIScreen.main.bounds.size
                     Color.black.opacity(0.001)
                         .contentShape(Rectangle())
                         .onTapGesture { closePicker() }
-                    // Round 62: anchored to the heart (directly above it, aligned to it) and clamped
-                    // to the card's edges, instead of floating over the middle of the post.
-                    let barCenter = ImmersiveReactionPlacement.center(heart: heartFrame, barSize: barSize, container: geo.size)
-                    reactionBar
-                        .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
-                        .position(barCenter)
-                        // Grows out of the heart.
-                        .transition(calm ? .opacity : .scale(scale: 0.12, anchor: heartAnchor(barCenter: barCenter)).combined(with: .opacity))
+                        .accessibilityHidden(true)
+                        .frame(width: screenSize.width, height: screenSize.height)
+                        .offset(x: -origin.x, y: -origin.y)
+                }
+                GeometryReader { geo in
+                    ZStack {
+                        // Round 62: anchored to the heart (directly above it, aligned to it) and clamped
+                        // to the card's edges, instead of floating over the middle of the post.
+                        let barCenter = ImmersiveReactionPlacement.center(heart: heartFrame, barSize: barSize, container: geo.size)
+                        reactionBar
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: { barSize = $0 }
+                            .position(barCenter)
+                            // Grows out of the heart.
+                            .transition(calm ? .opacity : .scale(scale: 0.12, anchor: heartAnchor(barCenter: barCenter)).combined(with: .opacity))
+                    }
                 }
             }
             .transition(.opacity)
@@ -1157,7 +1242,12 @@ struct ImmersivePostCard: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-                if post.text?.isEmpty == false {
+                if post.article != nil {
+                    // P12: long-form posts render as an article card that opens the reader.
+                    ArticleCard(post: post) { articleReader = post }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                } else if post.text?.isEmpty == false {
                     PostBody(post: post)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)

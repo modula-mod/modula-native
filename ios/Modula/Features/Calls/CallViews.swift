@@ -340,9 +340,21 @@ struct CallScreen: View {
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
         } else if isEnded {
-            CallControlButton(symbol: "phone.down.fill", title: "Ended", style: .destructive) {}
-                .disabled(true)
-                .opacity(0.5)
+            // A status, not a control: an ended call offers nothing to
+            // tap, so it renders as a static label in the control's place.
+            VStack(spacing: 8) {
+                Image(systemName: "phone.down.fill")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 66, height: 66)
+                    .background { Circle().fill(Color.red) }
+                Text("Ended")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .opacity(0.5)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Call ended")
         } else {
             VStack(spacing: 28) {
                 if showKeypad {
@@ -1011,10 +1023,17 @@ struct CallsHomeView: View {
     @AppStorage("calls.tab") private var tabRaw = Tab.recents.rawValue
     /// Round 59: the Voice hub picks the tab itself (Recents is Voice's home); nil reads the stored tab.
     private let forcedTab: Tab?
+    /// Hub pages only: draw the shared header action group (people, +,
+    /// overflow) in the trailing toolbar, like every other hub page.
+    /// The Contacts and Keypad tabs draw theirs themselves (below).
+    private let showsHeaderActions: Bool
+    /// The Communications hub this view lives in (nil outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
     private var tab: Tab { forcedTab ?? Tab(rawValue: tabRaw) ?? .recents }
 
-    init(forcedTab: Tab? = nil) {
+    init(forcedTab: Tab? = nil, showsHeaderActions: Bool = false) {
         self.forcedTab = forcedTab
+        self.showsHeaderActions = showsHeaderActions
     }
 
     var body: some View {
@@ -1034,7 +1053,7 @@ struct CallsHomeView: View {
                 case .favourites: CallsFavouritesList()
                 case .recents: CallsRecentsList()
                 case .contacts: CallsContactsList()
-                case .keypad: CallsKeypad()
+                case .keypad: CallsKeypad(showsHeaderActions: showsHeaderActions)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1052,6 +1071,16 @@ struct CallsHomeView: View {
             await app.messaging.probeCapabilities()
             await app.messaging.loadInboxIfNeeded()
             await CallsDirectory.loadGraph(app)
+        }
+        // The shared header group for the list tabs. Contacts and Keypad
+        // render their own (the Keypad's carries its options as extras),
+        // so exactly one group shows per tab.
+        .toolbar {
+            if showsHeaderActions, let hub, tab == .recents || tab == .favourites {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CommunicationHeaderActions(dockState: hub)
+                }
+            }
         }
         // Group element (see CommunicationDock): without this, this identifier
         // replaces the identifiers of the content inside, and no otherElements
@@ -1460,11 +1489,14 @@ struct CallsRecentsList: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                // Pull-to-refresh lives on the List: on the outer VStack it
+                // leaked into the Frequent strip's horizontal ScrollView
+                // and made the strip vertically pullable.
+                .refreshable { await app.calls.loadRecents() }
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
             }
         }
         .task { await app.calls.loadRecents() }
-        .refreshable { await app.calls.loadRecents() }
         .confirmationDialog("Clear all recents on this iPhone?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear All Recents", role: .destructive) {
                 withAnimation(reduceMotion ? nil : .snappy) {
@@ -1649,7 +1681,15 @@ struct CallsFavouritesList: View {
                 }
             }
         }
-        .sheet(isPresented: $picking) { picker(contacts) }
+        .sheet(isPresented: $picking) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    picker(contacts)
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 
     private func editRow(_ conversationID: String, person: ConversationParticipant) -> some View {
@@ -1694,7 +1734,6 @@ struct CallsFavouritesList: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { picking = false } } }
         }
-        .modulaSheetStyle()
     }
 
     private func tile(_ conversationID: String, person: ConversationParticipant) -> some View {
@@ -1813,6 +1852,11 @@ struct CallsContactsList: View {
     }
 
     @Environment(AppEnvironment.self) private var app
+    /// The Communications hub this list lives in (nil outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
+    /// Hub page only: draw the shared header action group (people, +,
+    /// overflow) in the trailing toolbar, like every other hub page.
+    var showsHeaderActions: Bool = false
     @State private var query = ""
     /// Filter id: a `Filter` raw value or "label:<name>" for a contact label.
     @State private var filterID = Filter.all.rawValue
@@ -1912,7 +1956,22 @@ struct CallsContactsList: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(isPresented: $importing) { CallsDeviceContactsSheet() }
+        .sheet(isPresented: $importing) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .form) {
+                    CallsDeviceContactsSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .toolbar {
+            if showsHeaderActions, let hub {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CommunicationHeaderActions(dockState: hub)
+                }
+            }
+        }
     }
 
     private func sectionTitle(_ text: String) -> some View {
@@ -2393,7 +2452,6 @@ struct CallsDeviceContactsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
-        .modulaSheetStyle()
     }
 
     private func load() async {
@@ -2556,6 +2614,12 @@ struct CallsGreenCallButton: View {
 struct CallsKeypad: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
+    /// The Communications hub this keypad lives in (nil outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
+    /// Hub page only: draw the shared header action group (people, +,
+    /// overflow) with the keypad's own options folded into the one
+    /// overflow menu, instead of the keypad's separate group below.
+    var showsHeaderActions: Bool = false
     @AppStorage("calls.keypad.tones") private var tones = true
     @Environment(\.accessibilityReduceMotion) private var keypadReduceMotion
     @State private var entry = ""
@@ -2604,8 +2668,17 @@ struct CallsKeypad: View {
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, handleMode ? 0 : CallsHomeView.barClearance + 8)
         // ⋯ and Add-to-Favourites sit in the navigation bar, level with Back.
+        // In the hub the shared header group takes this slot and the
+        // keypad's items ride in its overflow menu (keypadExtras), so the
+        // keypad no longer adds a second overflow beside the shared one.
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) { topBarItems }
+            ToolbarItem(placement: .topBarTrailing) {
+                if showsHeaderActions, let hub {
+                    CommunicationHeaderActions(dockState: hub) { keypadExtras }
+                } else {
+                    topBarItems
+                }
+            }
         }
         .sheet(item: $speedDialDigit) { item in 
             Group {
@@ -2655,6 +2728,28 @@ struct CallsKeypad: View {
                 Image(systemName: "ellipsis")
             }
             .accessibilityLabel("Keypad options")
+        }
+    }
+
+    /// The keypad's own options as a section of the shared header group's
+    /// single overflow menu: the same items `topBarItems` offers standalone
+    /// (the star becomes a menu item here, so the pill keeps one shape).
+    @ViewBuilder private var keypadExtras: some View {
+        Section {
+            if let id = matchedContact?.conversationID {
+                let on = app.calls.isFavourite(id)
+                Button {
+                    app.calls.toggleFavourite(id)
+                    app.navigation.flash(on ? "Removed from Favourites" : "Added to Favourites", symbol: "star")
+                } label: {
+                    Label(on ? "Remove from Favourites" : "Add to Favourites", systemImage: on ? "star.fill" : "star")
+                }
+            }
+            Toggle(isOn: $tones) { Label("Key Tones", systemImage: "speaker.wave.2") }
+            Button("Speed Dial & Call Settings", systemImage: "slider.horizontal.3") { showsPreferences = true }
+            if !local.recentDials.isEmpty {
+                Button("Clear Recent Dials", systemImage: "clock.arrow.circlepath") { local.clearDials() }
+            }
         }
     }
 

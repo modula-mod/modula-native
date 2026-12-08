@@ -1,9 +1,12 @@
 import Foundation
 
 /// Feeds as modules (design §1.1, Standard 2.1 `feeds` manifest group).
-/// Phase 1 serves the five built-ins only; community feed modules join the
-/// list in server phase 4 (`GET /v1/feeds/discover`), so no Discover New
-/// Feeds section exists yet — see FeedsScreen.
+/// Custom feeds (P3, server migration 136) are user-created definitions
+/// over public posts — they appear in this list alongside the built-ins,
+/// with their owner, follow state and stored definition attached. Community
+/// feed modules join the list in server phase 4 (`GET /v1/feeds/discover`);
+/// until then the Discover New Feeds section hides itself rather than
+/// faking a list — see FeedsScreen.
 enum FeedKind: String, Hashable, Sendable {
     case algorithmic
     case curated
@@ -27,7 +30,10 @@ enum FeedKind: String, Hashable, Sendable {
 /// One row of `GET /v1/feeds` ("My Feeds", design §2). `installCount` is
 /// null for built-ins — they are not installed through the marketplace —
 /// and `installed` is always true for them. Community feeds (phase 4) fill
-/// both in.
+/// both in. Custom feeds carry their owner, follow state and stored
+/// definition (the builder needs the definition to edit; the detail view
+/// needs the owner to gate edit/delete and the follow state for follow).
+/// New fields all have defaults so older call sites keep compiling.
 struct ModulaFeed: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
@@ -40,6 +46,26 @@ struct ModulaFeed: Identifiable, Hashable, Sendable {
     let installCount: Int?
     var pinned: Bool
     let installed: Bool
+    var followed: Bool = false
+    var followerCount: Int? = nil
+    /// `var`, not `let`: a `let` with a default is excluded from the
+    /// synthesized memberwise initializer, and the decoder passes the
+    /// owner explicitly.
+    var ownerAccountId: String? = nil
+    var ranking: String? = nil
+    var definition: CustomFeedDefinition? = nil
+
+    /// Built-in ids are slugs; a custom feed id is a UUID, so it can never
+    /// collide with one. A feed is custom when it has an owner, or when its
+    /// id is not a known built-in.
+    static let builtInIDs: Set<String> = ["discover", "following", "for-you", "video", "modules", "week-summary"]
+
+    var isCustom: Bool { ownerAccountId != nil || !Self.builtInIDs.contains(id) }
+
+    var followerCountLabel: String? {
+        guard let followerCount, followerCount > 0 else { return nil }
+        return followerCount == 1 ? "Followed by 1 user" : "Followed by \(followerCount) users"
+    }
 
     /// The server sends no icon for built-ins; the symbol comes from the
     /// feed id first, then the kind, so a community feed with an icon name
@@ -147,6 +173,12 @@ struct FeedLikeState: Hashable, Sendable {
     var likeCount: Int
 }
 
+struct FeedFollowState: Hashable, Sendable {
+    let feedId: String
+    var followed: Bool
+    var followerCount: Int
+}
+
 struct FeedPin: Hashable, Sendable {
     let feedId: String
     let moduleId: String?
@@ -173,7 +205,12 @@ enum FeedsPayloadDecoder {
             liked: value["liked"]?.bool ?? false,
             installCount: value["installCount"]?.int ?? value["install_count"]?.int,
             pinned: value["pinned"]?.bool ?? false,
-            installed: value["installed"]?.bool ?? true
+            installed: value["installed"]?.bool ?? true,
+            followed: value["followed"]?.bool ?? false,
+            followerCount: value["followerCount"]?.int ?? value["follower_count"]?.int,
+            ownerAccountId: value["ownerAccountId"]?.string ?? value["owner_account_id"]?.string,
+            ranking: value["ranking"]?.string,
+            definition: CustomFeedDefinition.decode(from: value["definition"])
         )
     }
 
@@ -262,6 +299,18 @@ enum FeedsPayloadDecoder {
             feedId: feedId,
             liked: value["liked"]?.bool ?? false,
             likeCount: value["likeCount"]?.int ?? value["like_count"]?.int ?? 0
+        )
+    }
+
+    /// Follow state from `POST/DELETE /v1/feeds/:feedId/follow`
+    /// (`{feedId, followed, followerCount}`). Built-ins cannot be followed,
+    /// so this only ever arrives for custom feeds.
+    static func followState(from value: JSONValue) -> FeedFollowState? {
+        guard let feedId = value["feedId"]?.string ?? value["feed_id"]?.string else { return nil }
+        return FeedFollowState(
+            feedId: feedId,
+            followed: value["followed"]?.bool ?? false,
+            followerCount: value["followerCount"]?.int ?? value["follower_count"]?.int ?? 0
         )
     }
 

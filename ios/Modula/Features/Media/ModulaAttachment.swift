@@ -433,7 +433,13 @@ final class ModulaRemoteImageCache {
 
     func purge(keepSmall: Bool) {
         storage.removeAllObjects()
-        if !keepSmall { small.removeAllObjects() }
+        // A full purge (sign-out / account switch) also drops the small and viewer
+        // tiers: nothing decoded for the previous account may survive it. The
+        // memory-warning / background purges pass `keepSmall: true` and are unchanged.
+        if !keepSmall {
+            small.removeAllObjects()
+            viewer.removeAllObjects()
+        }
         complete.removeAll(keepingCapacity: false)
         // Purged keys must be prefetchable again, or they'd only load once they're on screen.
         ModulaImagePrefetcher.forgetRequested()

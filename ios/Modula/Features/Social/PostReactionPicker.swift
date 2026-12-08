@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Any-emoji reactions are **local-only**: the backend mutates likes only
-/// (`ReactionBackendCapabilities.multiReactionHTTP == false`), so they are kept on this device.
+/// Any-emoji reactions: the picked emoji glyph is remembered on this device, while
+/// the semantic reaction it maps to is sent to the server
+/// (`ReactionBackendCapabilities.multiReactionHTTP == true`, PUT
+/// `/v1/posts/:id/reaction`), so the reaction itself is visible to everyone.
 @MainActor
 @Observable
 final class LocalEmojiReactionStore {
