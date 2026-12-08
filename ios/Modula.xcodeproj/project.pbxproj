@@ -138,6 +138,9 @@
 		E65FF55E8BBD46009836B8A6 /* PremiumMemberViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30AD405C7D9A41FA8A2A97D5 /* PremiumMemberViews.swift */; };
 		F9D985BB789D45D9B832DE4F /* PremiumPurchaseViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC6CE29063B242A68557B7DA /* PremiumPurchaseViews.swift */; };
 		4A0F657603DE75A0977546FE /* PremiumModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC4ED8693B1B0C39DC054732 /* PremiumModels.swift */; };
+		119D0CDAA79244769BC38DB7 /* VerificationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F45B79B30C46619A8B19A6 /* VerificationModels.swift */; };
+		09F4E176CBA64B699550E0A3 /* VerificationBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 522A8A7E3CA14452BCA6F27E /* VerificationBadgeView.swift */; };
+		14AD9D6E5E9A46C69710DDE4 /* VerificationApplicationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE635A53A02466C9F7C8CC1 /* VerificationApplicationViews.swift */; };
 		15FE0BF535EA9C5CCFAF99DF /* GubicModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 961C2CB05DCED97163C563F7 /* GubicModels.swift */; };
 		E9AC0D009EA08991BB0FA405 /* GubicRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E69982BCF7EA9655DE1CD8E /* GubicRuntime.swift */; };
 		5ED25DE0358D13C6C4883086 /* GubicSampleGame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9D4D9AF7EB2A7E578CC2C4 /* GubicSampleGame.swift */; };
@@ -589,6 +592,7 @@
 		C0561982D32F4E8FC22A4DB6 /* Round4SocialTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55B15174C0561982D32F4E8F /* Round4SocialTests.swift */; };
 		E8F5FFD2906774DEF0EA9D27 /* Round21Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26522D7E8F5FFD2906774DE /* Round21Tests.swift */; };
 		876A4A792369DBEA180D421D /* PremiumTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92DB1BA049C34A721DBEAFB7 /* PremiumTests.swift */; };
+		6ECC96543D004968824E4D21 /* VerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C21129D0F87411096F0EF8A /* VerificationTests.swift */; };
 		A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */; };
 		F10100000000000000000007 /* ProfileContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000007 /* ProfileContextActions.swift */; };
 		F10100000000000000000008 /* ProfileShareViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000008 /* ProfileShareViews.swift */; };
@@ -940,6 +944,9 @@
 		EC6CE29063B242A68557B7DA /* PremiumPurchaseViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PremiumPurchaseViews.swift; path = Features/Premium/PremiumPurchaseViews.swift; sourceTree = "<group>"; };
 		C10D00000000000000000002 /* ModulaPremium.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; name = ModulaPremium.storekit; path = Features/Premium/ModulaPremium.storekit; sourceTree = "<group>"; };
 		FC4ED8693B1B0C39DC054732 /* PremiumModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PremiumModels.swift; path = Features/Premium/PremiumModels.swift; sourceTree = "<group>"; };
+		E2F45B79B30C46619A8B19A6 /* VerificationModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VerificationModels.swift; path = Features/Verification/VerificationModels.swift; sourceTree = "<group>"; };
+		522A8A7E3CA14452BCA6F27E /* VerificationBadgeView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VerificationBadgeView.swift; path = Features/Verification/VerificationBadgeView.swift; sourceTree = "<group>"; };
+		4BE635A53A02466C9F7C8CC1 /* VerificationApplicationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VerificationApplicationViews.swift; path = Features/Verification/VerificationApplicationViews.swift; sourceTree = "<group>"; };
 		961C2CB05DCED97163C563F7 /* GubicModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GubicModels.swift; path = Features/GUBIC/GubicModels.swift; sourceTree = "<group>"; };
 		9E69982BCF7EA9655DE1CD8E /* GubicRuntime.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GubicRuntime.swift; path = Features/GUBIC/GubicRuntime.swift; sourceTree = "<group>"; };
 		0B9D4D9AF7EB2A7E578CC2C4 /* GubicSampleGame.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GubicSampleGame.swift; path = Features/GUBIC/GubicSampleGame.swift; sourceTree = "<group>"; };
@@ -1410,6 +1417,7 @@
 		55B15174C0561982D32F4E8F /* Round4SocialTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Round4SocialTests.swift; sourceTree = "<group>"; };
 		A26522D7E8F5FFD2906774DE /* Round21Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round21Tests.swift; path = Round21Tests.swift; sourceTree = "<group>"; };
 		92DB1BA049C34A721DBEAFB7 /* PremiumTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PremiumTests.swift; sourceTree = "<group>"; };
+		8C21129D0F87411096F0EF8A /* VerificationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VerificationTests.swift; sourceTree = "<group>"; };
 		A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MOL06MarketplaceTests.swift; sourceTree = "<group>"; };
 		F00100000000000000000007 /* ProfileContextActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileContextActions.swift; path = Features/Profile/ProfileContextActions.swift; sourceTree = "<group>"; };
 		F00100000000000000000008 /* ProfileShareViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileShareViews.swift; path = Features/Profile/ProfileShareViews.swift; sourceTree = "<group>"; };
@@ -1803,6 +1811,7 @@
 				55B15174C0561982D32F4E8F /* Round4SocialTests.swift */,
 				A26522D7E8F5FFD2906774DE /* Round21Tests.swift */,
 				92DB1BA049C34A721DBEAFB7 /* PremiumTests.swift */,
+				8C21129D0F87411096F0EF8A /* VerificationTests.swift */,
 				A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */,
 				834A240ED776595650758ACA /* LI02IntelligenceTests.swift */,
 				A40300000000000000000002 /* LI03AppleProviderTests.swift */,
@@ -2191,6 +2200,9 @@
 				EC6CE29063B242A68557B7DA /* PremiumPurchaseViews.swift */,
 				C10D00000000000000000002 /* ModulaPremium.storekit */,
 				FC4ED8693B1B0C39DC054732 /* PremiumModels.swift */,
+				E2F45B79B30C46619A8B19A6 /* VerificationModels.swift */,
+				522A8A7E3CA14452BCA6F27E /* VerificationBadgeView.swift */,
+				4BE635A53A02466C9F7C8CC1 /* VerificationApplicationViews.swift */,
 				961C2CB05DCED97163C563F7 /* GubicModels.swift */,
 				9E69982BCF7EA9655DE1CD8E /* GubicRuntime.swift */,
 				0B9D4D9AF7EB2A7E578CC2C4 /* GubicSampleGame.swift */,
@@ -2949,6 +2961,7 @@
 				C0561982D32F4E8FC22A4DB6 /* Round4SocialTests.swift in Sources */,
 				E8F5FFD2906774DEF0EA9D27 /* Round21Tests.swift in Sources */,
 				876A4A792369DBEA180D421D /* PremiumTests.swift in Sources */,
+				6ECC96543D004968824E4D21 /* VerificationTests.swift in Sources */,
 				A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */,
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
@@ -3230,6 +3243,9 @@
 				E65FF55E8BBD46009836B8A6 /* PremiumMemberViews.swift in Sources */,
 				F9D985BB789D45D9B832DE4F /* PremiumPurchaseViews.swift in Sources */,
 				4A0F657603DE75A0977546FE /* PremiumModels.swift in Sources */,
+				119D0CDAA79244769BC38DB7 /* VerificationModels.swift in Sources */,
+				09F4E176CBA64B699550E0A3 /* VerificationBadgeView.swift in Sources */,
+				14AD9D6E5E9A46C69710DDE4 /* VerificationApplicationViews.swift in Sources */,
 				15FE0BF535EA9C5CCFAF99DF /* GubicModels.swift in Sources */,
 				E9AC0D009EA08991BB0FA405 /* GubicRuntime.swift in Sources */,
 				5ED25DE0358D13C6C4883086 /* GubicSampleGame.swift in Sources */,

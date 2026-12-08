@@ -963,11 +963,8 @@ struct ReelOverlay: View {
                         Text(reel.author?.displayName ?? "Creator")
                             .font(.headline)
                             .lineLimit(1)
-                        if reel.author?.isVerified == true {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.caption)
-                                .foregroundStyle(.primary)
-                                .accessibilityLabel("Verified")
+                        if let author = reel.author, author.effectiveBadge.isVerified {
+                            VerificationBadgeView(badge: author.effectiveBadge, size: 12)
                         }
                     }
                     if let handle = reel.author?.handle, !handle.isEmpty {
