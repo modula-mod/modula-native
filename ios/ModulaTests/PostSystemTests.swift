@@ -20,9 +20,9 @@ final class PostSystemTests: XCTestCase {
         }
         XCTAssertEqual(RouteParser.parse("/post/post-abc"), .post("post-abc", .root))
         XCTAssertEqual(RouteParser.parse("/post/post-abc/comments"), .post("post-abc", .comments))
-        XCTAssertEqual(RouteParser.parse("/post/post-abc/likes"), .post("post-abc", .likes))
+        XCTAssertNil(RouteParser.parse("/post/post-abc/likes"))
         XCTAssertEqual(RouteParser.parse("/post/post-abc/reactions"), .post("post-abc", .reactions))
-        XCTAssertEqual(RouteParser.parse("/post/post-abc/shares"), .post("post-abc", .shares))
+        XCTAssertNil(RouteParser.parse("/post/post-abc/shares"))
         XCTAssertEqual(RouteParser.parse("/post/post-abc/edit"), .post("post-abc", .edit))
     }
 

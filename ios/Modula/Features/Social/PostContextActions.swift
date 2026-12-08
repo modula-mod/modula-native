@@ -888,8 +888,6 @@ enum PostMenuExecutor {
             let caps = app.postActions.capabilities
             if caps.reactionsList || caps.reactionsSummary {
                 app.navigation.push(.post(post.id, .reactions))
-            } else if caps.likesList {
-                app.navigation.push(.post(post.id, .likes))
             } else {
                 app.navigation.flash("Post interactions are coming soon", symbol: "chart.bar")
             }

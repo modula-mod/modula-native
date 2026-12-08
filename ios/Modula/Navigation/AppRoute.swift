@@ -151,7 +151,7 @@ enum SearchSection: String, CaseIterable, Codable, Hashable { case people, posts
 enum ActivityMode: String, CaseIterable, Codable, Hashable { case all, mentions, requests }
 enum ProfileSection: String, CaseIterable, Codable, Hashable { case overview, posts, modules, followers, following, connections, links, edit }
 enum ComposeRoute: String, CaseIterable, Codable, Hashable { case post, photo, video, link, poll, carousel, audio, movie }
-enum PostSection: String, CaseIterable, Codable, Hashable { case root, comments, likes, reactions, shares, edit }
+enum PostSection: String, CaseIterable, Codable, Hashable { case root, comments, reactions, edit }
 enum AuthRoute: String, CaseIterable, Codable, Hashable { case root, login, register, verify, forgotPassword = "forgot-password", resetPassword = "reset-password", welcome }
 enum ModuleDetailSection: String, CaseIterable, Codable, Hashable {
     case overview, whatsNew = "whats-new", permissions, privacy, information, screenshots

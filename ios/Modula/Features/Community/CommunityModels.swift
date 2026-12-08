@@ -157,13 +157,12 @@ enum CommunityHubScope: String, CaseIterable, Hashable, Identifiable, Sendable {
 }
 
 enum CommunityBuildersTab: String, CaseIterable, Hashable, Identifiable, Sendable {
-    case feed, projects, events, members, about
+    case feed, events, members, about
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var symbol: String {
         switch self {
         case .feed: "house"
-        case .projects: "cube.box"
         case .events: "calendar"
         case .members: "person.2"
         case .about: "info.circle"

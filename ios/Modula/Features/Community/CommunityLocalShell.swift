@@ -122,7 +122,6 @@ struct CommunityLocalHubView: View {
             section("Creators", message: "No creator directory yet.")
         case .builders:
             buildersLink
-            section("Projects", message: "Builder projects aren’t a catalogue yet.")
         case .events:
             eventLink
             section("Events", message: CommunityLocalCopy.eventFootnote)
@@ -353,12 +352,6 @@ struct CommunityLocalBuildersView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            }
-        case .projects:
-            CommunityLocalPanel {
-                Text("Projects aren’t listed yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
         case .events:
             Button {

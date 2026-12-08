@@ -31,8 +31,6 @@ struct PostDetailView: View {
             switch section {
             case .comments:
                 commentsDestination
-            case .likes, .shares:
-                PostPeopleListView(postID: postID, section: section)
             case .reactions:
                 // Bug fix: the summary was never passed, so the breakdown never showed.
                 ReactionPeopleView(postID: postID, summary: app.postActions.cachedPost(id: postID)?.engagement.reactionSummary)
@@ -211,8 +209,9 @@ struct PostDetailView: View {
         // Only the reactions breakdown is a real destination: the server returns
         // reaction counts by type (`reactionsSummary`), but no likes or shares
         // people list (`likesList` / `sharesList` are false), so a "See who liked
-        // this" / "See who reposted this" link landed on the placeholder
-        // PostPeopleListView. Mirrors the gating in PostMenuExecutor /
+        // this" / "See who reposted this" link has no destination at all
+        // (F-D3: the placeholder people-list screen was removed, along with
+        // the .likes / .shares sections). Mirrors the gating in PostMenuExecutor /
         // ImmersivePostCard.openReactors.
         if reactions > 0 {
             Button {
@@ -550,60 +549,6 @@ struct PostEditView: View {
                 .padding()
                 .disabled(!canSave)
                 .accessibilityIdentifier("post.edit.save")
-        }
-    }
-}
-
-struct PostPeopleListView: View {
-    let postID: String
-    let section: PostSection
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: symbol)
-        } description: {
-            Text(message)
-        }
-        .modulaSoftScrollEdge()
-        .navigationTitle(title)
-        .accessibilityIdentifier("post.people.\(section.rawValue)")
-    }
-
-    private var title: String {
-        switch section {
-        case .likes: "Likes"
-        case .reactions: "Reactions"
-        case .shares: "Shares"
-        default: "People"
-        }
-    }
-
-    private var symbol: String {
-        switch section {
-        case .likes: "heart"
-        case .reactions: "face.smiling"
-        case .shares: "arrow.2.squarepath"
-        default: "person.2"
-        }
-    }
-
-    private var message: String {
-        switch section {
-        case .likes:
-            return app.postActions.capabilities.likesList
-                ? "People who liked this post."
-                : "Who liked this isn’t available yet."
-        case .reactions:
-            return (app.postActions.capabilities.reactionsList || app.postActions.capabilities.reactionsSummary)
-                ? "People grouped by reaction."
-                : "A breakdown of reactions isn’t available yet."
-        case .shares:
-            return app.postActions.capabilities.sharesList
-                ? "People who shared this post."
-                : "Only a share count is available — identities aren't provided."
-        default:
-            return "Unavailable."
         }
     }
 }
