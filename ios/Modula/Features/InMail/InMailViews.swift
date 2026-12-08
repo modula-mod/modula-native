@@ -28,6 +28,12 @@ struct InMailInboxView: View {
     let lockedFilter: InMailListFilter?
     let showsFolderPicker: Bool
     let showsNavigationTitle: Bool
+    /// Hub pages only: draw the shared header action group (people, +,
+    /// overflow) in the trailing toolbar, like every other hub page.
+    /// Standalone folder routes keep the plain bar.
+    let showsHeaderActions: Bool
+    /// The Communications hub this list lives in (nil outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
 
     @State private var activeFilter: InMailListFilter
     @State private var moveRequest: InMailMoveRequest?
@@ -38,26 +44,39 @@ struct InMailInboxView: View {
     init(
         lockedFilter: InMailListFilter? = nil,
         showsFolderPicker: Bool = true,
-        showsNavigationTitle: Bool = true
+        showsNavigationTitle: Bool = true,
+        showsHeaderActions: Bool = false
     ) {
         self.lockedFilter = lockedFilter
         self.showsFolderPicker = showsFolderPicker
         self.showsNavigationTitle = showsNavigationTitle
+        self.showsHeaderActions = showsHeaderActions
         _activeFilter = State(initialValue: lockedFilter ?? InMailListFilter())
     }
 
     var body: some View {
         titledContent
+            .toolbar {
+                if showsHeaderActions, let hub {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        CommunicationHeaderActions(dockState: hub)
+                    }
+                }
+            }
+            // "Search correspondence" (header overflow / create menu) lands
+            // here: go to the inbox and focus its search field.
+            .onChange(of: hub?.focusMailSearch ?? false) { _, focus in
+                if focus {
+                    hub?.focusMailSearch = false
+                    searchFocused = true
+                }
+            }
             .task {
                 await app.inMail.loadFoldersIfNeeded()
                 await app.inMail.applyFilter(activeFilter)
             }
             .onChange(of: activeFilter) { _, filter in
                 Task { await app.inMail.applyFilter(filter) }
-            }
-            .modulaRefreshable {
-                await app.inMail.loadFoldersIfNeeded()
-                await app.inMail.refresh()
             }
             .accessibilityIdentifier("inmail.inbox")
             .accessibilityValue(RouteSerializer.serialize(.messages(.inMail(.inbox))))
@@ -91,9 +110,8 @@ struct InMailInboxView: View {
     private var listContent: some View {
         VStack(spacing: 0) {
             search
-            if showsFolderPicker {
-                folderBar
-            }
+            folderBar
+            triageChips
             if showCategoryTabs, activeFilter.folder.isInbox, !app.inMail.foldersDisabled {
                 categoryTabs
             }
@@ -135,40 +153,75 @@ struct InMailInboxView: View {
     }
 
     private var folderBar: some View {
-        HStack(spacing: 8) {
-            Menu {
-                folderMenuItems
-            } label: {
-                // The shared chip fill (ModulaChipFill): glass capsule, the
-                // same language as the Important/Unread chips beside it and
-                // the segmented category row below — no bespoke pill tint.
+        Group {
+            if showsFolderPicker {
+                Menu {
+                    folderMenuItems
+                } label: {
+                    // The shared chip fill (ModulaChipFill): glass capsule, the
+                    // same language as the triage chips below it and the segmented
+                    // category row — no bespoke pill tint.
+                    Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .modifier(ModulaChipFill(selected: false, interactive: true))
+                }
+                .disabled(app.inMail.foldersDisabled)
+                .accessibilityIdentifier("inmail.folder.menu")
+            } else {
+                // Locked view (Sent, Important): the folder is fixed, so the
+                // pill is a non-interactive label in the same chip language
+                // instead of being omitted entirely.
                 Label(activeFilter.folder.title(folders: app.inMail.folders), systemImage: "folder")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .modifier(ModulaChipFill(selected: false, interactive: true))
-            }
-            .disabled(app.inMail.foldersDisabled)
-            .accessibilityIdentifier("inmail.folder.menu")
-            Spacer()
-            if activeFilter.importantOnly || activeFilter.unreadOnly {
-                filterChip(title: "Important", symbol: "star.fill", active: activeFilter.importantOnly) {
-                    activeFilter.importantOnly.toggle()
-                }
-                filterChip(title: "Unread", symbol: "envelope.badge", active: activeFilter.unreadOnly) {
-                    activeFilter.unreadOnly.toggle()
-                }
-            } else {
-                filterChip(title: "Important", symbol: "star", active: false) {
-                    activeFilter.importantOnly = true
-                }
-                filterChip(title: "Unread", symbol: "envelope", active: false) {
-                    activeFilter.unreadOnly = true
-                }
+                    .modifier(ModulaChipFill(selected: false, interactive: false))
+                    .accessibilityIdentifier("inmail.folder.label")
             }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xxs)
+    }
+
+    /// Triage chips (All / Unread / Groups + Important) under the folder
+    /// menu. The triage is single-select — All / Unread / Groups — while
+    /// Important is an independent flag that combines with any triage.
+    /// Unread is the server `?unread=` filter; Groups is local-only (no
+    /// server param). The row is a fixed HStack at the page inset — the four
+    /// caption-size chips fit a phone width, so it never drifts sideways.
+    private var triageChips: some View {
+        HStack(spacing: 8) {
+            filterChip(title: "All", symbol: "tray.2", active: triage == .all) {
+                activeFilter.unreadOnly = false
+                activeFilter.groupsOnly = false
+            }
+            filterChip(title: "Unread", symbol: "envelope.badge", active: triage == .unread) {
+                activeFilter.unreadOnly = true
+                activeFilter.groupsOnly = false
+            }
+            filterChip(title: "Groups", symbol: "person.2", active: triage == .groups) {
+                activeFilter.unreadOnly = false
+                activeFilter.groupsOnly = true
+            }
+            filterChip(title: "Important", symbol: activeFilter.importantOnly ? "star.fill" : "star", active: activeFilter.importantOnly) {
+                activeFilter.importantOnly.toggle()
+            }
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.bottom, ModulaSpacing.xxs)
+    }
+
+    /// The triage selection derived from the active filter: unread and
+    /// groups are mutually exclusive; neither set means All — unless the
+    /// Important flag is on, in which case no triage chip is selected and
+    /// only the Important chip lights.
+    private var triage: InMailTriage {
+        if activeFilter.unreadOnly { return .unread }
+        if activeFilter.groupsOnly { return .groups }
+        if activeFilter.importantOnly { return .none }
+        return .all
     }
 
     @ViewBuilder
@@ -223,9 +276,10 @@ struct InMailInboxView: View {
         .accessibilityIdentifier("inmail.filter.\(title.lowercased())")
     }
 
-    /// Category filter as the shared segmented control in scrolling mode
-    /// (D4): the same control Drafts uses for its 5-segment filter. The
-    /// control applies its own `modulaHorizontalRail` internally, so the
+    /// Category filter as the shared segmented control in its fixed mode:
+    /// five segments is exactly the control's fixed maximum, so it renders
+    /// as a pinned row instead of a scrolling rail that drifted sideways.
+    /// The control applies its own `modulaHorizontalRail` internally, so the
     /// rail fix A1 needed on the bespoke pills is not repeated here.
     /// `activeFilter.category` is nil outside the inbox (where this row is
     /// hidden); the binding reads nil as `.primary`, the filter default.
@@ -236,7 +290,6 @@ struct InMailInboxView: View {
                 get: { activeFilter.category ?? .primary },
                 set: { activeFilter.category = $0 }
             ),
-            forceScroll: true,
             accessibilityLabel: "Mail categories",
             identifier: { "inmail.category.\($0.rawValue)" }
         )
@@ -253,7 +306,6 @@ struct InMailInboxView: View {
     }
 
     /// A7: arm the hero morph so the thread zooms out of its row, then push.
-    /// The swipe "Open" action arms the same way, so both entries morph.
     private func openThread(_ thread: InMailThread) {
         ModulaHeroMorph.arm(
             ModulaHeroMorph.sourceID(scope: heroScope, kind: "inmail.thread", key: thread.id),
@@ -261,6 +313,73 @@ struct InMailInboxView: View {
         )
         app.navigation.push(.messages(.inMail(.thread(thread.id))))
         HapticEngine.shared.play(.navigation)
+    }
+
+    /// One inbox row: tap opens the thread (with the hero morph). The
+    /// trailing swipe is the triage set — Archive (Unarchive inside the
+    /// archive folder) / Mark read (or Mark unread) / Move — and the
+    /// leading swipe is Important / Pin. The old trailing "Open" action is
+    /// gone: tapping the row opens, so it was pure redundancy taking a slot
+    /// triage needs.
+    private func inboxRow(_ thread: InMailThread, pinned: Bool, isLast: Bool) -> some View {
+        Button {
+            openThread(thread)
+        } label: {
+            InMailRow(thread: thread, density: listDensity, pinned: pinned)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(pinned ? Color.accentColor.opacity(0.06) : Color.clear)
+        // A10: row entrance for list changes (filter, search,
+        // load-more) — driven by the animation on the List below.
+        .transition(.opacity.combined(with: .move(edge: .top)))
+        .modulaHeroSource("inmail.thread", key: thread.id)
+        .onAppear {
+            if isLast {
+                Task { await app.inMail.loadMore() }
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if activeFilter.folder == .system(.archive) {
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    Task { await app.inMail.moveThread(thread.id, to: .system(.inbox), category: .primary) }
+                } label: { Label("Unarchive", systemImage: "tray") }
+                .tint(.accentColor)
+            } else {
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    Task { await app.inMail.moveThread(thread.id, to: .system(.archive)) }
+                } label: { Label("Archive", systemImage: "archivebox") }
+                .tint(.accentColor)
+            }
+            Button {
+                HapticEngine.shared.play(.selection)
+                Task {
+                    if thread.unread {
+                        await app.inMail.markRead(thread.id)
+                    } else {
+                        await app.inMail.markUnread(thread.id)
+                    }
+                }
+            } label: { Label(thread.unread ? "Mark read" : "Mark unread", systemImage: thread.unread ? "envelope.open" : "envelope.badge") }
+            .tint(Color(uiColor: .darkGray))
+            Button {
+                HapticEngine.shared.play(.selection)
+                moveRequest = InMailMoveRequest(threadID: thread.id)
+            } label: { Label("Move", systemImage: "folder") }
+            .tint(Color(uiColor: .systemGray))
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                HapticEngine.shared.play(.selection)
+                Task { await app.inMail.setImportant(thread.id, important: !thread.important) }
+            } label: { Label(thread.important ? "Unmark" : "Important", systemImage: thread.important ? "star.slash" : "star") }
+            .tint(Color(uiColor: .darkGray))
+            Button {
+                app.inMail.togglePin(thread.id)
+            } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
+            .tint(.accentColor)
+        }
     }
 
     @ViewBuilder
@@ -274,52 +393,46 @@ struct InMailInboxView: View {
         case _ where items.isEmpty:
             MessagesFriendlyEmpty(scope: .inMail, title: emptyCopy?.title, message: emptyCopy?.message)
         default:
-            List(items) { thread in
-                Button {
-                    openThread(thread)
-                } label: {
-                    InMailRow(thread: thread, density: listDensity)
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                // A10: row entrance for list changes (filter, search,
-                // load-more) — driven by the animation on the List below.
-                .transition(.opacity.combined(with: .move(edge: .top)))
-                .modulaHeroSource("inmail.thread", key: thread.id)
-                .onAppear {
-                    if thread.id == items.last?.id {
-                        Task { await app.inMail.loadMore() }
+            // Pinned threads lead in their own section (tinted rows, pin
+            // header) and never reorder into the rest of the list; the
+            // rest follows below, still newest-first. Both halves come
+            // from the same filtered list, so search and triage apply to
+            // pins too — a pinned thread that does not match the filter
+            // simply does not show.
+            let pinned = items.filter { app.inMail.isPinned($0.id) }
+            let rest = items.filter { !app.inMail.isPinned($0.id) }
+            List {
+                if !pinned.isEmpty {
+                    Section {
+                        ForEach(pinned) { thread in
+                            inboxRow(thread, pinned: true, isLast: thread.id == items.last?.id)
+                        }
+                    } header: {
+                        Label("Pinned", systemImage: "pin.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button {
-                        openThread(thread)
-                    } label: { Label("Open", systemImage: "envelope.open") }
-                    .tint(.primary)
-                    Button {
-                        HapticEngine.shared.play(.selection)
-                        moveRequest = InMailMoveRequest(threadID: thread.id)
-                    } label: { Label("Move", systemImage: "folder") }
-                    .tint(Color(uiColor: .systemGray))
-                }
-                .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    Button {
-                        HapticEngine.shared.play(.selection)
-                        Task { await app.inMail.setImportant(thread.id, important: !thread.important) }
-                    } label: { Label(thread.important ? "Unmark" : "Important", systemImage: thread.important ? "star.slash" : "star") }
-                    .tint(Color(uiColor: .darkGray))
+                ForEach(rest) { thread in
+                    inboxRow(thread, pinned: false, isLast: thread.id == items.last?.id)
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modulaSoftScrollEdge()
-            // A10: rows fade under the filter chrome on the shared
-            // progressive edge blur, not a new effect.
-            .modulaEdgeBlur(.top, height: ModulaEdgeBlur.restingFade)
+            // Pull-to-refresh lives on the List itself (not the outer
+            // VStack), so the system spinner renders in the refresh area
+            // above the list. The top edge blur overlay is dropped here:
+            // it sat over the spinner region and faded it out.
+            .modulaRefreshable {
+                await app.inMail.loadFoldersIfNeeded()
+                await app.inMail.refresh()
+            }
             // A10: rows morph when the list changes (filter, search,
             // load-more) instead of swapping instantly. Animating on ids
-            // only: read-state flips keep the same ids and stay still.
-            .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.25), value: items.map(\.id))
+            // plus the pinned set: read-state flips keep the same value
+            // and stay still, while pinning moves the row between sections.
+            .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy(duration: 0.25), value: items.map(\.id) + Array(app.inMail.pinnedThreadIDs).sorted())
             .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
         }
         if let error = app.inMail.folderActionError {
@@ -337,12 +450,24 @@ private struct InMailMoveRequest: Identifiable {
     var id: InMailThreadID { threadID }
 }
 
+/// The inbox triage selection: All / Unread / Groups. Unread and Groups
+/// are mutually exclusive; neither set means All. Important is a separate
+/// flag that combines with any triage; on its own it selects no triage
+/// chip, so "All" and "Important" are never lit together.
+private enum InMailTriage {
+    case all, unread, groups, none
+}
+
 struct InMailRow: View {
     let thread: InMailThread
     /// A14: row density — comfortable is the A1 3-line row; compact
     /// tightens the padding, drops the preview to one line and shrinks the
     /// avatar. Defaults to comfortable so existing call sites are unchanged.
     var density: InMailListDensity = .comfortable
+    /// True when the thread is pinned: a pin mark by the sender name, and
+    /// the row sits in the pinned section (the list tints it). Defaults to
+    /// false so existing call sites are unchanged.
+    var pinned: Bool = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -351,6 +476,12 @@ struct InMailRow: View {
                 HStack {
                     if thread.unread {
                         ModulaUnreadIndicator(count: 1, tone: .accent, maximum: 9).accessibilityHidden(true)
+                    }
+                    if pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityLabel("Pinned")
                     }
                     if thread.important {
                         Image(systemName: "star.fill")
@@ -393,6 +524,7 @@ struct InMailRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([
             thread.unread ? "Unread" : "Read",
+            pinned ? "Pinned" : nil,
             thread.important ? "Important" : nil,
             thread.hasAttachments ? "Has attachments" : nil,
             thread.displaySenderName,
@@ -556,7 +688,26 @@ struct InMailThreadView: View {
                     } label: {
                         Label("Move to…", systemImage: "folder")
                     }
+                    // Only moving needs folders; Pin / Mark read / Mark
+                    // Important below must stay live when folders are off.
+                    .disabled(app.inMail.foldersDisabled)
                     if let thread {
+                        Button {
+                            app.inMail.togglePin(threadID)
+                        } label: {
+                            Label(app.inMail.isPinned(threadID) ? "Unpin" : "Pin", systemImage: app.inMail.isPinned(threadID) ? "pin.slash" : "pin")
+                        }
+                        Button {
+                            Task {
+                                if thread.unread {
+                                    await app.inMail.markRead(threadID)
+                                } else {
+                                    await app.inMail.markUnread(threadID)
+                                }
+                            }
+                        } label: {
+                            Label(thread.unread ? "Mark read" : "Mark unread", systemImage: thread.unread ? "envelope.open" : "envelope.badge")
+                        }
                         Button {
                             Task { await app.inMail.setImportant(threadID, important: !thread.important) }
                         } label: {
@@ -566,7 +717,6 @@ struct InMailThreadView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .disabled(app.inMail.foldersDisabled)
                 .accessibilityIdentifier("inmail.thread.actions")
             }
         }

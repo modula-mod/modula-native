@@ -1,0 +1,695 @@
+import LiveKit
+import SwiftUI
+
+// MARK: - P1 LIVE broadcaster (host)
+//
+// Setup -> live -> summary. The setup preview still uses the local
+// AVFoundation camera (LiveCameraModel); once live, the picture is the
+// host's own LiveKit publish (LiveRoomEngine.localVideoTrack), so what the
+// host sees is what viewers see.
+//
+// Eligibility is enforced server-side (18+, 1,000 followers, one live per
+// host, rate limits — DESIGN.md §3). The client captures the self-declared
+// birthdate once, checks 18+ locally before calling the API, and maps the
+// server's rejection codes onto plain copy (LiveError).
+
+struct LiveBroadcasterView: View {
+    let client: GreenfieldClient
+    var onDone: () -> Void
+
+    @State private var phase: Phase = .setup
+    @State private var title = ""
+    @State private var chatMode: LiveChatMode = .open
+    @State private var engine = LiveRoomEngine()
+    @State private var repository: LiveRepository
+    @State private var stream: LiveStream?
+    @State private var errorMessage: String?
+    @State private var isStarting = false
+    @State private var birthdate = Calendar.current.date(byAdding: .year, value: -25, to: Date()) ?? Date()
+    @State private var birthdateConfirmed: Bool = UserDefaults.standard.bool(forKey: LiveBirthdateDefaults.confirmedKey)
+    @State private var stats = LiveSessionStats()
+
+    enum Phase { case setup, live, summary }
+
+    init(client: GreenfieldClient, onDone: @escaping () -> Void) {
+        self.client = client
+        self.onDone = onDone
+        _repository = State(initialValue: LiveRepository(client: client))
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            switch phase {
+            case .setup:
+                LiveBroadcasterSetupView(
+                    title: $title,
+                    chatMode: $chatMode,
+                    birthdate: $birthdate,
+                    birthdateConfirmed: $birthdateConfirmed,
+                    errorMessage: errorMessage,
+                    isStarting: isStarting,
+                    onCancel: onDone,
+                    onStart: startLive
+                )
+            case .live:
+                if let stream {
+                    LiveBroadcasterRoomView(
+                        stream: stream,
+                        engine: engine,
+                        repository: repository,
+                        chatMode: chatMode,
+                        stats: $stats,
+                        onEnd: endLive
+                    )
+                }
+            case .summary:
+                LiveSummaryView(title: title, stats: stats, onDone: onDone)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func startLive() async {
+        guard !isStarting else { return }
+        isStarting = true
+        errorMessage = nil
+        defer { isStarting = false }
+        var created: LiveStream?
+        do {
+            // 18+ is checked locally first so a too-young host gets the
+            // answer without a round-trip; the server still enforces it.
+            let confirmedBirthdate: Date?
+            if birthdateConfirmed, let stored = LiveBirthdateDefaults.storedDate() {
+                confirmedBirthdate = stored
+            } else {
+                guard LiveBirthdateDefaults.isAdult(birthdate) else {
+                    errorMessage = "You must be 18 or over to go live."
+                    return
+                }
+                LiveBirthdateDefaults.store(birthdate)
+                birthdateConfirmed = true
+                confirmedBirthdate = birthdate
+            }
+            created = try await repository.createStream(
+                title: title.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            guard let created else { return }
+            // Create ignores chatMode (server always starts 'open'), so the
+            // setup picker's choice is applied here with PATCH before going
+            // live — otherwise "Comments off" would leave the server open.
+            if chatMode != .open {
+                _ = try await repository.updateStream(id: created.id, chatMode: chatMode)
+            }
+            // Go live BEFORE publishing: the self-declared birthdate is
+            // declared at first go-live (server requires `birthdate` in the
+            // go-live body when no declaration is on file, DESIGN.md D3),
+            // and go-live also enforces the follower threshold and rate
+            // limits. Validating first means a rejection cancels the stream
+            // before the host has published anything to LiveKit.
+            let live = try await repository.goLive(id: created.id, birthdate: confirmedBirthdate)
+            let token = try await repository.token(id: created.id, role: "publisher")
+            try await engine.connect(url: token.url, token: token.token, publish: true)
+            stream = live
+            stats.startedAt = Date()
+            withAnimation { phase = .live }
+        } catch {
+            // A failed start must not leave a half-connected room or an
+            // orphaned scheduled stream behind.
+            await engine.disconnect()
+            if let created { try? await repository.cancelStream(id: created.id) }
+            errorMessage = (error as? LiveError)?.userFacingMessage
+                ?? (error as? LocalizedError)?.errorDescription
+                ?? "Couldn't start your live. Try again."
+        }
+    }
+
+    private func endLive() async {
+        guard let stream else { return }
+        do {
+            let ended = try await repository.endStream(id: stream.id)
+            self.stream = ended
+        } catch {
+            // Ending still proceeds locally: the stream is over for this
+            // device even if the end call failed; the server ends over-long
+            // streams itself (4h cap, DESIGN.md §5).
+        }
+        stats.duration = Date().timeIntervalSince(stats.startedAt ?? Date())
+        await engine.disconnect()
+        withAnimation { phase = .summary }
+    }
+}
+
+enum LiveBirthdateDefaults {
+    static let confirmedKey = "live.birthdateConfirmed"
+    static let dateKey = "live.birthdate"
+
+    /// 18th birthday must be today or earlier.
+    static func isAdult(_ date: Date) -> Bool {
+        guard let eighteenth = Calendar.current.date(byAdding: .year, value: -18, to: Date()) else { return false }
+        return date <= eighteenth
+    }
+
+    static func storedDate() -> Date? {
+        guard let raw = UserDefaults.standard.string(forKey: dateKey) else { return nil }
+        return LivePayloadDecoder.date(from: .string(raw))
+    }
+
+    static func store(_ date: Date) {
+        UserDefaults.standard.set(LivePayloadDecoder.birthdateString(from: date), forKey: dateKey)
+        UserDefaults.standard.set(true, forKey: confirmedKey)
+    }
+}
+
+// MARK: - Setup
+
+private struct LiveBroadcasterSetupView: View {
+    @Binding var title: String
+    @Binding var chatMode: LiveChatMode
+    @Binding var birthdate: Date
+    @Binding var birthdateConfirmed: Bool
+    var errorMessage: String?
+    var isStarting: Bool
+    var onCancel: () -> Void
+    var onStart: () async -> Void
+
+    @State private var camera = LiveCameraModel()
+    @State private var countdown: Int?
+    @State private var look: LiveLook = .natural
+    @State private var beauty = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            LiveCameraPreview(session: camera.session)
+                .ignoresSafeArea()
+                .overlay {
+                    ZStack {
+                        if let tint = look.tint { tint.blendMode(.softLight) }
+                        if beauty { Color.white.opacity(0.18).blendMode(.softLight) }
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: look)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: beauty)
+                }
+                .overlay { if !camera.authorized { cameraDenied } }
+            LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea().allowsHitTesting(false)
+
+            VStack(spacing: ModulaSpacing.md) {
+                HStack {
+                    ModulaCloseButton(foreground: .white, action: onCancel)
+                    Spacer()
+                    Text("LIVE")
+                        .font(.caption.weight(.heavy))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
+                        .background(Color.red, in: RoundedRectangle(cornerRadius: 5))
+                    Spacer()
+                    ModulaGlassIconButton(title: "Flip camera", systemImage: "arrow.triangle.2.circlepath.camera", foreground: .white) {
+                        camera.flip()
+                        HapticEngine.shared.play(.selection)
+                    }
+                    .accessibilityIdentifier("live.setup.flip")
+                }
+                .padding(.horizontal, 14)
+
+                Spacer()
+
+                if !birthdateConfirmed {
+                    birthdateCard
+                }
+
+                setupControls
+
+                TextField("Add a title…", text: $title)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, ModulaLayout.contentInset).padding(.vertical, ModulaSpacing.sm)
+                    .modulaGlass(in: Capsule(), interactive: false)
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    .accessibilityIdentifier("live.setup.title")
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, ModulaSpacing.lg)
+                        .accessibilityIdentifier("live.setup.error")
+                }
+
+                Button {
+                    startCountdown()
+                } label: {
+                    if isStarting {
+                        ProgressView().tint(.white)
+                    } else {
+                        Label("Go Live", systemImage: "dot.radiowaves.left.and.right")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .frame(height: 54)
+                .modulaGlass(in: Capsule(), tint: .red, prominent: true, specular: true)
+                .buttonStyle(.plain)
+                .disabled(countdown != nil || isStarting)
+                .accessibilityIdentifier("live.setup.go")
+                Text("Everyone can watch. Lives last up to 4 hours.")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .padding(.bottom, ModulaSpacing.sm)
+            }
+
+            if let countdown {
+                Text("\(countdown)")
+                    .font(.system(size: 120, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText(countsDown: true))
+                    .transition(.scale.combined(with: .opacity))
+                    .accessibilityLabel("Going live in \(countdown)")
+            }
+        }
+        .task { await camera.start() }
+        .onDisappear { camera.stop() }
+    }
+
+    private var birthdateCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("You must be 18 or over to go live.")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+            Text("Your date of birth is only used to check your age. It is stored with your account.")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.75))
+            DatePicker("Date of birth", selection: $birthdate, displayedComponents: .date)
+                .datePickerStyle(.compact)
+                .colorScheme(.dark)
+                .tint(.white)
+        }
+        .padding(ModulaSpacing.md)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
+        .padding(.horizontal, ModulaSpacing.lg)
+        .accessibilityIdentifier("live.setup.birthdate")
+    }
+
+    private var setupControls: some View {
+        ModulaGlassGroup(spacing: 8) {
+            HStack(spacing: ModulaSpacing.xs) {
+                Menu {
+                    Picker("Look", selection: $look) {
+                        ForEach(LiveLook.allCases) { Text($0.title).tag($0) }
+                    }
+                } label: {
+                    controlChip(look == .natural ? "Filter" : look.title, symbol: "camera.filters", on: look != .natural)
+                }
+                Button {
+                    beauty.toggle(); HapticEngine.shared.play(.selection)
+                } label: {
+                    controlChip("Beauty", symbol: "sparkles", on: beauty)
+                }
+                .buttonStyle(.plain)
+                Menu {
+                    Picker("Comments", selection: $chatMode) {
+                        ForEach([LiveChatMode.open, .slow, .off], id: \.self) { Text($0.title).tag($0) }
+                    }
+                } label: {
+                    controlChip(chatMode == .open ? "Comments" : chatMode.title, symbol: "bubble.left", on: chatMode != .open)
+                }
+                Text("Everyone")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.horizontal, 10)
+                    .frame(height: 34)
+                    .modulaGlass(in: Capsule(), interactive: false)
+                    .accessibilityLabel("Everyone can watch this live")
+            }
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private func controlChip(_ title: String, symbol: String, on: Bool) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.caption.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .modulaGlass(in: Capsule(), interactive: true, tint: on ? .white.opacity(0.25) : nil)
+            .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private var cameraDenied: some View {
+        ContentUnavailableView("Camera unavailable", systemImage: "video.slash", description: Text("Allow camera access in Settings to go live."))
+    }
+
+    private func startCountdown() {
+        HapticEngine.shared.play(.confirmation)
+        Task { @MainActor in
+            for n in stride(from: 3, through: 1, by: -1) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7)) { countdown = n }
+                HapticEngine.shared.play(.lightImpact)
+                try? await Task.sleep(for: .seconds(1))
+            }
+            countdown = nil
+            HapticEngine.shared.play(.success)
+            await onStart()
+        }
+    }
+}
+
+// MARK: - Live room (host)
+
+private struct LiveBroadcasterRoomView: View {
+    let stream: LiveStream
+    let engine: LiveRoomEngine
+    let repository: LiveRepository
+    let chatMode: LiveChatMode
+    @Binding var stats: LiveSessionStats
+    var onEnd: () async -> Void
+
+    @State private var comments: [LiveChatMessage] = []
+    @State private var hearts: [FloatingHeart] = []
+    @State private var draft = ""
+    @State private var viewerCount: Int?
+    @State private var peakViewers = 0
+    @State private var confirmEnd = false
+    @State private var modTarget: LiveChatMessage?
+    @State private var modError: String?
+    @State private var elapsed: TimeInterval = 0
+    @State private var endedRemotely = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if let track = engine.localVideoTrack {
+                SwiftUIVideoView(track)
+                    .ignoresSafeArea()
+            } else {
+                Color.black.ignoresSafeArea()
+            }
+            LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea().allowsHitTesting(false)
+
+            VStack(spacing: 0) {
+                topBar
+                if let modError {
+                    Text(modError)
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.red.opacity(0.7), in: Capsule())
+                }
+                Spacer()
+                HStack(alignment: .bottom) {
+                    commentsList
+                    Spacer(minLength: 12)
+                    sideActions
+                }
+                .padding(.horizontal, ModulaSpacing.sm)
+                inputBar
+            }
+
+            ForEach(hearts) { heart in
+                FloatingHeartView(heart: heart, reduceMotion: reduceMotion)
+            }
+            .allowsHitTesting(false)
+        }
+        .task { await pollLoop() }
+        .task { await clockLoop() }
+        .task { await viewerLoop() }
+        .onDisappear { stats.peakViewers = peakViewers }
+        .confirmationDialog("End your live?", isPresented: $confirmEnd, titleVisibility: .visible) {
+            Button("End Live", role: .destructive) { Task { await onEnd() } }
+        }
+        .alert("This live ended", isPresented: $endedRemotely) {
+            Button("OK") { Task { await onEnd() } }
+        } message: {
+            Text("The live ended — it may have reached the 4 hour limit.")
+        }
+        .sheet(item: $modTarget) { message in
+            LiveModerationSheet(
+                message: message,
+                onDelete: { await deleteMessage(message) },
+                onMute: { await muteViewer(message) },
+                onBan: { await banViewer(message) }
+            )
+        }
+        .statusBarHidden(true)
+        .accessibilityIdentifier("live.room.host")
+    }
+
+    private var topBar: some View {
+        HStack(spacing: ModulaSpacing.xs) {
+            Text("LIVE")
+                .font(.caption.weight(.heavy))
+                .foregroundStyle(.white)
+                .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, ModulaSpacing.xxs)
+                .background(Color.red, in: RoundedRectangle(cornerRadius: 5))
+            Label(viewerLabel, systemImage: "eye.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.2))
+                .accessibilityLabel("Viewer count, approximate: \(viewerLabel)")
+            Text(elapsedText)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.2))
+                .accessibilityLabel("Live for \(elapsedText)")
+            Spacer()
+            Text(stream.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+            ModulaCloseButton(title: "End live", foreground: .white, identifier: "live.end") {
+                confirmEnd = true
+            }
+        }
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.top, ModulaSpacing.xs)
+    }
+
+    private var viewerLabel: String {
+        guard let viewerCount else { return "— watching" }
+        return "\(viewerCount) watching"
+    }
+
+    private var elapsedText: String {
+        Duration.seconds(elapsed).formatted(.time(pattern: .hourMinuteSecond))
+    }
+
+    private var commentsList: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(comments.filter { !$0.isDeleted }) { comment in
+                        Button { modTarget = comment } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(comment.authorHandle.isEmpty ? "viewer" : comment.authorHandle)
+                                    .font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.8))
+                                Text(comment.body).font(.subheadline).foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .id(comment.id)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+            }
+            .frame(maxWidth: 280, maxHeight: 260)
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)], startPoint: .top, endPoint: .bottom))
+            .onChange(of: comments.count) { _, _ in
+                if let last = comments.filter({ !$0.isDeleted }).last {
+                    withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+                }
+            }
+        }
+        .accessibilityLabel("Live comments. Long-press a comment to moderate it.")
+    }
+
+    private var sideActions: some View {
+        VStack(spacing: 14) {
+            ModulaGlassIconButton(title: "Send heart", systemImage: "heart.fill", foreground: .pink) {
+                sendHeart()
+            }
+            .accessibilityIdentifier("live.heart")
+            ModulaGlassIconButton(
+                title: engine.isMicrophoneEnabled ? "Mute microphone" : "Unmute microphone",
+                systemImage: engine.isMicrophoneEnabled ? "mic.fill" : "mic.slash.fill",
+                foreground: .white
+            ) {
+                Task { try? await engine.setMicrophoneEnabled(!engine.isMicrophoneEnabled) }
+            }
+            ModulaGlassIconButton(
+                title: engine.isCameraEnabled ? "Turn camera off" : "Turn camera on",
+                systemImage: engine.isCameraEnabled ? "video.fill" : "video.slash.fill",
+                foreground: .white
+            ) {
+                Task { try? await engine.setCameraEnabled(!engine.isCameraEnabled) }
+            }
+            ModulaGlassIconButton(title: "Flip camera", systemImage: "arrow.triangle.2.circlepath.camera", foreground: .white) {
+                Task { await engine.flipCamera() }
+            }
+        }
+        .padding(.bottom, ModulaSpacing.xs)
+    }
+
+    private var inputBar: some View {
+        HStack(spacing: ModulaSpacing.xs) {
+            TextField("Add a comment…", text: $draft)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 42)
+                .modulaGlass(in: Capsule(), interactive: false)
+                .submitLabel(.send)
+                .onSubmit(sendComment)
+                .disabled(chatMode == .off)
+                .accessibilityIdentifier("live.comment.input")
+        }
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.bottom, 10)
+        .padding(.top, ModulaSpacing.xs)
+    }
+
+    private func sendComment() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        stats.comments += 1
+        Task {
+            do {
+                let message = try await repository.sendChat(id: stream.id, body: text)
+                merge(messages: [message])
+            } catch {
+                modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't send that comment."
+            }
+        }
+        HapticEngine.shared.play(.selection)
+    }
+
+    private func sendHeart() {
+        stats.hearts += 1
+        HapticEngine.shared.play(.lightImpact)
+        let heart = FloatingHeart(xJitter: CGFloat.random(in: -24...24))
+        hearts.append(heart)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            hearts.removeAll { $0.id == heart.id }
+        }
+        Task { await repository.sendReaction(id: stream.id, emoji: "❤️") }
+    }
+
+    private func merge(messages: [LiveChatMessage]) {
+        var byId = Dictionary(uniqueKeysWithValues: comments.map { ($0.id, $0) })
+        for message in messages { byId[message.id] = message }
+        var merged = Array(byId.values)
+        merged.sort { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
+        if merged.count > 100 { merged.removeFirst(merged.count - 100) }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { comments = merged }
+    }
+
+    private func pollLoop() async {
+        while !Task.isCancelled {
+            do {
+                let page = try await repository.chatHistory(id: stream.id)
+                merge(messages: page.messages)
+            } catch {
+                // Chat polling is best-effort; the room stays live on errors.
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    private func clockLoop() async {
+        let started = stats.startedAt ?? Date()
+        while !Task.isCancelled {
+            elapsed = Date().timeIntervalSince(started)
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    private func viewerLoop() async {
+        while !Task.isCancelled {
+            do {
+                let page = try await repository.viewers(id: stream.id)
+                viewerCount = page.count
+                peakViewers = max(peakViewers, page.count)
+                // The server ends over-long streams (4h cap); pick that up.
+                if try await repository.stream(id: stream.id).status == .ended {
+                    endedRemotely = true
+                    return
+                }
+            } catch {
+                // Viewer count is approximate and best-effort.
+            }
+            try? await Task.sleep(for: .seconds(15))
+        }
+    }
+
+    private func deleteMessage(_ message: LiveChatMessage) async {
+        do {
+            try await repository.deleteChatMessage(id: stream.id, messageId: message.id)
+            comments.removeAll { $0.id == message.id }
+        } catch {
+            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't delete that comment."
+        }
+    }
+
+    private func muteViewer(_ message: LiveChatMessage) async {
+        do {
+            try await repository.muteViewer(id: stream.id, actorId: message.actorId)
+        } catch {
+            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't mute that viewer."
+        }
+    }
+
+    private func banViewer(_ message: LiveChatMessage) async {
+        do {
+            try await repository.banViewer(id: stream.id, actorId: message.actorId)
+        } catch {
+            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't ban that viewer."
+        }
+    }
+}
+
+private struct LiveModerationSheet: View {
+    let message: LiveChatMessage
+    var onDelete: () async -> Void
+    var onMute: () async -> Void
+    var onBan: () async -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text(message.body)
+                    Text(message.authorHandle.isEmpty ? "viewer" : message.authorHandle)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Button("Delete comment", role: .destructive) {
+                        Task { await onDelete(); dismiss() }
+                    }
+                    Button("Mute for 10 minutes") {
+                        Task { await onMute(); dismiss() }
+                    }
+                    Button("Ban from this live", role: .destructive) {
+                        Task { await onBan(); dismiss() }
+                    }
+                }
+            }
+            .navigationTitle("Moderate")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}

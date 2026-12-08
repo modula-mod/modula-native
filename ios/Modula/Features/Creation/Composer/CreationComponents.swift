@@ -234,7 +234,7 @@ enum CreationMoreOption: String, Identifiable, CaseIterable, Sendable {
         switch self {
         case .files: "Attach PDFs, audio, or documents"
         case .link: "Add a URL to this post as text"
-        case .poll: "Draft a poll as text until SocialPost polls ship"
+        case .poll: "Add a poll people can vote on"
         case .mentions: "Type @ to find people"
         case .hashtags: "Type # for topic suggestions"
         case .schedule: "Not available yet — drafts stay local"
@@ -670,7 +670,8 @@ struct UploadProgressSurface: View {
     }
 }
 
-/// Local poll draft that inserts as readable text (honest until pollPost is true).
+/// Local poll draft that inserts as readable text. Only used when `pollPost` is off;
+/// with polls live, the composer opens the real poll editor instead.
 struct CreationTextPollEditor: View {
     @State private var poll: PollDraft
     var maxOptions: Int

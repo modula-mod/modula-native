@@ -52,6 +52,13 @@ struct ModulaShareSheet: View {
 
     private func has(_ kind: ShareDestinationKind) -> Bool { destinations.contains { $0.kind == kind } }
 
+    /// Saving to a collection is post-only: CollectionPicker adds a postID, so
+    /// for any other payload the Save tile would open an empty picker sheet.
+    private var canSaveToCollection: Bool {
+        if case .post = payload { return has(.saveToCollection) }
+        return false
+    }
+
     private var canRepost: Bool {
         if case .post = payload { return app.postActions.capabilities.repost && post != nil }
         return false
@@ -435,7 +442,7 @@ struct ModulaShareSheet: View {
                         }
                         .accessibilityIdentifier("share.destination.repost")
                     }
-                    if has(.saveToCollection) {
+                    if canSaveToCollection {
                         ShareActionTile(title: "Save", symbol: "rectangle.stack.badge.plus", accent: accent) {
                             HapticEngine.shared.play(.selection)
                             showCollectionPicker = true

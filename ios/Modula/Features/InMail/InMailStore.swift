@@ -26,6 +26,20 @@ final class InMailStore {
     private(set) var replyingIDs: Set<InMailThreadID> = []
     private(set) var actionError: String?
 
+    // MARK: - Pins (local-only triage)
+
+    /// Pinned thread IDs, stored on this device only
+    /// (`inmail.pinnedThreadIDs` in UserDefaults). There is no server pin
+    /// route for In-Mail — chat has a `pinned_at` member column, a
+    /// `chatPins` capability and a pin route (`POST /v1/conversations/:id/pin`),
+    /// but that route is chat-scoped and 404s for In-Mail — so pins do
+    /// not sync yet; a server pin route is the follow-up. A pinned thread
+    /// stays in a fixed section at the top of the inbox until unpinned.
+    private static let pinnedThreadIDsKey = "inmail.pinnedThreadIDs"
+    private(set) var pinnedThreadIDs: Set<InMailThreadID> = [] {
+        didSet { UserDefaults.standard.set(Array(pinnedThreadIDs), forKey: Self.pinnedThreadIDsKey) }
+    }
+
     // MARK: - Folders (server migration 106)
 
     /// The list request the inbox is showing. Default: inbox, Primary tab.
@@ -46,11 +60,43 @@ final class InMailStore {
     init(client: GreenfieldClient, capabilities: InMailBackendCapabilities = .production) {
         self.repository = GreenfieldInMailRepository(client: client, capabilities: capabilities)
         self.capabilities = capabilities
+        self.pinnedThreadIDs = Set(UserDefaults.standard.stringArray(forKey: Self.pinnedThreadIDsKey) ?? [])
     }
 
     init(repository: any InMailRepository, capabilities: InMailBackendCapabilities = .production) {
         self.repository = repository
         self.capabilities = capabilities
+        self.pinnedThreadIDs = Set(UserDefaults.standard.stringArray(forKey: Self.pinnedThreadIDsKey) ?? [])
+    }
+
+    /// Sign-out / account switch: drop the previous account's in-memory data so the next
+    /// account never sees it while its own first page loads (stores outlive the session).
+    /// `loadState` / `foldersState` return to `.idle`, which re-arms `loadIfNeeded()` /
+    /// `loadFoldersIfNeeded()` — their guards otherwise refuse to refresh over stale data.
+    /// Pins stay: they are device-local by design (see the pins note above) and hold only
+    /// thread IDs, which match nothing in the next account's inbox.
+    func resetForAccountChange() {
+        threads = []
+        loadState = .idle
+        nextCursor = nil
+        hasMore = false
+        loadingMore = false
+        query = ""
+        draft = InMailDraft()
+        sendState = .sent
+        sendError = nil
+        messages = [:]
+        threadState = [:]
+        replyDrafts = [:]
+        replyingIDs = []
+        actionError = nil
+        filter = InMailListFilter()
+        folders = []
+        systemCounts = [:]
+        foldersState = .idle
+        foldersDisabled = false
+        foldersError = nil
+        folderActionError = nil
     }
 
     /// Threads for the inbox list: server-filtered normally; when the folders
@@ -64,9 +110,13 @@ final class InMailStore {
     /// endpoint does not exist in production yet.
     var visibleThreads: [InMailThread] {
         let base = foldersDisabled ? localThreads(matching: filter) : threads.sorted { $0.updatedAt > $1.updatedAt }
+        // Groups is local-only: a group thread has more than one
+        // participant; external threads have none, so they never match.
+        // Applied before search, so a search inside Groups stays inside it.
+        let grouped = filter.groupsOnly ? base.filter { $0.participants.count > 1 } : base
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return base }
-        return base.filter {
+        guard !q.isEmpty else { return grouped }
+        return grouped.filter {
             $0.subject.lowercased().contains(q)
             || $0.participants.contains { $0.displayName.lowercased().contains(q) }
             || $0.externalSender.map { $0.display.lowercased().contains(q) || $0.address.lowercased().contains(q) } ?? false
@@ -95,6 +145,8 @@ final class InMailStore {
             !filter.importantOnly || thread.important
         }.filter { thread in
             !filter.unreadOnly || thread.unread
+        }.filter { thread in
+            !filter.groupsOnly || thread.participants.count > 1
         }.sorted { $0.updatedAt > $1.updatedAt }
     }
 
@@ -117,9 +169,10 @@ final class InMailStore {
         ProcessInfo.processInfo.arguments.contains("--uitest-inmail-load-fails")
     }
 
-    /// Six realistic threads: internal + external senders, unread/important
-    /// mix, every category. Dates are relative to now so relative-time
-    /// rendering stays stable.
+    /// Seven realistic threads: internal + external senders, unread/important
+    /// mix, every category — plus one group thread (two participants) so the
+    /// Groups triage filter has something to match. Dates are relative to
+    /// now so relative-time rendering stays stable.
     static var fixtureThreads: [InMailThread] {
         let now = Date()
         func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
@@ -166,6 +219,16 @@ final class InMailStore {
                 preview: "The new care widget is looking really nice.",
                 unread: false, updatedAt: ago(60 * 60 * 73),
                 category: .forums
+            ),
+            InMailThread(
+                id: "fx-inmail-7", subject: "Module launch planning",
+                participants: [
+                    ConversationParticipant(id: "u-sophia", handle: "sophia.chen", displayName: "Sophia Chen", avatarURL: nil),
+                    ConversationParticipant(id: "u-marcus", handle: "marcus", displayName: "Marcus Lee", avatarURL: nil),
+                ],
+                preview: "Agenda for Friday: launch checklist, demo script and the store listing.",
+                unread: false, updatedAt: ago(60 * 60 * 8),
+                category: .primary
             ),
         ]
     }
@@ -254,7 +317,9 @@ final class InMailStore {
         let hasContent = !threads.isEmpty
         loadState = hasContent ? .refreshing : .loading
         do {
-            let page = try await repository.threads(cursor: nil, filter: requestFilter)
+            // One retry on a transient failure before landing in .failed:
+            // a single dropped request used to stick the inbox there.
+            let page = try await fetchThreadsRetryingTransient()
             threads = page.items
             nextCursor = page.nextCursor
             hasMore = page.hasMore
@@ -274,6 +339,35 @@ final class InMailStore {
         } catch {
             loadState = hasContent ? .loaded : .failed("Couldn't load messages.")
         }
+    }
+
+    /// One fetch with a single retry on a transient failure only (dropped
+    /// connection, 5xx). Auth, validation and other 4xx failures throw at
+    /// once — retrying those would just repeat the same answer.
+    private func fetchThreadsRetryingTransient() async throws -> InMailPage {
+        do {
+            return try await repository.threads(cursor: nil, filter: requestFilter)
+        } catch {
+            guard Self.isTransientListError(error) else { throw error }
+            return try await repository.threads(cursor: nil, filter: requestFilter)
+        }
+    }
+
+    private static func isTransientListError(_ error: any Error) -> Bool {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut, .networkConnectionLost, .notConnectedToInternet,
+                 .cannotConnectToHost, .dnsLookupFailed:
+                return true
+            default:
+                return false
+            }
+        }
+        if let apiError = error as? APIError,
+           case .rejected(let status, let code) = apiError {
+            return status >= 500 || code == "SERVER_UNAVAILABLE"
+        }
+        return false
     }
 
     /// Loads the next page of inbox threads, mirroring `SavedStore.loadMore()`.
@@ -330,24 +424,31 @@ final class InMailStore {
     /// Shows `filter` in the inbox. Reloads when the filter changed; when the
     /// folders flag is off the same list is re-filtered locally instead.
     func applyFilter(_ filter: InMailListFilter) async {
-        let changed = filter != self.filter
+        // `groupsOnly` is client-side only — the server request is identical
+        // with or without it, so toggling it alone must not refetch.
+        let serverFilterChanged = filter.folder != self.filter.folder
+            || filter.category != self.filter.category
+            || filter.importantOnly != self.filter.importantOnly
+            || filter.unreadOnly != self.filter.unreadOnly
         self.filter = filter
-        if changed || threads.isEmpty {
+        if serverFilterChanged || threads.isEmpty {
             await refresh()
         }
     }
 
     func selectCategory(_ category: InMailCategory) async {
         guard filter.folder.isInbox else { return }
-        await applyFilter(InMailListFilter(folder: filter.folder, category: category, importantOnly: filter.importantOnly, unreadOnly: filter.unreadOnly))
+        await applyFilter(InMailListFilter(folder: filter.folder, category: category, importantOnly: filter.importantOnly, unreadOnly: filter.unreadOnly, groupsOnly: filter.groupsOnly))
     }
 
     func toggleImportantOnly() async {
-        await applyFilter(InMailListFilter(folder: filter.folder, category: filter.category, importantOnly: !filter.importantOnly, unreadOnly: filter.unreadOnly))
+        await applyFilter(InMailListFilter(folder: filter.folder, category: filter.category, importantOnly: !filter.importantOnly, unreadOnly: filter.unreadOnly, groupsOnly: filter.groupsOnly))
     }
 
+    /// Unread is one side of the triage (All / Unread / Groups), so turning
+    /// it on clears Groups; turning it off returns to All.
     func toggleUnreadOnly() async {
-        await applyFilter(InMailListFilter(folder: filter.folder, category: filter.category, importantOnly: filter.importantOnly, unreadOnly: !filter.unreadOnly))
+        await applyFilter(InMailListFilter(folder: filter.folder, category: filter.category, importantOnly: filter.importantOnly, unreadOnly: !filter.unreadOnly, groupsOnly: false))
     }
 
     func count(for system: InMailSystemFolder) -> InMailFolderCounts {
@@ -392,6 +493,55 @@ final class InMailStore {
         } catch {
             threads[index].important = previous
             folderActionError = "Couldn't update Important."
+            HapticEngine.shared.play(.failure)
+        }
+    }
+
+    // MARK: - Triage (pins, read state)
+
+    func isPinned(_ id: InMailThreadID) -> Bool { pinnedThreadIDs.contains(id) }
+
+    /// Pin / unpin a thread. Local-only (see `pinnedThreadIDs`): the inbox
+    /// splits pinned threads into their own top section.
+    func togglePin(_ id: InMailThreadID) {
+        if pinnedThreadIDs.contains(id) { pinnedThreadIDs.remove(id) } else { pinnedThreadIDs.insert(id) }
+        HapticEngine.shared.play(.selection)
+    }
+
+    /// Swipe "Mark read": optimistic flip, reverted on failure. The server
+    /// route is ungated (A12); opening a thread already marks it read
+    /// through the thread GET, so this is the list-side path.
+    func markRead(_ id: InMailThreadID) async {
+        guard let index = threads.firstIndex(where: { $0.id == id }), threads[index].unread else { return }
+        threads[index].unread = false
+        do {
+            try await repository.markRead(thread: id)
+            HapticEngine.shared.play(.lightImpact)
+        } catch {
+            if let index = threads.firstIndex(where: { $0.id == id }) { threads[index].unread = true }
+            actionError = "Couldn't mark the thread read."
+            HapticEngine.shared.play(.failure)
+        }
+    }
+
+    /// Swipe "Mark unread": optimistic flip, reverted on failure. The
+    /// server route is gated by MODULA_MESSAGING_MARK_UNREAD_ENABLED and
+    /// answers 403 CAPABILITY_DISABLED while it is off — that surfaces as
+    /// honest copy, never a silent no-op.
+    func markUnread(_ id: InMailThreadID) async {
+        guard let index = threads.firstIndex(where: { $0.id == id }), !threads[index].unread else { return }
+        threads[index].unread = true
+        do {
+            let marked = try await repository.markUnread(thread: id, unread: true)
+            if let index = threads.firstIndex(where: { $0.id == id }) { threads[index].unread = marked }
+            HapticEngine.shared.play(.lightImpact)
+        } catch let api as APIError where api.isCapabilityDisabled {
+            if let index = threads.firstIndex(where: { $0.id == id }) { threads[index].unread = false }
+            actionError = "Marking unread isn't turned on yet."
+            HapticEngine.shared.play(.failure)
+        } catch {
+            if let index = threads.firstIndex(where: { $0.id == id }) { threads[index].unread = false }
+            actionError = "Couldn't mark the thread unread."
             HapticEngine.shared.play(.failure)
         }
     }

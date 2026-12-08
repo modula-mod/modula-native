@@ -126,6 +126,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
     var followsViewer: Bool
     let version: Int?
     let visibility: ProfileVisibility?
+    let verification: VerificationBadge
 
     init(
         id: ProfileID,
@@ -155,7 +156,8 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         isFollowing: Bool,
         followsViewer: Bool,
         version: Int?,
-        visibility: ProfileVisibility?
+        visibility: ProfileVisibility?,
+        verification: VerificationBadge = .unverified
     ) {
         self.id = id
         self.handle = handle
@@ -185,6 +187,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         self.followsViewer = followsViewer
         self.version = version
         self.visibility = visibility
+        self.verification = verification
     }
 
     var initials: String {
@@ -196,7 +199,13 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
     }
 
     var routeID: String { handle.isEmpty ? id : handle }
-    var isVerified: Bool { identityClaims.contains(where: \.verified) }
+    var isVerified: Bool { verification.isVerified || identityClaims.contains(where: \.verified) }
+
+    /// The badge to render. The server's `verification` object wins; a legacy
+    /// verified identity claim falls back to the standard blue seal.
+    var effectiveBadge: VerificationBadge {
+        verification.isVerified ? verification : (isVerified ? .legacyVerified : .unverified)
+    }
     var followState: ProfileFollowState { .init(isFollowing: isFollowing) }
     var shareURL: URL {
         ModulaShareLink.profile(routeID)
@@ -240,7 +249,8 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
             isFollowing: isFollowing,
             followsViewer: followsViewer,
             version: version,
-            visibility: visibility
+            visibility: visibility,
+            verification: verification
         )
     }
 }
@@ -376,7 +386,8 @@ enum ProfilePayloadDecoder {
             isFollowing: payload["isFollowing"]?.bool ?? payload["is_following"]?.bool ?? false,
             followsViewer: payload["followsViewer"]?.bool ?? payload["follows_viewer"]?.bool ?? false,
             version: payload["version"]?.int,
-            visibility: payload["visibility"]?.string.map { ProfileVisibility(parsing: $0) }
+            visibility: payload["visibility"]?.string.map { ProfileVisibility(parsing: $0) },
+            verification: VerificationBadge.from(payload: payload)
         )
     }
 

@@ -604,7 +604,7 @@ struct MolibooMarketplaceDetail: View {
                             HapticEngine.shared.play(.lightImpact)
                         }
                         .accessibilityLabel("\(character.name), \(mood.label)")
-                        .accessibilityHint("Double-tap for the next expression")
+                        .accessibilityHint("Tap for the next expression")
                         .accessibilityAddTraits(.isButton)
                         .onAppear { armMascotSettle() }
                         .onDisappear { mascotSettleTask?.cancel() }

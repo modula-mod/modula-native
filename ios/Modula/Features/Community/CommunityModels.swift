@@ -1,10 +1,11 @@
 import Foundation
 import Observation
 
-/// Community shell gate. Release builds are always off, including when a debug
-/// default was copied onto a device. Debug defaults on so the local preview shell
-/// can be reviewed — this matches main. The live GreenField community API is a
-/// separate flag and is off by default in Debug and always off in Release.
+/// Community shell gate. On in Release (flaw-hunt H11, enabled 2026-12-08):
+/// the Greenfield community routes are live in production (verified 2026-12-08
+/// against api.modula.digital, production commit a230515b: GET /v1/communities
+/// answers 200). Debug defaults on so the local preview shell can be reviewed.
+/// The live GreenField community API is a separate flag below.
 enum CommunityFeatureFlags {
     static let storageKey = "dev.community.shell"
 
@@ -19,7 +20,7 @@ enum CommunityFeatureFlags {
     }
 
     static func isEnabled(defaults: UserDefaults, release: Bool) -> Bool {
-        if release { return false }
+        if release { return true }
         guard defaults.object(forKey: storageKey) != nil else { return true }
         return defaults.bool(forKey: storageKey)
     }
@@ -31,7 +32,9 @@ enum CommunityFeatureFlags {
 }
 
 /// Live GreenField `/v1/communities` client, membership, posts, polls and events.
-/// Off by default in Debug (key unset or false). Always off in Release.
+/// On in Release (flaw-hunt H11, enabled 2026-12-08; routes live in production).
+/// Off by default in Debug (key unset or false) so the local shell can be
+/// exercised without the live API during development.
 enum CommunityAPIFeatureFlags {
     static let storageKey = "dev.community.api"
 
@@ -46,7 +49,7 @@ enum CommunityAPIFeatureFlags {
     }
 
     static func isEnabled(defaults: UserDefaults, release: Bool) -> Bool {
-        if release { return false }
+        if release { return true }
         return defaults.bool(forKey: storageKey)
     }
 
@@ -373,7 +376,7 @@ enum CommunityCopy {
     static let title = "Community"
     static let subtitle = "Creators, builders and explorers. Together on Modula."
     static let comingSoon = "Coming soon"
-    static let noRoutes = "Greenfield has no communities routes, so this is not a live member list, post, or event."
+    static let noRoutes = "Communities are not enabled in this build, so this is not a live member list, post, or event."
     static let searchPrompt = "Search communities"
     static let buildersTitle = "Modula Builders"
     static let postsEmpty = "No community posts yet."
@@ -425,7 +428,7 @@ enum CommunityLocalCopy {
     static let subtitle = "Creators, builders and explorers. Together on Modula."
     static let comingSoon = "Coming soon"
     static let preview = "Preview · off in Release"
-    static let noRoutes = "Greenfield has no communities routes, so this is not a live member list, post, or event."
+    static let noRoutes = "Communities are not enabled in this build, so this is not a live member list, post, or event."
     static let searchPrompt = "Search people, posts, topics"
     static let searchFootnote = "Communities aren’t searchable yet. Search still covers people, posts and topics."
     static let buildersTitle = "Modula Builders"
@@ -436,7 +439,7 @@ enum CommunityLocalCopy {
     static let eventShareText = "Community events aren’t available on Modula yet."
     static let analyticsUnavailable = "Analytics aren’t available yet."
     static let postsEmpty = "No community posts to show."
-    static let membersEmpty = "No member list. Communities aren’t on the server."
+    static let membersEmpty = "No member list. Communities aren’t enabled in this build."
     static let savedOnDevice = "Saved on this device"
 
     static var catalogued: [String] {

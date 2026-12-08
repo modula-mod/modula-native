@@ -164,8 +164,9 @@ struct PostCard: View {
         // can morph out of the actual link. Simultaneous so scrolling and the body's
         // own tap gesture are unaffected; onChanged fires on touch-down, before the
         // link's openURL action runs.
+        // minimumDistance 8: see the card tap tracker.
         .simultaneousGesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+            DragGesture(minimumDistance: 8, coordinateSpace: .global)
                 .onChanged { value in
                     frameBox.tapPoint = value.location
                     frameBox.tapDate = Date()
@@ -543,7 +544,7 @@ enum PostTextLinks {
               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "value" })?.value,
               !value.isEmpty else { return nil }
         switch url.host {
-        case "hashtag": return .search(.section(.posts, "#\(value)"))
+        case "hashtag": return .hashtag(value)  // P10 — hashtag taps open the timeline.
         case "mention": return .profile(value, .overview)
         default: return nil
         }
@@ -984,6 +985,13 @@ struct SharedFeedPostCard: View {
             onShare: { PostSharing.share(resolved, app: app) }
         ))
         .accessibilityIdentifier("\(identifierPrefix).post.\(resolved.id)")
+        .onAppear {
+            CreatorImpressionTracker.shared.recordPost(
+                resolved.id,
+                isOwn: resolved.author?.id == app.auth.account?.accountId,
+                app: app
+            )
+        }
     }
 
     private func open(_ post: SocialPost, _ section: PostSection) {

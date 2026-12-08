@@ -393,31 +393,6 @@ struct SignInBrandMark: View {
     }
 }
 
-struct RegisterPlaceholderView: View {
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        Form {
-            Section {
-                Text("Create your account with your email address, then come back here to sign in.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-            }
-            Section {
-                Button("Back to Sign In") {
-                    app.navigation.open(.auth(.login))
-                }
-                .accessibilityIdentifier("auth.register.back")
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background { ModulaAuthBackdrop(calm: true) }
-        .modulaSoftScrollEdge()
-        .navigationTitle("Create Account")
-        .accessibilityIdentifier("auth.register")
-    }
-}
-
 struct ForgotPasswordView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

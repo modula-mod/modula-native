@@ -48,6 +48,10 @@ enum ModulaPreferences {
         static let focusFilterActive = "settings.focus.filterActive"
         static let gesturesDoubleTapLike = "settings.gestures.doubleTapLike"
         static let gesturesEdgeBack = "settings.gestures.edgeBack"
+        /// Post swipe-to-save/share. Legacy key without the `settings.` prefix:
+        /// `PostSwipeActions` already reads this key, so the toggle must use it
+        /// as-is or every existing stored value would be orphaned.
+        static let gesturesPostSwipeActions = "gestures.postSwipeActions"
         static let gesturesShakeUndo = "settings.gestures.shakeUndo"
         static let gesturesSwipeReply = "settings.gestures.swipeReply"
         static let keyboardCapsLock = "settings.keyboard.capsLock"

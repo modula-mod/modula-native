@@ -1,11 +1,12 @@
 import SwiftUI
 
 extension DiscoverRoute {
-    /// Scopes with something to customise. Trending and Topics have none, so no Customise entry is offered.
+    /// Scopes with something to customise. Trending, Explore and Topics have none,
+    /// so no Customise entry is offered.
     var hasFilters: Bool {
         switch self {
         case .people, .posts, .modules: true
-        case .trending, .topics: false
+        case .trending, .explore, .topics: false
         }
     }
 }
@@ -25,7 +26,7 @@ struct DiscoverFilterSheet: View {
             case .people: peopleFilters
             case .posts: postFilters
             case .modules: moduleFilters
-            case .topics, .trending:
+            case .topics, .trending, .explore:
                 // Not reachable from the UI any more (Customise is hidden); kept as a graceful fallback.
                 ModulaGlassSheetSection {
                     ModulaListRow(title: "Browse people", subtitle: "People have filters", symbol: "person.2", insets: true) {
@@ -136,6 +137,7 @@ private extension DiscoverRoute {
         case .posts: "Posts"
         case .modules: "Modules"
         case .trending: "Trending"
+        case .explore: "Explore"
         case .topics: "Topics"
         }
     }

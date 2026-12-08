@@ -147,7 +147,7 @@ struct GubicHubView: View {
                 .accessibilityIdentifier("gubic.tabs")
                 switch tab {
                 case .discover: discover
-                case .library: GubicLibrarySection(store: store, onPlaySample: { playing = .sample })
+                case .library: GubicLibrarySection(store: store)
                 case .create: GubicCreatorView(store: store)
                 }
             }
@@ -342,7 +342,6 @@ struct GubicGameRow: View {
 
 struct GubicLibrarySection: View {
     let store: GubicStore
-    let onPlaySample: () -> Void
 
     var body: some View {
         if store.libraryState == .loading && store.library.isEmpty {

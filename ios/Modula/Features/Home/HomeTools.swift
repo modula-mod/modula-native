@@ -136,15 +136,38 @@ enum ModulaPlural {
 struct HomeSummarySheet: View {
     @Environment(AppEnvironment.self) private var app
 
-    private var mode: HomeMode {
-        if case .home(let mode) = app.navigation.currentRoute { return mode }
-        return .following
+    private var feedID: String {
+        if case .home(let feedID) = app.navigation.currentRoute { return feedID }
+        return "following"
+    }
+
+    /// The social mode behind the current feed; the summary is a social-feed
+    /// summary, so a server feed aggregates its own loaded posts instead.
+    private var mode: HomeMode { HomeMode(rawValue: feedID) ?? .forYou }
+    private var isServerFeed: Bool { HomeMode(rawValue: feedID) == nil }
+
+    private var feedTitle: String {
+        if let feed = app.feeds.feed(id: feedID) { return feed.title }
+        // Before the feed list loads, the title comes from the feed id
+        // itself — never another feed's title (For You) and never the raw id.
+        return HomeFeedSegment.unloaded(id: feedID).title
+    }
+
+    private var summary: FeedSummary {
+        if isServerFeed {
+            let posts = app.feeds.detailState(for: feedID).items.compactMap { item -> SocialPost? in
+                if case .post(let post) = item.payload { return post }
+                return nil
+            }
+            return FeedSummary.aggregate(from: posts, rankingVersion: nil)
+        }
+        return app.home.summary(for: mode)
     }
 
     var body: some View {
-        let summary = app.home.summary(for: mode)
+        let summary = self.summary
         ModulaGlassSheetScaffold(
-            title: "\(mode.heroSubtitle) at a glance",
+            title: "\(feedTitle) at a glance",
             subtitle: summary.postCount == 0 ? nil : "Across the \(ModulaPlural.count(summary.postCount, "post")) loaded right now.",
             identifier: "home.summary"
         ) {
@@ -152,7 +175,7 @@ struct HomeSummarySheet: View {
                 VStack(spacing: 10) {
                     Image(systemName: "text.bubble").font(.largeTitle).foregroundStyle(.secondary)
                     Text("Nothing loaded yet").font(.headline)
-                    Text("Pull to refresh \(mode.heroSubtitle), then check back here.")
+                    Text("Pull to refresh \(feedTitle), then check back here.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
@@ -208,26 +231,60 @@ struct HomeFeedsSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
 
-    private var mode: HomeMode {
-        if case .home(let mode) = app.navigation.currentRoute { return mode }
-        return .following
+    /// The feed the sheet manages, by id — display options are per feed,
+    /// not per mode.
+    private var feedID: String {
+        if case .home(let feedID) = app.navigation.currentRoute { return feedID }
+        return "following"
+    }
+
+    private var feedTitle: String {
+        if let feed = app.feeds.feed(id: feedID) { return feed.title }
+        // Before the feed list loads, the title comes from the feed id
+        // itself — never the raw id ("video") and never another feed's title.
+        return HomeFeedSegment.unloaded(id: feedID).title
+    }
+
+    /// One card in the sheet: a feed's title + blurb + symbol, and whether
+    /// it is in the Home segments (`nil` before the feed list loads, when
+    /// membership is unknown and the toggle is hidden).
+    private struct SheetFeedCard: Identifiable {
+        let id: String
+        let title: String
+        let blurb: String
+        let symbol: String
+        let pinned: Bool?
+    }
+
+    /// All My Feeds in pin order; before the list loads, the three Home
+    /// modes, as today.
+    private var sheetCards: [SheetFeedCard] {
+        if app.feeds.myFeeds.isEmpty {
+            return HomeMode.allCases.map {
+                SheetFeedCard(id: $0.rawValue, title: $0.heroSubtitle, blurb: $0.feedBlurb, symbol: $0.feedSymbol, pinned: nil)
+            }
+        }
+        return app.feeds.myFeeds.map { feed in
+            let blurb = HomeMode(rawValue: feed.id)?.feedBlurb ?? feed.description
+            return SheetFeedCard(id: feed.id, title: feed.title, blurb: blurb, symbol: feed.symbol, pinned: app.feeds.isSegmentMember(feed))
+        }
     }
 
     var body: some View {
-        let options = app.home.displayOptions(for: mode)
+        let options = app.home.displayOptions(for: feedID)
         ModulaGlassSheetScaffold(title: "Feeds", identifier: "home.feeds") {
             ModulaGlassGroup(spacing: 10) {
-                HStack(spacing: 10) {
-                    ForEach(HomeMode.allCases, id: \.self) { feed in feedCard(feed) }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(sheetCards) { card in feedCard(card) }
                 }
             }
-            ModulaGlassSheetSection(title: "Show in \(mode.heroSubtitle)") {
+            ModulaGlassSheetSection(title: "Show in \(feedTitle)") {
                 ModulaGlassToggleRow(title: "Media only", detail: "Photos and videos", symbol: "photo.on.rectangle", isOn: Binding(
                     get: { options.mediaOnly },
                     set: { value in
                         var next = options
                         next.mediaOnly = value
-                        app.home.setDisplayOptions(next, for: mode)
+                        app.home.setDisplayOptions(next, for: feedID)
                         HapticEngine.shared.play(.selection)
                     }
                 ))
@@ -238,7 +295,7 @@ struct HomeFeedsSheet: View {
                     set: { value in
                         var next = options
                         next.hideModules = value
-                        app.home.setDisplayOptions(next, for: mode)
+                        app.home.setDisplayOptions(next, for: feedID)
                         HapticEngine.shared.play(.selection)
                     }
                 ))
@@ -277,44 +334,79 @@ struct HomeFeedsSheet: View {
                 .accessibilityIdentifier("home.feeds.all-feeds")
             }
         }
+        .task { await app.feeds.loadMyFeedsIfNeeded() }
     }
 
-    private func feedCard(_ feed: HomeMode) -> some View {
-        let selected = feed == mode
+    /// Tapping a card selects the feed in Home, in place, and dismisses;
+    /// the pin button is a sibling (never nested inside the card button),
+    /// so pinning never selects by accident. The pin reflects segment
+    /// membership, not the server pin, so one tap adds or removes the feed
+    /// from the segments.
+    private func feedCard(_ card: SheetFeedCard) -> some View {
+        let selected = card.id == feedID
         let accent = app.appearance.liveAccent
-        return Button {
-            app.navigation.replaceContext(with: .home(feed))
-            HapticEngine.shared.play(.navigation)
-            dismiss()
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: feed.feedSymbol)
-                    .font(.headline)
-                    .foregroundStyle(selected ? .white : accent)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(selected ? AnyShapeStyle(accent.gradient) : AnyShapeStyle(accent.opacity(0.12))))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(feed.heroSubtitle).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
-                    // No truncation: the blurb wraps to as many lines as it needs (was cut at two).
-                    Text(feed.feedBlurb).font(.caption2).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        return ZStack(alignment: .bottomTrailing) {
+            Button {
+                app.navigation.replaceContext(with: .home(card.id))
+                HapticEngine.shared.play(.navigation)
+                dismiss()
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    Image(systemName: card.symbol)
+                        .font(.headline)
+                        .foregroundStyle(selected ? .white : accent)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(selected ? AnyShapeStyle(accent.gradient) : AnyShapeStyle(accent.opacity(0.12))))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(card.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.8)
+                        // No truncation: the blurb wraps to as many lines as it needs (was cut at two).
+                        Text(card.blurb).font(.caption2).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-            .padding(12)
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.subheadline).foregroundStyle(.primary).padding(10)
+                .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                .padding(12)
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill").font(.subheadline).foregroundStyle(.primary).padding(10)
+                    }
                 }
+                .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .buttonStyle(.plain)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true,
+                         tint: selected ? accent.opacity(0.18) : nil)
+            .accessibilityLabel("\(card.title). \(card.blurb)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("home.feeds.\(card.id)")
+            if let pinned = card.pinned {
+                Button {
+                    toggleSegmentMembership(card)
+                } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(pinned ? accent : .secondary)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.secondary.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .disabled(app.feeds.pinBusyID == card.id)
+                .accessibilityLabel(pinned ? "Unpin \(card.title)" : "Pin \(card.title)")
+                .accessibilityIdentifier("home.feeds.\(card.id).pin")
+                .padding(8)
+            }
         }
-        .buttonStyle(.plain)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true,
-                     tint: selected ? accent.opacity(0.18) : nil)
-        .accessibilityLabel("\(feed.heroSubtitle). \(feed.feedBlurb)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("home.feeds.\(feed.rawValue)")
+    }
+
+    private func toggleSegmentMembership(_ card: SheetFeedCard) {
+        guard let feed = app.feeds.feed(id: card.id) else { return }
+        if app.auth.isSignedIn {
+            Task { await app.feeds.toggleSegmentMembership(feed) }
+            HapticEngine.shared.play(.selection)
+        } else {
+            app.navigation.requestAuthentication(returningTo: .home(card.id))
+            HapticEngine.shared.play(.navigation)
+        }
     }
 }
 
@@ -2554,6 +2646,7 @@ struct BoardView: View {
                             BoardWidgetTile(widget: widget, editing: editing, lifted: isDragged, showsLabel: store.layout.showsLabels,
                                             labelRoom: labelRoom,
                                             onTap: { tapped(widget) },
+                                            onEdit: { configuringID = BoardConfigTarget(id: widget.id) },
                                             onRemove: { remove(widget.id) },
                                             onLongPress: { startEditing() },
                                             onDuplicate: { duplicate(widget, page: boardPage.id) },
@@ -2721,6 +2814,8 @@ struct BoardWidgetTile: View {
     var showsLabel = true
     var labelRoom: CGFloat = 22
     var onTap: () -> Void
+    /// Long-press menu's Edit Widget action (opens this widget's settings). Defaults to onTap when unset.
+    var onEdit: (() -> Void)? = nil
     var onRemove: () -> Void
     var onLongPress: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2801,7 +2896,7 @@ struct BoardWidgetTile: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
-        .modifier(BoardTileMenu(enabled: !editing, onEdit: onTap, onEditBoard: onEditBoard ?? onLongPress,
+        .modifier(BoardTileMenu(enabled: !editing, onEdit: onEdit ?? onTap, onEditBoard: onEditBoard ?? onLongPress,
                                 onDuplicate: onDuplicate, onRemove: onRemove,
                                 moveTargets: moveTargets, onMoveToPage: onMoveToPage))
         .modifier(BoardJiggle(active: editing && !lifted && !reduceMotion, seed: widget.id, size: widget.size))
