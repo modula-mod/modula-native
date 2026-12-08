@@ -136,6 +136,9 @@ actor GreenfieldEffectsRepository: EffectsRepository {
         case "frame": systemImage = "rectangle.inset.filled"
         default: systemImage = "wand.and.stars"
         }
+        let capabilities = (value["capabilities"]?.array ?? []).compactMap { item -> CameraEffectCapability? in
+            item.string.flatMap { CameraEffectCapability(rawValue: $0) }
+        }
         return CameraEffect(
             id: effectId,
             title: title,
@@ -149,6 +152,8 @@ actor GreenfieldEffectsRepository: EffectsRepository {
             slug: value["slug"]?.string,
             serverKind: kindRaw,
             description: value["description"]?.string,
+            specVersion: value["specVersion"]?.int,
+            serverCapabilities: capabilities,
             featured: value["featured"]?.bool ?? false
         )
     }

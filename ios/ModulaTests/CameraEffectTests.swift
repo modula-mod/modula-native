@@ -44,12 +44,155 @@ final class CameraEffectTests: XCTestCase {
     }
 
     func testSDKRejectsBadVersionAndEmptySteps() {
-        let badVersion = CameraEffectSpec(version: 2, steps: [
+        let badVersion = CameraEffectSpec(version: 3, steps: [
             CameraEffectSpecStep(op: .fade, value: CameraEffectSpecValue(0.5)),
         ])
         XCTAssertTrue(CameraEffectSDK.validate(badVersion).contains { $0.field == "version" })
         let noSteps = CameraEffectSpec(steps: [])
         XCTAssertTrue(CameraEffectSDK.validate(noSteps).contains { $0.field == "steps" })
+    }
+
+    // MARK: - Stage 2 (spec v2: tracking, capabilities, GLB bytes)
+
+    func testSDKStage2ExampleSpecIsValid() throws {
+        let spec = try CameraEffectSDK.decode(Data(CameraEffectSDK.exampleSpecV2JSON.utf8))
+        XCTAssertEqual(spec.version, 2)
+        XCTAssertEqual(spec.capabilities, [.face])
+        XCTAssertTrue(spec.hasAnchors)
+        XCTAssertTrue(CameraEffectSDK.validate(spec).isEmpty)
+    }
+
+    func testSDKStage2WorldSegmentationSpecIsValid() throws {
+        let json = """
+            {"version":2,"steps":[],"tracking":{
+              "world":{"planes":["horizontal"],"occlusion":"depth-if-available"},
+              "anchors":[{"id":"plant","attach":"world","model":"https://example.com/plant.glb","sizeBytes":2000000}],
+              "segmentation":{"background":"replace","assetUrl":"https://example.com/beach.png","assetSizeBytes":900000}}}
+            """
+        let spec = try CameraEffectSDK.decode(Data(json.utf8))
+        XCTAssertEqual(spec.capabilities, [.world, .segmentation])
+        XCTAssertTrue(spec.hasAnchors)
+    }
+
+    func testSDKStage2SegmentationOnlySpecNeedsNoSteps() throws {
+        let json = "{\"version\":2,\"steps\":[],\"tracking\":{\"segmentation\":{\"background\":\"blur\"}}}"
+        let spec = try CameraEffectSDK.decode(Data(json.utf8))
+        XCTAssertEqual(spec.capabilities, [.segmentation])
+        XCTAssertFalse(spec.hasAnchors)
+    }
+
+    func testSDKRejectsTrackingOnVersion1() {
+        let json = "{\"version\":1,\"steps\":[{\"op\":\"fade\",\"value\":0.1}],\"tracking\":{\"segmentation\":{\"background\":\"blur\"}}}"
+        XCTAssertThrowsError(try CameraEffectSDK.decode(Data(json.utf8)))
+    }
+
+    func testSDKStage2RejectsOversizedAndNonGlbModels() {
+        let oversized = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(
+            anchors: [CameraEffectTrackingAnchor(id: "big", attach: .face, model: "https://example.com/big.glb", sizeBytes: CameraEffectSDK.maxModelBytes + 1, scale: nil)]
+        ))
+        XCTAssertFalse(CameraEffectSDK.validate(oversized).isEmpty)
+        let wrongKind = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(
+            anchors: [CameraEffectTrackingAnchor(id: "mesh", attach: .world, model: "https://example.com/mesh.gltf", sizeBytes: 10, scale: nil)]
+        ))
+        XCTAssertFalse(CameraEffectSDK.validate(wrongKind).isEmpty)
+        let insecure = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(
+            anchors: [CameraEffectTrackingAnchor(id: "mesh", attach: .world, model: "http://example.com/mesh.glb", sizeBytes: 10, scale: nil)]
+        ))
+        XCTAssertFalse(CameraEffectSDK.validate(insecure).isEmpty)
+    }
+
+    func testSDKStage2RejectsDanglingTriggerAndOverCapTotal() {
+        let dangling = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(
+            anchors: [CameraEffectTrackingAnchor(id: "hat", attach: .face, model: "https://example.com/hat.glb", sizeBytes: 10, scale: nil)],
+            triggers: [CameraEffectTrackingTrigger(id: "pop", blendshape: .mouthOpen, threshold: 0.5, anchorId: "missing", mode: .toggle)]
+        ))
+        XCTAssertTrue(CameraEffectSDK.validate(dangling).contains { $0.field.contains("anchorId") })
+        let four = (1...4).map { index in
+            CameraEffectTrackingAnchor(id: "prop-\(index)", attach: .world, model: "https://example.com/p\(index).glb", sizeBytes: CameraEffectSDK.maxModelBytes, scale: nil)
+        }
+        let overCap = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(anchors: four))
+        XCTAssertFalse(CameraEffectSDK.validate(overCap).isEmpty)
+    }
+
+    /// Build a minimal self-contained GLB in memory (header + JSON
+    /// chunk), the Swift mirror of the server test fixture.
+    private func glbData(json: String) -> Data {
+        let jsonBytes = [UInt8](json.utf8)
+        let padded = (jsonBytes.count + 3) / 4 * 4
+        var bytes = [UInt8](repeating: 0x20, count: 20 + padded)
+        bytes.replaceSubrange(0..<4, with: [0x67, 0x6C, 0x54, 0x46])
+        func putU32(_ value: UInt32, at offset: Int) {
+            bytes[offset] = UInt8(value & 0xFF)
+            bytes[offset + 1] = UInt8((value >> 8) & 0xFF)
+            bytes[offset + 2] = UInt8((value >> 16) & 0xFF)
+            bytes[offset + 3] = UInt8((value >> 24) & 0xFF)
+        }
+        putU32(2, at: 4)
+        putU32(UInt32(bytes.count), at: 8)
+        putU32(UInt32(padded), at: 12)
+        bytes.replaceSubrange(16..<20, with: [0x4A, 0x53, 0x4F, 0x4E])
+        bytes.replaceSubrange(20..<(20 + jsonBytes.count), with: jsonBytes)
+        return Data(bytes)
+    }
+
+    func testGlbValidationAcceptsSelfContainedModel() {
+        let data = glbData(json: "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":12}]}")
+        XCTAssertTrue(CameraEffectSDK.validateGlbData(data).isEmpty)
+    }
+
+    func testGlbValidationRejectsExternalAndEmbeddedReferences() {
+        let external = glbData(json: "{\"asset\":{\"version\":\"2.0\"},\"images\":[{\"uri\":\"https://example.com/t.png\"}]}")
+        XCTAssertFalse(CameraEffectSDK.validateGlbData(external).isEmpty)
+        let embedded = glbData(json: "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":12,\"uri\":\"data:application/octet-stream;base64,AAAA\"}]}")
+        XCTAssertFalse(CameraEffectSDK.validateGlbData(embedded).isEmpty)
+        let scripted = glbData(json: "{\"asset\":{\"version\":\"2.0\"},\"extras\":{\"x\":\"<script>alert(1)</script>\"}}")
+        XCTAssertFalse(CameraEffectSDK.validateGlbData(scripted).isEmpty)
+        XCTAssertFalse(CameraEffectSDK.validateGlbData(Data("not a model at all".utf8)).isEmpty)
+    }
+
+    func testCapabilityGatingMatchesDevice() throws {
+        // Segmentation runs everywhere the built-in Portrait mode
+        // does; face/world follow the ARKit hardware checks.
+        let segmentation = try CameraEffectSDK.decode(Data("{\"version\":2,\"steps\":[],\"tracking\":{\"segmentation\":{\"background\":\"blur\"}}}".utf8))
+        let segEffect = CameraEffect(
+            id: "seg", title: "Seg", kind: .filter, category: .colour,
+            source: .forge, systemImage: "wand.and.stars", spec: segmentation
+        )
+        XCTAssertTrue(CameraDeviceCapabilities.canRun(segEffect))
+        let face = try CameraEffectSDK.decode(Data(CameraEffectSDK.exampleSpecV2JSON.utf8))
+        let faceEffect = CameraEffect(
+            id: "face", title: "Face", kind: .filter, category: .fun,
+            source: .forge, systemImage: "wand.and.stars", spec: face
+        )
+        XCTAssertEqual(CameraDeviceCapabilities.canRun(faceEffect), CameraDeviceCapabilities.supports(.face))
+        XCTAssertTrue(faceEffect.usesARSession)
+        XCTAssertFalse(segEffect.usesARSession)
+        // A v1 effect never requires capabilities.
+        XCTAssertTrue(CameraDeviceCapabilities.canRun(.none))
+    }
+
+    func testServerEnvelopeDecodingStage2() throws {
+        let value = try decodeEnvelope("""
+            {"items":[
+              {"effectId":"ar-1","slug":"ar-glasses","title":"AR Glasses",
+               "description":"x","category":"fun","kind":"filter",
+               "spec":{"version":2,"steps":[],"tracking":{
+                 "anchors":[{"id":"glasses","attach":"face","model":"https://example.com/g.glb","sizeBytes":1200000}]}},
+               "specVersion":2,"capabilities":["face"],
+               "previewAssetUrl":null,"surfaces":["camera"],
+               "authorHandle":"builder","source":"forge","sourceModuleId":"digital.modula.x",
+               "status":"approved","featured":false,"useCount":0,"favouriteCount":0,
+               "favourited":null,"createdAt":"2026-12-08T00:00:00.000Z",
+               "updatedAt":"2026-12-08T00:00:00.000Z"}
+            ]}
+            """)
+        let items = (value["items"]?.array ?? []).compactMap(GreenfieldEffectsRepository.decodeEffect)
+        XCTAssertEqual(items.count, 1)
+        let effect = try XCTUnwrap(items.first)
+        XCTAssertEqual(effect.specVersion, 2)
+        XCTAssertEqual(effect.serverCapabilities, [.face])
+        XCTAssertEqual(effect.requiredCapabilities, [.face])
+        XCTAssertTrue(effect.usesARSession)
     }
 
     func testSDKRejectsTooManySteps() {

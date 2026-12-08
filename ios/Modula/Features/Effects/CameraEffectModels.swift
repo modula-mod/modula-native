@@ -6,8 +6,10 @@ import Foundation
 // filter, a built-in face effect (Vision-tracked), a beauty / portrait /
 // green-screen mode, or a server effect driven by its spec — the exact
 // spec format the registry serves (see CameraEffectSDK and the P9 server
-// PR, migration 147). Stage 2 (true AR: face / world tracking beyond
-// Vision rectangles) is design-only and is NOT in this build.
+// PR, migration 154). Stage 2 (spec version 2) adds the tracking
+// section: ARKit face / world anchors, person segmentation and
+// blendshape triggers, plus the capability list the browser badges and
+// gates on (see CameraAREffects).
 //
 // The built-in pack is the existing StoryFilter looks plus the existing
 // StoryCameraEffect modes, unified so the browser, the camera and the
@@ -241,10 +243,130 @@ struct CameraEffectSpecStep: Codable, Hashable, Sendable {
     }
 }
 
-/// The effect spec: the registry's effect format, version 1. Pure data
-/// — a pipeline of colour adjustments plus optional LUT / overlay /
-/// frame asset references. No scripts, no downloaded code, no custom
-/// kernels; anything outside the closed op set is rejected by
+// MARK: - Stage 2 tracking (spec version 2)
+
+/// A device capability a Stage 2 effect can require. The registry
+/// serves the same list per effect (derived server-side from the
+/// tracking section); the client re-derives it from the spec and hides
+/// effects the current device cannot run.
+enum CameraEffectCapability: String, CaseIterable, Codable, Hashable, Sendable {
+    case face
+    case world
+    case segmentation
+
+    /// Browser badge text (en-GB).
+    var badgeTitle: String {
+        switch self {
+        case .face: "AR Face"
+        case .world: "AR World"
+        case .segmentation: "Background"
+        }
+    }
+
+    /// Plain-language capability name (en-GB).
+    var title: String {
+        switch self {
+        case .face: "Face tracking"
+        case .world: "World tracking"
+        case .segmentation: "Background effects"
+        }
+    }
+}
+
+/// The closed blendshape set a tracking effect may read or trigger on.
+/// Values are computed on-device per frame and discarded — never
+/// stored, never sent, never logged (the Stage 2 face-data rule).
+enum CameraEffectBlendshape: String, CaseIterable, Codable, Hashable, Sendable {
+    case mouthOpen
+    case eyeBlinkLeft
+    case eyeBlinkRight
+    case smile
+    case browInnerUp
+    case cheekPuff
+    case tongueOut
+}
+
+/// One 3D prop anchored to the face or the world. The model is a
+/// self-contained glTF binary (.glb) fetched over https; sizeBytes is
+/// the declared size the server capped at validation time, and the
+/// loader re-checks the real bytes before the model is used.
+struct CameraEffectTrackingAnchor: Codable, Hashable, Sendable {
+    enum Attach: String, Codable, Hashable, Sendable {
+        case face
+        case world
+    }
+
+    var id: String
+    var attach: Attach
+    var model: String
+    var sizeBytes: Int
+    var scale: Double?
+}
+
+/// A blendshape trigger: when the named blendshape crosses the
+/// threshold, the referenced anchor is shown, hidden or toggled.
+struct CameraEffectTrackingTrigger: Codable, Hashable, Sendable {
+    enum Mode: String, Codable, Hashable, Sendable {
+        case show
+        case hide
+        case toggle
+    }
+
+    var id: String
+    var blendshape: CameraEffectBlendshape
+    var threshold: Double
+    var anchorId: String
+    var mode: Mode
+}
+
+/// The Stage 2 tracking section of a spec. Every field is optional;
+/// an effect declares only what it uses. Face data itself never
+/// appears here — the section declares which on-device signals the
+/// effect reads, and the values are discarded per frame.
+struct CameraEffectTracking: Codable, Hashable, Sendable {
+    struct Face: Codable, Hashable, Sendable {
+        var landmarks: Bool?
+        var blendshapes: [CameraEffectBlendshape]?
+    }
+
+    struct World: Codable, Hashable, Sendable {
+        enum Plane: String, Codable, Hashable, Sendable {
+            case horizontal
+            case vertical
+        }
+
+        enum Occlusion: String, Codable, Hashable, Sendable {
+            case off = "none"
+            case depthIfAvailable = "depth-if-available"
+        }
+
+        var planes: [Plane]?
+        var occlusion: Occlusion?
+    }
+
+    struct Segmentation: Codable, Hashable, Sendable {
+        enum Background: String, Codable, Hashable, Sendable {
+            case blur
+            case replace
+        }
+
+        var background: Background
+        var assetUrl: String?
+        var assetSizeBytes: Int?
+    }
+
+    var face: Face?
+    var anchors: [CameraEffectTrackingAnchor]?
+    var world: World?
+    var segmentation: Segmentation?
+    var triggers: [CameraEffectTrackingTrigger]?
+}
+
+/// The effect spec: the registry's effect format, versions 1 and 2.
+/// Pure data — a pipeline of colour adjustments plus optional LUT /
+/// overlay / frame asset references, and (v2) an optional tracking
+/// section. No scripts, no downloaded code, no custom kernels;
+/// anything outside the closed sets is rejected by
 /// CameraEffectSDK.validate, on the server and again on the client.
 struct CameraEffectSpec: Codable, Hashable, Sendable {
     var version: Int
@@ -252,12 +374,36 @@ struct CameraEffectSpec: Codable, Hashable, Sendable {
     /// Defaulted so the key may be absent (most specs declare no
     /// parameters); the synthesized decoder then tolerates its absence.
     var parameters: [CameraEffectSpecParameter] = []
+    /// Stage 2 only (spec version 2); absent on every v1 spec.
+    var tracking: CameraEffectTracking? = nil
 
-    init(version: Int = CameraEffectSDK.specVersion, steps: [CameraEffectSpecStep], parameters: [CameraEffectSpecParameter] = []) {
+    init(version: Int = CameraEffectSDK.specVersion, steps: [CameraEffectSpecStep], parameters: [CameraEffectSpecParameter] = [], tracking: CameraEffectTracking? = nil) {
         self.version = version
         self.steps = steps
         self.parameters = parameters
+        self.tracking = tracking
     }
+
+    /// Capabilities this spec requires, derived from the tracking
+    /// section (mirrors the server's deriveEffectCapabilities).
+    var capabilities: [CameraEffectCapability] {
+        guard version == 2, let tracking else { return [] }
+        var required: [CameraEffectCapability] = []
+        if tracking.face != nil { required.append(.face) }
+        if tracking.world != nil { required.append(.world) }
+        if tracking.segmentation != nil { required.append(.segmentation) }
+        for anchor in tracking.anchors ?? [] {
+            let capability: CameraEffectCapability = anchor.attach == .face ? .face : .world
+            if !required.contains(capability) { required.append(capability) }
+        }
+        return CameraEffectCapability.allCases.filter { required.contains($0) }
+    }
+
+    /// Anchors render through the ARKit session path (an ARSCNView
+    /// whose snapshot is the captured photo), not the frame pipeline.
+    var hasAnchors: Bool { !(tracking?.anchors ?? []).isEmpty }
+
+    var hasTracking: Bool { tracking != nil }
 
     /// Steps the Stage 1 renderer can draw (all adjustment ops).
     /// Asset steps (LUT / overlay / frame) are validated but skipped
@@ -309,6 +455,12 @@ struct CameraEffect: Identifiable, Hashable, Sendable {
     let serverKind: String?
     /// Registry description, when known.
     let description: String?
+    /// Registry spec version (1 or 2), when known.
+    let specVersion: Int?
+    /// Registry-declared capabilities (Stage 2), when known. The spec
+    /// derivation wins when a spec is present; this covers the badge
+    /// and gating if a future registry row omits the spec.
+    let serverCapabilities: [CameraEffectCapability]
     /// Whether the server featured this effect.
     let featured: Bool
     /// Authored default strength, 0...1.
@@ -330,6 +482,8 @@ struct CameraEffect: Identifiable, Hashable, Sendable {
         slug: String? = nil,
         serverKind: String? = nil,
         description: String? = nil,
+        specVersion: Int? = nil,
+        serverCapabilities: [CameraEffectCapability] = [],
         featured: Bool = false,
         defaultIntensity: Double = 1
     ) {
@@ -348,6 +502,8 @@ struct CameraEffect: Identifiable, Hashable, Sendable {
         self.slug = slug
         self.serverKind = serverKind
         self.description = description
+        self.specVersion = specVersion
+        self.serverCapabilities = serverCapabilities
         self.featured = featured
         self.defaultIntensity = defaultIntensity
     }
@@ -355,6 +511,20 @@ struct CameraEffect: Identifiable, Hashable, Sendable {
     var isOriginal: Bool { id == CameraEffect.none.id }
     var isForge: Bool { source == .forge }
     var isServerEffect: Bool { serverID != nil }
+    /// Capabilities this effect needs on the device: derived from the
+    /// spec when one is present (the client re-validates the spec, so
+    /// this is the trustworthy source), else the registry's list.
+    var requiredCapabilities: [CameraEffectCapability] {
+        if let spec { return spec.capabilities }
+        return serverCapabilities
+    }
+
+    /// True when the effect carries 3D anchors and runs through the
+    /// ARKit session path instead of the frame pipeline.
+    var usesARSession: Bool { spec?.hasAnchors ?? false }
+
+    /// True when the effect declares any Stage 2 tracking.
+    var hasTracking: Bool { spec?.hasTracking ?? false }
     /// The registry has no face effects in Stage 1, so this is only
     /// ever true for a future spec extension. The engine keeps the
     /// face-tracking override ready for it.

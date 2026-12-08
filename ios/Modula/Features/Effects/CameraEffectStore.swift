@@ -53,19 +53,22 @@ final class CameraEffectStore {
     // MARK: - Derived lists
 
     var favouriteEffects: [CameraEffect] {
-        effects.filter { favourites.contains($0.id) }
+        effects.filter { favourites.contains($0.id) && CameraDeviceCapabilities.canRun($0) }
     }
 
     var recentEffects: [CameraEffect] {
-        recentIDs.compactMap { id in effects.first { $0.id == id } }
+        recentIDs.compactMap { id in effects.first { $0.id == id } }.filter { CameraDeviceCapabilities.canRun($0) }
     }
 
     var forgeEffects: [CameraEffect] {
-        effects.filter { $0.isForge }
+        effects.filter { $0.isForge && CameraDeviceCapabilities.canRun($0) }
     }
 
     var visibleEffects: [CameraEffect] {
-        var list = effects
+        // Capability gating (Stage 2): an effect this device cannot
+        // run is not shown at all — no face tracking, no face effects;
+        // no world tracking, no world effects.
+        var list = effects.filter { CameraDeviceCapabilities.canRun($0) }
         if let category = selectedCategory {
             list = list.filter { $0.category == category }
         }

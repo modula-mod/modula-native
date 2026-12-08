@@ -700,6 +700,7 @@
 		P90200000000000000000004 /* EffectsRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = P90100000000000000000004 /* EffectsRepository.swift */; };
 		P90200000000000000000005 /* CameraEffectStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = P90100000000000000000005 /* CameraEffectStore.swift */; };
 		P90200000000000000000006 /* CameraEffectBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = P90100000000000000000006 /* CameraEffectBrowser.swift */; };
+		P90200000000000000000008 /* CameraAREffects.swift in Sources */ = {isa = PBXBuildFile; fileRef = P90100000000000000000008 /* CameraAREffects.swift */; };
 		N50100000000000000000FFE /* StoryVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000FFE /* StoryVideo.swift */; };
 		N5010000000000000000000D /* StoryViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N4010000000000000000000D /* StoryViews.swift */; };
 		B8A11CE5F001000000000002 /* StoryStickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8A11CE5F001000000000001 /* StoryStickers.swift */; };
@@ -1538,6 +1539,7 @@
 		P90100000000000000000004 /* EffectsRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = EffectsRepository.swift; path = Features/Effects/EffectsRepository.swift; sourceTree = "<group>"; };
 		P90100000000000000000005 /* CameraEffectStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CameraEffectStore.swift; path = Features/Effects/CameraEffectStore.swift; sourceTree = "<group>"; };
 		P90100000000000000000006 /* CameraEffectBrowser.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CameraEffectBrowser.swift; path = Features/Effects/CameraEffectBrowser.swift; sourceTree = "<group>"; };
+		P90100000000000000000008 /* CameraAREffects.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CameraAREffects.swift; path = Features/Effects/CameraAREffects.swift; sourceTree = "<group>"; };
 		N40100000000000000000FFE /* StoryVideo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StoryVideo.swift; path = Features/Stories/StoryVideo.swift; sourceTree = "<group>"; };
 		N4010000000000000000000D /* StoryViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StoryViews.swift; path = Features/Stories/StoryViews.swift; sourceTree = "<group>"; };
 		B8A11CE5F001000000000001 /* StoryStickers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StoryStickers.swift; path = Features/Stories/StoryStickers.swift; sourceTree = "<group>"; };
@@ -2081,6 +2083,7 @@
 				P90100000000000000000004 /* EffectsRepository.swift */,
 				P90100000000000000000005 /* CameraEffectStore.swift */,
 				P90100000000000000000006 /* CameraEffectBrowser.swift */,
+				P90100000000000000000008 /* CameraAREffects.swift */,
 				N4010000000000000000000E /* ReelModels.swift */,
 				N4010000000000000000000F /* ReelViewer.swift */,
 				N40100000000000000000013 /* ReelRemixModels.swift */,
@@ -3224,6 +3227,7 @@
 				P90200000000000000000004 /* EffectsRepository.swift in Sources */,
 				P90200000000000000000005 /* CameraEffectStore.swift in Sources */,
 				P90200000000000000000006 /* CameraEffectBrowser.swift in Sources */,
+				P90200000000000000000008 /* CameraAREffects.swift in Sources */,
 				N5010000000000000000000E /* ReelModels.swift in Sources */,
 				N5010000000000000000000F /* ReelViewer.swift in Sources */,
 				N50100000000000000000013 /* ReelRemixModels.swift in Sources */,
