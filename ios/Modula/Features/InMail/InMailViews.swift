@@ -688,6 +688,9 @@ struct InMailThreadView: View {
                     } label: {
                         Label("Move to…", systemImage: "folder")
                     }
+                    // Only moving needs folders; Pin / Mark read / Mark
+                    // Important below must stay live when folders are off.
+                    .disabled(app.inMail.foldersDisabled)
                     if let thread {
                         Button {
                             app.inMail.togglePin(threadID)
@@ -714,7 +717,6 @@ struct InMailThreadView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .disabled(app.inMail.foldersDisabled)
                 .accessibilityIdentifier("inmail.thread.actions")
             }
         }

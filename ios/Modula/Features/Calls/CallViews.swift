@@ -340,9 +340,21 @@ struct CallScreen: View {
             }
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .bottom)))
         } else if isEnded {
-            CallControlButton(symbol: "phone.down.fill", title: "Ended", style: .destructive) {}
-                .disabled(true)
-                .opacity(0.5)
+            // A status, not a control: an ended call offers nothing to
+            // tap, so it renders as a static label in the control's place.
+            VStack(spacing: 8) {
+                Image(systemName: "phone.down.fill")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 66, height: 66)
+                    .background { Circle().fill(Color.red) }
+                Text("Ended")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .opacity(0.5)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Call ended")
         } else {
             VStack(spacing: 28) {
                 if showKeypad {
