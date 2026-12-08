@@ -212,6 +212,21 @@ struct RecapViewerView: View {
                         .foregroundStyle(.primary)
                 }
                 .accessibilityLabel("Share a link to your year in review")
+            } else {
+                // No share token yet: sharing a recap means creating one
+                // first (POST /v1/me/recap/:year/share). The button creates
+                // it; the ShareLink above then takes its place.
+                Button {
+                    Task { await app.recap.createShare() }
+                } label: {
+                    Label("Get share link", systemImage: "link")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.vertical, 12)
+                        .padding(.horizontal, 16)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+                        .foregroundStyle(.primary)
+                }
+                .accessibilityLabel("Create a share link for your year in review")
             }
         }
     }
@@ -256,12 +271,19 @@ extension RecapCardKind {
     var gradient: LinearGradient {
         let stops: (Color, Color) = switch self {
         case .cover: (Color(red: 0.29, green: 0.16, blue: 0.71), Color(red: 0.55, green: 0.23, blue: 0.82))
-        case .topPost: (Color(red: 0.05, green: 0.35, blue: 0.65), Color(red: 0.10, green: 0.55, blue: 0.75))
-        case .molibooMoment: (Color(red: 0.55, green: 0.20, blue: 0.45), Color(red: 0.85, green: 0.35, blue: 0.30))
         case .yearInNumbers: (Color(red: 0.05, green: 0.45, blue: 0.35), Color(red: 0.10, green: 0.65, blue: 0.45))
-        case .mostListened: (Color(red: 0.75, green: 0.30, blue: 0.10), Color(red: 0.90, green: 0.55, blue: 0.15))
-        case .topFan: (Color(red: 0.60, green: 0.45, blue: 0.05), Color(red: 0.85, green: 0.65, blue: 0.15))
-        case .scrapbook: (Color(red: 0.20, green: 0.25, blue: 0.55), Color(red: 0.45, green: 0.30, blue: 0.70))
+        case .topPosts: (Color(red: 0.05, green: 0.35, blue: 0.65), Color(red: 0.10, green: 0.55, blue: 0.75))
+        case .topMolibooMoments: (Color(red: 0.55, green: 0.20, blue: 0.45), Color(red: 0.85, green: 0.35, blue: 0.30))
+        case .mostPlayed: (Color(red: 0.75, green: 0.30, blue: 0.10), Color(red: 0.90, green: 0.55, blue: 0.15))
+        case .topReel: (Color(red: 0.25, green: 0.20, blue: 0.60), Color(red: 0.45, green: 0.30, blue: 0.75))
+        case .topReaction: (Color(red: 0.65, green: 0.15, blue: 0.25), Color(red: 0.85, green: 0.30, blue: 0.40))
+        case .biggestFans: (Color(red: 0.60, green: 0.45, blue: 0.05), Color(red: 0.85, green: 0.65, blue: 0.15))
+        case .firsts: (Color(red: 0.10, green: 0.45, blue: 0.60), Color(red: 0.25, green: 0.65, blue: 0.75))
+        case .monthlyRhythm: (Color(red: 0.10, green: 0.50, blue: 0.45), Color(red: 0.15, green: 0.60, blue: 0.65))
+        case .topHashtags: (Color(red: 0.35, green: 0.25, blue: 0.65), Color(red: 0.50, green: 0.40, blue: 0.80))
+        case .milestones: (Color(red: 0.45, green: 0.35, blue: 0.10), Color(red: 0.65, green: 0.50, blue: 0.20))
+        case .streaks: (Color(red: 0.70, green: 0.25, blue: 0.05), Color(red: 0.90, green: 0.45, blue: 0.10))
+        case .mostViewed: (Color(red: 0.20, green: 0.30, blue: 0.50), Color(red: 0.35, green: 0.45, blue: 0.65))
         case .unknown: (Color(red: 0.25, green: 0.25, blue: 0.30), Color(red: 0.45, green: 0.45, blue: 0.55))
         }
         return LinearGradient(colors: [stops.0, stops.1], startPoint: .topLeading, endPoint: .bottomTrailing)

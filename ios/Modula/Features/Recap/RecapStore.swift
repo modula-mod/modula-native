@@ -53,7 +53,7 @@ final class RecapStore {
         do {
             let value = try await repository.recap(year: year)
             loadedYear = year
-            if value.available, !value.cards.isEmpty {
+            if !value.cards.isEmpty {
                 recap = value
                 state = .loaded
             } else {
@@ -65,6 +65,22 @@ final class RecapStore {
             state = .unavailable
         } catch {
             state = .failed((error as? APIError)?.userFacingMessage ?? "Could not load your year in review.")
+        }
+    }
+
+    /// Creates (or rotates) the share token for the loaded year's recap and
+    /// returns the public share URL. The refreshed recap (with its token)
+    /// replaces the cached one, so the viewer's share link appears.
+    func createShare() async -> URL? {
+        guard let year = loadedYear ?? recap?.year else { return nil }
+        do {
+            let value = try await repository.createShare(year: year)
+            recap = value
+            loadedYear = year
+            state = .loaded
+            return value.shareURL
+        } catch {
+            return recap?.shareURL
         }
     }
 
