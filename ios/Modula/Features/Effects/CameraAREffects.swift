@@ -20,7 +20,10 @@ import UIKit
 //
 // Segmentation effects (background blur / replace) need no session:
 // they run in the frame pipeline (StoryCameraEngine), which is the
-// same code path the captured still is flattened from.
+// same code path the captured still is flattened from. Segmentation
+// is therefore never combined with anchors: validation rejects that
+// combination and prepare() reports it, rather than letting the AR
+// session silently drop the declared background effect.
 //
 // Face-data rule: ARFaceAnchor transforms and blendshape values are
 // read per frame, used to place props and fire triggers, and then
@@ -257,6 +260,10 @@ final class CameraAREffectController: NSObject, ObservableObject {
     /// Load the effect's models and start the session on the attached
     /// view. An effect mixing face and world anchors cannot run on one
     /// ARKit configuration; that is reported, not silently half-applied.
+    /// The same reporting applies to the other combinations validation
+    /// rejects (anchors with segmentation, a trigger on a world
+    /// anchor), so a spec that somehow reaches here unvalidated is
+    /// still never half-applied.
     func prepare(effect: CameraEffect) async {
         stop()
         guard let tracking = effect.spec?.tracking, effect.spec?.hasAnchors == true else { return }
@@ -265,6 +272,18 @@ final class CameraAREffectController: NSObject, ObservableObject {
         let hasWorld = anchors.contains { $0.attach == .world }
         if hasFace && hasWorld {
             loadError = "This effect mixes face and world anchors, which cannot run together on this device."
+            return
+        }
+        if tracking.segmentation != nil {
+            loadError = "This effect combines anchors with background segmentation, which cannot run together on this device."
+            return
+        }
+        var attachByID: [String: CameraEffectTrackingAnchor.Attach] = [:]
+        for anchor in anchors where attachByID[anchor.id] == nil {
+            attachByID[anchor.id] = anchor.attach
+        }
+        if (tracking.triggers ?? []).contains(where: { attachByID[$0.anchorId] != .face }) {
+            loadError = "This effect attaches a trigger to a world anchor, which cannot run on this device."
             return
         }
         self.tracking = tracking
@@ -337,9 +356,18 @@ final class CameraAREffectController: NSObject, ObservableObject {
             world.planeDetection = planes
             world.isLightEstimationEnabled = true
             if tracking.world?.occlusion == .depthIfAvailable,
-               ARWorldTrackingConfiguration.supportsSceneReconstruction {
+               ARWorldTrackingConfiguration.supportsSceneReconstruction(.meshWithClassification) {
+                // SceneKit occlusion, the way this view stack supports
+                // it: scene reconstruction makes ARKit deliver
+                // ARMeshAnchors, and the delegate renders each mesh as
+                // a depth-only node (see occlusionNode(for:)), so real
+                // geometry in front of a prop occludes it. The
+                // RealityKit ARView sceneUnderstanding API does not
+                // exist on an ARSCNView and is not used. On hardware
+                // without scene-reconstruction support the check above
+                // is false and the effect runs without occlusion,
+                // exactly as depth-if-available declares.
                 world.sceneReconstruction = .meshWithClassification
-                view.environment.sceneUnderstanding.options.insert(.occlusion)
             }
             configuration = world
         }
@@ -351,11 +379,50 @@ final class CameraAREffectController: NSObject, ObservableObject {
 // MARK: - ARSCNView plumbing
 
 extension CameraAREffectController: ARSCNViewDelegate {
+    /// The SceneKit geometry for one reconstructed-mesh anchor, with
+    /// a material that writes depth but no colour: the mesh itself is
+    /// invisible, and virtual content behind it fails the depth test,
+    /// which is how an ARSCNView occludes props with real geometry.
+    nonisolated private static func occlusionGeometry(from mesh: ARMeshAnchor) -> SCNGeometry {
+        let vertices = mesh.geometry.vertices
+        let vertexSource = SCNGeometrySource(
+            buffer: vertices.buffer,
+            vertexFormat: vertices.format,
+            semantic: .vertex,
+            vertexCount: vertices.count,
+            dataOffset: vertices.offset,
+            dataStride: vertices.stride
+        )
+        let faces = mesh.geometry.faces
+        let faceElement = SCNGeometryElement(
+            buffer: faces.buffer,
+            primitiveType: .triangles,
+            primitiveCount: faces.count,
+            bytesPerIndex: faces.bytesPerIndex
+        )
+        let geometry = SCNGeometry(sources: [vertexSource], elements: [faceElement])
+        let material = SCNMaterial()
+        material.colorBufferWriteMask = []
+        material.writesToDepthBuffer = true
+        geometry.materials = [material]
+        return geometry
+    }
+
+    nonisolated private static func occlusionNode(for mesh: ARMeshAnchor) -> SCNNode {
+        SCNNode(geometry: occlusionGeometry(from: mesh))
+    }
+
     /// Face anchors get the prebuilt face container; ARKit then moves
     /// that node with the face, per frame. The first plane matching
     /// the declared orientations gets the world container, offset to
     /// the plane's centre so props sit on the surface.
     nonisolated func renderer(_ renderer: SCNSceneRenderer, nodeFor anchor: ARAnchor) -> SCNNode? {
+        if let mesh = anchor as? ARMeshAnchor {
+            // Mesh anchors arrive only when scene reconstruction was
+            // enabled in runSession, so this branch is itself gated
+            // on the hardware support check there.
+            return Self.occlusionNode(for: mesh)
+        }
         if anchor is ARFaceAnchor {
             return sceneBox.faceContainer
         }
@@ -371,10 +438,14 @@ extension CameraAREffectController: ARSCNViewDelegate {
         return nil
     }
 
-    /// Per-frame anchor updates drive the blendshape triggers. The
-    /// face anchor's values are consumed inside the trigger engine
-    /// and never leave it.
+    /// Per-frame anchor updates drive the blendshape triggers and
+    /// refresh the occlusion mesh. The face anchor's values are
+    /// consumed inside the trigger engine and never leave it.
     nonisolated func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+        if let mesh = anchor as? ARMeshAnchor {
+            node.geometry = Self.occlusionGeometry(from: mesh)
+            return
+        }
         guard let face = anchor as? ARFaceAnchor else { return }
         triggerEngine.evaluate(faceAnchor: face)
     }

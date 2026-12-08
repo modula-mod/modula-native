@@ -210,6 +210,7 @@ enum CameraEffectSDK {
         }
         var totalBytes = 0
         var anchorIDs = Set<String>()
+        var anchorAttach: [String: CameraEffectTrackingAnchor.Attach] = [:]
         if let face = tracking.face, let shapes = face.blendshapes {
             if shapes.count > CameraEffectBlendshape.allCases.count {
                 add("tracking.face.blendshapes", "at most \(CameraEffectBlendshape.allCases.count) blendshapes")
@@ -231,6 +232,7 @@ enum CameraEffectSDK {
                     add("\(field).id", "duplicate anchor id \(anchor.id)")
                 } else {
                     anchorIDs.insert(anchor.id)
+                    anchorAttach[anchor.id] = anchor.attach
                 }
                 if !isHTTPSURL(anchor.model) || !anchor.model.lowercased().hasSuffix(".glb") {
                     add("\(field).model", "must be an https URL of a .glb file")
@@ -269,6 +271,17 @@ enum CameraEffectSDK {
                 }
             }
         }
+        // Anchors and segmentation cannot run together: an anchor
+        // effect runs only in the AR session (its photo is the
+        // ARSCNView snapshot), while segmentation runs only in the
+        // frame pipeline the AR session replaces, so the declared
+        // background blur / replace would never reach the preview
+        // or the published photo. Reject the combination instead of
+        // half-applying it, mirroring the face-plus-world anchor
+        // rule in CameraAREffectController.prepare.
+        if let anchors = tracking.anchors, !anchors.isEmpty, tracking.segmentation != nil {
+            add("tracking.segmentation", "segmentation cannot be combined with anchors: anchor effects run in the AR session, which does not apply segmentation")
+        }
         if let triggers = tracking.triggers {
             if triggers.count > maxTriggers {
                 add("tracking.triggers", "at most \(maxTriggers) triggers")
@@ -289,6 +302,12 @@ enum CameraEffectSDK {
                 }
                 if !anchorIDs.contains(trigger.anchorId) {
                     add("\(field).anchorId", "must reference a declared anchor")
+                } else if anchorAttach[trigger.anchorId] != .face {
+                    // Triggers are evaluated only from ARFaceAnchor
+                    // updates, which a world-tracking session never
+                    // produces, so a trigger on a world anchor could
+                    // never fire.
+                    add("\(field).anchorId", "must reference a face anchor: triggers are evaluated from face tracking only, so a world anchor can never fire")
                 }
             }
         }

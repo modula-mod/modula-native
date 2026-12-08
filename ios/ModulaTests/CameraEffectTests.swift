@@ -62,16 +62,52 @@ final class CameraEffectTests: XCTestCase {
         XCTAssertTrue(CameraEffectSDK.validate(spec).isEmpty)
     }
 
-    func testSDKStage2WorldSegmentationSpecIsValid() throws {
+    func testSDKStage2WorldSpecIsValid() throws {
         let json = """
+            {"version":2,"steps":[],"tracking":{
+              "world":{"planes":["horizontal"],"occlusion":"depth-if-available"},
+              "anchors":[{"id":"plant","attach":"world","model":"https://example.com/plant.glb","sizeBytes":2000000}]}}
+            """
+        let spec = try CameraEffectSDK.decode(Data(json.utf8))
+        XCTAssertEqual(spec.capabilities, [.world])
+        XCTAssertTrue(spec.hasAnchors)
+        XCTAssertTrue(CameraEffectSDK.validate(spec).isEmpty)
+    }
+
+    func testSDKStage2RejectsAnchorsWithSegmentation() {
+        // Anchors run in the AR session and segmentation runs in the
+        // frame pipeline the session replaces, so the combination
+        // would be half-applied: it is invalid, for world and face
+        // anchors alike.
+        let worldJSON = """
             {"version":2,"steps":[],"tracking":{
               "world":{"planes":["horizontal"],"occlusion":"depth-if-available"},
               "anchors":[{"id":"plant","attach":"world","model":"https://example.com/plant.glb","sizeBytes":2000000}],
               "segmentation":{"background":"replace","assetUrl":"https://example.com/beach.png","assetSizeBytes":900000}}}
             """
-        let spec = try CameraEffectSDK.decode(Data(json.utf8))
-        XCTAssertEqual(spec.capabilities, [.world, .segmentation])
-        XCTAssertTrue(spec.hasAnchors)
+        XCTAssertThrowsError(try CameraEffectSDK.decode(Data(worldJSON.utf8)))
+        let faceSpec = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(
+            anchors: [CameraEffectTrackingAnchor(id: "hat", attach: .face, model: "https://example.com/hat.glb", sizeBytes: 10, scale: nil)],
+            segmentation: CameraEffectTracking.Segmentation(background: .blur, assetUrl: nil, assetSizeBytes: nil)
+        ))
+        XCTAssertTrue(CameraEffectSDK.validate(faceSpec).contains { $0.field == "tracking.segmentation" })
+    }
+
+    func testSDKStage2RejectsTriggerOnWorldAnchor() {
+        // Triggers are evaluated only from face-anchor updates, so a
+        // trigger on a world anchor could never fire.
+        let worldTrigger = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(
+            anchors: [CameraEffectTrackingAnchor(id: "plant", attach: .world, model: "https://example.com/plant.glb", sizeBytes: 10, scale: nil)],
+            triggers: [CameraEffectTrackingTrigger(id: "pop", blendshape: .mouthOpen, threshold: 0.5, anchorId: "plant", mode: .show)]
+        ))
+        XCTAssertTrue(CameraEffectSDK.validate(worldTrigger).contains { $0.field.contains("anchorId") })
+        // The same trigger on a face anchor is the valid shape (the
+        // Stage 2 example spec above exercises it end to end).
+        let faceTrigger = CameraEffectSpec(version: 2, steps: [], tracking: CameraEffectTracking(
+            anchors: [CameraEffectTrackingAnchor(id: "hat", attach: .face, model: "https://example.com/hat.glb", sizeBytes: 10, scale: nil)],
+            triggers: [CameraEffectTrackingTrigger(id: "pop", blendshape: .mouthOpen, threshold: 0.5, anchorId: "hat", mode: .show)]
+        ))
+        XCTAssertTrue(CameraEffectSDK.validate(faceTrigger).isEmpty)
     }
 
     func testSDKStage2SegmentationOnlySpecNeedsNoSteps() throws {
