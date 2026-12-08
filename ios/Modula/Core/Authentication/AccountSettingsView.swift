@@ -158,14 +158,20 @@ private struct AccountPasswordView: View {
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        Form {
-            Section {
-                Text("We’ll email you a link to reset your password. Your password is never stored on this device.")
-                    .foregroundStyle(.secondary)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    Text("We’ll email you a link to reset your password. Your password is never stored on this device.")
+                        .foregroundStyle(.secondary)
+            
+                }
             }
-            Section {
-                Button("Forgot Password") {
-                    app.navigation.open(.auth(.forgotPassword))
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    Button("Forgot Password") {
+                        app.navigation.open(.auth(.forgotPassword))
+                    }
+            
                 }
             }
         }
@@ -214,81 +220,87 @@ private struct AccountSessionsView: View {
     @State private var loaded = false
 
     var body: some View {
-        Form {
-            Section("This device") {
-                LabeledContent("Session", value: app.auth.account == nil ? "Signed out" : "Active")
-                LabeledContent("Storage", value: "Keychain (this device only)")
+        SettingsScrollCanvas {
+            SettingsGroup(title: "This device") {
+                SettingsToggleCard {
+                    LabeledContent("Session", value: app.auth.account == nil ? "Signed out" : "Active")
+                    LabeledContent("Storage", value: "Keychain (this device only)")
+            
+                }
             }
-            Section("Other sessions") {
-                if !loaded {
-                    ModulaSkeletonCards(cards: 2)
+            SettingsGroup(title: "Other sessions") {
+                SettingsToggleCard {
+                    if !loaded {
+                        ModulaSkeletonCards(cards: 2)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    } else if let error {
+                        ModulaNotice(
+                            tone: .error,
+                            message: error,
+                            actionTitle: "Try Again",
+                            action: { Task { await load() } }
+                        )
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
-                } else if let error {
-                    ModulaNotice(
-                        tone: .error,
-                        message: error,
-                        actionTitle: "Try Again",
-                        action: { Task { await load() } }
-                    )
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                } else if sessions.isEmpty {
-                    ModulaEmptyState(
-                        title: "Just this device",
-                        message: "No other signed-in devices are listed.",
-                        symbol: "iphone",
-                        fillsHeight: false
-                    )
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                } else {
-                    // Client-side grouping: identical device/agent/location rows collapse into one
-                    // with a count; missing platform reads as "Unknown device".
-                    ForEach(groupedSessions, id: \.key) { group in
-                        let session = group.first
-                        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
-                            Image(systemName: deviceSymbol(session))
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 28)
-                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                                HStack(spacing: 6) {
-                                    Text(session.current ? "This device" : deviceName(session))
-                                        .font(.headline)
-                                    if group.count > 1 {
-                                        Text("×\(group.count)")
-                                            .font(.caption.weight(.semibold))
-                                            .padding(.horizontal, 6).padding(.vertical, ModulaSpacing.hairline)
-                                            .background(Color.primary.opacity(0.08), in: Capsule())
+                    } else if sessions.isEmpty {
+                        ModulaEmptyState(
+                            title: "Just this device",
+                            message: "No other signed-in devices are listed.",
+                            symbol: "iphone",
+                            fillsHeight: false
+                        )
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    } else {
+                        // Client-side grouping: identical device/agent/location rows collapse into one
+                        // with a count; missing platform reads as "Unknown device".
+                        ForEach(groupedSessions, id: \.key) { group in
+                            let session = group.first
+                            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                                Image(systemName: deviceSymbol(session))
+                                    .font(.title3)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28)
+                                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                                    HStack(spacing: 6) {
+                                        Text(session.current ? "This device" : deviceName(session))
+                                            .font(.headline)
+                                        if group.count > 1 {
+                                            Text("×\(group.count)")
+                                                .font(.caption.weight(.semibold))
+                                                .padding(.horizontal, 6).padding(.vertical, ModulaSpacing.hairline)
+                                                .background(Color.primary.opacity(0.08), in: Capsule())
+                                        }
                                     }
+                                    if let last = session.lastActive { Text(last).font(.caption).foregroundStyle(.secondary) }
+                                    if let location = session.location { Text(location).font(.caption).foregroundStyle(.secondary) }
                                 }
-                                if let last = session.lastActive { Text(last).font(.caption).foregroundStyle(.secondary) }
-                                if let location = session.location { Text(location).font(.caption).foregroundStyle(.secondary) }
+                                if !session.current {
+                                    Spacer(minLength: 8)
+                                    Button("Sign out", role: .destructive) {
+                                        Task { await revoke(session) }
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .accessibilityIdentifier("auth.sessions.revoke")
+                                }
                             }
-                            if !session.current {
-                                Spacer(minLength: 8)
-                                Button("Sign out", role: .destructive) {
-                                    Task { await revoke(session) }
+                        }
+                        Button("Sign Out All Other Sessions", role: .destructive) {
+                            Task {
+                                do {
+                                    try await app.client.revokeOtherSessions()
+                                    await load()
+                                } catch let api as APIError {
+                                    error = api.userFacingMessage
+                                } catch {
+                                    self.error = "Could not revoke other sessions."
                                 }
-                                .font(.subheadline.weight(.semibold))
-                                .accessibilityIdentifier("auth.sessions.revoke")
                             }
                         }
                     }
-                    Button("Sign Out All Other Sessions", role: .destructive) {
-                        Task {
-                            do {
-                                try await app.client.revokeOtherSessions()
-                                await load()
-                            } catch let api as APIError {
-                                error = api.userFacingMessage
-                            } catch {
-                                self.error = "Could not revoke other sessions."
-                            }
-                        }
-                    }
+            
                 }
             }
         }
@@ -328,12 +340,16 @@ private struct AccountSessionsView: View {
 private struct AccountPersonalInformationView: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        Form {
-            if let account = app.auth.account {
-                LabeledContent("Name", value: account.displayName ?? "—")
-                LabeledContent("Email", value: account.email ?? "Not provided on this session")
-                Text("These details are private account metadata. They never appear on Profile.")
-                    .foregroundStyle(.secondary)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    if let account = app.auth.account {
+                                    LabeledContent("Name", value: account.displayName ?? "—")
+                                    LabeledContent("Email", value: account.email ?? "Not provided on this session")
+                                    Text("These details are private account metadata. They never appear on Profile.")
+                                        .foregroundStyle(.secondary)
+                                }
+                }
             }
         }
         .modulaSoftScrollEdge()
@@ -350,10 +366,14 @@ private struct AccountEmailView: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
         let dest = SettingsRegistry.destination(for: .account(.email))
-        Form {
-            LabeledContent("Current email", value: app.auth.account?.email ?? "Not provided")
-            Text(dest?.unavailableReason ?? "Email cannot be changed in this client.")
-                .foregroundStyle(.secondary)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    LabeledContent("Current email", value: app.auth.account?.email ?? "Not provided")
+                    Text(dest?.unavailableReason ?? "Email cannot be changed in this client.")
+                    .foregroundStyle(.secondary)
+                }
+            }
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Email")
