@@ -177,7 +177,6 @@ final class NativeFoundationTests: XCTestCase {
             .messages(.inMail(.inbox)), .messages(.inMail(.compose)), .messages(.inMail(.thread("thread-1"))),
             .stories(.root), .stories(.create), .stories(.story("story-1")),
             .reels(.feed), .reels(.reel("reel-1")),
-            .teams(.create), .teams(.team("team-1", .members)),
             .developer(.bridge),
             .command, .saved(.root), .saved(.posts), .collections(.root), .collections(.collection("design-1")),
             .drafts(.root), .drafts(.inMail)
@@ -186,9 +185,18 @@ final class NativeFoundationTests: XCTestCase {
             let path = RouteSerializer.serialize(route)
             XCTAssertEqual(RouteParser.parse(path), route, path)
         }
-        for invalid in ["/home/unknown", "/settings/appearance/surface", "/settings/appearance/color-family", "/teams/team-1/unknown", "/auth/nope", "/post//comments"] {
+        for invalid in ["/home/unknown", "/settings/appearance/surface", "/settings/appearance/color-family", "/teams", "/teams/create", "/teams/team-1/members", "/auth/nope", "/post//comments"] {
             XCTAssertNil(RouteParser.parse(invalid), invalid)
         }
+    }
+
+    func testSanitizedBarDropsStoredTeamsTab() {
+        // E-D1: a stored bar still decodes with the legacy teams tab, but
+        // sanitizing must drop it — teams is not in barCandidates.
+        XCTAssertEqual(AppTab(rawValue: "teams"), .teams)
+        let sanitized = AppTab.sanitizedBar([.home, .teams, .discover, .activity])
+        XCTAssertFalse(sanitized.contains(.teams))
+        XCTAssertEqual(sanitized, [.home, .discover, .activity])
     }
 
     func testShellChromeAndIndependentTabState() {

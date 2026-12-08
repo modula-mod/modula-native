@@ -165,6 +165,14 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(ProfileEditDraft.from(profile).visibility, .private)
     }
 
+    func testProfileVisibilityParsesLegacyTeamsAsPrivate() {
+        // E-D1: the legacy "teams" scope must never widen visibility — it
+        // parses to private, and its raw value writes "private" back.
+        XCTAssertEqual(ProfileVisibility(parsing: "teams"), .private)
+        XCTAssertEqual(ProfileVisibility(parsing: "Teams"), .private)
+        XCTAssertEqual(ProfileVisibility(parsing: "teams").rawValue, "private")
+    }
+
     func testProfileDecodesActorIDSeparatelyFromProfileID() throws {
         // The profile payload carries two id spaces: `id` is the profile
         // id, `actorId` is the actor id custom-feed `profiles` rules need.

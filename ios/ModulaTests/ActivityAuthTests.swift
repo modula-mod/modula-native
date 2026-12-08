@@ -247,3 +247,79 @@ final class GreenfieldAuthContractTests: XCTestCase {
         try await client.signOut()
     }
 }
+
+final class NotificationDetailResolverTests: XCTestCase {
+    private func event(_ id: String) -> ActivityEvent {
+        ActivityEvent(
+            id: id, kind: .followRequest, actor: nil, actors: [], createdAt: Date(), isRead: false,
+            subject: nil, preview: nil, destination: .activityRequests,
+            descriptionText: "wants to follow you", groupHint: nil, requestID: id
+        )
+    }
+
+    private func loadedStates(events: [ActivityMode: [ActivityEvent]] = [:]) -> [ActivityMode: ActivityModeState] {
+        Dictionary(uniqueKeysWithValues: NotificationDetailResolver.searchedModes.map { mode in
+            (mode, ActivityModeState(events: events[mode] ?? [], loadState: .loaded))
+        })
+    }
+
+    func testFindsEventInRequestsTimeline() {
+        // B1: request-type notifications live in the requests timeline,
+        // which resolve must load and search even on a cold open.
+        let target = event("req-1")
+        let result = NotificationDetailResolver.resolve(
+            notificationID: "req-1", signedIn: true,
+            states: loadedStates(events: [.requests: [target]])
+        )
+        XCTAssertEqual(result, .found(target, .requests))
+    }
+
+    func testFindsEventInAllTimeline() {
+        let target = event("n-1")
+        let result = NotificationDetailResolver.resolve(
+            notificationID: "n-1", signedIn: true,
+            states: loadedStates(events: [.all: [target]])
+        )
+        XCTAssertEqual(result, .found(target, .all))
+    }
+
+    func testNotFoundOnlyAfterSuccessfulLoad() {
+        let result = NotificationDetailResolver.resolve(
+            notificationID: "missing", signedIn: true, states: loadedStates()
+        )
+        XCTAssertEqual(result, .notFound)
+    }
+
+    func testLoadFailureDoesNotClaimNotFound() {
+        // B2: a failed timeline load must surface as an error, never as
+        // "this notification isn't in your recent activity".
+        var states = loadedStates()
+        states[.requests] = ActivityModeState(loadState: .failed("Network unavailable"))
+        let result = NotificationDetailResolver.resolve(
+            notificationID: "missing", signedIn: true, states: states
+        )
+        XCTAssertEqual(result, .loadFailed("Network unavailable"))
+        XCTAssertNotEqual(result, .notFound)
+    }
+
+    func testUnloadedTimelineDoesNotClaimNotFound() {
+        var states = loadedStates()
+        states[.mentions] = ActivityModeState(loadState: .idle)
+        let result = NotificationDetailResolver.resolve(
+            notificationID: "missing", signedIn: true, states: states
+        )
+        guard case .loadFailed = result else {
+            return XCTFail("Expected loadFailed, got \(result)")
+        }
+    }
+
+    func testSignedOutDoesNotClaimNotFound() {
+        let states = Dictionary(uniqueKeysWithValues: NotificationDetailResolver.searchedModes.map {
+            ($0, ActivityModeState())
+        })
+        let result = NotificationDetailResolver.resolve(
+            notificationID: "missing", signedIn: false, states: states
+        )
+        XCTAssertEqual(result, .signedOut)
+    }
+}
