@@ -7,9 +7,22 @@ struct StepUpRequirement: Equatable, Sendable {
     var maxAgeSeconds: Int?
 }
 
+/// One entry of the structured dependency details the server sends with
+/// `DEPENDENCY_UNSATISFIED` (in `error.details.missing`) and
+/// `DEPENDENCY_BLOCKED` (in `error.details.dependants`).
+struct APIDependencyDetail: Equatable, Sendable {
+    let moduleId: String
+    let versionRange: String?
+    let state: String?
+}
+
 enum APIError: Error, LocalizedError, Equatable {
     case unconfigured, unauthenticated, secureStorage, invalidResponse, accountChanged
     case rejected(Int, String)
+    /// A dependency guard refused the request (409 `DEPENDENCY_UNSATISFIED` or
+    /// `DEPENDENCY_BLOCKED`); the third value names the modules involved, from
+    /// `error.details.missing` / `error.details.dependants`.
+    case dependencyRejected(Int, String, [APIDependencyDetail])
     /// Session is still valid; the action needs a recent re-auth. Optional `action` and
     /// `maxAgeSeconds` come from `error.details` when the server provides them.
     case stepUpRequired(StepUpRequirement)
@@ -34,6 +47,12 @@ enum APIError: Error, LocalizedError, Equatable {
             "Too many attempts. Try again shortly."
         case .rejected(_, "STEP_UP_REQUIRED"), .rejected(_, "FORBIDDEN_STEP_UP"), .stepUpRequired:
             "Confirm your password to continue."
+        case .dependencyRejected(_, "DEPENDENCY_UNSATISFIED", _):
+            "Some modules this one needs are not installed and enabled yet."
+        case .dependencyRejected(_, "DEPENDENCY_BLOCKED", _):
+            "Another enabled module needs this module, so it cannot be changed yet."
+        case .dependencyRejected:
+            "A module dependency is not satisfied. Check the module's dependencies and try again."
         case .rejected(_, "VALIDATION_FAILED"): "Check the details you entered and try again."
         case .rejected(_, "FORBIDDEN"), .rejected(_, "PERMISSION_DENIED"):
             "This module doesn't have permission to change your records. Review its permissions, then try again."
@@ -76,6 +95,8 @@ enum APIError: Error, LocalizedError, Equatable {
     var diagnosticDescription: String {
         switch self {
         case .rejected(let status, let code): return "Greenfield request failed (\(status), \(code))."
+        case .dependencyRejected(let status, let code, let details):
+            return "Greenfield request failed (\(status), \(code), dependencies=\(details.map(\.moduleId).joined(separator: ",")))."
         case .stepUpRequired(let requirement):
             let action = requirement.action ?? "unspecified"
             let age = requirement.maxAgeSeconds.map(String.init) ?? "unspecified"
@@ -87,9 +108,16 @@ enum APIError: Error, LocalizedError, Equatable {
     var code: String? {
         switch self {
         case .rejected(_, let code): return code
+        case .dependencyRejected(_, let code, _): return code
         case .stepUpRequired: return "STEP_UP_REQUIRED"
         default: return nil
         }
+    }
+
+    /// The modules named by a dependency guard refusal; empty for every other error.
+    var dependencyDetails: [APIDependencyDetail] {
+        if case .dependencyRejected(_, _, let details) = self { return details }
+        return []
     }
 
     /// P10: a 404 on a GET list endpoint means the route is not registered on this
@@ -254,8 +282,28 @@ private struct Envelope<T: Decodable>: Decodable {
         struct Details: Decodable {
             var action: String?
             var maxAgeSeconds: Int?
+            /// Dependency guard details: the unsatisfied requirements on a
+            /// `DEPENDENCY_UNSATISFIED` refusal, the enabled dependants on a
+            /// `DEPENDENCY_BLOCKED` refusal. Absent on every other failure.
+            var missing: [DependencyEntry]?
+            var dependants: [DependencyEntry]?
 
-            enum CodingKeys: String, CodingKey { case action, maxAgeSeconds }
+            struct DependencyEntry: Decodable {
+                let moduleId: String
+                let versionRange: String?
+                let state: String?
+
+                enum CodingKeys: String, CodingKey { case moduleId, versionRange, state }
+
+                init(from decoder: Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    moduleId = try container.decode(String.self, forKey: .moduleId)
+                    versionRange = try container.decodeIfPresent(String.self, forKey: .versionRange)
+                    state = try container.decodeIfPresent(String.self, forKey: .state)
+                }
+            }
+
+            enum CodingKeys: String, CodingKey { case action, maxAgeSeconds, missing, dependants }
 
             init(from decoder: Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -267,6 +315,9 @@ private struct Envelope<T: Decodable>: Decodable {
                 } else {
                     maxAgeSeconds = nil
                 }
+                // A malformed dependency list must not fail the whole envelope.
+                missing = try? container.decode([DependencyEntry].self, forKey: .missing)
+                dependants = try? container.decode([DependencyEntry].self, forKey: .dependants)
             }
         }
 
@@ -484,6 +535,16 @@ actor GreenfieldClient {
         let value: JSONValue = try await send("GET", path: "/v1/registry/modules/\(path)")
         guard let listing = ModuleListing(json: value) else { throw APIError.invalidResponse }
         return listing
+    }
+
+    /// Account-relative dependency resolution for one module
+    /// (`GET /v1/modules/:moduleId/dependency-resolution`): the declared
+    /// dependencies with this account's state for each, the topological
+    /// install order and whether the module is installable at all.
+    func moduleDependencyResolution(_ moduleID: String) async throws -> ModuleDependencyResolution {
+        guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
+        let resolution: ModuleDependencyResolution = try await authenticated("GET", path: "/v1/modules/\(path)/dependency-resolution")
+        return resolution
     }
 
     /// Lifecycle mutations. All are idempotent on the server via `idempotencyKey`, so the
@@ -1503,6 +1564,16 @@ actor GreenfieldClient {
                     action: envelope.error?.details?.action,
                     maxAgeSeconds: envelope.error?.details?.maxAgeSeconds
                 ))
+            }
+            if safeCode == "DEPENDENCY_UNSATISFIED" || safeCode == "DEPENDENCY_BLOCKED" {
+                let entries = safeCode == "DEPENDENCY_UNSATISFIED"
+                    ? envelope.error?.details?.missing ?? []
+                    : envelope.error?.details?.dependants ?? []
+                if !entries.isEmpty {
+                    throw APIError.dependencyRejected(http.statusCode, safeCode, entries.map {
+                        APIDependencyDetail(moduleId: $0.moduleId, versionRange: $0.versionRange, state: $0.state)
+                    })
+                }
             }
             throw APIError.rejected(http.statusCode, safeCode)
         }

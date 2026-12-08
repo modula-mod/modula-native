@@ -154,7 +154,7 @@ enum ComposeRoute: String, CaseIterable, Codable, Hashable { case post, photo, v
 enum PostSection: String, CaseIterable, Codable, Hashable { case root, comments, reactions, edit }
 enum AuthRoute: String, CaseIterable, Codable, Hashable { case root, login, register, verify, forgotPassword = "forgot-password", resetPassword = "reset-password", welcome }
 enum ModuleDetailSection: String, CaseIterable, Codable, Hashable {
-    case overview, whatsNew = "whats-new", permissions, privacy, information, screenshots
+    case overview, whatsNew = "whats-new", permissions, privacy, information, screenshots, dependencies
     case versionHistory = "version-history", compatibility, publisher, support, configure
 }
 enum ProductHubCollection: String, CaseIterable, Codable, Hashable {

@@ -24,6 +24,7 @@ struct ModuleDetailV2View: View {
     @State private var versionPhase: ModuleVersionSwitchSheet.Phase = .loading
     @State private var versionPackagePlan: PackageInstallPlan?
     @State private var installFeedback: String?
+    @State private var dependencyResolution: ModuleDependencyResolution?
     @State private var isSaved = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -254,6 +255,9 @@ struct ModuleDetailV2View: View {
                         ratings.id("module.ratings")
                         privacy.id(ModuleDetailSection.privacy)
                         permissions.id(ModuleDetailSection.permissions)
+                        if let listing, !listing.dependencies.isEmpty {
+                            dependencies(listing).id(ModuleDetailSection.dependencies)
+                        }
                         information(product, state: state).id(ModuleDetailSection.information)
                         if state.canUninstall { uninstallButton }
                     }
@@ -277,6 +281,9 @@ struct ModuleDetailV2View: View {
                 await app.catalogue.load()
                 await app.catalogue.loadListing(moduleID, force: true)
             }
+            .task(id: listing?.dependencies.isEmpty == false) {
+                await loadDependencyResolution()
+            }
             .task(id: section) {
                 guard let anchor = anchor(for: section) else { return }
                 try? await Task.sleep(for: .milliseconds(250))
@@ -295,6 +302,7 @@ struct ModuleDetailV2View: View {
         case .versionHistory: installed ? .versionHistory : .whatsNew
         case .screenshots: .screenshots
         case .permissions: .permissions
+        case .dependencies: .dependencies
         case .privacy: .privacy
         case .information, .compatibility, .publisher, .support, .configure: .information
         }
@@ -880,6 +888,91 @@ struct ModuleDetailV2View: View {
         switch risk { case "high", "restricted": .red; case "medium": .orange; default: .green }
     }
 
+    /// Fetches the caller-relative dependency states for the detail page.
+    /// A failure is quiet: the section falls back to the declared listing
+    /// data (with its resolved versions) and the page is never blocked.
+    private func loadDependencyResolution() async {
+        guard let listing, !listing.dependencies.isEmpty else { return }
+        dependencyResolution = try? await app.client.moduleDependencyResolution(moduleID)
+    }
+
+    @ViewBuilder
+    private func dependencies(_ listing: ModuleListing) -> some View {
+        let required = listing.dependencies.filter { !$0.optional }
+        let optional = listing.dependencies.filter { $0.optional }
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Dependencies")
+            if !required.isEmpty {
+                ModulaCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(required) { dependency in
+                            dependencyRow(dependency)
+                        }
+                    }
+                }
+            }
+            if !optional.isEmpty {
+                Text("Optional")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ModulaCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(optional) { dependency in
+                            dependencyRow(dependency)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func dependencyRow(_ dependency: ModuleListing.Dependency) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.catalogue.product(dependency.moduleId)?.name ?? dependency.moduleId)
+                    .font(.subheadline)
+                Text(dependencyDetailLine(dependency))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            Text(dependencyStateText(dependency))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func dependencyDetailLine(_ dependency: ModuleListing.Dependency) -> String {
+        var parts: [String] = []
+        if dependency.versionRange.isEmpty {
+            parts.append(dependency.moduleId)
+        } else {
+            parts.append("\(dependency.moduleId) · version \(dependency.versionRange)")
+        }
+        let resolved = dependencyResolution?.dependencies.first { $0.moduleId == dependency.moduleId }?.resolvedVersion
+            ?? dependency.resolvedVersion
+        if let resolved { parts.append("resolves to \(resolved)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Caller state for one dependency: the resolution endpoint's state when
+    /// it answered, otherwise the local installation state plus the declared
+    /// resolved version.
+    private func dependencyStateText(_ dependency: ModuleListing.Dependency) -> String {
+        if let resolved = dependencyResolution?.dependencies.first(where: { $0.moduleId == dependency.moduleId }),
+           let text = resolved.stateText {
+            return text
+        }
+        if let installation = app.catalogue.installations[dependency.moduleId], installation.isPresent {
+            return installation.needsEnable ? "Installed - disabled" : "Installed"
+        }
+        let resolvedVersion = dependencyResolution?.dependencies.first { $0.moduleId == dependency.moduleId }?.resolvedVersion
+            ?? dependency.resolvedVersion
+        return resolvedVersion == nil ? "Unavailable" : "Needs install"
+    }
+
     private func information(_ product: CatalogueProduct, state: ModuleDetailPresentation) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             sectionTitle("Information")
@@ -1166,6 +1259,43 @@ private struct ModulePermissionReviewSheet: View {
         case .download: "Download"
         }
     }
+    /// Module-category packages in the fetched plan beyond the root, in
+    /// dependency-first traversal order from the root (the chain the header
+    /// line names). Empty for single-package plans and for games, whose
+    /// runtime package is not a module.
+    private var moduleChain: [PackageInstallPlan.Package] {
+        guard let plan, let root = plan.package(moduleID) else { return [] }
+        var ordered: [PackageInstallPlan.Package] = []
+        var seen: Set<String> = [moduleID]
+        var stack: [String] = Array(root.dependencies.reversed())
+        while let id = stack.popLast() {
+            guard seen.insert(id).inserted, let package = plan.package(id), package.category == "module" else { continue }
+            ordered.append(package)
+            stack.append(contentsOf: package.dependencies.reversed())
+        }
+        return ordered
+    }
+
+    /// "Builder Onboarding needs Builder Account and Builder" for a
+    /// multi-module plan; nil when the plan is a single package.
+    private var chainLine: String? {
+        let names = moduleChain.map { app.catalogue.product($0.id)?.name ?? $0.id }
+        guard !names.isEmpty else { return nil }
+        let joined: String
+        if names.count == 1 {
+            joined = names[0]
+        } else if names.count == 2 {
+            joined = "\(names[0]) and \(names[1])"
+        } else {
+            joined = names.dropLast().joined(separator: ", ") + " and \(names[names.count - 1])"
+        }
+        return "\(moduleName) needs \(joined)"
+    }
+
+    private var confirmTitle: String {
+        operation != .download && !moduleChain.isEmpty ? "Install All" : title
+    }
+
     private var requested: Set<String> { Set(permissions.map(\.permission)) }
     private var unchanged: Bool { operation != .install && requested == previouslyGranted }
     private var newlyRequested: [ModuleListing.Permission] {
@@ -1203,6 +1333,12 @@ private struct ModulePermissionReviewSheet: View {
                     Text(explanation)
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let chainLine {
+                        Text(chainLine)
+                            .font(.subheadline.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("module.install.chain")
+                    }
                     if !localDevelopment {
                         if let plan {
                             VStack(alignment: .leading, spacing: 8) {
@@ -1264,7 +1400,7 @@ private struct ModulePermissionReviewSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 Button { onConfirm(plan) } label: {
-                    Text(title)
+                    Text(confirmTitle)
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                         .contentShape(Capsule())

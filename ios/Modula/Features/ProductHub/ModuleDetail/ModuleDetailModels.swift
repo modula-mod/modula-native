@@ -147,6 +147,17 @@ struct ModuleListing: Equatable, Sendable {
         let alt: String?
         let aspect: Double?
     }
+    /// One declared product dependency from the listing's top-level
+    /// "dependencies" array: the module this one needs, the range it needs,
+    /// whether it is optional, and the highest published version that
+    /// satisfies the range (nil when none does).
+    struct Dependency: Equatable, Sendable, Identifiable {
+        var id: String { moduleId }
+        let moduleId: String
+        let versionRange: String
+        let optional: Bool
+        let resolvedVersion: String?
+    }
 
     var moduleId: String
     var name: String?
@@ -170,6 +181,7 @@ struct ModuleListing: Equatable, Sendable {
     var sizeBytes: Int?
     var releaseNotes: [String] = []
     var permissions: [Permission] = []
+    var dependencies: [Dependency] = []
     var previews: [Preview] = []
     var platforms: [String] = []
     var minimumHostVersion: String?
@@ -210,6 +222,13 @@ struct ModuleListing: Equatable, Sendable {
             guard let name = item["permission"]?.string else { return nil }
             return Permission(permission: name, risk: item["risk"]?.string ?? "unknown", reason: item["reason"]?.string ?? "")
         }
+        dependencies = (json["dependencies"]?.array ?? []).prefix(50).compactMap { item in
+            guard let dependencyID = item["moduleId"]?.string else { return nil }
+            return Dependency(moduleId: dependencyID,
+                              versionRange: item["versionRange"]?.string ?? "",
+                              optional: item["optional"]?.bool ?? false,
+                              resolvedVersion: item["resolvedVersion"]?.string)
+        }
         let presentation = CataloguePresentation.from(json["presentation"])
         let registryShots = (presentation?.screenshots ?? []).prefix(10).enumerated().compactMap { index, shot -> Preview? in
             guard let url = shot.source else { return nil }
@@ -242,6 +261,104 @@ struct ModuleListing: Equatable, Sendable {
     }
 
     var highRiskCount: Int { permissions.filter { ["high", "restricted"].contains($0.risk) }.count }
+}
+
+/// Account-relative dependency resolution for one module, from
+/// "GET /v1/modules/:moduleId/dependency-resolution". Decoding is tolerant:
+/// every field beyond the module id may be missing on older servers, and a
+/// malformed sub-tree degrades to an empty value instead of failing the page.
+struct ModuleDependencyResolution: Codable, Sendable, Equatable {
+    struct Dependency: Codable, Sendable, Equatable, Identifiable {
+        var id: String { moduleId }
+        let moduleId: String
+        let versionRange: String?
+        let kind: String?
+        let resolvedVersion: String?
+        let state: String?
+        let blocking: Bool?
+
+        var isOptional: Bool { kind == "optional" }
+
+        /// User-facing state copy for the caller-relative states the server
+        /// reports; nil for a missing or unknown state so the view can fall
+        /// back to the declared listing data.
+        var stateText: String? {
+            switch state {
+            case "satisfied": "Installed"
+            case "notInstalled": "Needs install"
+            case "installedDisabled": "Installed - disabled"
+            case "versionMismatch": "Version mismatch"
+            case "unavailable": "Unavailable"
+            default: nil
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            moduleId = try container.decode(String.self, forKey: .moduleId)
+            versionRange = try container.decodeIfPresent(String.self, forKey: .versionRange)
+            kind = try container.decodeIfPresent(String.self, forKey: .kind)
+            resolvedVersion = try container.decodeIfPresent(String.self, forKey: .resolvedVersion)
+            state = try container.decodeIfPresent(String.self, forKey: .state)
+            blocking = try container.decodeIfPresent(Bool.self, forKey: .blocking)
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case moduleId, versionRange, kind, resolvedVersion, state, blocking
+        }
+    }
+
+    struct InstallEntry: Codable, Sendable, Equatable, Identifiable {
+        var id: String { moduleId }
+        let moduleId: String
+        let version: String?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            moduleId = try container.decode(String.self, forKey: .moduleId)
+            version = try container.decodeIfPresent(String.self, forKey: .version)
+        }
+
+        private enum CodingKeys: String, CodingKey { case moduleId, version }
+    }
+
+    struct TreeNode: Codable, Sendable, Equatable {
+        let moduleId: String
+        let version: String?
+        let children: [TreeNode]?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            moduleId = try container.decode(String.self, forKey: .moduleId)
+            version = try container.decodeIfPresent(String.self, forKey: .version)
+            children = try container.decodeIfPresent([TreeNode].self, forKey: .children)
+        }
+
+        private enum CodingKeys: String, CodingKey { case moduleId, version, children }
+    }
+
+    let moduleId: String
+    let version: String?
+    let installable: Bool?
+    let dependencies: [Dependency]
+    let tree: TreeNode?
+    let installOrder: [InstallEntry]
+    let errors: [String]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        moduleId = try container.decode(String.self, forKey: .moduleId)
+        version = try container.decodeIfPresent(String.self, forKey: .version)
+        installable = try container.decodeIfPresent(Bool.self, forKey: .installable)
+        dependencies = (try? container.decode([Dependency].self, forKey: .dependencies)) ?? []
+        tree = try? container.decode(TreeNode.self, forKey: .tree)
+        installOrder = (try? container.decode([InstallEntry].self, forKey: .installOrder)) ?? []
+        errors = (try? container.decode([String].self, forKey: .errors)) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case moduleId, version, installable, dependencies, tree, installOrder, errors
+    }
 }
 
 /// Where a piece of store artwork comes from. Artwork is only ever loaded from the
