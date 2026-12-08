@@ -8,32 +8,107 @@ import SwiftUI
 // `LiveViewerView` is the real subscriber. Discovery (`LiveNowView`) is
 // gated on the server capability endpoint — it hides Live with a plain
 // message when `live.enabled` is false. The host entry points (Command
-// Center, Reels create menu) still sit behind the `dev.live` flag until the
-// server API lands; once it does, a failed create surfaces the capability
-// message instead of broadcasting anything.
+// Center, Reels create menu) follow the same probe through
+// `LiveBroadcastGate`: the Go Live affordance appears exactly when the
+// probe reports Live enabled, and `LiveHostFlow` re-checks the probe
+// before opening the broadcaster, showing the honest unavailable state
+// when the server reports Live off.
 
-enum LiveFeatureFlags {
-    static let key = "dev.live"
-    /// On by default in DEBUG builds (dev preview), off by default in release.
-    static var isEnabled: Bool {
-        #if DEBUG
-        (UserDefaults.standard.object(forKey: key) as? Bool) ?? true
-        #else
-        UserDefaults.standard.bool(forKey: key)
-        #endif
+/// Broadcast-side gate driven by the server capability probe
+/// (GET /v1/live/capabilities). This replaces the old local dev.live
+/// UserDefaults flag (on in DEBUG, off in release): the broadcast entry
+/// points now follow the server, so enabling Live server-side enables
+/// broadcasting in the app with no app update, and a disabled probe
+/// keeps the honest off state.
+@MainActor @Observable
+final class LiveBroadcastGate {
+    enum State: Equatable {
+        /// Probe not answered yet — entry points stay hidden rather than
+        /// showing broadcast UI the server may not allow.
+        case unknown
+        case available(LiveCapabilities)
+        case unavailable
+    }
+
+    private(set) var state: State = .unknown
+    private let repository: LiveRepository
+
+    init(client: GreenfieldClient) {
+        repository = LiveRepository(client: client)
+    }
+
+    /// The probed capabilities when the server reports Live enabled.
+    var capabilities: LiveCapabilities? {
+        if case .available(let capabilities) = state { return capabilities }
+        return nil
+    }
+
+    var canBroadcast: Bool { capabilities != nil }
+
+    func load() async {
+        let capabilities = await repository.capabilities()
+        state = capabilities.enabled ? .available(capabilities) : .unavailable
     }
 }
 
 // MARK: Entry flow
 
-/// Entry point from Command Center and the Reels create menu. Presents the
-/// real broadcaster; the viewer lives behind `LiveNowView`.
+/// Entry point from Command Center and the Reels create menu. Re-checks
+/// the server capability probe before presenting the broadcaster: enabled
+/// opens the real broadcaster with the probed capabilities, disabled
+/// shows the honest unavailable state. The viewer lives behind
+/// `LiveNowView`.
 struct LiveHostFlow: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @State private var gate: LiveBroadcastGate?
 
     var body: some View {
-        LiveBroadcasterView(client: app.client) { dismiss() }
+        Group {
+            if let capabilities = gate?.capabilities {
+                LiveBroadcasterView(client: app.client, capabilities: capabilities) { dismiss() }
+            } else if gate?.state == .unavailable {
+                LiveUnavailableView { dismiss() }
+            } else {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    ProgressView("Checking live availability\u{2026}")
+                        .tint(.white)
+                        .foregroundStyle(.white)
+                }
+                .environment(\.colorScheme, .dark)
+            }
+        }
+        .task {
+            if gate == nil {
+                let created = LiveBroadcastGate(client: app.client)
+                gate = created
+                await created.load()
+            }
+        }
+    }
+}
+
+/// Honest off state for the host flow: the capability probe reported
+/// Live disabled, so there is no broadcast UI to show — the same copy
+/// the viewer side (LiveNowView) uses for the disabled probe.
+private struct LiveUnavailableView: View {
+    var onDone: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            ContentUnavailableView {
+                Label("Live isn't available yet", systemImage: "dot.radiowaves.left.and.right")
+            } description: {
+                Text("The streaming service is still being set up.")
+            } actions: {
+                Button("Done", action: onDone)
+            }
+            .foregroundStyle(.white)
+        }
+        .environment(\.colorScheme, .dark)
+        .accessibilityIdentifier("live.unavailable")
     }
 }
 

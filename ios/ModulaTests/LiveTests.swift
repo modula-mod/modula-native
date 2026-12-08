@@ -99,16 +99,23 @@ final class LiveTests: XCTestCase {
 
     func testCapabilitiesNestedAndRootShapes() {
         let nested = LivePayloadDecoder.capabilities(from: json("""
-        { "live": { "enabled": true, "livekitUrl": "wss://live.modula.digital", "maxDurationMinutes": 240 } }
+        { "live": { "enabled": true, "livekitUrl": "wss://live.modula.digital", "maxDurationMinutes": 240, "minFollowers": 1000, "minAge": 18 } }
         """))
         XCTAssertTrue(nested.enabled)
         XCTAssertEqual(nested.liveKitURL, "wss://live.modula.digital")
         // Server reports minutes; the client stores seconds.
         XCTAssertEqual(nested.maxDurationSeconds, 240 * 60)
+        // Eligibility rules ride with the probe, not local constants.
+        XCTAssertEqual(nested.minFollowers, 1000)
+        XCTAssertEqual(nested.minAge, 18)
+        XCTAssertEqual(nested.requirementsText, "You need 1,000 followers to go live. You must be 18 or over to go live.")
 
         let root = LivePayloadDecoder.capabilities(from: json("{ \"enabled\": false }"))
         XCTAssertFalse(root.enabled)
         XCTAssertEqual(root.maxDurationSeconds, 4 * 3600)
+        XCTAssertEqual(root.minFollowers, 0)
+        XCTAssertEqual(root.minAge, 0)
+        XCTAssertNil(root.requirementsText)
 
         let empty = LivePayloadDecoder.capabilities(from: nil)
         XCTAssertFalse(empty.enabled)

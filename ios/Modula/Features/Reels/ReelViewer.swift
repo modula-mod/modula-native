@@ -63,6 +63,9 @@ struct ReelFeedView: View {
     @State private var feedTab: ReelFeedTab = .forYou
     @State private var showsLive = false
     @State private var showsLiveNow = false
+    /// Server capability probe for the Live menu entries (A-D2): they
+    /// follow the server, not a local flag.
+    @State private var liveGate: LiveBroadcastGate?
     /// P7: templates picker + remix drafts hub, from the Create menu.
     @State private var showsTemplates = false
     @State private var showsDrafts = false
@@ -173,7 +176,7 @@ struct ReelFeedView: View {
                             HapticEngine.shared.play(.navigation)
                             showsDrafts = true
                         }
-                        if LiveFeatureFlags.isEnabled {
+                        if liveGate?.canBroadcast == true {
                             Button("Go Live", systemImage: "dot.radiowaves.left.and.right") {
                                 HapticEngine.shared.play(.navigation)
                                 showsLive = true
@@ -233,6 +236,13 @@ struct ReelFeedView: View {
             }
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
+        .task {
+            if liveGate == nil {
+                let created = LiveBroadcastGate(client: app.client)
+                liveGate = created
+                await created.load()
+            }
+        }
         .sheet(isPresented: $showsLiveNow) { LiveNowView() }
         .sheet(isPresented: $showsTemplates) {
             ReelTemplatePickerView(selected: nil, kind: nil) { template in

@@ -8,13 +8,18 @@ import SwiftUI
 // host's own LiveKit publish (LiveRoomEngine.localVideoTrack), so what the
 // host sees is what viewers see.
 //
-// Eligibility is enforced server-side (18+, 1,000 followers, one live per
-// host, rate limits — DESIGN.md §3). The client captures the self-declared
-// birthdate once, checks 18+ locally before calling the API, and maps the
-// server's rejection codes onto plain copy (LiveError).
+// Eligibility is enforced server-side (minimum age and follower
+// threshold as reported by the capability probe, one live per host, rate
+// limits — DESIGN.md §3). The client captures the self-declared birthdate
+// once, checks the server-stated minimum age locally before calling the
+// API, and maps the server's rejection codes onto plain copy (LiveError).
 
 struct LiveBroadcasterView: View {
     let client: GreenfieldClient
+    /// Capabilities from the server probe that admitted this flow
+    /// (LiveHostFlow); its eligibility numbers are the ones shown and
+    /// pre-checked here.
+    let capabilities: LiveCapabilities
     var onDone: () -> Void
 
     @State private var phase: Phase = .setup
@@ -31,8 +36,9 @@ struct LiveBroadcasterView: View {
 
     enum Phase { case setup, live, summary }
 
-    init(client: GreenfieldClient, onDone: @escaping () -> Void) {
+    init(client: GreenfieldClient, capabilities: LiveCapabilities, onDone: @escaping () -> Void) {
         self.client = client
+        self.capabilities = capabilities
         self.onDone = onDone
         _repository = State(initialValue: LiveRepository(client: client))
     }
@@ -43,6 +49,7 @@ struct LiveBroadcasterView: View {
             switch phase {
             case .setup:
                 LiveBroadcasterSetupView(
+                    capabilities: capabilities,
                     title: $title,
                     chatMode: $chatMode,
                     birthdate: $birthdate,
@@ -77,14 +84,15 @@ struct LiveBroadcasterView: View {
         defer { isStarting = false }
         var created: LiveStream?
         do {
-            // 18+ is checked locally first so a too-young host gets the
-            // answer without a round-trip; the server still enforces it.
+            // The server-stated minimum age is checked locally first so
+            // a too-young host gets the answer without a round-trip; the
+            // server still enforces it.
             let confirmedBirthdate: Date?
             if birthdateConfirmed, let stored = LiveBirthdateDefaults.storedDate() {
                 confirmedBirthdate = stored
             } else {
-                guard LiveBirthdateDefaults.isAdult(birthdate) else {
-                    errorMessage = "You must be 18 or over to go live."
+                guard LiveBirthdateDefaults.isAdult(birthdate, minAge: capabilities.minAge) else {
+                    errorMessage = "You must be \(capabilities.minAge) or over to go live."
                     return
                 }
                 LiveBirthdateDefaults.store(birthdate)
@@ -144,10 +152,16 @@ enum LiveBirthdateDefaults {
     static let confirmedKey = "live.birthdateConfirmed"
     static let dateKey = "live.birthdate"
 
-    /// 18th birthday must be today or earlier.
-    static func isAdult(_ date: Date) -> Bool {
-        guard let eighteenth = Calendar.current.date(byAdding: .year, value: -18, to: Date()) else { return false }
-        return date <= eighteenth
+    /// The minAge-th birthday must be today or earlier. minAge comes
+    /// from the server capability probe — the broadcaster always passes
+    /// the probed value; the default only covers callers with no probe
+    /// at hand and matches the server's own default. A minAge of 0 (the
+    /// probe reported none) imposes no local check; the server still
+    /// enforces its rule at go-live.
+    static func isAdult(_ date: Date, minAge: Int = 18) -> Bool {
+        guard minAge > 0 else { return true }
+        guard let threshold = Calendar.current.date(byAdding: .year, value: -minAge, to: Date()) else { return false }
+        return date <= threshold
     }
 
     static func storedDate() -> Date? {
@@ -164,6 +178,7 @@ enum LiveBirthdateDefaults {
 // MARK: - Setup
 
 private struct LiveBroadcasterSetupView: View {
+    let capabilities: LiveCapabilities
     @Binding var title: String
     @Binding var chatMode: LiveChatMode
     @Binding var birthdate: Date
@@ -245,7 +260,7 @@ private struct LiveBroadcasterSetupView: View {
                 .buttonStyle(.plain)
                 .disabled(countdown != nil || isStarting)
                 .accessibilityIdentifier("live.setup.go")
-                Text("Everyone can watch. Lives last up to 4 hours.")
+                Text(footerText)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.bottom, ModulaSpacing.sm)
@@ -264,9 +279,17 @@ private struct LiveBroadcasterSetupView: View {
         .onDisappear { camera.stop() }
     }
 
+    /// Duration and eligibility stated by the server capability probe,
+    /// not local constants.
+    private var footerText: String {
+        var text = "Everyone can watch. Lives last \(capabilities.maxDurationText)."
+        if let requirements = capabilities.requirementsText { text += " " + requirements }
+        return text
+    }
+
     private var birthdateCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("You must be 18 or over to go live.")
+            Text(capabilities.minAge > 0 ? "You must be \(capabilities.minAge) or over to go live." : "Confirm your date of birth to go live.")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
             Text("Your date of birth is only used to check your age. It is stored with your account.")

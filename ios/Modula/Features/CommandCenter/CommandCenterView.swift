@@ -511,6 +511,9 @@ struct CreateActionPicker: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var showsLive = false
+    /// Server capability probe for the Go Live entry (A-D2): the entry
+    /// follows the server, not a local flag.
+    @State private var liveGate: LiveBroadcastGate?
 
     private var capabilities: CommandCapabilitySnapshot {
         CommandCapabilitySnapshot(
@@ -543,7 +546,7 @@ struct CreateActionPicker: View {
                     .disabled(item.availability == .requiresSignIn && !app.auth.isSignedIn)
                     .accessibilityLabel(item.title)
                 }
-                if LiveFeatureFlags.isEnabled {
+                if liveGate?.canBroadcast == true {
                     Button {
                         showsLive = true
                     } label: {
@@ -574,6 +577,13 @@ struct CreateActionPicker: View {
                 .accessibilityIdentifier("create.audioRoom")
             }
             .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
+            .task {
+                if liveGate == nil {
+                    let created = LiveBroadcastGate(client: app.client)
+                    liveGate = created
+                    await created.load()
+                }
+            }
             .modulaSoftScrollEdge()
             .navigationTitle("Create")
             .toolbar {
