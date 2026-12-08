@@ -409,19 +409,17 @@ struct CommunicationCreateButton: View {
     private var voiceActions: some View {
         Section {
             // Items that would only re-select the page already showing are
-            // omitted on that page: "New call" on the Keypad, "Video call"
-            // and "Search contacts" on Contacts — a tap there did nothing.
+            // omitted on that page: "New call" on the Keypad and
+            // "Search contacts" on Contacts — a tap there did nothing.
+            // There is no "Video call" item: it only opened Contacts, the
+            // exact destination of "Search contacts", and never started a
+            // call, so the honest item is the one that remains.
             if dockState.page != .keypad {
                 Button {
                     HapticEngine.shared.play(.navigation)
                     dockState.show(.keypad, in: .voice)
                 } label: {
                     Label("New call", systemImage: "phone")
-                }
-            }
-            if dockState.page != .contacts {
-                Button { HapticEngine.shared.play(.navigation); dockState.show(.contacts, in: .voice) } label: {
-                    Label("Video call", systemImage: "video")
                 }
             }
             Button { HapticEngine.shared.play(.navigation); dockState.showAddContact = true } label: {
@@ -564,11 +562,8 @@ struct CommunicationHeaderActions<Extras: View>: View {
                 Label("New call", systemImage: "phone")
             }
         }
-        if dockState.page != .contacts {
-            Button { HapticEngine.shared.play(.navigation); dockState.show(.contacts, in: .voice) } label: {
-                Label("Video call", systemImage: "video")
-            }
-        }
+        // No "Video call" item here either: it only opened Contacts (the
+        // "Search contacts" destination) and never started a call.
         Button { HapticEngine.shared.play(.navigation); dockState.showAddContact = true } label: {
             Label("Add contact", systemImage: "person.crop.circle.badge.plus")
         }

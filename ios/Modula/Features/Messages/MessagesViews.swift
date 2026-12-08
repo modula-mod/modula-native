@@ -268,33 +268,11 @@ struct ConversationListView: View {
                         if !selecting { inboxCreateMenu }
                         if selecting {
                             Menu {
+                                // Only what the bottom InboxSelectionBar does not already
+                                // offer (Read, Pin, Mute, Archive live there, Round 61):
+                                // filing, plus Hide when Archive is a separate capability
+                                // (without it, the bar's Archive action is Hide itself).
                                 Section {
-                                    Button { Task { await markSelectedRead() } } label: {
-                                        Label("Mark as Read", systemImage: "checkmark.message")
-                                    }
-                                    Button {
-                                        for id in selectedIDs { app.messaging.togglePin(id) }
-                                        selectedIDs = []
-                                        selecting = false
-                                    } label: {
-                                        Label("Pin", systemImage: "pin")
-                                    }
-                                    if app.messaging.capabilities.archive {
-                                        Button { Task { await archiveSelected() } } label: {
-                                            Label("Archive", systemImage: "archivebox")
-                                        }
-                                    } else {
-                                        Button { Task { await hideSelected() } } label: {
-                                            Label("Hide", systemImage: "eye.slash")
-                                        }
-                                    }
-                                }
-                                Section {
-                                    if app.messaging.capabilities.mute {
-                                        Button { muteSheetIDs = Array(selectedIDs) } label: {
-                                            Label("Mute…", systemImage: "bell.slash")
-                                        }
-                                    }
                                     Button { folderSheetIDs = Array(selectedIDs) } label: {
                                         Label("Move to Folder…", systemImage: "folder")
                                     }
@@ -1284,7 +1262,7 @@ struct ConversationListView: View {
         }
         .accessibilityLabel("New chat")
         .accessibilityHint("Touch and hold for a new group or folder")
-        .accessibilityIdentifier("communication.create")
+        .accessibilityIdentifier("messages.inbox.create")
     }
 
     private func startNewChat() {
