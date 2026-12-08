@@ -456,7 +456,7 @@ struct RouteView: View {
         case .post(let id, let section): PostDetailView(postID: id, section: section)
         case .compose(let route): CreationStudioView(route: route)
         case .activity(let mode): ActivityScreen(mode: mode)
-        case .notification: DevelopmentRouteView(title: "Notification", symbol: "bell")
+        case .notification(let id): NotificationDetailView(notificationID: id)
         case .profile(let id, let section): ProfileView(userID: id, section: section)
         case .me(let section): ProfileView(userID: nil, section: section)
         case .productHub(.module(let id, let section)): ModuleDetailV2View(moduleID: id, section: section)
@@ -469,7 +469,6 @@ struct RouteView: View {
         case .messages(let route): MessagesRootView(route: route)
         case .stories(let route): StoriesRouteView(route: route)
         case .reels(let route): ReelsRouteView(route: route)
-        case .teams: DevelopmentRouteView(title: "Teams", symbol: "person.3")
         case .developer(.components):
             #if DEBUG
             ComponentCatalogView()
