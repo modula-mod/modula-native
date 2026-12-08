@@ -92,6 +92,16 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(OnboardingStep.intro.next, .you)
     }
 
+    func testLegacyStoredAnswersStillDecode() {
+        let suite = "n4e.onboarding.legacy.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = "{\"name\":\"Andy\",\"ageRange\":\"25-34\",\"source\":\"From a friend\"}"
+        defaults.set(Data(legacy.utf8), forKey: "onboarding.answers.v1")
+        let loaded = OnboardingAnswers.load(defaults)
+        XCTAssertEqual(loaded.name, "Andy")
+    }
+
     func testOnboardingIsNotAuthentication() {
         XCTAssertTrue(AppRoute.auth(.welcome).isPreAuthSurface)
         XCTAssertTrue(AppRoute.auth(.login).isPreAuthSurface)

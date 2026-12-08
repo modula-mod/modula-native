@@ -210,7 +210,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                     .accessibilityIdentifier("onboarding.sign-in")
             default:
-                AuthPrimaryButton(title: step == .you || step == .source ? "Done" : "Continue", busy: false, enabled: true) {
+                AuthPrimaryButton(title: step == .you ? "Done" : "Continue", busy: false, enabled: true) {
                     advance()
                 }
                 .accessibilityIdentifier("onboarding.continue")
@@ -241,43 +241,6 @@ struct OnboardingView: View {
         } else if openLogin {
             app.navigation.open(.auth(.login))
         }
-    }
-}
-
-// MARK: - Chips (the chips themselves are the shared `ModulaChip`, Round 23)
-
-/// Wrapping row layout for chips.
-struct OnboardingChipFlow: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
-        return CGSize(width: proposal.width ?? rows.width, height: rows.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let result = arrange(width: bounds.width, subviews: subviews)
-        for (index, point) in result.points.enumerated() {
-            subviews[index].place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
-        }
-    }
-
-    private func arrange(width: CGFloat, subviews: Subviews) -> (points: [CGPoint], width: CGFloat, height: CGFloat) {
-        var points: [CGPoint] = []
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            points.append(CGPoint(x: x, y: y))
-            x += size.width + spacing
-            maxX = max(maxX, x - spacing)
-            rowHeight = max(rowHeight, size.height)
-        }
-        return (points, maxX, y + rowHeight)
     }
 }
 
