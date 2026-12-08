@@ -341,9 +341,6 @@ struct MolibooLivingStudioView: View {
                 ModulaCloseButton(title: "Close photo mode", foreground: environment.isDark ? .white : .black,
                                   identifier: "studio.photo.close") { photoMode = false }
                 Spacer()
-                Button("Done") { photoMode = false }
-                    .buttonStyle(.modulaPrimary)
-                    .accessibilityIdentifier("studio.photo.done")
             }
             .padding()
             Spacer()
@@ -462,6 +459,13 @@ struct MolibooLivingStudioView: View {
                     let active = director?.lastReaction == play.rawValue
                     Button {
                         director?.request(play.reaction)
+                        if !MolibooFeatureFlags.native3DEnabled {
+                            // 2D stage: the director's body-motion clips have no 2D equivalent,
+                            // so Hop / Dance fall back to the stage's own hop (and a grin for
+                            // Dance) — the same reaction tapping the 2D stage produces.
+                            if play == .hop || play == .dance { hopUntil = .now.addingTimeInterval(0.45) }
+                            if play == .dance { controller?.setExpression(.excited) }
+                        }
                         pulseTick += 1
                     } label: {
                         HStack(spacing: 6) {
@@ -541,6 +545,12 @@ struct MolibooLivingStudioView: View {
                 let c = MolibooSceneController(descriptor: d)
                 c.cosmetics = m.cosmetics
                 controller = c  // expression state only
+                // The Faces sheet's Play row drives the director; without one every Play
+                // button was a no-op in the 2D configuration. Its expression reactions
+                // (pet / peekaboo / nap / tap) work on the expression-only controller.
+                let dir = MolibooStudioDirector(controller: c, reduceMotion: reduceMotion)
+                director = dir
+                dir.start()
             }
             openInitial()
             return

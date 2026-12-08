@@ -40,7 +40,17 @@ final class FeedsUITests: XCTestCase {
         let app = launch(route: "/feeds")
         let row = app.descendants(matching: .any)["feeds.row.for-you"]
         XCTAssertTrue(row.waitForExistence(timeout: 25), "For You row missing")
+        // Row tap selects the feed in Home (Home IS the feed); the info
+        // button opens the feed detail.
         row.firstMatch.tap()
+        let home = app.descendants(matching: .any)["native.home"]
+        XCTAssertTrue(home.waitForExistence(timeout: 10), "Row tap selects the feed in Home")
+        // Back to the list, then detail via the info button.
+        app.terminate()
+        app.launch()
+        let detailButton = app.descendants(matching: .any)["feeds.row.for-you.detail"]
+        XCTAssertTrue(detailButton.waitForExistence(timeout: 25), "Detail button missing")
+        detailButton.firstMatch.tap()
         let detail = app.descendants(matching: .any)["feeds.detail.for-you"]
         XCTAssertTrue(detail.waitForExistence(timeout: 10), "For You detail opens")
         XCTAssertTrue(app.descendants(matching: .any)["feeds.detail.for-you.pin"].waitForExistence(timeout: 10), "Pin control present")

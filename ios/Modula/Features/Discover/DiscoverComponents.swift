@@ -188,11 +188,8 @@ struct DiscoverPersonRow: View {
                             Text(person.displayName)
                                 .font(.body.weight(.semibold))
                                 .lineLimit(2)
-                            if person.isVerified {
-                                Image(systemName: "checkmark.seal.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.primary)
-                                    .accessibilityLabel("Verified")
+                            if person.effectiveBadge.isVerified {
+                                VerificationBadgeView(badge: person.effectiveBadge, size: 12)
                             }
                         }
                         Text("@\(person.handle)")

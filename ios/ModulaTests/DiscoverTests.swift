@@ -326,3 +326,318 @@ final class DiscoverHeaderCollapseTests: XCTestCase {
         }
     }
 }
+
+// MARK: - P10 — hashtags, Explore ranking, "Your Algorithm"
+
+final class HashtagTagTests: XCTestCase {
+    func testNormalizesAllSpellingsToOneKey() {
+        XCTAssertEqual(HashtagTag.normalized("#Modula"), "modula")
+        XCTAssertEqual(HashtagTag.normalized("  Modula "), "modula")
+        XCTAssertEqual(HashtagTag.normalized("#București"), "bucurești")
+        XCTAssertEqual(HashtagTag.display("modula"), "#modula")
+        XCTAssertFalse(HashtagTag.isValid(""))
+        XCTAssertFalse(HashtagTag.isValid("#"))
+        XCTAssertFalse(HashtagTag.isValid("   "))
+        XCTAssertTrue(HashtagTag.isValid("modula"))
+    }
+
+    func testExtractsHashtagsFromText() {
+        XCTAssertEqual(
+            HashtagTag.hashtags(in: "Hello #Modula and #modula again #București!"),
+            ["modula", "bucurești"]
+        )
+        XCTAssertEqual(HashtagTag.hashtags(in: "no tags here"), [])
+        XCTAssertEqual(HashtagTag.hashtags(in: nil), [])
+    }
+
+    func testTopicHashtagTagPrefersIDSlug() {
+        let slugged = DiscoverTopic(id: "topic-profile-os", label: "Profile OS", postCount: 1840, summary: nil)
+        XCTAssertEqual(slugged.hashtagTag, "profile-os")
+        let plain = DiscoverTopic(id: "other", label: "Hello World", postCount: nil, summary: nil)
+        XCTAssertEqual(plain.hashtagTag, "helloworld")
+    }
+}
+
+final class TopicPreferencesTests: XCTestCase {
+    func testRoundTripAndTolerantDecode() {
+        let prefs: [String: TopicPreference] = ["modula": .more, "spam": .hidden]
+        let decoded = TopicPreferences.decode(TopicPreferences.encode(prefs))
+        XCTAssertEqual(decoded, prefs)
+        XCTAssertEqual(TopicPreferences.decode("not json{"), [:])
+        XCTAssertEqual(TopicPreferences.decode(""), [:])
+    }
+
+    func testDecodesServerMutedAsHiddenAndDropsUnknownValues() {
+        // The server calls `.hidden` "muted"; the cache accepts both spellings,
+        // and one unknown value never drops the rest.
+        let decoded = TopicPreferences.decode(#"{"science": "muted", "cooking": "more", "weird": "all"}"#)
+        XCTAssertEqual(decoded, ["science": .hidden, "cooking": .more])
+        XCTAssertEqual(TopicPreference.fromServerValue("muted"), .hidden)
+        XCTAssertEqual(TopicPreference.fromServerValue("hidden"), .hidden)
+        XCTAssertEqual(TopicPreference.hidden.serverValue, "muted")
+        XCTAssertNil(TopicPreference.fromServerValue("all"))
+    }
+
+    func testSettingNormalizesKeysAndClears() {
+        var prefs: [String: TopicPreference] = [:]
+        prefs = TopicPreferences.setting(.less, for: "#Modula", in: prefs)
+        XCTAssertEqual(prefs, ["modula": .less])
+        XCTAssertEqual(TopicPreferences.preference(for: "MODULA", in: prefs), .less)
+        prefs = TopicPreferences.setting(nil, for: "modula", in: prefs)
+        XCTAssertEqual(prefs, [:])
+        // Empty keys are ignored, never stored.
+        prefs = TopicPreferences.setting(.hidden, for: "#", in: prefs)
+        XCTAssertEqual(prefs, [:])
+    }
+}
+
+final class ExploreRankingTests: XCTestCase {
+    private func post(_ id: String, text: String? = nil, likes: Int = 0, replies: Int = 0, daysAgo: Double = 0) -> ExploreItem {
+        .post(DiscoverPost(
+            id: id, author: nil,
+            createdAt: Date(timeIntervalSinceNow: -daysAgo * 86_400),
+            text: text, kind: .text, media: nil,
+            likeCount: likes, replyCount: replies, audience: nil
+        ))
+    }
+
+    private func reel(_ id: String, caption: String? = nil, likes: Int = 0, replies: Int = 0) -> ExploreItem {
+        .reel(Reel(
+            id: id, postID: nil,
+            creator: SocialAuthor(id: "c", handle: "c", displayName: "Creator", avatarURL: nil),
+            media: nil, caption: caption, audio: nil, posterColor: nil,
+            engagement: PostEngagement(liked: false, saved: false, reposted: false, viewerReaction: nil,
+                                       likeCount: likes, replyCount: replies, repostCount: 0, quoteCount: 0, reactionCount: 0),
+            createdAt: Date()
+        ))
+    }
+
+    func testRanksByEngagementThenRecency() {
+        let items = [
+            post("old-popular", likes: 10, daysAgo: 5),
+            post("new-quiet", likes: 0, daysAgo: 0),
+            post("new-popular", likes: 10, daysAgo: 0),
+            post("reply-heavy", likes: 0, replies: 6, daysAgo: 1),
+        ]
+        // Scores: old-popular 10, new-quiet 0, new-popular 10, reply-heavy 12.
+        XCTAssertEqual(ExploreRanking.rank(items).map(\.id), ["post.reply-heavy", "post.new-popular", "post.old-popular", "post.new-quiet"])
+    }
+
+    func testPreferencesHideBoostAndSink() {
+        let items = [
+            post("a", text: "About #modula", likes: 1),
+            post("b", text: "About #spam", likes: 100),
+            post("c", text: "About #quiet", likes: 50),
+            post("d", text: "Plain post", likes: 0),
+        ]
+        let prefs: [String: TopicPreference] = ["spam": .hidden, "modula": .more, "quiet": .less]
+        let ranked = ExploreRanking.applyingPreferences(items, preferences: prefs)
+        // Hidden #spam is gone; #modula first despite fewer likes; #quiet last.
+        XCTAssertEqual(ranked.map(\.id), ["post.a", "post.d", "post.c"])
+    }
+
+    func testLocalItemsKeepsOnlyVisualsAndDedupes() {
+        let media = DiscoverPostMedia(url: URL(string: "https://example.invalid/a.jpg"), altText: nil, colour: nil, title: nil)
+        let withMedia = DiscoverPost(id: "p1", author: nil, createdAt: Date(), text: nil, kind: .image, media: media, likeCount: 0, replyCount: 0, audience: nil)
+        let textOnly = DiscoverPost(id: "p2", author: nil, createdAt: Date(), text: "hi", kind: .text, media: nil, likeCount: 0, replyCount: 0, audience: nil)
+        let items = ExploreRanking.localItems(reels: [], posts: [withMedia, withMedia, textOnly])
+        XCTAssertEqual(items.map(\.id), ["post.p1"])
+    }
+}
+
+final class HashtagTimelineDecoderTests: XCTestCase {
+    func testDecodesTimelinePageWithNestedCount() {
+        // Server #364 shape: `HashtagTimelinePage` = `FeedPage` + `hashtag`.
+        // Items are `FeedItem`s (post inside `payload`); the count lives under
+        // `hashtag.postCount`, never top-level.
+        let payload: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("post"), "id": .string("p1"),
+                    "rankScore": .number(1.5), "rankedAt": .string("2026-12-05T10:00:00.000Z"),
+                    "payload": .object(["id": .string("p1"), "text": .string("Hello #modula"), "kind": .string("text"), "likeCount": .number(3)]),
+                ]),
+                .object([
+                    "kind": .string("post"), "id": .string("p2"),
+                    "rankScore": .number(1.0), "rankedAt": .string("2026-12-05T09:00:00.000Z"),
+                    "payload": .object(["id": .string("p2"), "text": .string("Second"), "kind": .string("text")]),
+                ]),
+            ]),
+            "nextCursor": .string("c2"),
+            "hasMore": .bool(true),
+            "hashtag": .object([
+                "tag": .string("modula"), "postCount": .number(42),
+                "followerCount": .number(7), "followed": .bool(true),
+                "relatedTags": .array([.object(["tag": .string("swift"), "uses": .number(3)])]),
+            ]),
+        ])
+        let page = DiscoverPayloadDecoder.hashtagTimelinePage(from: payload)
+        XCTAssertEqual(page.posts.items.map(\.id), ["p1", "p2"])
+        XCTAssertEqual(page.posts.items[0].text, "Hello #modula")
+        XCTAssertEqual(page.posts.items[0].likeCount, 3)
+        XCTAssertEqual(page.posts.nextCursor, "c2")
+        XCTAssertEqual(page.postCount, 42)
+        XCTAssertEqual(page.hashtag?.tag, "modula")
+        XCTAssertEqual(page.hashtag?.followerCount, 7)
+        XCTAssertEqual(page.hashtag?.followed, true)
+        XCTAssertEqual(page.hashtag?.relatedTags, [RelatedTag(tag: "swift", uses: 3)])
+    }
+
+    func testDecodesExploreCellsFromServerShape() {
+        // Server #364 shape: `ExploreGridPage` cells under `items`
+        // (`{ kind, id, media, post }`). An image post unwraps `cell.post` and
+        // lays out from `cell.media` — it must NOT become a reel.
+        let payload: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("post"), "id": .string("p1"),
+                    "media": .object([
+                        "id": .string("m1"), "kind": .string("image"),
+                        "url": .string("https://example.invalid/a.jpg"), "colour": .string("#369CAA"),
+                    ]),
+                    "post": .object([
+                        "id": .string("p1"), "text": .string("Photo #modula"), "kind": .string("media"),
+                        "likeCount": .number(5), "replyCount": .number(1),
+                    ]),
+                ]),
+                .object([
+                    "kind": .string("post"), "id": .string("p2"),
+                    "media": .object([
+                        "id": .string("m2"), "kind": .string("video"),
+                        "url": .string("https://example.invalid/b.jpg"),
+                    ]),
+                    "post": .object([
+                        "id": .string("p2"), "text": .string("Clip #modula"), "kind": .string("media"),
+                        "likeCount": .number(2),
+                    ]),
+                ]),
+                .object(["nonsense": .string("yes")]),
+            ]),
+            "nextCursor": .string("c9"),
+        ])
+        let page = DiscoverPayloadDecoder.explorePage(from: payload)
+        XCTAssertEqual(page.items.map(\.id), ["post.p1", "post.p2"])
+        XCTAssertEqual(page.nextCursor, "c9")
+        // Image cell: media summary drives the tile, post counts survive.
+        XCTAssertEqual(page.items[0].imageURL?.absoluteString, "https://example.invalid/a.jpg")
+        XCTAssertEqual(page.items[0].colour, "#369CAA")
+        XCTAssertFalse(page.items[0].isVideo)
+        XCTAssertEqual(page.items[0].likeCount, 5)
+        // Video cell: still a post, never a reel — with the play badge.
+        XCTAssertTrue(page.items[1].isVideo)
+        if case .post = page.items[1] { } else { XCTFail("Video cell must decode as a post, not a reel") }
+    }
+
+    func testExploreCellMediaDrivesTileWithoutPostMedia() {
+        // The grid lays out from `cell.media` only: even when the embedded post
+        // carries no media of its own, the tile still has its image.
+        let cell: JSONValue = .object([
+            "kind": .string("post"), "id": .string("p1"),
+            "media": .object([
+                "id": .string("m1"), "kind": .string("image"),
+                "url": .string("https://example.invalid/a.jpg"),
+            ]),
+            "post": .object(["id": .string("p1"), "text": .string("Photo"), "kind": .string("media")]),
+        ])
+        let item = DiscoverPayloadDecoder.exploreCell(cell)
+        XCTAssertEqual(item?.imageURL?.absoluteString, "https://example.invalid/a.jpg")
+    }
+
+    func testExploreReelCellsStillDecodeAsReels() {
+        // Only `kind == 'reel'` routes into the reel decoder — and only with a
+        // real video post inside, so the player has something to play.
+        let cell: JSONValue = .object([
+            "kind": .string("reel"), "id": .string("r1"),
+            "post": .object([
+                "id": .string("r1"), "text": .string("Reel"), "kind": .string("media"),
+                "author": .object(["id": .string("c1"), "handle": .string("creator"), "displayName": .string("Creator")]),
+                "content": .array([.object([
+                    "type": .string("video"), "order": .number(0),
+                    "attachment": .object([
+                        "id": .string("a1"), "kind": .string("video"),
+                        "originalURL": .string("https://example.invalid/r.mp4"),
+                        "previewURL": .string("https://example.invalid/r.mp4"), "status": .string("ready"),
+                    ]),
+                ])]),
+            ]),
+        ])
+        let item = DiscoverPayloadDecoder.exploreCell(cell)
+        if case .reel(let reel) = item {
+            XCTAssertEqual(reel.id, "r1")
+            // Real video-post path, not the unknown-creator fallback: the reel
+            // carries the video and its canonical post.
+            XCTAssertEqual(reel.media?.url?.absoluteString, "https://example.invalid/r.mp4")
+            XCTAssertNotNil(reel.canonicalPost)
+        } else {
+            XCTFail("Reel cell must decode as a reel")
+        }
+    }
+
+    func testDecodesTopicFeedsAndItems() {
+        // Server #364: `GET /v1/topics` → `{ items: [TopicFeedDto] }`;
+        // `GET /v1/topics/:slug/items` → a `FeedPage` (payload unwrap, as in (1)).
+        let list: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "slug": .string("stem"), "title": .string("STEM"),
+                    "description": .string("Science and tech"), "icon": .string("atom"),
+                    "kind": .string("hashtag"), "tags": .array([.string("science")]),
+                    "requiresLocation": .bool(false), "sortOrder": .number(1),
+                ]),
+                .object([
+                    "slug": .string("local"), "title": .string("Local"),
+                    "description": .string("Near you"), "icon": .null,
+                    "kind": .string("local"), "tags": .array([]),
+                    "requiresLocation": .bool(true), "sortOrder": .number(2),
+                ]),
+            ]),
+        ])
+        let topics = DiscoverPayloadDecoder.topicFeeds(from: list)
+        XCTAssertEqual(topics.map(\.id), ["stem", "local"])
+        XCTAssertEqual(topics[0].label, "STEM")
+        XCTAssertEqual(topics[0].summary, "Science and tech")
+        XCTAssertNil(topics[0].postCount)
+
+        let items: JSONValue = .object([
+            "items": .array([
+                .object([
+                    "kind": .string("post"), "id": .string("p1"),
+                    "payload": .object(["id": .string("p1"), "text": .string("Science!"), "kind": .string("text")]),
+                ]),
+            ]),
+            "nextCursor": .null,
+            "hasMore": .bool(false),
+        ])
+        let page = DiscoverPayloadDecoder.feedPostsPage(from: items)
+        XCTAssertEqual(page.items.map(\.id), ["p1"])
+        XCTAssertEqual(page.items[0].text, "Science!")
+        XCTAssertNil(page.nextCursor)
+    }
+
+    func testDecodesHashtagFollowState() {
+        let followed: JSONValue = .object([
+            "tag": .string("modula"), "followed": .bool(true), "followerCount": .number(4),
+        ])
+        XCTAssertEqual(
+            DiscoverPayloadDecoder.hashtagFollowState(from: followed),
+            HashtagFollowState(tag: "modula", followed: true, followerCount: 4)
+        )
+        let list: JSONValue = .object([
+            "items": .array([
+                .object(["tag": .string("modula"), "followerCount": .number(4), "followedAt": .string("2026-12-05T10:00:00.000Z")]),
+            ]),
+        ])
+        XCTAssertEqual(
+            DiscoverPayloadDecoder.followedHashtags(from: list),
+            [FollowedHashtag(tag: "modula", followerCount: 4, followedAt: "2026-12-05T10:00:00.000Z")]
+        )
+    }
+
+    func testRouteNotFoundDetection() {
+        XCTAssertTrue(APIError.rejected(404, "ROUTE_NOT_FOUND").isRouteNotFound)
+        XCTAssertTrue(APIError.rejected(404, "NOT_FOUND").isRouteNotFound)
+        XCTAssertFalse(APIError.rejected(401, "UNAUTHENTICATED").isRouteNotFound)
+        XCTAssertFalse(APIError.rejected(500, "SERVER_UNAVAILABLE").isRouteNotFound)
+        XCTAssertFalse(APIError.unauthenticated.isRouteNotFound)
+    }
+}

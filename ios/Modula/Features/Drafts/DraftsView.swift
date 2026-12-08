@@ -27,6 +27,8 @@ struct DraftsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingDiscard: (DraftKind, String)?
+    @State private var pendingCancelScheduled: ScheduledPost?
+    @State private var rescheduleTarget: ScheduledPost?
     @State private var filter: DraftLibraryFilter = .all
 
     private var items: [DraftLibraryItem] {
@@ -41,6 +43,71 @@ struct DraftsView: View {
 
     var body: some View {
         List {
+            // P13: scheduled posts from GET /v1/me/scheduled-posts, filtered by
+            // server state. They publish on the server at the scheduled time;
+            // pending ones can be sent now, rescheduled, or cancelled here.
+            if app.creationCapabilities.scheduledPublish {
+                Section("Scheduled") {
+                    ModulaSegmentedControl(
+                        "Show",
+                        selection: Binding(
+                            get: { app.scheduledPosts.filter },
+                            set: { state in Task { await app.scheduledPosts.setFilter(state) } }
+                        ),
+                        options: ScheduledPostState.allCases,
+                        title: { $0.title }
+                    )
+                    if app.scheduledPosts.isLoading && app.scheduledPosts.items.isEmpty {
+                        ProgressView()
+                    } else if app.scheduledPosts.items.isEmpty {
+                        Text(app.scheduledPosts.filter == .pending
+                            ? "No scheduled posts. Schedule one from the composer."
+                            : "No \(app.scheduledPosts.filter.title.lowercased()) posts.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(app.scheduledPosts.items) { item in
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                                HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                                    Image(systemName: "calendar.badge.clock")
+                                        .foregroundStyle(app.appearance.liveAccent)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.preview)
+                                            .lineLimit(2)
+                                        Text(item.publishAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                        if item.state != .pending {
+                                            Text(item.state.title + (item.state == .failed && item.failureReason != nil ? " — \(item.failureReason!)" : ""))
+                                                .font(.footnote)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                }
+                                if item.isPending {
+                                    HStack {
+                                        Button("Send now") { Task { await app.scheduledPosts.sendNow(id: item.id) } }
+                                        Button("Reschedule") { rescheduleTarget = item }
+                                        Button("Cancel") { pendingCancelScheduled = item }
+                                    }
+                                    .font(.footnote.weight(.semibold))
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                            .accessibilityIdentifier("drafts.scheduled.\(item.id)")
+                        }
+                        if app.scheduledPosts.nextCursor != nil {
+                            Button("Load more") { Task { await app.scheduledPosts.loadMore() } }
+                                .font(.footnote)
+                        }
+                    }
+                    if let error = app.scheduledPosts.loadError {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
             if let error = app.drafts.saveError {
                 Section {
                     Label(error, systemImage: "exclamationmark.icloud")
@@ -55,13 +122,6 @@ struct DraftsView: View {
                 }
             }
             if let error = app.drafts.syncError {
-                Section {
-                    Label(error, systemImage: "arrow.triangle.2.circlepath.icloud")
-                        .foregroundStyle(.secondary)
-                    Button("Retry Sync") { Task { await app.drafts.refresh() } }
-                }
-            }
-            if app.drafts.capabilities.serverPostDrafts, let error = app.drafts.syncError {
                 Section {
                     Label(error, systemImage: "arrow.triangle.2.circlepath.icloud")
                         .foregroundStyle(.secondary)
@@ -116,7 +176,7 @@ struct DraftsView: View {
                 }
                 Text(app.drafts.capabilities.serverPostDrafts
                      ? "Post drafts sync with your account and keep a private offline cache. Story and In-Mail drafts remain device-only because their server contracts are separate."
-                     : "Drafts are saved automatically. They’re stored on this device. There isn’t a drafts API.")
+                     : "Drafts are saved automatically. They’re stored on this device for now — sync follows you across devices once the server draft service is ready.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -126,6 +186,9 @@ struct DraftsView: View {
         .task {
             if app.drafts.capabilities.serverPostDrafts {
                 await app.drafts.refresh()
+            }
+            if app.creationCapabilities.scheduledPublish {
+                await app.scheduledPosts.load()
             }
         }
         .modulaCanvas()
@@ -153,6 +216,42 @@ struct DraftsView: View {
             Button("Cancel", role: .cancel) { pendingDiscard = nil }
         } message: {
             Text("This cannot be undone.")
+        }
+        .confirmationDialog(
+            "Cancel this scheduled post?",
+            isPresented: Binding(
+                get: { pendingCancelScheduled != nil },
+                set: { if !$0 { pendingCancelScheduled = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Cancel post", role: .destructive) {
+                if let pending = pendingCancelScheduled {
+                    Task {
+                        if await app.scheduledPosts.cancel(id: pending.id) {
+                            HapticEngine.shared.play(.warning)
+                        }
+                    }
+                    pendingCancelScheduled = nil
+                }
+            }
+            Button("Keep it", role: .cancel) { pendingCancelScheduled = nil }
+        } message: {
+            Text("It won’t publish at the scheduled time.")
+        }
+        .sheet(item: $rescheduleTarget) { item in
+            NavigationStack {
+                PostScheduleSheet(
+                    initial: item.publishAt,
+                    policy: app.creationCapabilities.schedulePolicy,
+                    onSave: { date in
+                        Task { await app.scheduledPosts.reschedule(id: item.id, to: date) }
+                        rescheduleTarget = nil
+                    },
+                    onClear: { rescheduleTarget = nil },
+                    onCancel: { rescheduleTarget = nil }
+                )
+            }
         }
     }
 

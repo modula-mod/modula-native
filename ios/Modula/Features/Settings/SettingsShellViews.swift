@@ -453,6 +453,10 @@ struct MonetisationSettingsHost: View {
                 }
                 SettingsGroup(title: "Browse") {
                     VStack(spacing: 0) {
+                        SettingsNavigationRow(title: "Creator dashboard", subtitle: "Subscriptions, tips and gifts", symbol: "heart.circle") {
+                            app.navigation.open(.settings(.monetisation(.dashboard)))
+                        }
+                        SettingsDivider()
                         SettingsNavigationRow(title: "Plans", subtitle: "Subscription tiers", symbol: "rectangle.stack") {
                             app.navigation.open(.settings(.monetisation(.plans)))
                         }
@@ -491,6 +495,8 @@ struct MonetisationSettingsHost: View {
                     ("Contact support", "Ask about plans for your team", "envelope", .help(.contact))
                 ]
             )
+        case .dashboard:
+            CreatorDashboardView()
         case .payouts:
             PayoutsLedgerView()
         case .invoices:

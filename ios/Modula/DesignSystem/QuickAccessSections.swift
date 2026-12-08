@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Quick Access sections for the Modules Dock (U1 — Bottom-bar Quick Access).
 ///
-/// The dock's half detent is the peek (Moliboo row + New chat + pinned/recent
-/// modules); the expanded detent adds search, chips, the full grid, recent
-/// chats and the More grid. Every section reads stores that are already
+/// The dock is a full-body panel: one surface carrying the Moliboo row, New
+/// chat, search, chips, the full grid, recent chats and the More grid. Every
+/// section reads stores that are already
 /// loaded — opening the panel triggers no new network fetch — and every tile
 /// opens an existing route after closing the dock first.
 ///
@@ -15,9 +15,9 @@ import SwiftUI
 ///   Module id exists in the client or the server repo, so an installed-check
 ///   cannot be evaluated honestly; the developer section is where the Builder
 ///   Module will live when it ships.
-/// - Q4 Recent chats: yes, expanded only, max 3, in-memory only.
-/// - Q6 iPad/landscape: the dock is capped at 600 pt, centred, on regular
-///   width (see SpatialDockLayer).
+/// - Q4 Recent chats: yes, max 3, in-memory only.
+/// - Q6 iPad/landscape: superseded — the dock is a full-body panel on every
+///   width (Andrei, 2026-12-06; see SpatialDockLayer). The 600 pt cap is gone.
 /// - Q7 New chat: one primary action, the existing new-conversation entry
 ///   (`.messages(.new)`). It opens the new-conversation picker, not a
 ///   Moliboo chat directly — the Moliboo chat lives in the Moliboo world,

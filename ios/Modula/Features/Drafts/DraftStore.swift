@@ -93,9 +93,9 @@ actor GreenfieldDraftRepository {
         return .object(result)
     }
 
-    nonisolated private static func bodyObject(_ draft: PostDraft) -> [String: JSONValue] {
+    nonisolated static func bodyObject(_ draft: PostDraft) -> [String: JSONValue] {
         let payload = payload(draft)
-        return [
+        var result: [String: JSONValue] = [
             "text": .string(payload.text),
             "feed": .string(payload.feed),
             "audience": .string(payload.audience),
@@ -109,6 +109,12 @@ actor GreenfieldDraftRepository {
             }),
             "publishToAtproto": .bool(payload.publishToATProto),
         ]
+        // P13: `scheduledAt` is local-only: it stays on the draft on this
+        // device, but it is stripped from the wire body — the server rejects
+        // it as an unknown field (VALIDATION_FAILED). Scheduling sends
+        // `publishAt` on POST /v1/me/scheduled-posts instead
+        // (see PublishingRepository).
+        return result
     }
 
     nonisolated private static func content(_ draft: PostDraft) -> [GreenfieldDraftContent] {
@@ -142,7 +148,9 @@ actor GreenfieldDraftRepository {
             id: id, idempotencyKey: value["idempotencyKey"]?.string, text: text,
             feed: feed, audience: audience, replyPermission: replyPermission, content: content,
             publishToATProto: value["publishToAtproto"]?.bool ?? false, state: state,
-            publishedPostID: value["publishedPostId"]?.string, version: version,
+            publishedPostID: value["publishedPostId"]?.string,
+            scheduledAt: SocialPayloadDecoder.decodeDate(value["scheduledAt"]?.string),
+            version: version,
             createdAt: createdAt, updatedAt: updatedAt
         )
     }
@@ -432,7 +440,9 @@ final class DraftStore {
         for id in posts.filter({ $0.syncState == .pending }).map(\.id) { _ = await syncPost(id: id) }
         do {
             let serverDrafts = try await repository.allDrafts()
-            let byID = Dictionary(uniqueKeysWithValues: serverDrafts.map { ($0.id, $0) })
+            // Duplicate-tolerant (first wins): uniqueKeysWithValues traps if
+            // the server ever repeats a draft id in one payload.
+            let byID = Dictionary(serverDrafts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let suppressed = Set(pendingDeletes.map(\.serverID))
             var merged: [PostDraft] = []
             var seen: Set<String> = []
@@ -642,12 +652,13 @@ final class DraftStore {
         return PostDraft(
             id: localID, accountID: accountID, creationKind: kind.rawValue, text: server.text,
             mediaReferences: media.map(\.id), media: media,
-            audience: server.audience, altTextByMediaID: Dictionary(uniqueKeysWithValues: media.map { ($0.id, $0.altText) }),
+            audience: server.audience, altTextByMediaID: Dictionary(media.map { ($0.id, $0.altText) }, uniquingKeysWith: { first, _ in first }),
             lastEdited: server.updatedAt, state: server.state,
             idempotencyKey: server.idempotencyKey ?? existing?.idempotencyKey ?? UUID().uuidString,
             originPath: existing?.originPath, feed: server.feed, replyPermission: server.replyPermission,
             publishToATProto: server.publishToATProto, serverID: server.id, serverVersion: server.version,
-            serverUpdatedAt: server.updatedAt, publishedPostID: server.publishedPostID, syncState: .synced
+            serverUpdatedAt: server.updatedAt, publishedPostID: server.publishedPostID,
+            scheduledAt: server.scheduledAt, syncState: .synced
         )
     }
 

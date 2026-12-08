@@ -1,0 +1,389 @@
+import Foundation
+
+// MARK: - P1 LIVE streaming: models + payload decoding
+//
+// Client side of the design in ~/workspace/live-streaming/DESIGN.md §5.
+// The server API is built in parallel (branch server/p1-live-streaming); every
+// decoder below is deliberately tolerant: unknown fields are ignored, optional
+// fields fall back, and the stream object is accepted at the response root or
+// under a "stream" key, so the client survives the server's exact field naming.
+//
+// Assumptions (see LiveRepository): route shapes follow DESIGN.md §5 verbatim;
+// the token response carries the LiveKit URL (or capabilities does).
+
+enum LiveStreamStatus: String, Codable, Equatable, Sendable {
+    case scheduled, live, ended, cancelled
+}
+
+enum LiveChatMode: String, Codable, Equatable, Sendable {
+    case open, slow, followers, off
+
+    var title: String {
+        switch self {
+        case .open: "Everyone can comment"
+        case .slow: "Slow mode"
+        case .followers: "Followers only"
+        case .off: "Comments off"
+        }
+    }
+}
+
+enum LiveAudience: String, Codable, Equatable, Sendable {
+    /// v1 only ships public lives (DESIGN.md §3). The other cases are reserved
+    /// for later; the setup UI offers Everyone only.
+    case everyone, followers, closeFriends
+
+    var title: String {
+        switch self {
+        case .everyone: "Everyone"
+        case .followers: "Followers"
+        case .closeFriends: "Close friends"
+        }
+    }
+}
+
+struct LiveHost: Equatable, Sendable {
+    var actorId: String
+    var handle: String
+    var displayName: String?
+    var avatarURL: URL?
+    var isFollowing: Bool?
+
+    init(actorId: String, handle: String, displayName: String? = nil, avatarURL: URL? = nil, isFollowing: Bool? = nil) {
+        self.actorId = actorId
+        self.handle = handle
+        self.displayName = displayName
+        self.avatarURL = avatarURL
+        self.isFollowing = isFollowing
+    }
+}
+
+struct LiveStream: Identifiable, Equatable, Sendable {
+    var id: String
+    var host: LiveHost
+    var title: String
+    var status: LiveStreamStatus
+    var audience: String?
+    var scheduledFor: Date?
+    var startedAt: Date?
+    var endedAt: Date?
+    var viewerCount: Int
+    var peakViewers: Int
+    var chatMode: LiveChatMode
+    var recordingURL: URL?
+    var replayReelId: String?
+    var createdAt: Date?
+    var updatedAt: Date?
+
+    var displayTitle: String { title.isEmpty ? "Untitled live" : title }
+    var isLive: Bool { status == .live }
+    var hasReplay: Bool { replayReelId != nil }
+}
+
+struct LiveChatMessage: Identifiable, Equatable, Sendable {
+    var id: String
+    var streamId: String
+    var actorId: String
+    var authorHandle: String
+    var authorDisplayName: String?
+    var body: String
+    var createdAt: Date?
+    var deletedAt: Date?
+    var deletedBy: String?
+
+    var isDeleted: Bool { deletedAt != nil }
+}
+
+struct LiveViewerEntry: Identifiable, Equatable, Sendable {
+    var id: String { actorId }
+    var actorId: String
+    var handle: String
+    var displayName: String?
+}
+
+struct LiveCapabilities: Equatable, Sendable {
+    var enabled: Bool
+    /// LiveKit server URL, when the server reports one. The token response is
+    /// the primary source; this is the fallback.
+    var liveKitURL: String?
+    var maxDurationSeconds: Int
+    var maxCoHosts: Int
+
+    static let disabled = LiveCapabilities(enabled: false, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0)
+    static let `default` = LiveCapabilities(enabled: true, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0)
+
+    var maxDurationText: String {
+        let hours = maxDurationSeconds / 3600
+        return hours >= 1 ? "up to \(hours)h" : "up to \(maxDurationSeconds / 60) minutes"
+    }
+}
+
+struct LiveToken: Equatable, Sendable {
+    var token: String
+    var url: String
+}
+
+/// Errors surfaced to the host/viewer UI. Server codes are mapped to plain
+/// en-GB copy; unknown codes fall back to the generic message.
+enum LiveError: Error, LocalizedError, Equatable {
+    case capabilityUnavailable
+    case notEligible(String)
+    case alreadyActive
+    case streamEnded
+    case invalidState
+    case chatForbidden
+    case chatOff
+    case chatSlowMode
+    case notFound
+    case rateLimited
+    case missingLiveKitURL
+    case underlying(APIError)
+
+    var errorDescription: String? { userFacingMessage }
+
+    var userFacingMessage: String {
+        switch self {
+        case .capabilityUnavailable:
+            "Live isn't available yet. The streaming service is still being set up."
+        case .notEligible(let code):
+            switch code {
+            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_NOT_ELIGIBLE":
+                "You need 1,000 followers to go live."
+            case "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE":
+                "You must be 18 or over to go live."
+            case "LIVE_AGE_DECLARATION_REQUIRED":
+                "Confirm your date of birth to go live."
+            case "LIVE_AGE_DECLARATION_EXISTS":
+                "Your date of birth is already set on your account and can't be changed."
+            case "LIVE_ACCOUNT_NOT_PUBLIC":
+                "Only public accounts can go live."
+            default:
+                "Your account can't go live yet."
+            }
+        case .alreadyActive:
+            "You're already live. End your current live before starting another."
+        case .streamEnded:
+            "This live has ended."
+        case .invalidState:
+            "This live can't be changed right now."
+        case .chatForbidden:
+            "You can't send messages in this live."
+        case .chatOff:
+            "Comments are off for this live."
+        case .chatSlowMode:
+            "Slow mode is on — wait a moment before sending again."
+        case .notFound:
+            "This live couldn't be found. It may have ended."
+        case .rateLimited:
+            "You're going live too often. Try again in a bit."
+        case .missingLiveKitURL:
+            "Live isn't available yet. The streaming service is still being set up."
+        case .underlying(let error):
+            error.userFacingMessage
+        }
+    }
+
+    /// Map a rejected API call onto a LiveError. Unknown codes stay as the
+    /// underlying APIError so diagnostics keep the status + code.
+    static func from(_ error: Error) -> LiveError {
+        guard let api = error as? APIError else { return .underlying(.invalidResponse) }
+        if case let .rejected(status, code) = api {
+            switch code {
+            case "CAPABILITY_UNAVAILABLE": return .capabilityUnavailable
+            case "LIVE_ALREADY_ACTIVE": return .alreadyActive
+            case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE",
+                 "LIVE_AGE_DECLARATION_REQUIRED", "LIVE_AGE_DECLARATION_EXISTS",
+                 "LIVE_NOT_ELIGIBLE", "LIVE_ACCOUNT_NOT_PUBLIC": return .notEligible(code)
+            case "LIVE_STREAM_ENDED": return .streamEnded
+            case "LIVE_INVALID_STATE": return .invalidState
+            case "LIVE_CHAT_FORBIDDEN": return .chatForbidden
+            case "LIVE_CHAT_OFF": return .chatOff
+            case "LIVE_CHAT_SLOW_MODE": return .chatSlowMode
+            case "RATE_LIMITED", "TOO_MANY_REQUESTS": return .rateLimited
+            case "NOT_FOUND": return .notFound
+            default:
+                if status == 404 { return .notFound }
+                if status == 503 { return .capabilityUnavailable }
+                return .underlying(api)
+            }
+        }
+        return .underlying(api)
+    }
+}
+
+// MARK: - Payload decoding (tolerant; see header)
+
+enum LivePayloadDecoder {
+    nonisolated(unsafe) private static let isoWithFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    nonisolated(unsafe) private static let isoPlain: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    /// Bare "yyyy-MM-dd" dates (what LiveBirthdateDefaults stores). The ISO
+    /// formatters above reject date-only strings, so without this the stored
+    /// birthdate never reads back and the host is asked again every go-live.
+    nonisolated(unsafe) private static let dateOnly: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    static func date(from value: JSONValue?) -> Date? {
+        guard let raw = value?.string, !raw.isEmpty else { return nil }
+        return isoWithFractional.date(from: raw) ?? isoPlain.date(from: raw) ?? dateOnly.date(from: raw)
+    }
+
+    /// "2026-12-04" for the self-declared birthdate sent at first go-live.
+    static func birthdateString(from date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    /// A stream object is accepted at the response root or under "stream".
+    static func stream(from value: JSONValue?) -> LiveStream? {
+        let object = value?["stream"] ?? value
+        guard let object,
+              let id = object["id"]?.string ?? object["streamId"]?.string,
+              let host = host(from: object) else { return nil }
+        return LiveStream(
+            id: id,
+            host: host,
+            title: object["title"]?.string ?? "",
+            status: LiveStreamStatus(rawValue: object["status"]?.string ?? "") ?? .ended,
+            audience: object["audience"]?.string,
+            scheduledFor: date(from: object["scheduledFor"]),
+            startedAt: date(from: object["startedAt"]),
+            endedAt: date(from: object["endedAt"]),
+            viewerCount: object["viewerCount"]?.int ?? object["viewers"]?.int ?? 0,
+            peakViewers: object["peakViewers"]?.int ?? 0,
+            chatMode: LiveChatMode(rawValue: object["chatMode"]?.string ?? "") ?? .open,
+            recordingURL: object["recordingUrl"]?.string.flatMap(URL.init(string:))
+                ?? object["recordingURL"]?.string.flatMap(URL.init(string:)),
+            replayReelId: object["replayReelId"]?.string ?? object["replayReelID"]?.string,
+            createdAt: date(from: object["createdAt"]),
+            updatedAt: date(from: object["updatedAt"])
+        )
+    }
+
+    /// Host fields may be nested under "host" or flattened onto the stream.
+    static func host(from object: JSONValue) -> LiveHost? {
+        let nested = object["host"]
+        let source = nested ?? object
+        guard let actorId = source["actorId"]?.string ?? source["hostActorId"]?.string ?? source["id"]?.string else {
+            return nil
+        }
+        let handle = source["handle"]?.string ?? source["hostHandle"]?.string ?? source["primaryHandle"]?.string ?? ""
+        return LiveHost(
+            actorId: actorId,
+            handle: handle,
+            displayName: source["displayName"]?.string,
+            avatarURL: source["avatarUrl"]?.string.flatMap(URL.init(string:))
+                ?? source["avatarURL"]?.string.flatMap(URL.init(string:)),
+            isFollowing: source["isFollowing"]?.bool
+        )
+    }
+
+    /// The list response may use "streams" or "items"; cursor may be
+    /// "nextCursor" or "cursor".
+    static func streamsPage(from value: JSONValue?) -> (streams: [LiveStream], nextCursor: String?) {
+        let items = value?["streams"]?.array ?? value?["items"]?.array ?? value?.array ?? []
+        let streams = items.compactMap { stream(from: $0) }
+        let cursor = value?["nextCursor"]?.string ?? value?["cursor"]?.string
+        return (streams, cursor)
+    }
+
+    static func capabilities(from value: JSONValue?) -> LiveCapabilities {
+        // The capability flag may sit under "live" or at the root.
+        let live = value?["live"] ?? value
+        let enabled = live?["enabled"]?.bool ?? value?["liveEnabled"]?.bool ?? false
+        let url = live?["livekitUrl"]?.string ?? live?["liveKitUrl"]?.string
+            ?? live?["url"]?.string ?? value?["livekitUrl"]?.string
+        // Server reports minutes (LiveCapabilitiesDto.maxDurationMinutes);
+        // seconds is kept as a fallback alias.
+        let maxDuration = live?["maxDurationMinutes"]?.int.map { $0 * 60 }
+            ?? live?["maxDurationSeconds"]?.int ?? live?["maxDuration"]?.int ?? 4 * 3600
+        let maxCoHosts = live?["maxCoHosts"]?.int ?? 0
+        return LiveCapabilities(enabled: enabled, liveKitURL: url, maxDurationSeconds: maxDuration, maxCoHosts: maxCoHosts)
+    }
+
+    static func token(from value: JSONValue?, fallbackURL: String?) -> LiveToken? {
+        let nested = value?["token"]
+        // Token may be a bare string at the root, under "token", or nested
+        // inside a "token" object alongside the URL.
+        let tokenString = value?["token"]?.string
+            ?? nested?["token"]?.string
+            ?? value?["livekitToken"]?.string
+        guard let token = tokenString, !token.isEmpty else { return nil }
+        let url = value?["url"]?.string
+            ?? value?["livekitUrl"]?.string
+            ?? value?["liveKitUrl"]?.string
+            ?? value?["wsUrl"]?.string
+            ?? nested?["url"]?.string
+            ?? nested?["livekitUrl"]?.string
+            ?? fallbackURL
+        guard let url, !url.isEmpty else { return nil }
+        return LiveToken(token: token, url: url)
+    }
+
+    static func chatMessage(from value: JSONValue?) -> LiveChatMessage? {
+        guard let value,
+              let id = value["id"]?.string ?? value["messageId"]?.string else { return nil }
+        // Server shape (server/p1-live-streaming, LiveChatMessageDto): the
+        // author rides under "actor" ({actorId, handle, displayName,
+        // avatarUrl}). Flat/author shapes are kept only as a fallback for
+        // older payloads — actor wins when present.
+        let actor = value["actor"] ?? value["author"]
+        return LiveChatMessage(
+            id: id,
+            streamId: value["streamId"]?.string ?? "",
+            actorId: actor?["actorId"]?.string ?? value["actorId"]?.string ?? "",
+            authorHandle: actor?["handle"]?.string ?? value["authorHandle"]?.string ?? "",
+            authorDisplayName: actor?["displayName"]?.string ?? value["authorDisplayName"]?.string,
+            body: value["body"]?.string ?? value["text"]?.string ?? "",
+            createdAt: date(from: value["createdAt"]),
+            deletedAt: date(from: value["deletedAt"]),
+            deletedBy: value["deletedBy"]?.string
+        )
+    }
+
+    static func chatPage(from value: JSONValue?) -> (messages: [LiveChatMessage], nextCursor: String?) {
+        let items = value?["messages"]?.array ?? value?["items"]?.array ?? value?.array ?? []
+        let messages = items.compactMap { chatMessage(from: $0) }
+        let cursor = value?["nextCursor"]?.string ?? value?["cursor"]?.string
+        return (messages, cursor)
+    }
+
+    static func viewerCount(from value: JSONValue?) -> Int {
+        value?["viewerCount"]?.int ?? value?["viewers"]?.int ?? value?["count"]?.int ?? 0
+    }
+
+    static func viewersPage(from value: JSONValue?) -> (count: Int, viewers: [LiveViewerEntry]) {
+        let count = viewerCount(from: value)
+        let items = value?["viewers"]?.array ?? value?["items"]?.array ?? []
+        let viewers = items.compactMap { item -> LiveViewerEntry? in
+            guard let actorId = item["actorId"]?.string ?? item["id"]?.string else { return nil }
+            return LiveViewerEntry(
+                actorId: actorId,
+                handle: item["handle"]?.string ?? "",
+                displayName: item["displayName"]?.string
+            )
+        }
+        return (count, viewers)
+    }
+
+    static func isFollowing(from value: JSONValue?) -> Bool? {
+        value?["profile"]?["isFollowing"]?.bool ?? value?["isFollowing"]?.bool
+    }
+}

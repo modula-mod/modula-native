@@ -3,11 +3,11 @@ import XCTest
 @testable import Modula
 
 final class CommunityShellTests: XCTestCase {
-    func testReleaseBuildNeverEnablesTheShell() {
+    func testReleaseBuildEnablesTheShell() {
         let defaults = suite()
-        XCTAssertFalse(CommunityFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(CommunityFeatureFlags.isEnabled(defaults: defaults, release: true))
         defaults.set(true, forKey: CommunityFeatureFlags.storageKey)
-        XCTAssertFalse(CommunityFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(CommunityFeatureFlags.isEnabled(defaults: defaults, release: true))
     }
 
     func testDebugDefaultIsOnUntilTurnedOff() {
@@ -19,26 +19,26 @@ final class CommunityShellTests: XCTestCase {
         XCTAssertTrue(CommunityFeatureFlags.isEnabled(defaults: defaults, release: false))
     }
 
-    func testCommunityAPIFlagIsOffByDefaultAndAlwaysOffInRelease() {
+    func testCommunityAPIFlagIsOffByDefaultInDebugAndOnInRelease() {
         let defaults = suite()
         XCTAssertFalse(CommunityAPIFeatureFlags.isEnabled(defaults: defaults, release: false))
-        XCTAssertFalse(CommunityAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(CommunityAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
         defaults.set(true, forKey: CommunityAPIFeatureFlags.storageKey)
         XCTAssertTrue(CommunityAPIFeatureFlags.isEnabled(defaults: defaults, release: false))
-        XCTAssertFalse(CommunityAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(CommunityAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
         defaults.set(false, forKey: CommunityAPIFeatureFlags.storageKey)
         XCTAssertFalse(CommunityAPIFeatureFlags.isEnabled(defaults: defaults, release: false))
     }
 
-    func testCommunityAPIRegistryEntryIsOffAndHiddenFromProduction() {
-        XCTAssertFalse(FeatureFlagRegistry.isEnabled("community.api"))
-        XCTAssertFalse(FeatureFlagRegistry.isEnabled("community.shell"))
+    func testCommunityAPIRegistryEntryIsOnAndVisibleInProduction() {
+        XCTAssertTrue(FeatureFlagRegistry.isEnabled("community.api"))
+        XCTAssertTrue(FeatureFlagRegistry.isEnabled("community.shell"))
         let api = FeatureFlagRegistry.all.first { $0.id == "community.api" }
         let shell = FeatureFlagRegistry.all.first { $0.id == "community.shell" }
-        XCTAssertEqual(api?.enabled, false)
-        XCTAssertEqual(api?.exposedToProduction, false)
-        XCTAssertEqual(shell?.enabled, false)
-        XCTAssertEqual(shell?.exposedToProduction, false)
+        XCTAssertEqual(api?.enabled, true)
+        XCTAssertEqual(api?.exposedToProduction, true)
+        XCTAssertEqual(shell?.enabled, true)
+        XCTAssertEqual(shell?.exposedToProduction, true)
     }
 
     func testCommunitySidebarItemIsHiddenWhenAPIFlagIsOff() {

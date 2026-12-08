@@ -52,19 +52,47 @@ final class HomeStore {
         }
     }
 
-    func displayOptions(for mode: HomeMode) -> HomeFeedDisplayOptions {
-        // Settings → Feed supplies the defaults; a per-mode choice made on Home wins.
-        displayOptions[mode.rawValue] ?? HomeFeedDisplayOptions(
+    func displayOptions(for feedID: String) -> HomeFeedDisplayOptions {
+        // Settings → Feed supplies the defaults; a per-feed choice made on Home wins.
+        // Keys are feed ids — the three modes' raw values are their feed ids,
+        // so choices made before feeds became segments carry over unchanged.
+        displayOptions[feedID] ?? HomeFeedDisplayOptions(
             mediaOnly: ModulaPreferences.feedMediaOnlyByDefault,
             hideModules: ModulaPreferences.feedHideModulePostsByDefault
         )
     }
 
-    func setDisplayOptions(_ options: HomeFeedDisplayOptions, for mode: HomeMode) {
-        displayOptions[mode.rawValue] = options
+    func displayOptions(for mode: HomeMode) -> HomeFeedDisplayOptions {
+        displayOptions(for: mode.rawValue)
+    }
+
+    func setDisplayOptions(_ options: HomeFeedDisplayOptions, for feedID: String) {
+        displayOptions[feedID] = options
         if let data = try? JSONEncoder().encode(displayOptions) {
             UserDefaults.standard.set(data, forKey: displayOptionsKey)
         }
+    }
+
+    func setDisplayOptions(_ options: HomeFeedDisplayOptions, for mode: HomeMode) {
+        setDisplayOptions(options, for: mode.rawValue)
+    }
+
+    /// Scroll offset per feed id, kept for the session: switching back to a
+    /// feed restores where you left it; a feed never visited this session
+    /// opens at the top.
+    @ObservationIgnored private var scrollOffsets: [String: CGFloat] = [:]
+
+    func scrollOffset(for feedID: String) -> CGFloat? { scrollOffsets[feedID] }
+
+    func saveScrollOffset(_ offset: CGFloat, for feedID: String) {
+        scrollOffsets[feedID] = offset
+    }
+
+    /// Whether a post passes this feed's display options + the global muted
+    /// words — the same filter the social timelines use, applied to post
+    /// items of a server feed in Home's slot.
+    func showsPost(_ post: SocialPost, for feedID: String) -> Bool {
+        applyDisplay([post], options: displayOptions(for: feedID)).count == 1
     }
 
     @ObservationIgnored private var followingIDsMemo: (revision: UInt64, value: Set<String>)?
@@ -335,7 +363,10 @@ final class HomeStore {
     }
 
     private func applyDisplay(_ items: [SocialPost], mode: HomeMode) -> [SocialPost] {
-        let options = displayOptions(for: mode)
+        applyDisplay(items, options: displayOptions(for: mode))
+    }
+
+    private func applyDisplay(_ items: [SocialPost], options: HomeFeedDisplayOptions) -> [SocialPost] {
         let muted = mutedWords
         return items.filter { post in
             if !muted.isEmpty, ModulaMutedWords.matches(post.text, words: muted) { return false }

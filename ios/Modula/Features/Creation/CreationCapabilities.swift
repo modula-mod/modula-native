@@ -21,6 +21,12 @@ struct CreationCapabilities: Sendable, Equatable {
     var mediaUpload = false
     var backgroundUpload = false
     var scheduledPublish = false
+    /// P13: schedule window from GET /v1/composer/capabilities. Starts at the
+    /// hardcoded fallback; the composer replaces it with the server numbers at
+    /// launch (see CreationStudioStore.refreshComposerCapabilities).
+    var schedulePolicy: PostSchedulePolicy = .fallback
+    /// False until the composer has read the live capabilities.
+    var schedulePolicyIsServerProvided = false
     var serverDrafts = false
     var characterLimit: Int? = nil
     var maxMediaCount: Int? = nil
@@ -38,6 +44,18 @@ struct CreationCapabilities: Sendable, Equatable {
         value.mediaUpload = true
         value.maxMediaCount = 10
         value.serverDrafts = CollectionDraftSyncFeatureFlags.isEnabled
+        // P13: scheduled posts (POST /v1/me/scheduled-posts with `publishAt`,
+        // server migration 151). Do not merge this client before that server
+        // deploy: the schedule path refuses to run when the server answers
+        // without a pending scheduled post (see
+        // GreenfieldPublishingRepository.schedule), so a pre-deploy schedule fails
+        // safely with the draft kept — but scheduling only works end to end after it.
+        value.scheduledPublish = true
+        // P6: post polls are live in Greenfield (migration 137, PR #338) — the composer
+        // attaches a poll after the post is created, and voting is POST /v1/posts/:id/poll/vote.
+        value.pollPost = true
+        value.maxPollOptions = 4
+        value.maxPollDurationHours = 168
         // Character limit stays nil: creation-backend.md marks it MISSING (hide the counter; do not invent one).
         // (Restores #272, lost when Collections/Drafts sync was ported onto main.)
         // Same Greenfield search / suggest paths comments already use.
@@ -140,5 +158,36 @@ enum CreationTool: String, CaseIterable, Identifiable, Sendable, Hashable {
         case .audio, .movie:
             return self == .more
         }
+    }
+}
+
+/// GET /v1/composer/capabilities (server P13, migration 151). Decoded from the
+/// response `data` — `authenticatedJSON` already unwraps the envelope.
+struct ComposerCapabilities: Sendable, Equatable {
+    var scheduledPostsEnabled: Bool
+    var schedulePolicy: PostSchedulePolicy
+    var editWindowSeconds: TimeInterval
+    var editMaxCount: Int
+
+    static let fallback = ComposerCapabilities(
+        scheduledPostsEnabled: true,
+        schedulePolicy: .fallback,
+        editWindowSeconds: 3_600,
+        editMaxCount: 5
+    )
+
+    static func decode(_ value: JSONValue) -> ComposerCapabilities? {
+        guard let scheduled = value["scheduledPosts"] else { return nil }
+        let edits = value["postEdits"]
+        return ComposerCapabilities(
+            scheduledPostsEnabled: scheduled["enabled"]?.bool ?? true,
+            schedulePolicy: .server(
+                minLeadSeconds: scheduled["minLeadSeconds"]?.number ?? PostSchedulePolicy.fallback.minimumLeadSeconds,
+                maxLeadDays: scheduled["maxLeadDays"]?.number ?? 30,
+                maxPending: scheduled["maxPending"]?.int ?? PostSchedulePolicy.fallback.maxPending
+            ),
+            editWindowSeconds: edits?["windowSeconds"]?.number ?? 3_600,
+            editMaxCount: edits?["maxEdits"]?.int ?? 5
+        )
     }
 }

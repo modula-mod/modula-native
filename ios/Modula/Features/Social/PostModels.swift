@@ -7,6 +7,7 @@ typealias SocialCommentID = String
 enum SocialPostKind: String, Hashable, Sendable {
     case text, media, link, module
     case video, carousel, poll, audio, movie
+    case article, longPost
     case unknown
 
     init(parsing raw: String?) {
@@ -20,6 +21,8 @@ enum SocialPostKind: String, Hashable, Sendable {
         case "poll": self = .poll
         case "audio", "music": self = .audio
         case "movie": self = .movie
+        case "article": self = .article
+        case "long", "long-post", "long_post", "longform", "longform-post", "snippet": self = .longPost
         default: self = .unknown
         }
     }
@@ -27,7 +30,7 @@ enum SocialPostKind: String, Hashable, Sendable {
     /// Kinds Greenfield currently emits with truthful payloads.
     var isFullyRenderable: Bool {
         switch self {
-        case .text, .media, .link, .module, .carousel: true
+        case .text, .media, .link, .module, .carousel, .article, .longPost: true
         case .video, .poll, .audio, .movie, .unknown: false
         }
     }
@@ -90,6 +93,13 @@ struct SocialAuthor: Identifiable, Hashable, Sendable {
     let displayName: String
     let avatarURL: URL?
     var isVerified = false
+    var verification = VerificationBadge.unverified
+
+    /// The badge to render. The server's `verification` object wins; a legacy
+    /// `isVerified: true` author falls back to the standard blue seal.
+    var effectiveBadge: VerificationBadge {
+        verification.isVerified ? verification : (isVerified ? .legacyVerified : .unverified)
+    }
 
     var initials: String {
         let parts = displayName.split(separator: " ")
@@ -196,6 +206,10 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     let author: SocialAuthor?
     let createdAt: Date
     let editedAt: Date?
+    /// P13: how many times this post has been edited, when the API sends it.
+    /// Nil means unknown (older payloads) — the client treats unknown as 0 edits
+    /// and lets the server enforce the limit.
+    var editCount: Int? = nil
     let feed: String?
     let text: String?
     let kind: SocialPostKind
@@ -214,6 +228,12 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     var poll: SocialPostPoll? = nil
     /// Round 11: the post this one quotes, only when the API sends it (`quotedPost` / `quote`).
     var quoted: SocialQuotedPost? = nil
+    /// P12: long-form payload — only when the API sends one (`article`).
+    var article: SocialArticle? = nil
+    /// P15: the shown community note on the post, only when the API sends one
+    /// (`communityNote`). Rendered only when the server marks it shown — the
+    /// bridging decision is server-side.
+    var communityNote: CommunityNote? = nil
 
     var liked: Bool {
         get { engagement.liked }
@@ -259,6 +279,16 @@ struct SocialPost: Identifiable, Hashable, Sendable {
         return abs(editedAt.timeIntervalSince(createdAt)) > 1
     }
 
+    /// P13: the edit window closes 1 hour after the post was created.
+    var editWindowEndsAt: Date {
+        createdAt.addingTimeInterval(PostEditPolicy.editWindowSeconds)
+    }
+
+    /// P13: edits left under the 5-edit limit (unknown count counts as 0 used).
+    var editsRemaining: Int {
+        max(0, PostEditPolicy.maxEdits - (editCount ?? 0))
+    }
+
     var shareURL: URL {
         ModulaShareLink.post(id)
     }
@@ -297,7 +327,40 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     func mergingEngagement(from other: SocialPost) -> SocialPost {
         var copy = self
         copy.engagement = other.engagement
+        // P15: the shown note is refreshed separately from the post payload
+        // (display endpoint), so the cached copy carries it.
+        copy.communityNote = other.communityNote ?? copy.communityNote
         return copy
+    }
+}
+
+/// P13 — post edit rules (X Premium model, Modula free): a post can be edited
+/// within 1 hour of creation, at most 5 times. The server is authoritative
+/// (PATCH /v1/posts/:id enforces the same rules); this is the client-side
+/// mirror so the UI never offers an edit that cannot succeed.
+enum PostEditPolicy {
+    /// Editing closes this long after the post was created.
+    static let editWindowSeconds: TimeInterval = 3_600
+    /// Maximum edits per post.
+    static let maxEdits = 5
+
+    enum Availability: Equatable {
+        case available(editsRemaining: Int)
+        case windowClosed
+        case limitReached
+    }
+
+    static func availability(createdAt: Date, editCount: Int?, now: Date = Date()) -> Availability {
+        if (editCount ?? 0) >= maxEdits { return .limitReached }
+        if now.timeIntervalSince(createdAt) > editWindowSeconds { return .windowClosed }
+        return .available(editsRemaining: max(0, maxEdits - (editCount ?? 0)))
+    }
+
+    static func canEdit(createdAt: Date, editCount: Int?, now: Date = Date()) -> Bool {
+        if case .available = availability(createdAt: createdAt, editCount: editCount, now: now) {
+            return true
+        }
+        return false
     }
 }
 
@@ -485,17 +548,32 @@ enum SocialPayloadDecoder {
         let reactionRaw = value["viewerReaction"]?.string ?? value["viewer_reaction"]?.string
         let createdAt = decodeDate(value["createdAt"]?.string ?? value["created_at"]?.string) ?? Date()
         let editedAt = decodeDate(value["editedAt"]?.string ?? value["edited_at"]?.string ?? value["updatedAt"]?.string)
+        let editCount = value["editCount"]?.int ?? value["edit_count"]?.int
         let audience = value["audience"]?.string
         let kind = SocialPostKind(parsing: value["kind"]?.string ?? value["type"]?.string)
         let resolvedKind: SocialPostKind = {
             if kind == .media, media.count > 1 { return .carousel }
             return kind
         }()
+        // P12: article payload ("article" / "articleContent") — on feed and
+        // profile payloads this is the SUMMARY only; the reader fetches the
+        // full body. Long posts (kind "long") deliberately get NO article:
+        // they render as long text with the existing collapse + reading-time
+        // label. Only an article kind missing its object falls back to a
+        // single-paragraph article so the reader still works.
+        let article: SocialArticle? = {
+            if let value = value["article"] ?? value["articleContent"],
+               let decoded = SocialArticle(json: value) { return decoded }
+            guard resolvedKind == .article else { return nil }
+            guard let text = emptyToNil(value["text"]?.string ?? value["caption"]?.string) else { return nil }
+            return SocialArticle(longPostText: text)
+        }()
         return SocialPost(
             id: id,
             author: author,
             createdAt: createdAt,
             editedAt: editedAt,
+            editCount: editCount,
             feed: value["feed"]?.string,
             text: emptyToNil(value["text"]?.string ?? value["caption"]?.string),
             kind: resolvedKind,
@@ -520,7 +598,9 @@ enum SocialPayloadDecoder {
             location: emptyToNil(value["location"]?.string ?? value["location"]?["name"]?.string ?? value["place"]?["name"]?.string ?? value["place"]?.string),
             isPinned: value["pinned"]?.bool ?? value["isPinned"]?.bool ?? (value["pinnedAt"]?.string != nil),
             poll: value["poll"].flatMap(SocialPostPoll.init(json:)),
-            quoted: (value["quotedPost"] ?? value["quoted_post"] ?? value["quote"]).flatMap(SocialQuotedPost.init(json:))
+            quoted: (value["quotedPost"] ?? value["quoted_post"] ?? value["quote"]).flatMap(SocialQuotedPost.init(json:)),
+            article: article,
+            communityNote: (value["communityNote"] ?? value["community_note"]).flatMap(CommunityNote.init(json:))
         )
     }
 
@@ -579,12 +659,14 @@ enum SocialPayloadDecoder {
         guard let id else { return nil }
         let handle = value["handle"]?.string ?? value["primaryHandle"]?.string ?? id
         let display = value["displayName"]?.string ?? value["name"]?.string ?? handle
+        let badge = VerificationBadge.from(payload: value)
         return SocialAuthor(
             id: id,
             handle: handle,
             displayName: display,
             avatarURL: (value["avatarUri"]?.string ?? value["avatarUrl"]?.string ?? value["avatar"]?.string).flatMap(URL.init(string:)),
-            isVerified: value["verified"]?.bool ?? value["isVerified"]?.bool ?? value["is_verified"]?.bool ?? false
+            isVerified: badge.isVerified,
+            verification: badge
         )
     }
 

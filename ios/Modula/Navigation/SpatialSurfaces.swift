@@ -112,8 +112,9 @@ struct SpatialSurfaceContainer<Content: View>: View {
                         .zIndex(3)
                 }
 
-                // Modules Dock: up from the bottom bar, three detents, same coordinator.
+                // Modules Dock: a full-body panel up from the bottom bar, same coordinator.
                 SpatialDockLayer(containerHeight: geometry.size.height + insets.top + insets.bottom,
+                                 containerWidth: fullWidth, topInset: insets.top,
                                  bottomInset: insets.bottom, reduceTransparency: reduceTransparency)
 
                 // Search overlay: down from the Dynamic Island, same coordinator.
@@ -325,140 +326,113 @@ struct SpatialSheetBackground<S: Shape>: View {
 
 // MARK: - Modules Dock
 
-/// Collapsed = just the bar (nothing drawn here). Half = favourites + recently used. Expanded =
-/// the full launcher (search, filters, sorting, pinned, long-press arrange). Content is the
-/// registry-driven installed-modules panel; the height follows the finger and settles on the
-/// nearest detent with the flick's projected end (no bounce).
+/// The Modules Dock is a FULL-BODY panel that slides up from the bottom and
+/// covers the whole screen (Andrei, 2026-12-06) — not a detented sheet: no
+/// half state, no handle, no drag-to-settle, no scrim, square corners. It is
+/// the mirror of the Search panel (full body, down from the top): the panel
+/// background covers the status bar, its content clears the Dynamic Island
+/// at the top and the home indicator at the bottom, and dismissing it
+/// slides it back down to the bottom bar it came from.
+///
+/// The one place the Search morph language does not carry over is the
+/// summon: Search grows out of the Dynamic Island because that is where it
+/// is summoned from; the Dock is summoned from the bottom bar — a tap, or
+/// an upward drag on the bar (`AccessoryModulesLift`). While that drag is
+/// live the panel tracks the finger (progress from the drag); on release
+/// the drag settles open or closed with the same velocity-aware rule as
+/// the profile sheet — there is no intermediate resting state. Once up,
+/// the panel dismisses with its own Close button or Escape, like any
+/// full-screen panel. Content is the registry-driven installed-modules
+/// panel, unchanged: the full launcher, exactly as the old expanded detent
+/// showed it.
 private struct SpatialDockLayer: View {
     let containerHeight: CGFloat
+    let containerWidth: CGFloat
+    let topInset: CGFloat
     let bottomInset: CGFloat
     let reduceTransparency: Bool
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
-    /// Quick Access (U1, Q6): on regular width the dock caps at 600 pt and
-    /// centres, instead of stretching full-width like a phone sheet. The
-    /// scrim stays full-width; the ZStack's bottom alignment centres the
-    /// capped panel horizontally.
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @GestureState(resetTransaction: Transaction(animation: SpatialSheetMetrics.settleSpring))
-    private var drag: CGFloat = 0
-    /// Last open detent, kept while the dock animates closed.
-    @State private var shownState: SpatialDockState = .half
-    /// Last measured height of the panel's half-mode content (header + grid +
-    /// explore banner + padding), reported by `InstalledModulesPanel`. Nil
-    /// until the first measurement lands; the half detent then falls back to
-    /// 46 % of the container.
-    @State private var halfContentHeight: CGFloat?
-
-    /// Measured full height of the half dock (handle zone + panel content +
-    /// bottom inset), once the panel has reported its content height.
-    private var measuredHalfHeight: CGFloat? {
-        halfContentHeight.map { $0 + 28 + bottomInset }
-    }
-
-    /// Adopts the panel's half-mode content height; the dock's half detent
-    /// follows it (capped at 46 % by `dockHeight`). Deduped so a steady
-    /// measurement does not re-render the dock every layout pass.
-    private func adoptHalfContentHeight(_ height: CGFloat) {
-        guard height > 0, abs((halfContentHeight ?? -1) - height) > 0.5 else { return }
-        halfContentHeight = height
-    }
+    /// Kept true while the panel animates closed, so the slide-down plays
+    /// (same pattern as the Search layer's `shown`). Also covers the summon
+    /// drag's release: the panel stays mounted while it slides back down.
+    @State private var shown = false
 
     private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
 
-    var body: some View {
-        let state = spatial.dockState
-        let open = state != .collapsed
-        let base = SpatialNavigationCoordinator.dockHeight(for: open ? state : .collapsed, container: containerHeight,
-                                                               contentHeight: measuredHalfHeight)
-        let maxHeight = SpatialNavigationCoordinator.dockHeight(for: .expanded, container: containerHeight)
-        // Follow the finger while swiping up from the bottom bar: without this
-        // the dock would only appear on release. liveDockDrag is negative while
-        // dragging up (0 otherwise).
-        let live = state == .collapsed ? -spatial.liveDockDrag : 0
-        let height = min(max(base + live - drag, 0), maxHeight)
-        let progress = maxHeight > 0 ? min(height / SpatialNavigationCoordinator.dockHeight(for: .half, container: containerHeight, contentHeight: measuredHalfHeight), 1) : 0
-        let shape = UnevenRoundedRectangle(topLeadingRadius: SpatialSheetMetrics.cornerRadius,
-                                           bottomLeadingRadius: 0, bottomTrailingRadius: 0,
-                                           topTrailingRadius: SpatialSheetMetrics.cornerRadius, style: .continuous)
-        ZStack(alignment: .bottom) {
-            if open || drag != 0 || live > 0 {
-                Color.black
-                    .opacity((reduceTransparency ? 0.5 : (scheme == .dark ? 0.4 : 0.24)) * progress)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { collapse() }
-                    .accessibilityLabel("Close Modules Dock")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("spatial.dock.scrim")
-                    .transition(.opacity)
+    /// Live progress of the bottom-bar summon drag (0 while no drag is live).
+    private var dragProgress: CGFloat {
+        SpatialNavigationCoordinator.dockDragProgress(translation: spatial.liveDockDrag, container: containerHeight)
+    }
 
-                VStack(spacing: 0) {
-                    handle
-                    InstalledModulesPanel(dockState: open ? state : shownState, onClose: collapse,
-                                          onHalfContentHeight: adoptHalfContentHeight)
-                        .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
-                }
-                .frame(height: max(height, 1), alignment: .top)
-                .frame(maxWidth: horizontalSizeClass == .regular ? 600 : .infinity)
-                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
-                .clipShape(shape)
-                .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, y: -4)
-                .transition(reduceMotion ? .opacity : .move(edge: .bottom))
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
-                .accessibilityIdentifier("spatial.dock")
-                .accessibilityAction(.escape) { collapse() }
-                .accessibilityAction(named: "Expand Modules Dock") { set(.expanded) }
-                .accessibilityAction(named: "Shrink Modules Dock") { set(.half) }
+    /// 0 = parked below the screen, 1 = settled full body. The open state
+    /// decides; while the summon drag is live and the dock is closed, the
+    /// finger decides.
+    private var progress: CGFloat {
+        spatial.isDockOpen ? 1 : dragProgress
+    }
+
+    /// Full body: square corners everywhere — the panel meets the screen edges.
+    private var shape: Rectangle { Rectangle() }
+
+    var body: some View {
+        let rect = SpatialDockGeometry.panelRect(containerWidth: containerWidth,
+                                                 containerHeight: containerHeight,
+                                                 progress: progress)
+        ZStack(alignment: .top) {
+            if spatial.isDockOpen || shown || dragProgress > 0 {
+                InstalledModulesPanel(dockState: .open, onClose: close)
+                    .environment(\.spatialSheetContext, SpatialSheetContext(isRoot: true))
+                    // The background covers the whole screen; the content
+                    // starts below the Dynamic Island and ends above the
+                    // home indicator (the Search panel's inset convention).
+                    .padding(.top, topInset + SpatialSheetMetrics.verticalGap)
+                    .padding(.bottom, bottomInset)
+                    .frame(width: rect.width, height: max(rect.height, 1))
+                    .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency) }
+                    .clipShape(shape)
+                    .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, y: -4)
+                    .offset(y: reduceMotion ? 0 : rect.minY)
+                    .opacity(reduceMotion ? Double(progress) : 1)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityIdentifier("spatial.dock")
+                    .accessibilityAction(.escape) { close() }
+                    .onKeyPress(.escape) {
+                        close()
+                        return .handled
+                    }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .ignoresSafeArea(edges: .bottom)
-        .animation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring, value: state)
-        .onChange(of: state) { _, new in if new != .collapsed { shownState = new } }
-        // A light tick each time the dock settles on a new detent.
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: state)
-    }
-
-    /// Grabber strip: the drag zone (the grid below keeps its own scroll and taps).
-    /// The shared `ModulaSheetHandle` (with the one-time stretch cue) replaces the
-    /// hand-drawn 40×5 capsule; the zone, gestures and identifiers are unchanged.
-    private var handle: some View {
-        ModulaSheetHandle()
-            .frame(maxWidth: .infinity, minHeight: 28)
-            .contentShape(Rectangle())
-            // Tap the grabber to toggle half ↔ full height.
-            .onTapGesture { set(spatial.dockState == .expanded ? .half : .expanded) }
-            .gesture(
-                DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                    .updating($drag) { value, state, transaction in
-                        transaction.disablesAnimations = true
-                        state = value.translation.height
-                    }
-                    .onEnded { value in
-                        let target = SpatialNavigationCoordinator.settledDock(
-                            from: spatial.dockState, translation: value.translation.height,
-                            predicted: value.predictedEndTranslation.height, container: containerHeight,
-                            contentHeight: measuredHalfHeight)
-                        set(target)
-                    }
-            )
-            .accessibilityLabel(spatial.dockState == .expanded ? "Shrink Modules Dock" : "Expand Modules Dock")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("spatial.dock.handle")
-    }
-
-    private func set(_ state: SpatialDockState) {
-        let changed = state != spatial.dockState
-        withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
-            spatial.setDock(state)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: spatial.isDockOpen) { _, open in
+            if open { shown = true } else { scheduleHide() }
         }
-        if changed { HapticEngine.shared.play(state == .collapsed ? .navigation : .selection) }
+        .onChange(of: spatial.liveDockDrag) { _, drag in
+            // The summon drag mounts the panel; when it ends without opening,
+            // the panel stays mounted for its slide back down.
+            if drag < 0 { shown = true } else if !spatial.isDockOpen { scheduleHide() }
+        }
+        .onAppear { shown = spatial.isDockOpen }
+        // A light tick as the dock opens or closes.
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: spatial.isDockOpen)
     }
 
-    private func collapse() { set(.collapsed) }
+    /// Leaves the panel mounted until the slide-down has finished (the settle
+    /// spring is 0.3 s; 400 ms covers it), then unmounts it off-screen.
+    private func scheduleHide() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            if !spatial.isDockOpen, spatial.liveDockDrag == 0 { shown = false }
+        }
+    }
+
+    private func close() {
+        withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
+            spatial.setDock(.collapsed)
+        }
+        HapticEngine.shared.play(.navigation)
+    }
 }
 
 // MARK: - Search overlay

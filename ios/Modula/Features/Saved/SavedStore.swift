@@ -64,7 +64,11 @@ final class SavedStore {
         defer { loading = false }
         do {
             let page = try await repository.savedPosts(cursor: cursor)
-            posts.append(contentsOf: page.posts)
+            // De-dupe by id like every sibling paginated store: when the
+            // saved list shifts between pages, an overlapping cursor page
+            // would otherwise render the same post twice.
+            let existing = Set(posts.map(\.id))
+            posts.append(contentsOf: page.posts.filter { !existing.contains($0.id) })
             state.upsert(contentsOf: page.posts)
             nextCursor = page.nextCursor
             hasMore = page.hasMore

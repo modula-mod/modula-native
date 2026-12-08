@@ -88,6 +88,9 @@ struct ProductUIHostView: View {
                 runtime.recordSource = source
             }
             runtime.refresh()
+            // Resolve the AI provider for views that need one; the chat
+            // renders its capability-unavailable state when there is none.
+            await runtime.refreshAiCapabilities(intelligence: app.intelligence)
             if session.state == .loadingModule || session.state == .preparing {
                 app.runtime.ready(session)
             }
@@ -149,6 +152,10 @@ struct ProductUIHostView: View {
         .onChange(of: runtime.serverMutation?.id) { _, mutationId in
             guard mutationId != nil, let mutation = runtime.serverMutation else { return }
             Task { await performRecordWrite(mutation) }
+        }
+        .onChange(of: runtime.pendingCanvasDraft) { _, submission in
+            guard let submission else { return }
+            Task { await submitCanvasDraft(submission) }
         }
         .onChange(of: runtime.pendingSettingsPatch) { _, patch in
             guard patch != nil else { return }
@@ -387,6 +394,36 @@ struct ProductUIHostView: View {
             runtime.lastError = error.userFacingMessage
         } catch {
             runtime.lastError = "Your settings could not be saved."
+        }
+    }
+
+    /// Submits a packaged canvas project as a Forge draft, then reports
+    /// the created draft in the canvas view. The idempotency key makes a
+    /// retried submit safe. The server validates the draft semantically;
+    /// the host only ever sends the packaged body.
+    private func submitCanvasDraft(_ submission: CanvasDraftSubmission) async {
+        runtime.pendingCanvasDraft = nil
+        guard let accountID = app.auth.account?.accountId else {
+            runtime.lastError = "Sign in to Modula to submit."
+            return
+        }
+        do {
+            let created: JSONValue = try await app.client.authenticatedJSON(
+                "POST", path: "/v1/forge/drafts",
+                body: .object(submission.body.serverBody),
+                idempotencyKey: submission.idempotencyKey
+            )
+            guard app.auth.account?.accountId == accountID else { return }
+            let draftId = created["draftId"]?.string ?? created["id"]?.string ?? ""
+            runtime.canvasDraftResult = draftId.isEmpty
+                ? "Draft submitted — \(submission.body.name)."
+                : "Draft submitted — \(submission.body.name) (\(draftId))."
+            runtime.lastError = nil
+            runtime.refresh()
+        } catch let error as APIError {
+            runtime.lastError = error.userFacingMessage
+        } catch {
+            runtime.lastError = "The draft could not be submitted. Try again."
         }
     }
 
@@ -777,6 +814,12 @@ struct ProductUINode: View {
             .onChange(of: runtime.sort) { _, _ in runtime.refresh() }
         case "field":
             field
+        case "canvas":
+            ProductUICanvasView(node: node, runtime: runtime)
+        case "list":
+            capabilityList
+        case "listRow":
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) { children }
         case "recordList":
             recordList
         case "recordRow":
@@ -876,6 +919,7 @@ struct ProductUINode: View {
             Button("Cancel", role: .cancel) {}
         }
         .accessibilityIdentifier("product-ui.button.\(node["action"]?.string ?? "none")")
+        .disabled(actionId == nil)
         if compact {
             button.buttonStyle(.bordered).controlSize(.small)
         } else if isSecondaryNavigation {
@@ -980,6 +1024,50 @@ struct ProductUINode: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(ProductUIFieldIdentifier(id: id, enabled: kind != "richText"))
+    }
+
+    /// A `List` bound to a capability binding renders one row per
+    /// host-owned record (chat messages, canvas blocks), using its first
+    /// child as the row template. Lists bound to anything else keep the
+    /// existing behaviour: their children render once, as declared.
+    @ViewBuilder private var capabilityList: some View {
+        let bindingID = node["binding"]?.string
+        let isCapabilityBinding = bindingID.flatMap { id in
+            runtime.currentView?["bindings"]?.array?.first { $0["id"]?.string == id }
+        }?["source"]?.string == "capability"
+        let items = isCapabilityBinding ? runtime.bindingRecords(bindingID) : []
+        let palette = ModulaPalette.resolve(app.appearance, scheme: colorScheme)
+        if items.isEmpty {
+            if isCapabilityBinding, runtime.viewState == "loading",
+               let loading = runtime.currentView?["states"]?["loading"] {
+                ProductUINode(node: loading, runtime: runtime, provenance: provenance)
+            } else if isCapabilityBinding, let empty = runtime.currentView?["states"]?["empty"] {
+                ProductUINode(node: empty, runtime: runtime, provenance: provenance)
+            } else if isCapabilityBinding {
+                // An empty conversation is not an error state; the list
+                // simply has no messages yet.
+                EmptyView()
+            } else {
+                children
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    if let template = node["children"]?.array?.first {
+                        ProductUINode(node: template, runtime: runtime, provenance: provenance, record: item, compact: true)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if index < items.count - 1 {
+                        Rectangle()
+                            .fill(palette.separator)
+                            .frame(height: 0.5)
+                            .padding(.leading, 14)
+                    }
+                }
+            }
+        }
     }
 
     private var recordList: some View {

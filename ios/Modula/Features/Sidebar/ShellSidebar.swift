@@ -8,6 +8,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
     case drafts
     case collections
     case community
+    case channels
     case settings
     case appearance
     case developer
@@ -20,6 +21,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .drafts: "Drafts"
         case .collections: "Collections"
         case .community: "Community"
+        case .channels: "Channels"
         case .settings: "Settings"
         case .appearance: "Appearance"
         case .developer: "Module Studio"
@@ -32,6 +34,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .drafts: "Unpublished work"
         case .collections: "Private groupings"
         case .community: "Groups, builders and events"
+        case .channels: "Announcements from creators you follow"
         case .settings: "Account and device"
         case .appearance: "Theme, type and motion"
         case .developer: "Create and edit modules"
@@ -44,6 +47,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .drafts: "doc.text"
         case .collections: "rectangle.stack"
         case .community: "person.3"
+        case .channels: "megaphone"
         case .settings: "gearshape"
         case .appearance: "paintpalette"
         case .developer: "wrench.and.screwdriver"
@@ -56,6 +60,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .drafts: .blue
         case .collections: .purple
         case .community: .accentColor
+        case .channels: .red
         case .settings: .gray
         case .appearance: .pink
         case .developer: .indigo
@@ -68,6 +73,7 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
         case .drafts: .drafts(.root)
         case .collections: .collections(.root)
         case .community: .community(.hub)
+        case .channels: .channel(.list)
         case .settings: .settings(.root)
         case .appearance: .settings(.appearance(.root))
         case .developer: .developer(.studio)
@@ -77,13 +83,13 @@ enum ShellSidebarDestination: String, CaseIterable, Identifiable {
     var requiresSignIn: Bool {
         switch self {
         case .saved, .drafts, .collections: true
-        case .community, .settings, .appearance, .developer: false
+        case .community, .channels, .settings, .appearance, .developer: false
         }
     }
 
     var section: Section {
         switch self {
-        case .saved, .drafts, .collections, .community: .library
+        case .saved, .drafts, .collections, .community, .channels: .library
         case .settings, .appearance: .manage
         case .developer: .developer
         }

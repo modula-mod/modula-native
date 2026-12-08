@@ -3,7 +3,7 @@ import Foundation
 enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     case home, discover, modules, activity, profile
     /// Optional bar destinations (Settings › Appearance › Custom navigation).
-    case messages, search, reels, saved, drafts, communities, teams
+    case messages, search, reels, saved, drafts, communities, channels, teams
     /// More bar destinations (t226u): Phone (calls), In-Mail, Moliboo world, Modula Connect.
     case phone, inMail = "in-mail", moliboo, connect
     /// Widget console (t240u).
@@ -30,6 +30,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .saved: "Bookmarks and collections"
         case .drafts: "Unfinished posts"
         case .communities: "Your communities"
+        case .channels: "Broadcast channels from creators you follow"
         case .teams: "Teams you belong to"
         case .phone: "Calls, contacts and keypad"
         case .inMail: "Longer messages"
@@ -51,6 +52,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .saved: "bookmark"
         case .drafts: "doc.text"
         case .communities: "person.3"
+        case .channels: "megaphone"
         case .teams: "person.2.badge.gearshape"
         case .phone: "phone"
         case .inMail: "envelope"
@@ -72,6 +74,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .saved: "bookmark.fill"
         case .drafts: "doc.text.fill"
         case .communities: "person.3.fill"
+        case .channels: "megaphone.fill"
         case .teams: "person.2.badge.gearshape.fill"
         case .phone: "phone.fill"
         case .inMail: "envelope.fill"
@@ -82,7 +85,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     }
     var defaultRoute: AppRoute {
         switch self {
-        case .home: .home(ModulaPreferences.feedDefaultMode)
+        case .home: .home(ModulaPreferences.feedDefaultMode.rawValue)
         case .discover: .discover(.trending)
         case .modules: .productHub(.featured)
         case .activity: .activity(.all)
@@ -93,6 +96,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .saved: .saved(.root)
         case .drafts: .drafts(.root)
         case .communities: .community(.hub)
+        case .channels: .channel(.list)
         case .teams: .teams(.root)
         case .phone: .messages(.calls)
         case .inMail: .messages(.inMail(.inbox))
@@ -106,7 +110,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     /// the sidebar, or the VoiceOver "Open Profile" action.
     static let defaultBar: [AppTab] = [.home, .discover, .modules, .activity]
     /// Everything the user can put in the bar, in picker order (Home always first).
-    static let barCandidates: [AppTab] = [.home, .discover, .modules, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .teams, .phone, .inMail, .moliboo, .connect, .board]
+    static let barCandidates: [AppTab] = [.home, .discover, .modules, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .teams, .phone, .inMail, .moliboo, .connect, .board]
     static let minBarCount = 2
     static let maxBarCount = 5
 
@@ -133,7 +137,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case (.messages, .messages(.calls)), (.messages, .messages(.inMail)):
             false
         case (.messages, .messages), (.search, .search), (.reels, .reels), (.saved, .saved),
-             (.drafts, .drafts), (.communities, .community), (.teams, .teams):
+             (.drafts, .drafts), (.communities, .community), (.channels, .channel), (.teams, .teams):
             true
         default:
             false
@@ -142,7 +146,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
 }
 
 enum HomeMode: String, CaseIterable, Codable, Hashable { case following, forYou = "for-you", modules }
-enum DiscoverRoute: String, CaseIterable, Codable, Hashable { case trending, people, topics, posts, modules }
+enum DiscoverRoute: String, CaseIterable, Codable, Hashable { case trending, explore, people, topics, posts, modules }
 enum SearchSection: String, CaseIterable, Codable, Hashable { case people, posts, modules, topics }
 enum ActivityMode: String, CaseIterable, Codable, Hashable { case all, mentions, requests }
 enum ProfileSection: String, CaseIterable, Codable, Hashable { case overview, posts, modules, followers, following, connections, links, edit }
@@ -197,7 +201,7 @@ enum PersonalisationSettingsRoute: String, CaseIterable, Codable, Hashable {
 }
 enum ConnectorsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum IntegrationsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
-enum MonetisationSettingsRoute: String, CaseIterable, Codable, Hashable { case root, plans, payouts, invoices }
+enum MonetisationSettingsRoute: String, CaseIterable, Codable, Hashable { case root, plans, payouts, invoices, dashboard }
 /// Modula Premium (gated by `PremiumFeatureFlags`, off in Release).
 enum PremiumSettingsRoute: String, CaseIterable, Codable, Hashable {
     case root, badge, compare, intro
@@ -235,7 +239,7 @@ enum FocusSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum PasskeysSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum TranslateSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum QRCodeSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
-enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root }
+enum FamilySettingsRoute: String, CaseIterable, Codable, Hashable { case root, teenSettings = "teen-settings", linkTeen = "link-teen", dashboard, limits }
 enum TimeUnitsSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum KeyboardSettingsRoute: String, CaseIterable, Codable, Hashable { case root }
 enum ModuleSettingsSection: String, CaseIterable, Codable, Hashable { case general, permissions, data, updates, diagnostics, about }
@@ -251,6 +255,7 @@ enum SettingsRoute: Hashable {
     case intelligence(IntelligenceSettingsRoute)
     case chats(ChatsSettingsRoute)
     case moliboo
+    case verification
     case premium(PremiumSettingsRoute)
     case audio(AudioSettingsRoute)
     case language(LanguageSettingsRoute)
@@ -327,12 +332,27 @@ enum DraftsRoute: Hashable { case root, posts, inMail, stories }
 
 enum FeedsRoute: Hashable { case list, feed(String) }
 
+enum StarterPackRoute: Hashable { case list, detail(String), create }
+enum AudioRoomsRoute: Hashable { case list, room(String) }
+
 enum AppRoute: Hashable {
     case boot
     case auth(AuthRoute)
-    case home(HomeMode)
+    /// Home, carrying the selected feed's id (`following`, `for-you`,
+    /// `modules`, `video`, `discover`, `week-summary`, …) — the segments
+    /// ARE the feeds, so the route carries a feed id, not a mode. The three
+    /// Home modes are feeds whose ids are the `HomeMode` raw values, so old
+    /// deep links (`/home/for-you`) keep working unchanged. A custom feed
+    /// travels as its UUID.
+    case home(String)
     case discover(DiscoverRoute)
     case search(SearchRoute)
+    /// P10 — hashtag timeline. The tag is stored raw (no '#'); the canonical path
+    /// carries it as `?q=` so unicode tags survive the ASCII-only path validation.
+    case hashtag(String)
+    /// P10 — curated topic-feed detail. The slug is the server topic-feed slug
+    /// (e.g. "stem"); the canonical path is `/topics/<slug>`.
+    case topicFeed(String)
     case post(String, PostSection)
     case compose(ComposeRoute)
     case activity(ActivityMode)
@@ -354,18 +374,25 @@ enum AppRoute: Hashable {
     case drafts(DraftsRoute)
     /// Community surfaces. Kept outside the five root tabs and opened from product navigation.
     case community(CommunityRoute)
+    case channel(ChannelRoute)
     /// Board: the widget console (t240u).
     case board
+    /// Creator Studio home: create, reply, analytics, earnings.
+    case creatorStudio
     case feeds(FeedsRoute)
+    /// P11 Starter Packs (FEATURES.md §12): list, one pack, create.
+    case starterPack(StarterPackRoute)
+    /// Live audio rooms (P5): list / one room.
+    case audioRooms(AudioRoomsRoute)
 
     var tab: AppTab? {
         switch self {
         case .home: .home
-        case .discover, .search: .discover
-        case .feeds: .discover
+        case .discover, .search, .hashtag, .topicFeed: .discover
+        case .feeds, .audioRooms, .starterPack: .discover
         case .productHub, .module: .modules
         case .activity, .notification: .activity
-        case .profile, .me, .saved, .collections, .drafts: .profile
+        case .profile, .me, .saved, .collections, .drafts, .creatorStudio: .profile
         default: nil
         }
     }
@@ -390,8 +417,8 @@ enum RouteParser {
             return AuthRoute(rawValue: p[1]).map(AppRoute.auth)
         case "home":
             guard p.count <= 2 else { return nil }
-            if p.count == 1 { return .home(.following) }
-            return HomeMode(rawValue: p[1]).map(AppRoute.home)
+            if p.count == 1 { return .home("following") }
+            return .home(p[1])
         case "discover":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .discover(.trending) }
@@ -402,6 +429,14 @@ enum RouteParser {
             if p.count == 1 { return .search(.root(query)) }
             guard let section = SearchSection(rawValue: p[1]) else { return nil }
             return .search(.section(section, query))
+        case "hashtag":
+            // P10 — canonical form is "/hashtag?q=<tag>" (see the serializer).
+            guard p.count == 1, let tag = q["q"], HashtagTag.isValid(tag) else { return nil }
+            return .hashtag(HashtagTag.normalized(tag))
+        case "topics":
+            // P10 — curated topic-feed detail, canonical form "/topics/<slug>".
+            guard p.count == 2, validID(p[1]) else { return nil }
+            return .topicFeed(p[1])
         case "post":
             guard p.count == 2 || p.count == 3, validID(p[1]) else { return nil }
             let section = p.count == 2 ? PostSection.root : PostSection(rawValue: p[2])
@@ -455,10 +490,21 @@ enum RouteParser {
             return .command
         case "board":
             return p.count == 1 ? .board : nil
+        case "creator-studio":
+            return p.count == 1 ? .creatorStudio : nil
         case "feeds":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .feeds(.list) }
             return validID(p[1]) ? .feeds(.feed(p[1])) : nil
+        case "starter-packs":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .starterPack(.list) }
+            if p[1] == "create" { return .starterPack(.create) }
+            return validID(p[1]) ? .starterPack(.detail(p[1])) : nil
+        case "audio-rooms":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .audioRooms(.list) }
+            return validID(p[1]) ? .audioRooms(.room(p[1])) : nil
         case "saved":
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .saved(.root) }
@@ -485,6 +531,12 @@ enum RouteParser {
             guard p.count <= 2 else { return nil }
             if p.count == 1 { return .community(.hub) }
             return CommunityRoute(rawValue: p[1]).map(AppRoute.community)
+        case "channels":
+            guard p.count <= 2 else { return nil }
+            if p.count == 1 { return .channel(.list) }
+            if p[1] == "create" { return .channel(.create) }
+            guard validID(p[1]) else { return nil }
+            return .channel(.channel(p[1]))
         default: return nil
         }
     }
@@ -578,6 +630,7 @@ enum RouteParser {
         case "integrations": return IntegrationsSettingsRoute(rawValue: tail).map { .settings(.integrations($0)) }
         case "monetisation": return MonetisationSettingsRoute(rawValue: tail).map { .settings(.monetisation($0)) }
         case "moliboo": return .settings(.moliboo)
+        case "verification": return .settings(.verification)
         case "premium": return PremiumSettingsRoute(rawValue: tail).map { .settings(.premium($0)) }
         case "chats": return ChatsSettingsRoute(rawValue: tail).map { .settings(.chats($0)) }
         case "audio": return AudioSettingsRoute(rawValue: tail).map { .settings(.audio($0)) }
@@ -654,10 +707,12 @@ enum RouteSerializer {
         switch route {
         case .boot: "/"
         case .auth(let r): path("auth", r.rawValue == "root" ? nil : r.rawValue)
-        case .home(let mode): path("home", mode.rawValue)
+        case .home(let feedID): path("home", feedID)
         case .discover(let route): path("discover", route.rawValue)
         case .search(let route):
             switch route { case .root(let q): queryPath("/search", q); case .section(let section, let q): queryPath("/search/\(section.rawValue)", q) }
+        case .hashtag(let tag): queryPath("/hashtag", HashtagTag.normalized(tag))
+        case .topicFeed(let slug): path("topics", slug)
         case .post(let id, let section): path("post", id, section == .root ? nil : section.rawValue)
         case .compose(let route): path("compose", route.rawValue)
         case .activity(let mode): path("activity", mode.rawValue)
@@ -714,8 +769,13 @@ enum RouteSerializer {
             case .collection(let id): "/collections/\(id)"
             }
         case .board: "/board"
+        case .creatorStudio: "/creator-studio"
         case .feeds(let route):
             switch route { case .list: "/feeds"; case .feed(let id): "/feeds/\(id)" }
+        case .starterPack(let route):
+            switch route { case .list: "/starter-packs"; case .create: "/starter-packs/create"; case .detail(let id): "/starter-packs/\(id)" }
+        case .audioRooms(let route):
+            switch route { case .list: "/audio-rooms"; case .room(let id): "/audio-rooms/\(id)" }
         case .drafts(let route):
             switch route {
             case .root: "/drafts"
@@ -725,6 +785,12 @@ enum RouteSerializer {
             }
         case .community(let route):
             route == .hub ? "/community" : path("community", route.rawValue)
+        case .channel(let route):
+            switch route {
+            case .list: "/channels"
+            case .create: "/channels/create"
+            case .channel(let id): "/channels/\(id)"
+            }
         }
     }
     private static func productHub(_ route: ProductHubRoute) -> String {
@@ -769,6 +835,7 @@ enum RouteSerializer {
         case .integrations(let r): setting("integrations", r.rawValue)
         case .monetisation(let r): setting("monetisation", r.rawValue)
         case .moliboo: setting("moliboo", "root")
+        case .verification: setting("verification", "root")
         case .premium(let r): setting("premium", r.rawValue)
         case .chats(let r): setting("chats", r.rawValue)
         case .audio(let r): setting("audio", r.rawValue)
@@ -822,6 +889,8 @@ enum NotificationRouteResolver {
             return .stories(.story(identifier))
         case "reel":
             return .reels(.reel(identifier))
+        case "channel":
+            return .channel(.channel(identifier))
         default:
             return nil
         }

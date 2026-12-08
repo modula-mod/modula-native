@@ -14,14 +14,14 @@ final class SpatialNavigationTests: XCTestCase {
 
     func testOpeningProfileWhileDockIsOpenClosesTheDock() {
         let spatial = SpatialNavigationCoordinator()
-        spatial.openDock(.half)
+        spatial.openDock()
         XCTAssertTrue(spatial.isDockOpen)
         spatial.openProfile(.me)
         XCTAssertTrue(spatial.isProfileOpen)
         XCTAssertFalse(spatial.isDockOpen)
         XCTAssertEqual(spatial.dockState, .collapsed)
         XCTAssertTrue(spatial.lastTransition.replaced)
-        XCTAssertEqual(spatial.lastTransition.from, .dock(.half))
+        XCTAssertEqual(spatial.lastTransition.from, .dock(.open))
     }
 
     func testSidebarAndProfileNeverCoexist() {
@@ -52,19 +52,16 @@ final class SpatialNavigationTests: XCTestCase {
         XCTAssertTrue(spatial.isHome)
     }
 
-    // MARK: Dock states
+    // MARK: Dock
 
-    func testDockRaisesAndLowersThroughThreeStates() {
+    func testDockOpensFullBodyAndCollapses() {
         let spatial = SpatialNavigationCoordinator()
-        spatial.raiseDock()
-        XCTAssertEqual(spatial.dockState, .half)
-        spatial.raiseDock()
-        XCTAssertEqual(spatial.dockState, .expanded)
-        spatial.raiseDock()
-        XCTAssertEqual(spatial.dockState, .expanded)
-        spatial.lowerDock()
-        XCTAssertEqual(spatial.dockState, .half)
-        spatial.lowerDock()
+        spatial.openDock()
+        XCTAssertEqual(spatial.dockState, .open)
+        XCTAssertTrue(spatial.isDockOpen)
+        spatial.openDock()
+        XCTAssertEqual(spatial.dockState, .open, "Opening an open dock is a no-op — there is no higher state")
+        spatial.setDock(.collapsed)
         XCTAssertEqual(spatial.dockState, .collapsed)
         XCTAssertTrue(spatial.isHome, "Collapsing the dock dismisses it")
     }
@@ -78,47 +75,29 @@ final class SpatialNavigationTests: XCTestCase {
         XCTAssertTrue(spatial.isHome, "Opening a collapsed dock is a close")
     }
 
-    func testDockSettleFollowsVelocityAndDistance() {
-        let container: CGFloat = 800
-        // Slow short drag up from collapsed stays collapsed.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledDock(from: .collapsed, translation: -40, predicted: -60, container: container), .collapsed)
-        // Drag up past half lands on half.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledDock(from: .collapsed, translation: -330, predicted: -360, container: container), .half)
-        // Strong flick up from half expands.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledDock(from: .half, translation: -60, predicted: -420, container: container), .expanded)
-        // Flick down from expanded collapses past half.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledDock(from: .expanded, translation: 120, predicted: 900, container: container), .collapsed)
-        // Small drag down from expanded stays expanded.
-        XCTAssertEqual(SpatialNavigationCoordinator.settledDock(from: .expanded, translation: 30, predicted: 50, container: container), .expanded)
+    func testDockDragProgressClampsToTheContainer() {
+        let c: CGFloat = 800
+        XCTAssertEqual(SpatialNavigationCoordinator.dockDragProgress(translation: 0, container: c), 0)
+        XCTAssertEqual(SpatialNavigationCoordinator.dockDragProgress(translation: -400, container: c), 0.5)
+        XCTAssertEqual(SpatialNavigationCoordinator.dockDragProgress(translation: -1200, container: c), 1)
+        XCTAssertEqual(SpatialNavigationCoordinator.dockDragProgress(translation: 50, container: c), 0)
+        XCTAssertEqual(SpatialNavigationCoordinator.dockDragProgress(translation: -400, container: 0), 0)
     }
 
-    func testDockHeightsAreOrdered() {
-        let c: CGFloat = 900
-        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .collapsed, container: c), 0)
-        XCTAssertLessThan(SpatialNavigationCoordinator.dockHeight(for: .half, container: c),
-                          SpatialNavigationCoordinator.dockHeight(for: .expanded, container: c))
-        XCTAssertLessThan(SpatialNavigationCoordinator.dockHeight(for: .expanded, container: c), c)
-    }
+    // MARK: Full-body geometry
 
-    func testDockHalfHeightFollowsMeasuredContent() {
-        let c: CGFloat = 900
-        // Few modules: half is the measured content height, not 46 % of the screen.
-        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .half, container: c, contentHeight: 280), 280)
-        // Many modules: half caps at 46 %.
-        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .half, container: c, contentHeight: 900), 414)
-        // Unknown content: the old 46 % fallback.
-        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .half, container: c), 414)
-        // Expanded ignores the measured half height.
-        XCTAssertEqual(SpatialNavigationCoordinator.dockHeight(for: .expanded, container: c, contentHeight: 280), 792)
-    }
-
-    func testDockSettleUsesMeasuredHalfHeight() {
-        let c: CGFloat = 900
-        // Drag to 300 with a 280 pt half settles on half, not collapsed.
-        XCTAssertEqual(
-            SpatialNavigationCoordinator.settledDock(from: .collapsed, translation: -300, predicted: -300,
-                                                     container: c, contentHeight: 280),
-            .half)
+    func testDockPanelGeometryIsFullBody() {
+        // The settled panel covers the whole screen: full width, full height,
+        // top edge at the top of the screen — not the old 46 % / 88 % detents.
+        let settled = SpatialDockGeometry.panelRect(containerWidth: 402, containerHeight: 852, progress: 1)
+        XCTAssertEqual(settled, CGRect(x: 0, y: 0, width: 402, height: 852))
+        // Parked, it sits exactly below the screen at full size, ready to slide up.
+        let parked = SpatialDockGeometry.panelRect(containerWidth: 402, containerHeight: 852, progress: 0)
+        XCTAssertEqual(parked, CGRect(x: 0, y: 852, width: 402, height: 852))
+        // Mid-drag it is part-way up, still full size — progress moves the
+        // panel, it never resizes it.
+        let mid = SpatialDockGeometry.panelRect(containerWidth: 402, containerHeight: 852, progress: 0.5)
+        XCTAssertEqual(mid, CGRect(x: 0, y: 426, width: 402, height: 852))
     }
 
     // MARK: Horizontal settle
@@ -174,7 +153,7 @@ final class SpatialNavigationTests: XCTestCase {
         spatial.openSidebar()
         XCTAssertFalse(spatial.canBegin(from: .trailingEdge, at: point, isAtStackRoot: true, systemSheetPresented: false, enabled: true))
         spatial.close()
-        spatial.openDock(.half)
+        spatial.openDock()
         XCTAssertTrue(spatial.canBegin(from: .bottomBar, at: point, isAtStackRoot: true, systemSheetPresented: false, enabled: true))
     }
 
@@ -317,7 +296,7 @@ final class SpatialRecentsTests: XCTestCase {
     func testIgnoresUnnamedOrTransientRoutes() {
         SpatialRecents.note(.post("p1", .root), defaults: defaults)
         SpatialRecents.note(.auth(.login), defaults: defaults)
-        SpatialRecents.note(.home(.following), defaults: defaults)
+        SpatialRecents.note(.home("following"), defaults: defaults)
         XCTAssertTrue(SpatialRecents.load(defaults: defaults).isEmpty)
     }
 
@@ -495,7 +474,7 @@ final class SpatialSearchTests: XCTestCase {
 
     func testOpeningSearchClosesDockSidebarAndProfile() {
         let spatial = SpatialNavigationCoordinator()
-        spatial.openDock(.half)
+        spatial.openDock()
         spatial.openSearch()
         XCTAssertTrue(spatial.isSearchOpen)
         XCTAssertFalse(spatial.isDockOpen)
