@@ -40,6 +40,12 @@ final class MiniAppStore {
     }
 
     func install(_ item: MiniAppItem) async {
+        // Section 5.3: an app that needs a newer host or bridge than this
+        // client provides is not installed in the first place.
+        if let manifest = item.manifest, let refusal = manifest.hostCompatibilityRefusal {
+            errorMessage = refusal
+            return
+        }
         do {
             let result = try await repository.install(id: item.id)
             if let hash = result.packageHash { installedHashes[item.id] = hash }

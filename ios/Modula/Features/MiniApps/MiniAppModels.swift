@@ -26,7 +26,16 @@ struct MiniAppItem: Identifiable, Hashable, Sendable {
     let signed: Bool
     let installCount: Int
     let publisherAccountId: String
+    let publisherName: String?
     let ownerBotId: String?
+
+    /// Publisher identity shown on catalogue rows, cards and host chrome
+    /// (design sections 6.1 and 7.1): the server-provided publisher name
+    /// when it sends one, otherwise the publisher account id from the DTO.
+    var publisherDisplay: String {
+        if let publisherName, !publisherName.isEmpty { return publisherName }
+        return publisherAccountId.isEmpty ? "Unknown publisher" : publisherAccountId
+    }
     let permissionsSummary: [String]
     let manifest: MiniAppManifest?
 
@@ -45,6 +54,7 @@ struct MiniAppItem: Identifiable, Hashable, Sendable {
             signed: value["signed"]?.bool ?? false,
             installCount: value["installCount"]?.int ?? 0,
             publisherAccountId: value["publisherAccountId"]?.string ?? "",
+            publisherName: value["publisherName"]?.string ?? value["publisherDisplayName"]?.string,
             ownerBotId: value["ownerBotId"]?.string,
             permissionsSummary: value["permissionsSummary"]?.array?.compactMap(\.string) ?? [],
             manifest: value["manifest"].flatMap { MiniAppManifest.parse(from: $0) }
@@ -58,6 +68,8 @@ struct MiniAppManifest: Hashable, Sendable {
     let id: String
     let version: String
     let kind: String
+    let minHostVersion: String
+    let bridgeVersion: String?
     let entry: String?
     let surfaces: [String]
     let identityFields: [String]
@@ -84,7 +96,23 @@ struct MiniAppManifest: Hashable, Sendable {
         guard case .object(let raw) = value else { return nil }
         for key in raw.keys where forbiddenContentKeys.contains(key.lowercased()) { return nil }
         guard let id = raw["id"]?.string, let version = raw["version"]?.string else { return nil }
+        // Only the design's known kinds exist (sections 5.1 and 12): "rn" and
+        // "declarative". Any other kind is refused here, fail closed (B3) —
+        // the host must never guess a runtime for an unknown kind.
         let kind = raw["kind"]?.string ?? "rn"
+        guard kind == "rn" || kind == "declarative" else { return nil }
+        // min_host_version is part of the contract (section 5.3): it must be
+        // present and a valid semantic version, or the manifest is refused.
+        guard let minHostVersion = (raw["min_host_version"] ?? raw["minHostVersion"])?.string,
+              SemanticVersion(minHostVersion) != nil else { return nil }
+        // The bridge version the app was built against (section 5.3), when
+        // declared: it must be a valid semantic version or the manifest is
+        // refused; the host compares it in hostCompatibilityRefusal.
+        var bridgeVersion: String? = nil
+        if let rawBridge = (raw["bridge_version"] ?? raw["bridgeVersion"] ?? raw["min_bridge_version"] ?? raw["minBridgeVersion"])?.string {
+            guard SemanticVersion(rawBridge) != nil else { return nil }
+            bridgeVersion = rawBridge
+        }
         var entry: String? = nil
         if kind == "rn" {
             guard let rawEntry = raw["entry"]?.string,
@@ -103,16 +131,34 @@ struct MiniAppManifest: Hashable, Sendable {
         var outbound: [String: [String: String]] = [:]
         if case .object(let schemas) = raw["data_schema"]?["outbound"] ?? .null {
             for (name, schema) in schemas {
-                guard case .object(let fields) = schema else { continue }
-                outbound[name] = fields.compactMapValues(\.string)
+                guard case .object(let fields) = schema else { return nil }
+                var parsedFields: [String: String] = [:]
+                for (field, type) in fields {
+                    guard let type = type.string, type == "number" || type == "string" || type == "boolean" else { return nil }
+                    parsedFields[field] = type
+                }
+                outbound[name] = parsedFields
             }
         }
         var screens: [DeclarativeScreen] = []
-        if kind == "declarative", case .array(let rawScreens) = raw["declarative"]?["screens"] ?? .null {
-            screens = rawScreens.compactMap { DeclarativeScreen.parse(from: $0) }
+        if kind == "declarative" {
+            // Fail closed (section 12): the schema must be version 1 with at
+            // least one screen, and every screen and field must parse — a
+            // malformed screen refuses the whole manifest instead of being
+            // silently dropped by a compactMap.
+            guard case .object(let declarative) = raw["declarative"] ?? .null,
+                  declarative["version"]?.int == 1,
+                  case .array(let rawScreens) = declarative["screens"] ?? .null,
+                  !rawScreens.isEmpty else { return nil }
+            for rawScreen in rawScreens {
+                guard let screen = DeclarativeScreen.parse(from: rawScreen) else { return nil }
+                screens.append(screen)
+            }
+        } else if raw["declarative"] != nil {
+            return nil
         }
         return MiniAppManifest(
-            id: id, version: version, kind: kind, entry: entry,
+            id: id, version: version, kind: kind, minHostVersion: minHostVersion, bridgeVersion: bridgeVersion, entry: entry,
             surfaces: raw["surfaces"]?.array?.compactMap(\.string) ?? [],
             identityFields: identity,
             storageQuotaKb: caps?["storage"]?["quota_kb"]?.int ?? 0,
@@ -145,6 +191,19 @@ struct MiniAppManifest: Hashable, Sendable {
         }
     }
 
+    /// Section 5.3 / 6.3 refusal: non-nil when this app requires a newer
+    /// host or bridge than this client provides. The host refuses to launch
+    /// in that case; the store also refuses to install.
+    var hostCompatibilityRefusal: String? {
+        if let required = SemanticVersion(minHostVersion), let host = SemanticVersion(ModulaHost.version), required > host {
+            return "This Mini App needs Modula host version \(minHostVersion), but this app provides \(ModulaHost.version). Please update Modula."
+        }
+        if let bridgeVersion, let required = SemanticVersion(bridgeVersion), let bridge = SemanticVersion(ModuleRuntimeController.bridgeVersion), required > bridge {
+            return "This Mini App needs bridge version \(bridgeVersion), but this app provides \(ModuleRuntimeController.bridgeVersion). Please update Modula."
+        }
+        return nil
+    }
+
     /// Validate sendData against the declared outbound schema, mirroring
     /// the server check: undeclared payloads, fields or wrong types fail.
     func validateSendData(payloadName: String, data: [String: JSONValue]) -> Bool {
@@ -175,19 +234,36 @@ struct DeclarativeScreen: Identifiable, Hashable, Sendable {
     static func parse(from value: JSONValue) -> DeclarativeScreen? {
         guard let id = value["id"]?.string, let type = value["type"]?.string,
               let title = value["title"]?.string else { return nil }
-        let fields = value["fields"]?.array?.compactMap { field -> DeclarativeField? in
-            guard let name = field["name"]?.string, let fieldType = field["type"]?.string,
-                  let label = field["label"]?.string else { return nil }
-            return DeclarativeField(
-                name: name, type: fieldType, label: label,
-                required: field["required"]?.bool ?? false,
-                options: field["options"]?.array?.compactMap(\.string) ?? []
-            )
-        } ?? []
+        // Only the in-scope screen types exist (section 12): form, list and
+        // choice. An unknown type refuses the screen — and, through the
+        // manifest parser, the whole manifest.
+        guard type == "form" || type == "list" || type == "choice" else { return nil }
+        var fields: [DeclarativeField] = []
+        if type == "form" {
+            guard case .array(let rawFields) = value["fields"] ?? .null, !rawFields.isEmpty else { return nil }
+            for field in rawFields {
+                guard let name = field["name"]?.string, let fieldType = field["type"]?.string,
+                      let label = field["label"]?.string else { return nil }
+                guard fieldType == "text" || fieldType == "number" || fieldType == "date" || fieldType == "select" || fieldType == "textarea" else { return nil }
+                let options = field["options"]?.array?.compactMap(\.string) ?? []
+                if fieldType == "select", options.isEmpty { return nil }
+                fields.append(DeclarativeField(
+                    name: name, type: fieldType, label: label,
+                    required: field["required"]?.bool ?? false,
+                    options: options
+                ))
+            }
+        }
+        if type == "list" {
+            guard let source = value["itemsSource"]?.string, !source.isEmpty else { return nil }
+            _ = source
+        }
+        let options = value["options"]?.array?.compactMap(\.string) ?? []
+        if type == "choice", options.isEmpty { return nil }
         return DeclarativeScreen(
             id: id, type: type, title: title, fields: fields,
             itemsSource: value["itemsSource"]?.string,
-            options: value["options"]?.array?.compactMap(\.string) ?? [],
+            options: options,
             submitAction: value["submitAction"]?.string
         )
     }
@@ -211,6 +287,18 @@ struct BotProfile: Identifiable, Hashable, Sendable {
     let commands: [BotCommand]
     let linkedMiniAppIds: [String]
     let status: String
+    let publisherAccountId: String
+    let publisherName: String?
+    let reviewStatus: String
+
+    /// Publisher identity for the profile (section 4.3: no bot is shown
+    /// without its publisher). The server bot DTO does not currently send a
+    /// publisher field, so this decodes publisherAccountId / ownerAccountId /
+    /// publisherId when present and otherwise says so plainly in the UI.
+    var publisherDisplay: String {
+        if let publisherName, !publisherName.isEmpty { return publisherName }
+        return publisherAccountId.isEmpty ? "Not provided by the server" : publisherAccountId
+    }
 
     var id: String { botId }
 
@@ -226,7 +314,10 @@ struct BotProfile: Identifiable, Hashable, Sendable {
             botDescription: value["description"]?.string ?? "",
             commands: commands,
             linkedMiniAppIds: value["linkedMiniAppIds"]?.array?.compactMap(\.string) ?? [],
-            status: value["status"]?.string ?? "active"
+            status: value["status"]?.string ?? "active",
+            publisherAccountId: value["publisherAccountId"]?.string ?? value["ownerAccountId"]?.string ?? value["publisherId"]?.string ?? "",
+            publisherName: value["publisherName"]?.string ?? value["publisherDisplayName"]?.string,
+            reviewStatus: value["reviewStatus"]?.string ?? value["status"]?.string ?? "active"
         )
     }
 }
@@ -303,6 +394,13 @@ struct MiniAppLaunchGrant: Sendable {
     let kind: String
     let packageHash: String?
     let manifest: MiniAppManifest?
+    /// Signed state carried by the grant itself (B2): decoded from the
+    /// grant's signed flag when the server sends one, otherwise from the
+    /// presence of its signature key id. The host must read this, never the
+    /// possibly stale catalogue item.
+    let signed: Bool
+    let signatureKeyId: String?
+    let publisherAccountId: String
 
     static func decode(from value: JSONValue) -> MiniAppLaunchGrant? {
         guard value["allowed"]?.bool == true, let id = value["miniAppId"]?.string else { return nil }
@@ -311,7 +409,10 @@ struct MiniAppLaunchGrant: Sendable {
             version: value["version"]?.string ?? "",
             kind: value["kind"]?.string ?? "rn",
             packageHash: value["packageHash"]?.string,
-            manifest: value["manifest"].flatMap { MiniAppManifest.parse(from: $0) }
+            manifest: value["manifest"].flatMap { MiniAppManifest.parse(from: $0) },
+            signed: value["signed"]?.bool ?? (value["signatureKeyId"]?.string != nil),
+            signatureKeyId: value["signatureKeyId"]?.string,
+            publisherAccountId: value["publisherAccountId"]?.string ?? ""
         )
     }
 }

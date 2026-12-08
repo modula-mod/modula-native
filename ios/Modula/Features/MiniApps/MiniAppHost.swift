@@ -11,14 +11,28 @@ import SwiftUI
 /// What the host refuses (design section 6.3), enforced in `verify`:
 /// - an app that is not installed;
 /// - a revoked or suspended version (the server launch check fails);
-/// - a package whose hash does not match the hash pinned at install;
-/// - an unsigned RN package;
-/// - a manifest that declares remote/executable content (refused at
-///   parse time in MiniAppManifest — such an app never reaches here);
+/// - a launch grant that does not match the item being opened (grant id,
+///   version, kind and manifest id are cross-checked before launch);
+/// - a package with no pinned hash, no hash recorded at install time, or
+///   a hash that does not match the hash pinned at install;
+/// - an unsigned RN package, judged from the launch grant, not the
+///   catalogue item;
+/// - an app whose min_host_version or declared bridge version exceeds
+///   what this client provides (sections 5.3 and 6.3);
+/// - a manifest of an unknown kind, or one that declares remote or
+///   executable content (both refused at parse time in MiniAppManifest —
+///   such an app never reaches here);
 /// - any attempt to load code from outside the package: there is no code
-///   loading path in this host at all. Declarative apps render from data;
-///   RN apps hand over to the existing ModuleHost package runtime with
-///   the verified registry id, exactly like modules.
+///   loading path in this host at all.
+///
+/// RN launch is refused closed in this build (B4): the bridge in this file
+/// is only connected to the declarative renderer. The module runtime that
+/// ModuleHost reads resolves bundled and account-cached module manifests
+/// only, so a Mini App id cannot be registered with it from here, and
+/// presenting ModuleHost would launch nothing enforceable. Rather than
+/// open an RN Mini App without its declared permissions enforced, verify
+/// refuses it plainly. Declarative apps, which render from data through
+/// the bridge, are unaffected.
 struct MiniAppHost: View {
     let item: MiniAppItem
     var conversationId: String? = nil
@@ -44,6 +58,8 @@ struct MiniAppHost: View {
                             Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             Text("Mini App · \(item.version)")
                                 .font(.caption2).foregroundStyle(.secondary)
+                            Text("By \(item.publisherDisplay)")
+                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
@@ -73,11 +89,14 @@ struct MiniAppHost: View {
             if item.kind == "declarative", let manifest = grant?.manifest {
                 DeclarativeMiniAppView(item: item, manifest: manifest, conversationId: conversationId)
             } else {
-                // RN package: hand the verified registry id to the existing
-                // package runtime (the same host modules use). The package
-                // bytes are the installed, signed artifact — nothing is
-                // fetched or executed from the network at open time.
-                ModuleHost(moduleID: item.id)
+                // Backstop only: verify refuses RN apps before this point
+                // (see the header comment). Never fall through to a runtime
+                // the bridge is not connected to.
+                ContentUnavailableView {
+                    Label("This Mini App can't be opened", systemImage: "exclamationmark.shield")
+                } description: {
+                    Text("React Native Mini Apps are refused in this build because the bridge is not connected to the module runtime, so their declared permissions could not be enforced.")
+                }
             }
         }
     }
@@ -90,22 +109,70 @@ struct MiniAppHost: View {
         }
         do {
             let grant = try await store.repositoryAccess.launch(id: item.id, conversationId: conversationId)
+            // Cross-check the grant against the item being opened (B2): a
+            // grant for a different app, version or kind must never launch
+            // this one.
+            guard grant.miniAppId == item.id else {
+                phase = .refused("The launch grant was issued for a different Mini App, so this one cannot be opened.")
+                return
+            }
+            guard grant.kind == item.kind else {
+                phase = .refused("The launch grant does not match this Mini App's kind, so it cannot be opened.")
+                return
+            }
+            guard grant.version == item.version else {
+                phase = .refused("The launch grant is for a different version of this Mini App. Please reinstall it so the granted version can be opened.")
+                return
+            }
+            guard let manifest = grant.manifest else {
+                phase = .refused("This Mini App's manifest does not meet the current contract, so it cannot be opened.")
+                return
+            }
+            guard manifest.id == item.id, manifest.id == grant.miniAppId else {
+                phase = .refused("The manifest in the launch grant does not belong to this Mini App, so it cannot be opened.")
+                return
+            }
+            guard manifest.version == grant.version, manifest.kind == grant.kind else {
+                phase = .refused("The manifest in the launch grant does not match the granted version, so this Mini App cannot be opened.")
+                return
+            }
+            // Host and bridge version refusal (B1, sections 5.3 and 6.3).
+            if let refusal = manifest.hostCompatibilityRefusal {
+                phase = .refused(refusal)
+                return
+            }
             if item.kind != "declarative" {
-                guard let hash = grant.packageHash else {
-                    phase = .refused("This Mini App has no pinned package hash, so it cannot be verified.")
+                // Hash refusal (B2): a missing pinned hash refuses, on either
+                // side. The grant must carry a hash and install must have
+                // recorded the same hash; silence is not a pass.
+                guard let hash = grant.packageHash, !hash.isEmpty else {
+                    phase = .refused("This Mini App has no pinned package hash in its launch grant, so it cannot be verified.")
                     return
                 }
-                if let pinned = store.installedHashes[item.id], pinned != hash {
+                guard let pinned = store.installedHashes[item.id], !pinned.isEmpty else {
+                    phase = .refused("No pinned package hash was recorded when this Mini App was installed, so it cannot be verified. Please reinstall it.")
+                    return
+                }
+                guard pinned == hash else {
                     phase = .refused("The package has changed since it was installed. Please reinstall it so the new version can be reviewed.")
                     return
                 }
-                guard item.signed else {
+                if let itemHash = item.packageHash, itemHash != hash {
+                    phase = .refused("The catalogue hash for this Mini App does not match its launch grant, so it cannot be opened.")
+                    return
+                }
+                // Signed refusal (B2): read from the launch grant, never from
+                // the possibly stale catalogue item.
+                guard grant.signed else {
                     phase = .refused("This Mini App is not signed, so it cannot be opened.")
                     return
                 }
             }
-            if grant.manifest == nil {
-                phase = .refused("This Mini App's manifest does not meet the current contract, so it cannot be opened.")
+            // RN refusal (B4): refused closed — see the header comment. The
+            // bridge is connected only to the declarative renderer in this
+            // build, so an RN app would run without enforcement.
+            if item.kind == "rn" {
+                phase = .refused("React Native Mini Apps cannot be opened yet: the bridge is not connected to the module runtime in this build, so this app would run without its declared permissions being enforced. It has been refused rather than opened unenforced.")
                 return
             }
             self.grant = grant

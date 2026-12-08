@@ -97,6 +97,8 @@ private struct MiniAppRow: View {
             if !item.appDescription.isEmpty {
                 Text(item.appDescription).font(.subheadline).foregroundStyle(.secondary)
             }
+            Text("By \(item.publisherDisplay)")
+                .font(.caption).foregroundStyle(.secondary)
             // The permissions summary comes from the reviewed manifest, so
             // the user sees what the app may do before installing it.
             ForEach(item.permissionsSummary, id: \.self) { line in
@@ -134,6 +136,8 @@ struct MiniAppCardView: View {
                         Text(item.appDescription).font(.subheadline).foregroundStyle(.secondary)
                     }
                     Text("Mini App · \(item.category)")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("By \(item.publisherDisplay)")
                         .font(.caption).foregroundStyle(.secondary)
                     Button(app.miniApps.isInstalled(item.id) ? "Open" : "Install") {
                         if app.miniApps.isInstalled(item.id) {
@@ -242,6 +246,8 @@ struct BotProfileView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var profile: BotProfile?
     @State private var presentedApp: MiniAppItem?
+    @State private var showReport = false
+    @State private var reportMessage: String?
 
     var body: some View {
         List {
@@ -259,6 +265,18 @@ struct BotProfileView: View {
                         if !profile.botDescription.isEmpty {
                             Text(profile.botDescription).font(.body)
                         }
+                        Text("Publisher: \(profile.publisherDisplay)")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text("Status: \(profile.status)")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Text("Review status: \(profile.reviewStatus)")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    Button("Report this bot", role: .destructive) { showReport = true }
+                    if let reportMessage {
+                        Text(reportMessage).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
                 if !profile.commands.isEmpty {
@@ -286,8 +304,24 @@ struct BotProfileView: View {
             }
         }
         .navigationTitle("Bot")
+        .confirmationDialog("Report this bot?", isPresented: $showReport) {
+            Button("Report as spam", role: .destructive) { Task { await report(category: "spam") } }
+            Button("Report for another reason", role: .destructive) { Task { await report(category: "other") } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your report goes to the same moderation queue as reports about posts and profiles.")
+        }
         .task { profile = try? await app.miniApps.repositoryAccess.botProfile(botId: botId) }
         .sheet(item: $presentedApp) { item in MiniAppHost(item: item) }
+    }
+
+    private func report(category: String) async {
+        do {
+            try await app.miniApps.repositoryAccess.reportBot(botId: botId, category: category)
+            reportMessage = "Thank you — your report has been sent for review."
+        } catch {
+            reportMessage = "We could not send your report. Please try again."
+        }
     }
 }
 
@@ -303,6 +337,7 @@ struct DeclarativeMiniAppView: View {
     var conversationId: String? = nil
     @Environment(AppEnvironment.self) private var app
     @State private var values: [String: [String: JSONValue]] = [:]
+    @State private var selections: [String: String] = [:]
     @State private var statusMessage: String?
 
     var body: some View {
@@ -321,11 +356,46 @@ struct DeclarativeMiniAppView: View {
                             Button("Submit") { Task { await submit(screen: screen, action: action) } }
                         }
                     case "choice":
+                        // Real selection: tapping an option selects it, and
+                        // Submit sends the selection through the validated
+                        // sendData path (payload name is the screen's submit
+                        // action, or the screen id when none is declared).
                         ForEach(screen.options, id: \.self) { option in
-                            Text(option)
+                            Button {
+                                selections[screen.id] = option
+                            } label: {
+                                HStack {
+                                    Text(option)
+                                    Spacer()
+                                    if selections[screen.id] == option {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                        Button("Submit") {
+                            Task { await submitChoice(screen: screen, action: screen.submitAction ?? screen.id) }
+                        }
+                        .disabled(selections[screen.id] == nil)
+                    case "list":
+                        // A list screen renders as a list: the items the
+                        // schema carries, or a plain empty state when the
+                        // bot has provided none yet.
+                        if screen.options.isEmpty {
+                            Text("No items yet.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(screen.options, id: \.self) { entry in
+                                Text(entry)
+                            }
                         }
                     default:
-                        Text("This list is provided by the app's bot.")
+                        // Unreachable by construction: DeclarativeScreen.parse
+                        // refuses unknown screen types, so the manifest itself
+                        // is refused before this view exists. Kept as a
+                        // fail-closed backstop, not a placeholder.
+                        Text("This screen type is not supported, so this Mini App cannot be shown.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -348,6 +418,19 @@ struct DeclarativeMiniAppView: View {
                 values[screenId] = screenValues
             }
         )
+    }
+
+    private func submitChoice(screen: DeclarativeScreen, action: String) async {
+        guard let choice = selections[screen.id] else { return }
+        let bridge = MiniAppBridge(
+            manifest: manifest, repository: app.miniApps.repositoryAccess,
+            miniAppId: item.id, conversationId: conversationId)
+        do {
+            try await bridge.sendData(payloadName: action, data: ["choice": .string(choice)])
+            statusMessage = "Sent."
+        } catch {
+            statusMessage = "This app is not permitted to send that, or the details do not match what it declared."
+        }
     }
 
     private func submit(screen: DeclarativeScreen, action: String) async {
@@ -375,6 +458,11 @@ private struct DeclarativeFieldRow: View {
                     Text(option).tag(option)
                 }
             }
+        } else if field.type == "textarea" {
+            TextField(field.label, text: $value, axis: .vertical)
+                .lineLimit(3...6)
+        } else if field.type == "date" {
+            TextField("\(field.label) (YYYY-MM-DD)", text: $value)
         } else {
             TextField(field.label, text: $value)
                 .keyboardType(field.type == "number" ? .decimalPad : .default)
