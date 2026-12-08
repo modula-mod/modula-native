@@ -130,8 +130,12 @@ struct ReactionSummary: Hashable, Sendable {
 
 enum ReactionBackendCapabilities {
     /// GET `/v1/posts/:id/reactions` is live (`viewerReaction`, `total`, `byType`).
-    /// Mutation (PUT/DELETE) is still like-toggle only until authenticated write is verified.
-    static let multiReactionHTTP = false
+    /// Mutation is live too: PUT/DELETE `/v1/posts/:id/reaction` is registered in
+    /// production (verified 2026-12-08 against api.modula.digital, production commit
+    /// a230515b: unauthenticated PUT answers 401, not 404) and the server reaction
+    /// type set matches the client SocialReaction vocabulary exactly. Multi-reactions
+    /// enabled by Andrei's go 2026-12-08 (flaw-hunt H9).
+    static let multiReactionHTTP = true
     static let breakdownHTTP = true
     static let reactionsListHTTP = false
 }
