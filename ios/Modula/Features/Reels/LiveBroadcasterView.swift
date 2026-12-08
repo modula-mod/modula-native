@@ -175,24 +175,12 @@ private struct LiveBroadcasterSetupView: View {
 
     @State private var camera = LiveCameraModel()
     @State private var countdown: Int?
-    @State private var look: LiveLook = .natural
-    @State private var beauty = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             LiveCameraPreview(session: camera.session)
                 .ignoresSafeArea()
-                .overlay {
-                    ZStack {
-                        if let tint = look.tint { tint.blendMode(.softLight) }
-                        if beauty { Color.white.opacity(0.18).blendMode(.softLight) }
-                    }
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: look)
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: beauty)
-                }
                 .overlay { if !camera.authorized { cameraDenied } }
             LinearGradient(colors: [.black.opacity(0.35), .clear, .clear, .black.opacity(0.5)], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea().allowsHitTesting(false)
@@ -295,22 +283,13 @@ private struct LiveBroadcasterSetupView: View {
         .accessibilityIdentifier("live.setup.birthdate")
     }
 
+    /// Filter/Beauty were removed (no-fakes pass): they only tinted this
+    /// local setup preview — no video-processing pipeline applies them to
+    /// the published LiveKit track, so viewers never saw either effect.
+    /// The Comments picker below is real (it drives `chatMode`) and stays.
     private var setupControls: some View {
         ModulaGlassGroup(spacing: 8) {
             HStack(spacing: ModulaSpacing.xs) {
-                Menu {
-                    Picker("Look", selection: $look) {
-                        ForEach(LiveLook.allCases) { Text($0.title).tag($0) }
-                    }
-                } label: {
-                    controlChip(look == .natural ? "Filter" : look.title, symbol: "camera.filters", on: look != .natural)
-                }
-                Button {
-                    beauty.toggle(); HapticEngine.shared.play(.selection)
-                } label: {
-                    controlChip("Beauty", symbol: "sparkles", on: beauty)
-                }
-                .buttonStyle(.plain)
                 Menu {
                     Picker("Comments", selection: $chatMode) {
                         ForEach([LiveChatMode.open, .slow, .off], id: \.self) { Text($0.title).tag($0) }
