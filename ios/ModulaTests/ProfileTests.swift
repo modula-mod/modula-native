@@ -165,6 +165,41 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(ProfileEditDraft.from(profile).visibility, .private)
     }
 
+    func testProfileDecodesActorIDSeparatelyFromProfileID() throws {
+        // The profile payload carries two id spaces: `id` is the profile
+        // id, `actorId` is the actor id custom-feed `profiles` rules need.
+        let json: JSONValue = .object([
+            "id": .string("profile-ada-account"),
+            "actorId": .string("actor-ada-account"),
+            "handle": .string("ada"),
+            "displayName": .string("Ada"),
+            "bio": .string(""),
+            "followerCount": .number(0),
+            "followingCount": .number(0),
+            "moduleCount": .number(0),
+            "postCount": .number(0),
+            "joinedAt": .string("2026-01-01T00:00:00.000Z"),
+            "identityClaims": .array([]),
+            "links": .array([]),
+            "featuredModuleIds": .array([]),
+            "isFollowing": .bool(false),
+            "followsViewer": .bool(false)
+        ])
+        let profile = try XCTUnwrap(ProfilePayloadDecoder.profile(from: json))
+        XCTAssertEqual(profile.id, "profile-ada-account")
+        XCTAssertEqual(profile.actorID, "actor-ada-account")
+
+        // Older servers do not emit `actorId`: decoding must not fail,
+        // and actorID stays nil so callers fall back to the profile id.
+        let legacy: JSONValue = .object([
+            "id": .string("profile-ada-account"),
+            "handle": .string("ada"),
+            "displayName": .string("Ada")
+        ])
+        let legacyProfile = try XCTUnwrap(ProfilePayloadDecoder.profile(from: legacy))
+        XCTAssertNil(legacyProfile.actorID)
+    }
+
     func testCountFormattingAccessibility() {
         XCTAssertEqual(ProfileCountFormatter.compact(999), "999")
         XCTAssertTrue(ProfileCountFormatter.compact(1_200).contains("1"))

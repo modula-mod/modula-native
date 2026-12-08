@@ -99,6 +99,12 @@ enum ProfileFollowState: Hashable, Sendable {
 
 struct ModulaProfile: Identifiable, Hashable, Sendable {
     let id: ProfileID
+    /// The actor id (actor-<accountId>) — a DIFFERENT id space from `id`,
+    /// which is the profile id (profile-<accountId>). Anything keyed on
+    /// authorship (posts, follows, custom-feed `profiles` rules) must use
+    /// the actor id, never the profile id. Nil when the server is too old
+    /// to emit `actorId`.
+    let actorID: String?
     let handle: ProfileHandle
     let displayName: String
     let kind: String
@@ -130,6 +136,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
 
     init(
         id: ProfileID,
+        actorID: String? = nil,
         handle: ProfileHandle,
         displayName: String,
         kind: String,
@@ -160,6 +167,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         verification: VerificationBadge = .unverified
     ) {
         self.id = id
+        self.actorID = actorID
         self.handle = handle
         self.displayName = displayName
         self.kind = kind
@@ -355,6 +363,7 @@ enum ProfilePayloadDecoder {
         }
         return ModulaProfile(
             id: id,
+            actorID: payload["actorId"]?.string ?? payload["actor_id"]?.string,
             handle: handle,
             displayName: display,
             kind: payload["kind"]?.string ?? "person",
