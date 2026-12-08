@@ -101,6 +101,16 @@ actor NodusConversationStore {
         try persistLibrary()
     }
 
+    /// Account change: every conversation, library entry and chat
+    /// attachment belongs to the previous account. Clear the in-memory
+    /// state and delete the whole domain directory (conversations.json,
+    /// library.json and every attachment file share this domain).
+    func purgeForAccountChange() {
+        state = NodusConversationSnapshot()
+        library = NodusLibrarySnapshot()
+        try? files.removeAllFiles()
+    }
+
     @discardableResult
     func createProject(name: String, symbol: String, brief: String = "", now: Date = Date()) throws -> NodusLibrarySnapshot {
         let clean = normalized(name, fallback: "Project")
