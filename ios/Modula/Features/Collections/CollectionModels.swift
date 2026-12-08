@@ -1,8 +1,11 @@
 import Foundation
 
 /// GreenField `/v1/me/collections` and `/v1/me/drafts` server sync.
-/// Off by default in Debug (key unset or false). Always off in Release.
-/// Flag-off keeps collections and drafts local-first, matching main.
+/// Always on in Release (flaw-hunt C1, decided 2026-12-08): the local store
+/// is excluded from backup, so the server copy is the only second copy of
+/// drafts and collections. In Debug it stays behind the
+/// `dev.collections.drafts.sync` UserDefaults key (off by default) so the
+/// local-first path can still be exercised during development.
 enum CollectionDraftSyncFeatureFlags {
     static let storageKey = "dev.collections.drafts.sync"
 
@@ -17,7 +20,7 @@ enum CollectionDraftSyncFeatureFlags {
     }
 
     static func isEnabled(defaults: UserDefaults, release: Bool) -> Bool {
-        if release { return false }
+        if release { return true }
         return defaults.bool(forKey: storageKey)
     }
 
