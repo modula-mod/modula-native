@@ -12,8 +12,6 @@ enum OnboardingFinaleCopy {
     static func recap(answers: OnboardingAnswers, molibooName: String?) -> [(symbol: String, text: String)] {
         var rows: [(symbol: String, text: String)] = []
         if let molibooName, !molibooName.isEmpty { rows.append(("sparkles", "\(molibooName) is your Moliboo")) }
-        if let age = answers.ageRange, !age.isEmpty { rows.append(("person.crop.circle", "Age \(age)")) }
-        if let source = answers.source, !source.isEmpty { rows.append(("megaphone", "Found us on \(source)")) }
         return rows
     }
 }
