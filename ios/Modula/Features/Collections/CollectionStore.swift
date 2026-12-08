@@ -526,6 +526,9 @@ final class CollectionStore {
         let previous = pendingPersistTask
         pendingPersistTask = Task.detached(priority: .utility) { [weak self] in
             _ = await previous?.value
+            // Cancelled by an account change while queued behind the previous
+            // write: drop this snapshot instead of rewriting the old files.
+            guard !Task.isCancelled else { return }
             do {
                 try fileStore.saveData(try JSONEncoder().encode(collectionsSnapshot), filename: collectionsFilename)
                 try fileStore.saveData(try JSONEncoder().encode(SyncCache(mutations: mutationsSnapshot)), filename: syncFilename)
