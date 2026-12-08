@@ -396,3 +396,400 @@ enum ProfilePinnedOrdering {
         return posts.filter(\.isPinned) + posts.filter { !$0.isPinned }
     }
 }
+
+// MARK: - Custom profile tabs (DESIGN §10.4)
+//
+// The strip is rendered from the server DTO's `tabs` when the server sends
+// them, falling back to the canonical five built-ins when the field is
+// absent (older server). Visitor rendering is read-only and entirely
+// server-driven: hidden tabs never arrive for non-owners, and nothing here
+// invents tabs for another user's profile.
+
+extension ModulaProfile {
+    /// The canonical five built-ins, as DTOs, in canonical order.
+    static var canonicalTabs: [ProfileTabDto] {
+        let builtins: [(key: String, title: String, icon: String)] = [
+            ("posts", "Posts", "square.grid.2x2"),
+            ("media", "Media", "photo"),
+            ("video", "Video", "play.rectangle"),
+            ("modules", "Modules", "square.grid.3x3"),
+            ("saved", "Saved", "bookmark"),
+        ]
+        return builtins.enumerated().map { index, builtin in
+            ProfileTabDto(
+                id: "builtin-\(builtin.key)", kind: "builtin", builtinKey: builtin.key,
+                title: builtin.title, icon: builtin.icon, target: ProfileTabTarget(),
+                position: index, hidden: false, version: 1, createdAt: nil, updatedAt: nil
+            )
+        }
+    }
+
+    /// The tab set to render: the server's ordered set when present,
+    /// otherwise the canonical five.
+    var resolvedTabs: [ProfileTabDto] {
+        guard let tabs, !tabs.isEmpty else { return Self.canonicalTabs }
+        return tabs.sorted { $0.position != $1.position ? $0.position < $1.position : $0.id < $1.id }
+    }
+}
+
+/// One selectable strip entry: a built-in shelf or a custom tab.
+enum ProfileStripSelection: Hashable, Identifiable {
+    case builtin(String)
+    case custom(String)
+
+    var id: String {
+        switch self {
+        case .builtin(let key): return "builtin:\(key)"
+        case .custom(let id): return "custom:\(id)"
+        }
+    }
+
+    static func selection(for tab: ProfileTabDto) -> ProfileStripSelection {
+        tab.isBuiltin ? .builtin(tab.builtinKey ?? "posts") : .custom(tab.id)
+    }
+}
+
+/// Content for a custom tab. Collection and feed tabs render the real
+/// content surfaces; module tabs render through the existing module
+/// runtime host; link tabs open externally with an external affordance.
+struct ProfileCustomTabContent: View {
+    let tab: ProfileTabDto
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        switch tab.kind {
+        case "collection":
+            if let collectionId = tab.target.collectionId {
+                CollectionDetailView(collectionID: collectionId)
+            } else {
+                unresolvedState
+            }
+        case "feed":
+            if let feedId = tab.target.feedId {
+                FeedDetailView(feedID: feedId)
+            } else {
+                unresolvedState
+            }
+        case "module":
+            if let moduleId = tab.target.moduleId {
+                ModuleHost(moduleID: moduleId)
+            } else {
+                unresolvedState
+            }
+        case "link":
+            VStack(spacing: 14) {
+                Image(systemName: "arrow.up.forward.square")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text(tab.title).font(.headline)
+                if let raw = tab.target.url, let url = URL(string: raw) {
+                    Text(raw).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Button("Open Link") { openURL(url) }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.primary)
+                } else {
+                    Text("This link tab has no valid URL.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+            .accessibilityIdentifier("profile.tab.link.\(tab.id)")
+        default:
+            unresolvedState
+        }
+    }
+
+    private var unresolvedState: some View {
+        ModulaEmptyState(
+            title: "Not linked",
+            message: "This tab isn't linked to any content yet. The owner can pick a target in the tab editor.",
+            symbol: "link.badge.plus"
+        )
+        .padding(.vertical, 8)
+    }
+}
+
+/// Owner tab editor (DESIGN §10.4): create (type picker), rename, drag
+/// reorder, hide/show, delete. Built-ins are hide-only, never deletable.
+/// Chrome follows the Settings design system for its form-like surfaces.
+struct ProfileTabsEditorView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var editMode: EditMode = .active
+    @State private var showsCreate = false
+    @State private var renameTarget: ProfileTabDto?
+    @State private var renameText = ""
+
+    private var store: ProfileTabStore { app.profileTabs }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error = store.lastError {
+                    Section {
+                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                Section {
+                    ForEach(store.tabs) { tab in
+                        row(tab)
+                    }
+                    .onMove { source, destination in
+                        var ids = store.tabs.map(\.id)
+                        ids.move(fromOffsets: source, toOffset: destination)
+                        Task { await store.reorder(to: ids) }
+                    }
+                } header: {
+                    Text("Tabs")
+                } footer: {
+                    Text("Drag to reorder. Built-in tabs can be hidden but not deleted. A tab flagged Not linked stays hidden until you pick one of your own collections, feeds or modules as its target — it never shows someone else's content.")
+                }
+                Section {
+                    Button {
+                        showsCreate = true
+                    } label: {
+                        Label("New Custom Tab", systemImage: "plus.circle")
+                    }
+                }
+            }
+            .environment(\.editMode, $editMode)
+            .navigationTitle("Profile Tabs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task { await store.load() }
+            .sheet(isPresented: $showsCreate) {
+                ProfileTabCreateView()
+            }
+            .alert("Rename Tab", isPresented: Binding(
+                get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }
+            )) {
+                TextField("Tab title", text: $renameText)
+                Button("Save") {
+                    guard let target = renameTarget else { return }
+                    let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !title.isEmpty { Task { await store.rename(target, title: title) } }
+                    renameTarget = nil
+                }
+                Button("Cancel", role: .cancel) { renameTarget = nil }
+            }
+        }
+    }
+
+    private func row(_ tab: ProfileTabDto) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: tab.icon ?? "rectangle.stack")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(tab.title).lineLimit(1)
+                Text(subtitle(tab))
+                    .font(.caption)
+                    .foregroundStyle(tab.target.isUnresolved ? Color.orange : Color.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Menu {
+                Button("Rename", systemImage: "pencil") {
+                    renameText = tab.title
+                    renameTarget = tab
+                }
+                Button(tab.hidden ? "Show Tab" : "Hide Tab", systemImage: tab.hidden ? "eye" : "eye.slash") {
+                    Task { await store.setHidden(tab, hidden: !tab.hidden) }
+                }
+                if !tab.isBuiltin {
+                    Divider()
+                    Button("Delete Tab", systemImage: "trash", role: .destructive) {
+                        Task { await store.delete(tab) }
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Actions for \(tab.title)")
+        }
+        .opacity(tab.hidden ? 0.55 : 1)
+        .accessibilityIdentifier("profile.tabs.editor.\(tab.id)")
+    }
+
+    private func subtitle(_ tab: ProfileTabDto) -> String {
+        if tab.target.isUnresolved { return "Not linked — pick a target" }
+        switch tab.kind {
+        case "builtin": return tab.hidden ? "Built-in · Hidden" : "Built-in"
+        case "collection": return "Collection · \(tab.target.collectionName ?? "")"
+        case "feed": return "Feed · \(tab.target.feedTitle ?? "")"
+        case "module": return "Module · \(tab.target.moduleId ?? "")"
+        case "link": return "Link · \(tab.target.url ?? "")"
+        default: return tab.kind.capitalized
+        }
+    }
+}
+
+/// Create flow: a type picker over the four real contracts (DESIGN §10.1).
+/// The module type lists installed modules; whether a module declares a
+/// `profileTab` contribution is known only to the server (no client-side
+/// contribution registry exists), so the server validates at create time
+/// and its rejection is shown verbatim here — never a fake success.
+struct ProfileTabCreateView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind = "collection"
+    @State private var title = ""
+    @State private var collectionId: String?
+    @State private var feedId: String?
+    @State private var moduleId: String?
+    @State private var linkURL = ""
+    @State private var errorText: String?
+
+    private var store: ProfileTabStore { app.profileTabs }
+
+    var body: some View {
+        NavigationStack {
+            SettingsScrollCanvas {
+                SettingsHeroBanner(title: "New Tab", subtitle: "A custom tab on your profile, backed by one of your own collections, feeds, modules or a link.", symbol: "rectangle.stack.badge.plus")
+                SettingsGroup(title: "Type") {
+                    Picker("Type", selection: $kind) {
+                        Text("Collection").tag("collection")
+                        Text("Feed").tag("feed")
+                        Text("Module").tag("module")
+                        Text("Link").tag("link")
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.vertical, 6)
+                }
+                SettingsGroup(title: "Title") {
+                    TextField("Tab title", text: $title)
+                        .font(.body)
+                        .padding(.vertical, 6)
+                }
+                targetGroup
+                if let errorText {
+                    SettingsGroup(title: "Couldn't create the tab") {
+                        Text(errorText).font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
+                    }
+                }
+                SettingsGroup(title: "") {
+                    SettingsTileRow(title: "Create Tab", symbol: "plus.circle.fill", showsChevron: false) {
+                        Task { await create() }
+                    }
+                    .disabled(!canCreate)
+                    .opacity(canCreate ? 1 : 0.45)
+                }
+            }
+            .navigationTitle("New Tab")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+            .task {
+                await app.collections.refresh()
+                await app.feeds.loadMyFeedsIfNeeded()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var targetGroup: some View {
+        switch kind {
+        case "collection":
+            SettingsGroup(title: "Collection") {
+                if app.collections.collections.isEmpty {
+                    Text("You don't have any collections yet. Save something to a collection first, then create the tab.")
+                        .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
+                }
+                ForEach(app.collections.collections) { collection in
+                    SettingsTileRow(title: collection.name, symbol: "folder", showsChevron: false) {
+                        collectionId = collection.id
+                        if title.isEmpty { title = collection.name }
+                    }
+                    if collection.id != app.collections.collections.last?.id { SettingsDivider() }
+                }
+            }
+        case "feed":
+            SettingsGroup(title: "Feed") {
+                let custom = app.feeds.myFeeds.filter(\.isCustom)
+                if custom.isEmpty {
+                    Text("You don't have any custom feeds yet. Create one in Feeds first, then add it here.")
+                        .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
+                }
+                ForEach(custom) { feed in
+                    SettingsTileRow(title: feed.title, symbol: "newspaper", showsChevron: false) {
+                        feedId = feed.id
+                        if title.isEmpty { title = feed.title }
+                    }
+                    if feed.id != custom.last?.id { SettingsDivider() }
+                }
+            }
+        case "module":
+            SettingsGroup(title: "Module", subtitle: "Only modules that declare a profile surface can host a tab; the server checks the declaration when the tab is created and will say so if a module doesn't qualify.") {
+                let installed = app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) }
+                if installed.isEmpty {
+                    Text("No modules are installed yet. Install one from Product Hub first.")
+                        .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
+                }
+                ForEach(installed) { product in
+                    SettingsTileRow(title: product.name, symbol: "shippingbox", showsChevron: false) {
+                        moduleId = product.id
+                        if title.isEmpty { title = product.name }
+                    }
+                    if product.id != installed.last?.id { SettingsDivider() }
+                }
+            }
+        default:
+            SettingsGroup(title: "Link") {
+                TextField("https://example.com", text: $linkURL)
+                    .font(.body)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private var canCreate: Bool {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        switch kind {
+        case "collection": return collectionId != nil
+        case "feed": return feedId != nil
+        case "module": return moduleId != nil
+        case "link":
+            let url = URL(string: linkURL.trimmingCharacters(in: .whitespacesAndNewlines))
+            return url?.scheme == "http" || url?.scheme == "https"
+        default: return false
+        }
+    }
+
+    private func create() async {
+        let target: ProfileTabTarget
+        switch kind {
+        case "collection":
+            guard let collectionId,
+                  let own = app.collections.collections.first(where: { $0.id == collectionId }) else { return }
+            target = ProfileTabTarget(collectionId: own.id, collectionName: own.name)
+        case "feed":
+            guard let feedId,
+                  let own = app.feeds.myFeeds.first(where: { $0.id == feedId }) else { return }
+            target = ProfileTabTarget(feedId: own.id, feedTitle: own.title)
+        case "module":
+            guard let moduleId else { return }
+            target = ProfileTabTarget(moduleId: moduleId)
+        default:
+            target = ProfileTabTarget(url: linkURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        if await store.create(kind: kind, title: title.trimmingCharacters(in: .whitespacesAndNewlines), icon: nil, target: target) != nil {
+            dismiss()
+        } else {
+            errorText = store.lastError ?? "The server couldn't create that tab."
+        }
+    }
+}

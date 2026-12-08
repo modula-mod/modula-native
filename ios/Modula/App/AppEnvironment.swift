@@ -41,6 +41,11 @@ final class AppEnvironment {
     let commandRecents: CommandRecentsStore
     let saved: SavedStore
     let collections: CollectionStore
+    /// Profile Packages (DESIGN §7): assembly profiles + the owner's live
+    /// profile tabs, plus the capture/apply engine for profile switches.
+    let profileAssemblies: ProfileAssemblyStore
+    let profileTabs: ProfileTabStore
+    let profileApplier: ProfileAssemblyApplier
     let drafts: DraftStore
     let draftMedia: DraftMediaStore
     /// P13: pending scheduled posts (Drafts → Scheduled).
@@ -145,9 +150,15 @@ final class AppEnvironment {
         commandRecents = CommandRecentsStore()
         saved = SavedStore(client: client, state: posts)
         collections = CollectionStore(client: client)
+        profileAssemblies = ProfileAssemblyStore(client: client)
+        profileTabs = ProfileTabStore(client: client)
         draftMedia = DraftMediaStore()
         drafts = DraftStore(client: client, mediaStore: draftMedia)
         scheduledPosts = ScheduledPostsStore(repository: GreenfieldScheduledPostRepository(client: client))
+        profileApplier = ProfileAssemblyApplier(
+            client: client, appearance: appearance, collections: collections,
+            feeds: feeds, catalogue: catalogue, tabStore: profileTabs
+        )
         publishing = GreenfieldPublishingRepository(client: client, capabilities: .production)
         mediaUploader = GreenfieldMediaUploader(client: client)
         attachmentDownloads = AttachmentDownloadManager(downloader: GreenfieldAttachmentDownloader(client: client))
@@ -587,6 +598,8 @@ final class AppEnvironment {
         governedMissions.resetForAccountChange()
         drafts.resetForAccountChange()
         collections.resetForAccountChange()
+        profileAssemblies.resetForAccountChange()
+        profileTabs.resetForAccountChange()
         molibooOwnership.resetForAccountChange()
     }
 

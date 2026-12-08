@@ -1,0 +1,324 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Profiles surface (DESIGN §7): the account's assembly profiles —
+/// list with the active marker, create blank / from file, rename,
+/// visibility, set active, export, delete, and the fork flow. Built on the
+/// canonical Settings design system. Entry points: the Profile tab's
+/// context actions and the Settings root row; both present this view.
+struct ProfileProfilesView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showsCreate = false
+    @State private var showsImporter = false
+    @State private var importName = ""
+    @State private var renameTarget: ProfileAssemblySummary?
+    @State private var renameText = ""
+    @State private var deleteTarget: ProfileAssemblySummary?
+    @State private var shareURL: URL?
+    @State private var showsShare = false
+    @State private var forkHandle = ""
+    @State private var forkResults: [PublicAssemblySummary] = []
+    @State private var forkSearched = false
+    @State private var selectedDetail: ProfileAssemblyDetail?
+
+    private var store: ProfileAssemblyStore { app.profileAssemblies }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Profiles",
+                subtitle: "Named arrangements of your tabs, Board and shareable settings. A profile is a file: export it, import it, or fork someone's public layout.",
+                symbol: "person.crop.rectangle.stack"
+            )
+
+            if let error = store.lastError {
+                SettingsGroup(title: "Something went wrong") {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                        Task { await store.load() }
+                    }
+                }
+            }
+
+            SettingsGroup(title: "Your profiles") {
+                if store.isLoading && store.profiles.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading profiles…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                } else if store.profiles.isEmpty {
+                    Text("No profiles yet. Your current arrangement becomes your first profile when you create one.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+                ForEach(store.profiles) { profile in
+                    profileRow(profile)
+                    if profile.id != store.profiles.last?.id { SettingsDivider() }
+                }
+            }
+
+            SettingsGroup(title: "Create") {
+                SettingsTileRow(title: "New Blank Profile", subtitle: "Start from an empty arrangement", symbol: "plus.square") {
+                    showsCreate = true
+                }
+                SettingsDivider()
+                SettingsTileRow(title: "Create from File", subtitle: "Import a .modula-profile.json package", symbol: "square.and.arrow.down") {
+                    showsImporter = true
+                }
+            }
+
+            SettingsGroup(title: "Fork a public profile", subtitle: "Forking copies the arrangement — tabs, Board and settings — never the person: no handle, followers, posts or Moliboo.") {
+                HStack(spacing: 10) {
+                    TextField("Handle, e.g. andrei", text: $forkHandle)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.body)
+                    Button("Find") {
+                        Task {
+                            forkResults = await store.publicProfiles(handle: cleanedHandle)
+                            forkSearched = true
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(cleanedHandle.isEmpty)
+                }
+                .padding(.vertical, 6)
+                if forkSearched && forkResults.isEmpty {
+                    Text("No public profiles for that handle. Private profiles are indistinguishable from absent — that's by design.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                }
+                ForEach(forkResults) { candidate in
+                    SettingsDivider()
+                    SettingsTileRow(title: candidate.name, subtitle: "Public profile", symbol: "arrow.triangle.branch", showsChevron: false) {
+                        Task {
+                            if await store.fork(handle: cleanedHandle, sourceProfileId: candidate.id, name: nil) != nil {
+                                forkResults = []
+                                forkSearched = false
+                                forkHandle = ""
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let detail = selectedDetail ?? store.activeDetail {
+                detailSections(detail)
+            }
+        }
+        .navigationTitle("Profiles")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await store.loadIfNeeded() }
+        .alert("New Profile", isPresented: $showsCreate) {
+            TextField("Profile name", text: $importName)
+            Button("Create") {
+                let name = importName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                Task { _ = await store.createBlank(name: name) }
+                importName = ""
+            }
+            Button("Cancel", role: .cancel) { importName = "" }
+        } message: {
+            Text("A blank profile starts empty; switching to it applies its arrangement to the shell.")
+        }
+        .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.json]) { result in
+            guard case .success(let url) = result else { return }
+            Task { await importFile(url) }
+        }
+        .alert("Rename Profile", isPresented: Binding(
+            get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }
+        )) {
+            TextField("Profile name", text: $renameText)
+            Button("Save") {
+                guard let target = renameTarget else { return }
+                let name = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty {
+                    Task { _ = await store.rename(id: target.id, name: name, expectedVersion: target.version) }
+                }
+                renameTarget = nil
+            }
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+        }
+        .confirmationDialog(
+            "Delete this profile?",
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Profile", role: .destructive) {
+                guard let target = deleteTarget else { return }
+                Task { await store.delete(id: target.id) }
+                deleteTarget = nil
+            }
+            Button("Cancel", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("Deleting the active profile returns the shell to its unprofiled arrangement. This can't be undone.")
+        }
+        .sheet(isPresented: $showsShare) {
+            if let shareURL {
+                ProfileAssemblyShareSheet(url: shareURL) { showsShare = false }
+            }
+        }
+    }
+
+    private var cleanedHandle: String {
+        forkHandle.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "@", with: "")
+    }
+
+    private func profileRow(_ profile: ProfileAssemblySummary) -> some View {
+        let isActive = profile.id == store.activeProfileId
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                SettingsIconTile(symbol: isActive ? "person.crop.circle.fill.badge.checkmark" : "person.crop.rectangle")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(profile.name).font(.body.weight(.medium)).lineLimit(2)
+                    Text(rowSubtitle(profile, isActive: isActive))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer()
+                Menu {
+                    if !isActive {
+                        Button("Set Active", systemImage: "checkmark.circle") {
+                            Task { _ = await store.activate(id: profile.id, applier: app.profileApplier) }
+                        }
+                    }
+                    Button("View Arrangement", systemImage: "list.bullet.rectangle") {
+                        Task { selectedDetail = await store.detail(id: profile.id) }
+                    }
+                    Button("Rename", systemImage: "pencil") {
+                        renameText = profile.name
+                        renameTarget = profile
+                    }
+                    Button(profile.visibility == "public" ? "Make Private" : "Make Public", systemImage: profile.visibility == "public" ? "lock" : "lock.open") {
+                        Task {
+                            _ = await store.setVisibility(
+                                id: profile.id, isPublic: profile.visibility != "public",
+                                expectedVersion: profile.version
+                            )
+                        }
+                    }
+                    Button("Duplicate", systemImage: "plus.square.on.square") {
+                        Task { _ = await store.duplicate(id: profile.id, name: "\(profile.name) copy") }
+                    }
+                    Button("Export Package", systemImage: "square.and.arrow.up") {
+                        Task {
+                            if let url = await store.exportFile(id: profile.id, name: profile.name) {
+                                shareURL = url
+                                showsShare = true
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Delete", systemImage: "trash", role: .destructive) { deleteTarget = profile }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Actions for \(profile.name)")
+            }
+            if isActive {
+                Text("Active — this arrangement is driving the shell now.")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("profiles.row.\(profile.id)")
+    }
+
+    private func rowSubtitle(_ profile: ProfileAssemblySummary, isActive: Bool) -> String {
+        var parts: [String] = [profile.visibility == "public" ? "Public" : "Private"]
+        switch profile.origin {
+        case "fork":
+            if let handle = profile.sourceHandle { parts.append("Forked from @\(handle)") }
+            else { parts.append("Fork") }
+        case "imported": parts.append("Imported")
+        default: parts.append("Created here")
+        }
+        if isActive { parts.append("Active") }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func detailSections(_ detail: ProfileAssemblyDetail) -> some View {
+        let uninstalled = detail.assembly.installed.filter { !app.catalogue.installedIDs.contains($0.artefactId) }
+        if !uninstalled.isEmpty {
+            SettingsGroup(title: "Not installed", subtitle: "This profile references things that aren't installed on this account. Nothing was installed silently — open one in Product Hub to review and install it yourself.") {
+                ForEach(uninstalled) { ref in
+                    SettingsTileRow(title: ref.artefactId, subtitle: "\(ref.kind.capitalized)\(ref.version.map { " · v\($0)" } ?? "") — open in Product Hub", symbol: "shippingbox") {
+                        app.navigation.push(.productHub(.module(ref.artefactId, .overview)))
+                    }
+                    if ref.id != uninstalled.last?.id { SettingsDivider() }
+                }
+            }
+        }
+
+        SettingsGroup(title: "Arrangement") {
+            SettingsTileRow(title: "Board widgets", value: "\(detail.assembly.boardWidgetIds.count)", symbol: "square.grid.3x3", showsChevron: false) {}
+            SettingsDivider()
+            SettingsTileRow(title: "Shell tabs", value: "\(detail.assembly.tabs.count)", symbol: "rectangle.bottomthird.inset.filled", showsChevron: false) {}
+            SettingsDivider()
+            SettingsTileRow(title: "Installed references", value: "\(detail.assembly.installed.count)", symbol: "shippingbox", showsChevron: false) {}
+            SettingsDivider()
+            SettingsTileRow(title: "Featured modules", value: "\(detail.assembly.featuredModuleIds.count)", symbol: "star", showsChevron: false) {}
+        }
+
+        if let tabs = detail.assembly.profileTabs, !tabs.isEmpty {
+            SettingsGroup(title: "Profile tabs in this package", subtitle: "Unresolved tabs are flagged here and stay hidden until you link them to your own content in the profile tab editor — they never show someone else's content.") {
+                ForEach(tabs) { entry in
+                    let unresolved = entry.target.unresolved
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: entry.icon ?? "rectangle.stack")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.title).font(.body.weight(.medium)).lineLimit(1)
+                            Text(unresolved ? "Not linked — pick a target" : entry.kind.capitalized)
+                                .font(.caption)
+                                .foregroundStyle(unresolved ? Color.orange : Color.secondary)
+                        }
+                        Spacer()
+                        if unresolved {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                    .frame(minHeight: 52)
+                    if entry.id != tabs.last?.id { SettingsDivider() }
+                }
+            }
+        }
+    }
+
+    private func importFile(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            return
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        _ = await store.importPackage(name: name.isEmpty ? "Imported Profile" : name, fileData: data)
+    }
+}
+
+/// ShareLink-style presenter for the exported package file (the file is
+/// already written with the server's exact bytes by the store).
+private struct ProfileAssemblyShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    var onDismiss: () -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in onDismiss() }
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
