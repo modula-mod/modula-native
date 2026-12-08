@@ -88,15 +88,55 @@ final class E2EEService {
 
     // MARK: - Sessions (section 5.2)
 
+    /// Verify a fetched bundle's signed prekey, and only then record
+    /// trust for its identity key. The order is the security property
+    /// (section 5.2 step 1, section 5.4): an unverified or invalid bundle
+    /// must never create a first-use trust record or flip a known
+    /// contact to .changed, so observe runs strictly after
+    /// verifySignedPrekey has passed. Kept as a separate step so the
+    /// ordering is directly testable.
+    static func verifyThenObserve(bundle: E2EEPrekeyBundle, actorID: String) throws -> E2EETrustState {
+        guard bundle.verifySignedPrekey() else { throw E2EECryptoError.invalidBundle }
+        return E2EETrustStore.observe(actorID: actorID, identityKey: bundle.identityKey)
+    }
+
     /// Fetch a contact's bundle, verify it, record trust, and (if needed)
     /// run X3DH to create the session. A changed identity key surfaces as
     /// .changed so the UI can warn before anything sensitive is sent.
+    ///
+    /// The bundle is fetched and re-observed on every call, even when a
+    /// session already exists: returning the stored trust state without
+    /// re-observing would make a key change on the server undetectable
+    /// for the life of the session (section 5.4). If the fetch fails
+    /// (for example offline) and a session and trust record already
+    /// exist, the stored state is returned — a change simply cannot be
+    /// detected without the fetch, and nothing new is trusted.
     func ensureSession(conversationID: String, remoteActorID: String) async throws -> E2EETrustState {
         let identity = E2EEKeyStore.loadOrGenerate()
-        if E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) != nil,
-           let record = E2EETrustStore.record(for: remoteActorID) {
-            return record.state
+        let hasSession = E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) != nil
+        let bundle: E2EEPrekeyBundle
+        let trust: E2EETrustState
+        do {
+            bundle = try await fetchBundle(remoteActorID: remoteActorID)
+            trust = try Self.verifyThenObserve(bundle: bundle, actorID: remoteActorID)
+        } catch {
+            if hasSession, let record = E2EETrustStore.record(for: remoteActorID) {
+                return record.state
+            }
+            throw error
         }
+        if hasSession {
+            return trust
+        }
+        let (session, _) = try E2EESession.initiate(myIdentity: identity, bundle: bundle)
+        E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
+        return trust
+    }
+
+    /// Fetch and parse a contact's prekey bundle. No trust is recorded
+    /// here and nothing is verified here — verification happens in
+    /// verifyThenObserve, before any trust is persisted.
+    private func fetchBundle(remoteActorID: String) async throws -> E2EEPrekeyBundle {
         let value = try await client.authenticatedJSON("GET", path: "/v1/e2ee/keys/\(remoteActorID)")
         guard let device = value["devices"]?.array?.first,
               let identityKey = device["identityKeyPublic"]?.string.flatMap({ Data(base64Encoded: $0) }),
@@ -107,7 +147,6 @@ final class E2EEService {
               let deviceID = device["deviceId"]?.string else {
             throw E2EECryptoError.invalidBundle
         }
-        let trust = E2EETrustStore.observe(actorID: remoteActorID, identityKey: identityKey)
         var bundle = E2EEPrekeyBundle(
             deviceID: deviceID,
             identityKey: identityKey,
@@ -123,9 +162,7 @@ final class E2EEService {
             bundle.oneTimePrekeyID = opk["keyId"]?.int
             bundle.oneTimePrekey = opk["publicKey"]?.string.flatMap { Data(base64Encoded: $0) }
         }
-        let (session, _) = try E2EESession.initiate(myIdentity: identity, bundle: bundle)
-        E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
-        return trust
+        return bundle
     }
 
     /// Force a fresh X3DH session (section 5.6 escape hatch).
@@ -144,7 +181,13 @@ final class E2EEService {
     /// carries the X3DH handshake values in its envelope metadata so the
     /// responder can rebuild the agreement.
     func sendText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil) async throws {
-        _ = try await ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
+        let trust = try await ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
+        // Section 5.4: a changed identity key blocks sending until the
+        // user explicitly accepts the new key. There is no silent
+        // continuation past this point.
+        if E2EEKeyChangeGate.isBlocked(trustState: trust) {
+            throw E2EECryptoError.identityKeyChanged
+        }
         guard var session = E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) else {
             throw E2EECryptoError.noSession
         }
@@ -183,6 +226,13 @@ final class E2EEService {
         var text: String?
         var createdAt: String?
         var targetEnvelopeID: String?
+        /// True when this envelope was withheld because the sender's
+        /// identity key changed and the user has not yet accepted the
+        /// new key (section 5.4). The text is nil in that case: the
+        /// message is not decrypted, not shown, and the new key is not
+        /// silently re-trusted. The UI surfaces the blocking key-change
+        /// warning from this flag.
+        var identityKeyChanged: Bool = false
     }
 
     /// Fetch envelopes and decrypt locally. Envelopes that fail decryption
@@ -200,21 +250,39 @@ final class E2EEService {
                   let ciphertext = item["ciphertext"]?.string.flatMap({ Data(base64Encoded: $0) }),
                   let sealed = E2EESealedMessage.fromEnvelope(ciphertext) else { continue }
             var text: String?
+            var keyChanged = false
             if sender != remoteActorID {
                 text = nil // our own envelope echoed back; local copy already exists
             } else if var session = E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) {
-                if let plain = try? session.decrypt(sealed) {
+                // Re-observe the identity key carried in the handshake on
+                // every message, not just the first: a changed key on an
+                // existing session must surface here too (section 5.4).
+                if let handshake = Self.parseHandshake(item["ephemeralPublic"]?.string) {
+                    let observed = E2EETrustStore.observe(actorID: remoteActorID, identityKey: handshake.identityKey)
+                    keyChanged = E2EEKeyChangeGate.isBlocked(trustState: observed)
+                } else if E2EETrustStore.keyChangeAwaitingAcceptance(actorID: remoteActorID) {
+                    keyChanged = true
+                }
+                if !keyChanged, let plain = try? session.decrypt(sealed) {
                     text = String(data: plain, encoding: .utf8)
                     E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
                 }
             } else if let handshake = Self.parseHandshake(item["ephemeralPublic"]?.string) {
                 // First message from this contact: rebuild X3DH as responder.
-                _ = E2EETrustStore.observe(actorID: remoteActorID, identityKey: handshake.identityKey)
-                var session = try E2EESession.respond(myIdentity: identity, remoteIdentityKey: handshake.identityKey, ephemeralPublic: handshake.ephemeral, usedOneTimePrekeyID: handshake.oneTimePrekeyID)
-                if let opkID = handshake.oneTimePrekeyID { E2EEKeyStore.consumeOneTimePrekey(id: opkID) }
-                if let plain = try? session.decrypt(sealed) {
-                    text = String(data: plain, encoding: .utf8)
-                    E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
+                // The observe result decides: a .changed identity is never
+                // silently re-trusted — the envelope is withheld, no
+                // session is created from the new key, and the caller
+                // surfaces the blocking key-change warning.
+                let observed = E2EETrustStore.observe(actorID: remoteActorID, identityKey: handshake.identityKey)
+                if E2EEKeyChangeGate.isBlocked(trustState: observed) {
+                    keyChanged = true
+                } else {
+                    var session = try E2EESession.respond(myIdentity: identity, remoteIdentityKey: handshake.identityKey, ephemeralPublic: handshake.ephemeral, usedOneTimePrekeyID: handshake.oneTimePrekeyID)
+                    if let opkID = handshake.oneTimePrekeyID { E2EEKeyStore.consumeOneTimePrekey(id: opkID) }
+                    if let plain = try? session.decrypt(sealed) {
+                        text = String(data: plain, encoding: .utf8)
+                        E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
+                    }
                 }
             }
             received.append(ReceivedEnvelope(
@@ -223,7 +291,8 @@ final class E2EEService {
                 contentType: type,
                 text: text,
                 createdAt: item["createdAt"]?.string,
-                targetEnvelopeID: item["targetEnvelopeId"]?.string
+                targetEnvelopeID: item["targetEnvelopeId"]?.string,
+                identityKeyChanged: keyChanged
             ))
         }
         return received

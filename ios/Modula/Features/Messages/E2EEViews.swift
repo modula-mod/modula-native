@@ -38,6 +38,16 @@ struct E2EEEncryptionInfoView: View {
                         .foregroundStyle(.orange)
                     Text("\(remoteName)'s security code changed. This can happen when they reinstall the app or get a new phone. Verify before sending anything sensitive.")
                         .font(.footnote)
+                    Text("Sending in this chat is paused until you accept the new security code. Nothing is sent to \(remoteName), and new messages from them are held back, until you do.")
+                        .font(.footnote)
+                    Button("Accept the new security code") {
+                        if let state = E2EETrustStore.acceptChangedIdentity(actorID: remoteActorID) {
+                            trustState = state
+                        }
+                    }
+                    Text("Accepting is not verifying. After accepting, compare the safety number below with \(remoteName) and only then mark it as verified.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -56,6 +66,13 @@ struct E2EEEncryptionInfoView: View {
                     .foregroundStyle(.secondary)
                 if trustState == .verified {
                     Label("Verified", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
+                } else if trustState == .changed {
+                    // A changed key cannot be marked verified from the
+                    // changed state: acceptance (above) is a separate,
+                    // explicit step, and verification comes after it.
+                    Text("This safety number belongs to the new security code. Accept the new code above first, then compare this number with \(remoteName) before marking it as verified.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 } else {
                     Button("Mark as verified") {
                         E2EETrustStore.markVerified(actorID: remoteActorID)
@@ -179,5 +196,49 @@ struct E2EEScreenshotDetectionModifier: ViewModifier {
 extension View {
     func e2eeScreenshotDetection(conversationID: ConversationID, remoteActorID: String) -> some View {
         modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: remoteActorID))
+    }
+}
+
+/// Key-change warning surfaced in the conversation itself (section 5.4),
+/// not only in the encryption info screen: while a contact's identity
+/// key change is unaccepted, a banner sits at the top of the chat and
+/// sending is blocked in E2EEService. The banner's button is the
+/// explicit acceptance the design requires; it is not dismissible in
+/// any other way.
+struct E2EEKeyChangeBannerModifier: ViewModifier {
+    let remoteActorID: String
+    let remoteName: String
+    @State private var accepted = false
+
+    private var awaitingAcceptance: Bool {
+        !accepted && E2EETrustStore.keyChangeAwaitingAcceptance(actorID: remoteActorID)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if awaitingAcceptance {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("\(remoteName)'s security code changed", systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline.bold())
+                        Text("This can happen when they reinstall the app or get a new phone. Sending is paused, and new messages from \(remoteName) are held back, until you accept the new security code.")
+                            .font(.footnote)
+                        Button("Accept the new security code") {
+                            E2EETrustStore.acceptChangedIdentity(actorID: remoteActorID)
+                            accepted = true
+                        }
+                        .font(.subheadline.bold())
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.15))
+                }
+            }
+    }
+}
+
+extension View {
+    func e2eeKeyChangeBanner(remoteActorID: String, remoteName: String) -> some View {
+        modifier(E2EEKeyChangeBannerModifier(remoteActorID: remoteActorID, remoteName: remoteName))
     }
 }

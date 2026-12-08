@@ -160,9 +160,37 @@ enum E2EETrustStore {
     static func markVerified(actorID: String) {
         var all = records()
         guard var record = all[actorID] else { return }
+        // A changed key cannot be marked verified straight from the
+        // changed state (section 5.4): the user must first explicitly
+        // accept the new key, then verify it as its own step.
+        guard record.state != .changed else { return }
         record.state = .verified
         all[actorID] = record
         persist(all)
+    }
+
+    /// The only way out of the .changed state: the user has seen the
+    /// key-change warning and explicitly accepts the new identity key.
+    /// Acceptance is not verification — the record returns to
+    /// .unverified, and marking it verified remains a separate step
+    /// taken after comparing safety numbers.
+    @discardableResult
+    static func acceptChangedIdentity(actorID: String) -> E2EETrustState? {
+        var all = records()
+        guard var record = all[actorID], record.state == .changed else {
+            return all[actorID]?.state
+        }
+        record.state = .unverified
+        all[actorID] = record
+        persist(all)
+        return .unverified
+    }
+
+    /// True while a key change for this contact is waiting for the
+    /// user's explicit acceptance. Sending and decrypting under the new
+    /// key are blocked in this state (section 5.4).
+    static func keyChangeAwaitingAcceptance(actorID: String) -> Bool {
+        record(for: actorID)?.state == .changed
     }
 
     static func purgeAll() {
@@ -172,6 +200,17 @@ enum E2EETrustStore {
     private static func persist(_ records: [String: E2EETrustRecord]) {
         guard let data = try? JSONEncoder().encode(records) else { return }
         try? KeychainStore(namespace: namespace).save(data)
+    }
+}
+
+/// The section 5.4 key-change gate, kept as one small decision so the
+/// send path, the receive path and the tests all apply exactly the same
+/// rule: while a contact's identity key change is unaccepted, nothing is
+/// sent to that contact and nothing received from them is decrypted or
+/// shown. Only E2EETrustStore.acceptChangedIdentity clears the block.
+enum E2EEKeyChangeGate {
+    static func isBlocked(trustState: E2EETrustState) -> Bool {
+        trustState == .changed
     }
 }
 

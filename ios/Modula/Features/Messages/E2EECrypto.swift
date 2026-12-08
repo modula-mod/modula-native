@@ -61,6 +61,10 @@ enum E2EECryptoError: Error {
     case noSession
     case decryptionFailed
     case tooManySkippedKeys
+    /// The contact's identity key changed and the user has not yet
+    /// explicitly accepted the new key (design section 5.4). Sending is
+    /// blocked while this is thrown; it is never cleared implicitly.
+    case identityKeyChanged
 }
 
 /// Double Ratchet session state (section 5.6). Codable so the session store
@@ -196,16 +200,10 @@ struct E2EESession: Codable, Sendable {
             return try Self.open(message, messageKey: messageKey)
         }
         if header.ratchetPublic != receivingRatchetPublic {
-            try ratchetStep(newRemotePublic: header.ratchetPublic)
+            try ratchetStep(newRemotePublic: header.ratchetPublic, previousCounter: header.previousCounter)
         }
         guard receivingChainKey != nil else { throw E2EECryptoError.noSession }
-        while receiveCounter < header.counter {
-            guard skippedMessageKeys.count < Self.maxSkippedKeys else { throw E2EECryptoError.tooManySkippedKeys }
-            let (messageKey, nextChain) = Self.chainStep(receivingChainKey!)
-            receivingChainKey = nextChain
-            skippedMessageKeys["\(header.ratchetPublic.base64EncodedString()):\(receiveCounter)"] = messageKey
-            receiveCounter += 1
-        }
+        try storeSkippedMessageKeys(chainPublic: header.ratchetPublic, until: header.counter)
         let (messageKey, nextChain) = Self.chainStep(receivingChainKey!)
         receivingChainKey = nextChain
         receiveCounter += 1
@@ -222,7 +220,28 @@ struct E2EESession: Codable, Sendable {
         }
     }
 
-    private mutating func ratchetStep(newRemotePublic: Data) throws {
+    /// Advance the current receiving chain, retaining the message key of
+    /// every message skipped over so a late arrival can still decrypt it.
+    private mutating func storeSkippedMessageKeys(chainPublic: Data, until targetCounter: Int) throws {
+        while receiveCounter < targetCounter {
+            guard skippedMessageKeys.count < Self.maxSkippedKeys else { throw E2EECryptoError.tooManySkippedKeys }
+            guard let chain = receivingChainKey else { throw E2EECryptoError.noSession }
+            let (messageKey, nextChain) = Self.chainStep(chain)
+            receivingChainKey = nextChain
+            skippedMessageKeys["\(chainPublic.base64EncodedString()):\(receiveCounter)"] = messageKey
+            receiveCounter += 1
+        }
+    }
+
+    private mutating func ratchetStep(newRemotePublic: Data, previousCounter: Int) throws {
+        // Published Double Ratchet step: before the previous receiving
+        // chain is replaced, retain its skipped message keys up to the
+        // sender's previousCounter (the header value for the chain being
+        // replaced), so messages from that chain which arrive out of
+        // order after this step can still be decrypted.
+        if let oldPublic = receivingRatchetPublic, receivingChainKey != nil {
+            try storeSkippedMessageKeys(chainPublic: oldPublic, until: previousCounter)
+        }
         previousSendCounter = sendCounter
         sendCounter = 0
         receiveCounter = 0

@@ -1892,6 +1892,7 @@ struct ConversationView: View {
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
             .chatMessageEffects(conversationID)
             .modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? ""))
+            .modifier(E2EEKeyChangeBannerModifier(remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? "", remoteName: app.messaging.conversation(id: conversationID)?.participants.first?.displayName ?? "This contact"))
             .environment(\.chatThemeAccent, app.messaging.bubbleAccent(for: conversationID))
             .background {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
