@@ -42,57 +42,68 @@ struct TOTPSetupSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            SettingsScrollCanvas {
                 if done {
-                    Section {
-                        Label("Two-factor authentication is on", systemImage: "checkmark.shield.fill")
-                            .foregroundStyle(.green)
-                    } footer: {
-                        Text("Next time you sign in on a new device, Modula asks for a 6-digit code from your authenticator app. Keep your recovery codes somewhere safe in case you lose this phone.")
-                    }
+                    SettingsGroup(title: "", subtitle: "Next time you sign in on a new device, Modula asks for a 6-digit code from your authenticator app. Keep your recovery codes somewhere safe in case you lose this phone.") {
+    SettingsToggleCard {
+        Label("Two-factor authentication is on", systemImage: "checkmark.shield.fill")
+            .foregroundStyle(.green)
+                    
+    }
+}
                 } else if let enrollment {
-                    Section {
-                        if let qr = qrImage(enrollment) {
-                            Image(uiImage: qr)
-                                .interpolation(.none).resizable().scaledToFit()
-                                .frame(maxWidth: 220).frame(maxWidth: .infinity)
-                                .accessibilityLabel("QR code for your authenticator app")
-                        }
-                        if let uri = enrollment["provisioningUri"]?.string, let url = URL(string: uri) {
-                            Button("Open in authenticator app") { openURL(url) }
-                        }
-                        if let preview = enrollment["secretPreview"]?.string {
-                            LabeledContent("Setup key starts with", value: preview).font(.footnote)
-                        }
-                    } header: { Text("1 · Add Modula to your authenticator") } footer: {
-                        Text("Scan the code with an app like Passwords, Google Authenticator or 1Password, or tap Open on this iPhone.")
-                    }
-                    Section {
-                        TextField("6-digit code", text: $code)
-                            .keyboardType(.numberPad).textContentType(.oneTimeCode)
-                            .font(.title3.monospacedDigit()).focused($codeFocused)
-                            .onChange(of: code) { _, v in code = String(v.filter(\.isNumber).prefix(8)) }
-                    } header: { Text("2 · Enter the code it shows") } footer: {
-                        Text(error ?? "Codes change every 30 seconds.").foregroundStyle(error == nil ? Color.secondary : Color.red)
-                    }
-                    Section {
-                        Button { Task { await verify() } } label: {
-                            Text(busy ? "Checking…" : "3 · Turn on two-factor").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.plain).modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-                        .disabled(busy || code.count < 6)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    }
+                    SettingsGroup(title: "1 · Add Modula to your authenticator", subtitle: "Scan the code with an app like Passwords, Google Authenticator or 1Password, or tap Open on this iPhone.") {
+    SettingsToggleCard {
+        if let qr = qrImage(enrollment) {
+            Image(uiImage: qr)
+                .interpolation(.none).resizable().scaledToFit()
+                .frame(maxWidth: 220).frame(maxWidth: .infinity)
+                .accessibilityLabel("QR code for your authenticator app")
+        }
+        if let uri = enrollment["provisioningUri"]?.string, let url = URL(string: uri) {
+            Button("Open in authenticator app") { openURL(url) }
+        }
+        if let preview = enrollment["secretPreview"]?.string {
+            LabeledContent("Setup key starts with", value: preview).font(.footnote)
+        }
+                    
+    }
+}
+                    SettingsGroup(title: "2 · Enter the code it shows") {
+    SettingsToggleCard {
+        TextField("6-digit code", text: $code)
+            .keyboardType(.numberPad).textContentType(.oneTimeCode)
+            .font(.title3.monospacedDigit()).focused($codeFocused)
+            .onChange(of: code) { _, v in code = String(v.filter(\.isNumber).prefix(8)) }
+                    
+    }
+}
+Text(error ?? "Codes change every 30 seconds.").foregroundStyle(error == nil ? Color.secondary : Color.red)
+                    SettingsGroup(title: "") {
+    SettingsToggleCard {
+        Button { Task { await verify() } } label: {
+            Text(busy ? "Checking…" : "3 · Turn on two-factor").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.plain).modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+        .disabled(busy || code.count < 6)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    
+    }
+}
                 } else {
-                    Section {
-                        Text("Two-factor authentication adds a 6-digit code from an authenticator app when you sign in somewhere new, so a stolen password alone isn't enough.")
-                        Button { Task { await enroll() } } label: {
-                            Text(busy ? "Preparing…" : "Set up authenticator app").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.plain).modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-                        .disabled(busy)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    } footer: { if let error { Text(error).foregroundStyle(.red) } }
+                    SettingsGroup(title: "") {
+    SettingsToggleCard {
+        Text("Two-factor authentication adds a 6-digit code from an authenticator app when you sign in somewhere new, so a stolen password alone isn't enough.")
+        Button { Task { await enroll() } } label: {
+            Text(busy ? "Preparing…" : "Set up authenticator app").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.plain).modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+        .disabled(busy)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    
+    }
+}
+if let error { Text(error).foregroundStyle(.red) }
                 }
             }
             .navigationTitle("Two-Factor Authentication")

@@ -231,6 +231,32 @@ final class VaultModulePackageTests: XCTestCase {
     }
 
     @MainActor
+    func testVerifiedResourceDataResolvesFromInstalledPackage() throws {
+        let archive = try bytes(v1Archive)
+        let package = try ModuleContentPackage(archive: archive, expectedSha256: WebGamePackage.digest(archive))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vault-resource-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        try controller.stageVerified(
+            accountID: "account", moduleId: moduleID, version: "1.0.0", releaseId: "resource-release",
+            frontend: package.frontend, frontendSha256: WebGamePackage.digest(package.frontend),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest(version: "1.0.0"), descriptor: nil,
+            moduleArchive: archive, modulePackageSha256: package.sha256
+        )
+        let active = try controller.activate(accountID: "account", moduleId: moduleID)
+        let fixturePath = try XCTUnwrap(package.files.keys.first { $0.hasSuffix(".txt") })
+        let fixtureBytes = try XCTUnwrap(package.files[fixturePath])
+        let resource = ProductUIResource(id: "fixture", path: fixturePath, sha256: WebGamePackage.digest(fixtureBytes), alt: nil)
+        XCTAssertEqual(try controller.store.verifiedResourceData(for: active, resource: resource), fixtureBytes)
+        // A declared digest that does not match the package bytes fails closed.
+        let tampered = ProductUIResource(id: "fixture", path: fixturePath, sha256: String(repeating: "0", count: 64), alt: nil)
+        XCTAssertThrowsError(try controller.store.verifiedResourceData(for: active, resource: tampered))
+        // Path traversal out of the package is refused.
+        let escaping = ProductUIResource(id: "fixture", path: "../release.json", sha256: WebGamePackage.digest(fixtureBytes), alt: nil)
+        XCTAssertThrowsError(try controller.store.verifiedResourceData(for: active, resource: escaping))
+    }
+
+    @MainActor
     func testContentOnlyModuleRejectsTamperAndFrontendSubstitution() throws {
         let archive = try bytes(v1Archive)
         var tampered = archive

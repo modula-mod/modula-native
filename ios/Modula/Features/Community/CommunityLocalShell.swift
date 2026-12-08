@@ -504,8 +504,7 @@ struct CommunityLocalSettingsView: View {
     private var accent: Color { app.appearance.liveAccent }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+        SettingsScrollCanvas {
                 Text(CommunityLocalCopy.settingsFootnote)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -568,15 +567,11 @@ struct CommunityLocalSettingsView: View {
                 .foregroundStyle(.white)
                 .modulaPrimaryCTA()
                 .accessibilityIdentifier("community.settings.save")
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, ModulaSpacing.sm)
         }
-        .modulaSoftScrollEdge()
     }
 
     private var identity: some View {
-        CommunityLocalPanel {
+        SettingsGlassCard {
             HStack(spacing: ModulaSpacing.sm) {
                 CommunityLocalMark()
                 VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
@@ -591,9 +586,8 @@ struct CommunityLocalSettingsView: View {
     }
 
     private func section<Content: View>(_ title: String, footnote: String, @ViewBuilder content: @escaping () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            ModulaSectionHeader(title: title, subtitle: footnote)
-            CommunityLocalPanel { content() }
+        SettingsGroup(title: title, subtitle: footnote) {
+            SettingsToggleCard { content() }
         }
     }
 

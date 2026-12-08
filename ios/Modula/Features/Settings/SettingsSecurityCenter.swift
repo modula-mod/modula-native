@@ -39,149 +39,141 @@ struct SettingsSecurityCenter: View {
 
     var body: some View {
         let lock = app.appLock.settings
-        Form {
-            Section {
-                statusRow("Passkeys", value: passkeys.map { $0.isEmpty ? "None" : "\($0.count)" } ?? "…",
-                          symbol: "person.badge.key.fill", good: (passkeys?.isEmpty == false))
-                statusRow("Recovery codes", value: recoverySummary, symbol: "key.horizontal.fill", good: recoveryRemaining.map { $0 > 0 } ?? false)
-                statusRow("App Lock", value: lock.enabled ? "On" : "Off", symbol: "lock.fill", good: lock.enabled)
-            } header: {
-                Text("Overview")
-            } footer: {
-                Text("A green check means that protection is on. Each section below explains what it does and how to change it.")
+        SettingsScrollCanvas {
+            SettingsHeroBanner(title: "Security Center", subtitle: "Sign-in methods, recovery, devices and this iPhone's lock.", symbol: "lock.shield.fill")
+            SettingsGroup(title: "Overview", subtitle: "A green check means that protection is on. Each section below explains what it does and how to change it.") {
+                SettingsToggleCard {
+                    statusRow("Passkeys", value: passkeys.map { $0.isEmpty ? "None" : "\($0.count)" } ?? "…",
+                              symbol: "person.badge.key.fill", good: (passkeys?.isEmpty == false))
+                    statusRow("Recovery codes", value: recoverySummary, symbol: "key.horizontal.fill", good: recoveryRemaining.map { $0 > 0 } ?? false)
+                    statusRow("App Lock", value: lock.enabled ? "On" : "Off", symbol: "lock.fill", good: lock.enabled)
+            
+                }
             }
-
-            Section {
-                if let passkeys {
-                    if passkeys.isEmpty {
-                        Text("No passkeys on this account yet.").foregroundStyle(.secondary)
+            SettingsGroup(title: "Passkeys", subtitle: "Passkeys let you sign in with Face ID instead of a password. Removing one signs that passkey out everywhere. ") {
+                SettingsToggleCard {
+                    if let passkeys {
+                        if passkeys.isEmpty {
+                            Text("No passkeys on this account yet.").foregroundStyle(.secondary)
+                        }
+                        ForEach(passkeys.filter { $0.revokedAt == nil }) { key in
+                            HStack {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                    Text(key.label ?? "Passkey").font(.body)
+                                    Text("Added \(Self.day(key.createdAt))" + (key.lastUsedAt.map { " · last used \(Self.day($0))" } ?? ""))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(role: .destructive) { pendingPasskeyDelete = key } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(busy != nil)
+                                .accessibilityLabel("Remove \(key.label ?? "passkey")")
+                            }
+                        }
+                    } else if let passkeyError {
+                        Text(passkeyError).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView()
                     }
-                    ForEach(passkeys.filter { $0.revokedAt == nil }) { key in
-                        HStack {
-                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                Text(key.label ?? "Passkey").font(.body)
-                                Text("Added \(Self.day(key.createdAt))" + (key.lastUsedAt.map { " · last used \(Self.day($0))" } ?? ""))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button(role: .destructive) { pendingPasskeyDelete = key } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(busy != nil)
-                            .accessibilityLabel("Remove \(key.label ?? "passkey")")
+            
+                }
+            }
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    Button { Task { await addPasskey() } } label: {
+                        Label(busy == "addPasskey" ? "Adding passkey…" : "Add a passkey", systemImage: "plus.circle.fill")
+                    }
+                    .disabled(busy != nil)
+            
+                }
+            }
+            Text(passkeyAddError ?? "Creates a passkey saved in your iCloud Keychain. You'll confirm your password first, then Face ID.")
+                                .foregroundStyle(passkeyAddError == nil ? Color.secondary : Color.red)
+            SettingsGroup(title: "Two-factor authentication") {
+                SettingsToggleCard {
+                    Button { showTOTPSetup = true } label: {
+                        Label("Set up authenticator app", systemImage: "lock.rotation")
+                    }
+                    .disabled(busy != nil)
+                    Button(role: .destructive) { confirmDisableTOTP = true } label: {
+                        Label(busy == "totp" ? "Turning off…" : "Turn off authenticator app", systemImage: "lock.open")
+                    }
+                    .disabled(busy != nil)
+            
+                }
+            }
+            Text(totpMessage ?? "Adds a 6-digit code from an authenticator app when you sign in somewhere new, so a stolen password alone can't get in.")
+            SettingsGroup(title: "Sign in with Apple") {
+                SettingsToggleCard {
+                    if appleConfigured == false {
+                        Label("Not available yet", systemImage: "apple.logo").foregroundStyle(.secondary)
+                    } else {
+                        Button { Task { await linkApple() } } label: {
+                            Label(busy == "apple" ? "Linking…" : "Link Sign in with Apple", systemImage: "apple.logo")
+                        }
+                        .disabled(busy != nil || appleConfigured == nil)
+                    }
+            
+                }
+            }
+            Text(appleMessage ?? (appleConfigured == false
+                                 ? "Modula's server hasn't turned on Sign in with Apple yet. When it does, you can link your Apple ID here."
+                                 : "Link your Apple ID so you can sign in with one tap. Your password keeps working."))
+            SettingsGroup(title: "Recovery codes") {
+                SettingsToggleCard {
+                    LabeledContent("Status", value: recoverySummary)
+                    if !regenerated.isEmpty {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                            ForEach(regenerated, id: \.self) { Text($0).font(.body.monospaced()) }
+                        }
+                        .textSelection(.enabled)
+                        Button("Copy codes") {
+                            UIPasteboard.general.string = regenerated.joined(separator: "\n")
+                            HapticEngine.shared.play(.confirmation)
                         }
                     }
-                } else if let passkeyError {
-                    Text(passkeyError).foregroundStyle(.secondary)
-                } else {
-                    ProgressView()
-                }
-            } header: {
-                Text("Passkeys")
-            } footer: {
-                Text("Passkeys let you sign in with Face ID instead of a password. Removing one signs that passkey out everywhere. ")
-            }
-
-            Section {
-                Button { Task { await addPasskey() } } label: {
-                    Label(busy == "addPasskey" ? "Adding passkey…" : "Add a passkey", systemImage: "plus.circle.fill")
-                }
-                .disabled(busy != nil)
-            } footer: {
-                Text(passkeyAddError ?? "Creates a passkey saved in your iCloud Keychain. You'll confirm your password first, then Face ID.")
-                    .foregroundStyle(passkeyAddError == nil ? Color.secondary : Color.red)
-            }
-
-            Section {
-                Button { showTOTPSetup = true } label: {
-                    Label("Set up authenticator app", systemImage: "lock.rotation")
-                }
-                .disabled(busy != nil)
-                Button(role: .destructive) { confirmDisableTOTP = true } label: {
-                    Label(busy == "totp" ? "Turning off…" : "Turn off authenticator app", systemImage: "lock.open")
-                }
-                .disabled(busy != nil)
-            } header: {
-                Text("Two-factor authentication")
-            } footer: {
-                Text(totpMessage ?? "Adds a 6-digit code from an authenticator app when you sign in somewhere new, so a stolen password alone can't get in.")
-            }
-
-            Section {
-                if appleConfigured == false {
-                    Label("Not available yet", systemImage: "apple.logo").foregroundStyle(.secondary)
-                } else {
-                    Button { Task { await linkApple() } } label: {
-                        Label(busy == "apple" ? "Linking…" : "Link Sign in with Apple", systemImage: "apple.logo")
+                    Button {
+                        Task { await regenerateRecovery() }
+                    } label: {
+                        Text(busy == "recovery" ? "Generating…" : "Generate new recovery codes")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
                     }
-                    .disabled(busy != nil || appleConfigured == nil)
+                    .buttonStyle(.plain)
+                    .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                    .disabled(busy != nil)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+            
                 }
-            } header: {
-                Text("Sign in with Apple")
-            } footer: {
-                Text(appleMessage ?? (appleConfigured == false
-                     ? "Modula's server hasn't turned on Sign in with Apple yet. When it does, you can link your Apple ID here."
-                     : "Link your Apple ID so you can sign in with one tap. Your password keeps working."))
             }
-
-            Section {
-                LabeledContent("Status", value: recoverySummary)
-                if !regenerated.isEmpty {
-                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                        ForEach(regenerated, id: \.self) { Text($0).font(.body.monospaced()) }
+            Text(recoveryError ?? "Recovery codes get you back in if you lose your device. New codes replace the old ones; store them somewhere safe. Codes are shown once.")
+            SettingsGroup(title: "Where you're signed in", subtitle: "See each device, when it was last active, and sign it out. Signing out all other devices keeps you signed in here.") {
+                SettingsToggleCard {
+                    Button { app.navigation.open(.settings(.account(.sessions))) } label: {
+                        Label("Devices and sessions", systemImage: "laptopcomputer.and.iphone")
                     }
-                    .textSelection(.enabled)
-                    Button("Copy codes") {
-                        UIPasteboard.general.string = regenerated.joined(separator: "\n")
-                        HapticEngine.shared.play(.confirmation)
+                    Button(role: .destructive) { confirmSignOutOthers = true } label: {
+                        Label(busy == "sessions" ? "Signing out…" : "Sign out of all other devices", systemImage: "rectangle.portrait.and.arrow.right")
                     }
+                    .disabled(busy != nil)
+            
                 }
-                Button {
-                    Task { await regenerateRecovery() }
-                } label: {
-                    Text(busy == "recovery" ? "Generating…" : "Generate new recovery codes")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                }
-                .buttonStyle(.plain)
-                .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-                .disabled(busy != nil)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-            } header: {
-                Text("Recovery codes")
-            } footer: {
-                Text(recoveryError ?? "Recovery codes get you back in if you lose your device. New codes replace the old ones; store them somewhere safe. Codes are shown once.")
             }
-
-            Section {
-                Button { app.navigation.open(.settings(.account(.sessions))) } label: {
-                    Label("Devices and sessions", systemImage: "laptopcomputer.and.iphone")
+            SettingsGroup(title: "This iPhone", subtitle: "App Lock protects Modula on this device only. Login alerts for new sign-ins aren't available yet.") {
+                SettingsToggleCard {
+                    Button { app.navigation.open(.settings(.privacy(.appLock))) } label: {
+                        LabeledContent { Text(lock.enabled ? "On" : "Off") } label: { Label("App Lock", systemImage: "lock.fill") }
+                    }
+                    Button { app.navigation.open(.settings(.privacy(.biometrics))) } label: {
+                        LabeledContent { Text(lock.biometricsEnabled ? "On" : "Off") } label: { Label("Face ID / Touch ID", systemImage: "faceid") }
+                    }
+                    Button { app.navigation.open(.settings(.account(.password))) } label: {
+                        Label("Change password", systemImage: "key.fill")
+                    }
+            
                 }
-                Button(role: .destructive) { confirmSignOutOthers = true } label: {
-                    Label(busy == "sessions" ? "Signing out…" : "Sign out of all other devices", systemImage: "rectangle.portrait.and.arrow.right")
-                }
-                .disabled(busy != nil)
-            } header: {
-                Text("Where you're signed in")
-            } footer: {
-                Text("See each device, when it was last active, and sign it out. Signing out all other devices keeps you signed in here.")
-            }
-
-            Section {
-                Button { app.navigation.open(.settings(.privacy(.appLock))) } label: {
-                    LabeledContent { Text(lock.enabled ? "On" : "Off") } label: { Label("App Lock", systemImage: "lock.fill") }
-                }
-                Button { app.navigation.open(.settings(.privacy(.biometrics))) } label: {
-                    LabeledContent { Text(lock.biometricsEnabled ? "On" : "Off") } label: { Label("Face ID / Touch ID", systemImage: "faceid") }
-                }
-                Button { app.navigation.open(.settings(.account(.password))) } label: {
-                    Label("Change password", systemImage: "key.fill")
-                }
-            } header: {
-                Text("This iPhone")
-            } footer: {
-                Text("App Lock protects Modula on this device only. Login alerts for new sign-ins aren't available yet.")
             }
         }
         .navigationTitle("Security")

@@ -365,6 +365,20 @@ final class PostComposerSchedulingTests: XCTestCase {
         XCTAssertTrue(store.items.contains(where: { $0.id == "sched-1" }))
     }
 
+    // MARK: - Account change
+
+    @MainActor
+    func testResetForAccountChangeClearsScheduledPosts() {
+        let store = ScheduledPostsStore(repository: ConflictScheduledPostRepository())
+        store.noteScheduled(fixtureScheduledPost())
+        XCTAssertFalse(store.items.isEmpty)
+        store.resetForAccountChange()
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertNil(store.loadError)
+        XCTAssertNil(store.nextCursor)
+        XCTAssertFalse(store.isLoading)
+    }
+
     // MARK: - Draft sync body
 
     func testDraftSyncBodyHasNoScheduledAt() {

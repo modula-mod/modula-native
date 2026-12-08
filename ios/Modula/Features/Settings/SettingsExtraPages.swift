@@ -120,16 +120,17 @@ struct CreatorSettingsHost: View {
             .navigationTitle("Creator")
             .navigationBarTitleDisplayMode(.inline)
         case .studio:
-            Form {
-                Section {
-                    Picker("Default audience", selection: $audience) {
-                        Text("Everyone").tag("public")
-                        Text("Followers").tag("followers")
-                        Text("Only me").tag("private")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "New posts start with this audience. You can still change it in the composer.") {
+                    SettingsToggleCard {
+                        Picker("Default audience", selection: $audience) {
+                            Text("Everyone").tag("public")
+                            Text("Followers").tag("followers")
+                            Text("Only me").tag("private")
+                        }
+                        Toggle("Show insights tip after publish", isOn: $insightsHint)
+                
                     }
-                    Toggle("Show insights tip after publish", isOn: $insightsHint)
-                } footer: {
-                    Text("New posts start with this audience. You can still change it in the composer.")
                 }
             }
             .modulaSoftScrollEdge()
