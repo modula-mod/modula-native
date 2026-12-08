@@ -135,11 +135,24 @@ final class MolibooGenesisTests: XCTestCase {
         XCTAssertEqual(certificate.verificationState, .pending)
     }
 
-    /// The public verification payload nests the certificate and carries
-    /// `verification.signatureStatus`; "unsigned-awaiting-signature" is
-    /// the honest pre-ceremony state and must decode as pending.
-    func testDecodesPublicVerificationPayload() throws {
-        let json: JSONValue = .object([
+    /// The exact public verification payload shape
+    /// (`GET /v1/moliboos/certificates/:id` →
+    /// `CertificateVerification` in the server service): the certificate
+    /// DTO (`certificateDto`, with `signatureState`) nested beside the
+    /// `verification` object (`recordValid`, `signatureStatus`,
+    /// `signatureValid`, `verified`). Decoding MUST go through
+    /// `MolibooGenesisCertificate(publicVerificationJSON:)` on the whole
+    /// payload — the same entry point `MolibooGenesisAPI.certificate(id:)`
+    /// uses — so the verification object is merged in, never dropped.
+    private func publicVerificationJSON(
+        signatureState: String,
+        signatureKeyId: JSONValue,
+        recordValid: Bool,
+        signatureStatus: String,
+        signatureValid: JSONValue,
+        verified: Bool
+    ) -> JSONValue {
+        .object([
             "certificate": .object([
                 "registryId": .string("MLB-CERT-018e0000-0000-7000-8000-000000000003"),
                 "instanceRegistryId": .string("MLB-GEN-018e0000-0000-7000-8000-000000000002"),
@@ -150,19 +163,72 @@ final class MolibooGenesisTests: XCTestCase {
                 "bond": .string("Original"),
                 "transferStatus": .string("non-transferable"),
                 "hash": .string("abc123"),
-                "signatureState": .string("unsigned"),
-                "signatureKeyId": .null,
+                "signatureState": .string(signatureState),
+                "signatureKeyId": signatureKeyId,
                 "issuedAt": .string("2026-12-08T10:00:00.000Z"),
             ]),
             "verification": .object([
-                "recordValid": .bool(true),
-                "signatureStatus": .string("unsigned-awaiting-signature"),
-                "signatureValid": .null,
-                "verified": .bool(false),
+                "recordValid": .bool(recordValid),
+                "signatureStatus": .string(signatureStatus),
+                "signatureValid": signatureValid,
+                "verified": .bool(verified),
             ]),
         ])
-        let certificate = try XCTUnwrap(MolibooGenesisCertificate(json: json["certificate"] ?? .null))
+    }
+
+    /// "unsigned-awaiting-signature" is the honest pre-ceremony state
+    /// and must decode as pending.
+    func testDecodesPublicVerificationPayload() throws {
+        let json = publicVerificationJSON(
+            signatureState: "unsigned",
+            signatureKeyId: .null,
+            recordValid: true,
+            signatureStatus: "unsigned-awaiting-signature",
+            signatureValid: .null,
+            verified: false
+        )
+        let certificate = try XCTUnwrap(MolibooGenesisCertificate(publicVerificationJSON: json))
+        XCTAssertEqual(certificate.id, "MLB-CERT-018e0000-0000-7000-8000-000000000003")
+        XCTAssertEqual(certificate.registryID, "MLB-GEN-018e0000-0000-7000-8000-000000000002")
         XCTAssertEqual(certificate.verificationState, .pending)
+        XCTAssertFalse(certificate.verificationState.isSigned)
+    }
+
+    /// The Blocker-1 case: the certificate DTO says `signatureState`
+    /// "signed", but the Registry's verification says the signature is
+    /// "invalid" (stored signature fails, or its key is not ACTIVE).
+    /// The verification object wins — this must NEVER decode as signed,
+    /// or the card would print "Signed · Verified by the Moliboo
+    /// Registry" for a failed verification.
+    func testPublicVerificationInvalidOverridesSignedCertificateState() throws {
+        let json = publicVerificationJSON(
+            signatureState: "signed",
+            signatureKeyId: .string("test-key-01"),
+            recordValid: true,
+            signatureStatus: "invalid",
+            signatureValid: .bool(false),
+            verified: false
+        )
+        let certificate = try XCTUnwrap(MolibooGenesisCertificate(publicVerificationJSON: json))
+        XCTAssertEqual(certificate.verificationState, .invalid)
+        XCTAssertFalse(certificate.verificationState.isSigned)
+    }
+
+    /// Signed AND verified: DTO `signatureState` "signed" and the
+    /// verification object confirming `signatureStatus` "signed" with
+    /// `verified` true — only this combination decodes as signed.
+    func testPublicVerificationSignedAndVerifiedDecodesAsSigned() throws {
+        let json = publicVerificationJSON(
+            signatureState: "signed",
+            signatureKeyId: .string("test-key-01"),
+            recordValid: true,
+            signatureStatus: "signed",
+            signatureValid: .bool(true),
+            verified: true
+        )
+        let certificate = try XCTUnwrap(MolibooGenesisCertificate(publicVerificationJSON: json))
+        XCTAssertEqual(certificate.verificationState, .signed)
+        XCTAssertTrue(certificate.verificationState.isSigned)
     }
 
     func testSignedStateDecodesAsSignedOnlyFromServerValue() throws {

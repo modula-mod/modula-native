@@ -217,7 +217,24 @@ struct MolibooGenesisRevealView: View {
             Text("One identity. One origin. One bond.")
                 .foregroundStyle(.secondary)
             if let genesis = store.genesis {
-                MolibooGenesisCertificateView(genesis: genesis, certificate: store.originCertificate)
+                if let certificate = store.originCertificate {
+                    MolibooGenesisCertificateView(genesis: genesis, certificate: certificate)
+                } else {
+                    // No certificate was loaded (none issued yet, or the
+                    // load failed and the store swallowed it): show the
+                    // pending state, never a certificate card — the card
+                    // would fill origin / bond / transfer from literal
+                    // fallbacks, i.e. fabricate a certificate the
+                    // Registry has not issued. Same rule as the Studio
+                    // panel. The retry re-runs the certificate load.
+                    MolibooGenesisCertificatePendingView()
+                    Button("Try loading the certificate again") {
+                        Task { await store.loadCertificates() }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("genesis.certificate.retry")
+                }
             }
             AuthPrimaryButton(title: "Start with my Moliboo", busy: false, enabled: true) {
                 MolibooGenesisCompletionStore().markComplete(accountID: accountID)

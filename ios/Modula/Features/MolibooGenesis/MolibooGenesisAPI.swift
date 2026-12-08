@@ -99,10 +99,14 @@ struct MolibooGenesisAPI: Sendable {
     func certificate(id: String) async throws -> MolibooGenesisCertificate? {
         do {
             let value = try await client.publicJSON("GET", path: Path.certificate(id))
-            if let inner = value["certificate"], inner != .null {
-                return MolibooGenesisCertificate(json: inner)
-            }
-            return MolibooGenesisCertificate(json: value)
+            // Decode the WHOLE payload, never the certificate sub-object
+            // alone: the sibling `verification` object carries the
+            // Registry's verdict (`signatureStatus`), which can be
+            // "invalid" while the certificate DTO still says
+            // `signatureState` "signed". Dropping it would show a failed
+            // verification as signed. See
+            // `MolibooGenesisCertificate(publicVerificationJSON:)`.
+            return MolibooGenesisCertificate(publicVerificationJSON: value)
         } catch APIError.rejected(404, _) {
             return nil
         }

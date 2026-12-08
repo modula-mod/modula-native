@@ -347,6 +347,37 @@ extension MolibooGenesisCertificate {
         self.signatureKeyID = json["signatureKeyId"]?.string ?? json["signatureKeyID"]?.string
             ?? json["signature"]?["keyId"]?.string ?? json["signature"]?["keyID"]?.string
     }
+
+    /// Decodes the PUBLIC verification payload (`GET
+    /// /v1/moliboos/certificates/:id`) as ONE value: `{ certificate,
+    /// verification }`. The sibling `verification` object is merged into
+    /// the certificate object before decoding, because it — not the
+    /// certificate DTO's own `signatureState` — carries the Registry's
+    /// verification verdict: the server returns `signatureStatus`
+    /// "invalid" when a stored signature fails or its key is not ACTIVE,
+    /// while the DTO in the same payload still says `signatureState`
+    /// "signed". Decoding the certificate alone would surface such a
+    /// certificate as signed/verified — a false claim. The decoder above
+    /// already prefers `verification.signatureStatus` over
+    /// `signatureState`, so the merge is all that is needed. A payload
+    /// with no `certificate` object falls back to decoding the value
+    /// itself (the tolerant legacy path).
+    init?(publicVerificationJSON json: JSONValue) {
+        guard let certificate = json["certificate"], certificate != .null else {
+            guard let decoded = MolibooGenesisCertificate(json: json) else { return nil }
+            self = decoded
+            return
+        }
+        guard case .object(var fields) = certificate,
+              let verification = json["verification"], verification != .null else {
+            guard let decoded = MolibooGenesisCertificate(json: certificate) else { return nil }
+            self = decoded
+            return
+        }
+        fields["verification"] = verification
+        guard let decoded = MolibooGenesisCertificate(json: .object(fields)) else { return nil }
+        self = decoded
+    }
 }
 
 /// ISO-8601 parsing with a fractional-seconds fallback. Kept local to this
