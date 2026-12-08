@@ -85,9 +85,9 @@ final class AppGateTests: XCTestCase {
 
 final class OnboardingTests: XCTestCase {
     func testFiveStepsAndSkipSemantics() {
-        XCTAssertEqual(OnboardingStep.count, 6)
-        XCTAssertEqual(OnboardingStep.intro.progressLabel, "1 / 6")
-        XCTAssertEqual(OnboardingStep.intro.accessibilityProgress, "Step 1 of 6")
+        XCTAssertEqual(OnboardingStep.count, 5)
+        XCTAssertEqual(OnboardingStep.intro.progressLabel, "1 / 5")
+        XCTAssertEqual(OnboardingStep.intro.accessibilityProgress, "Step 1 of 5")
         XCTAssertEqual(OnboardingStep.finale.next, nil)
         XCTAssertEqual(OnboardingStep.intro.next, .you)
     }

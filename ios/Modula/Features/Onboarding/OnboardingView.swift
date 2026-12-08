@@ -162,28 +162,8 @@ struct OnboardingView: View {
                         answers.name = value.trimmingCharacters(in: .whitespacesAndNewlines)
                         answers.save()
                     }
-                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    Text("Your age").modulaType(.headline, shrinks: true)
-                    OnboardingChipFlow(spacing: ModulaSpacing.xs) {
-                        ForEach(OnboardingAnswers.ageRanges, id: \.self) { range in
-                            ModulaChip(title: range, selected: answers.ageRange == range, size: .large) {
-                                answers.ageRange = answers.ageRange == range ? nil : range
-                                answers.save()
-                            }
-                        }
-                    }
-                }
             }
             .onAppear { if name.isEmpty { nameFocused = true } }
-        case .source:
-            OnboardingChipFlow(spacing: ModulaSpacing.xs) {
-                ForEach(OnboardingAnswers.sources, id: \.title) { source in
-                    ModulaChip(title: source.title, selected: answers.source == source.title, symbol: source.symbol, size: .large) {
-                        answers.source = answers.source == source.title ? nil : source.title
-                        answers.save()
-                    }
-                }
-            }
         case .moliboo:
             OnboardingMolibooPicker()
         case .notifications:
