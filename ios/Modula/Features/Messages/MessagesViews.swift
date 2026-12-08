@@ -248,6 +248,22 @@ struct ConversationListView: View {
                             }
                             .accessibilityLabel(circleOpen ? "Hide your circle" : "Show your circle")
                             .accessibilityIdentifier("messages.circle.toggle")
+                        } else {
+                            // No circle yet: the people slot still carries a
+                            // people action (Contacts), so the shared pill
+                            // keeps its shape instead of losing the button.
+                            Button {
+                                HapticEngine.shared.play(.navigation)
+                                if let hub {
+                                    hub.show(.contacts, in: .chat)
+                                } else {
+                                    app.navigation.push(.messages(.calls))
+                                }
+                            } label: {
+                                Image(systemName: "person.2")
+                            }
+                            .accessibilityLabel("Contacts")
+                            .accessibilityIdentifier("messages.contacts.shortcut")
                         }
                         if !selecting { inboxCreateMenu }
                         if selecting {
@@ -4489,12 +4505,24 @@ struct MessageComposer: View {
 
 struct MessageRequestsView: View {
     @Environment(AppEnvironment.self) private var app
+    /// The Communications hub this view lives in (nil outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
+    /// Hub page only: draw the shared header action group (people, +,
+    /// overflow) in the trailing toolbar, like every other hub page.
+    var showsHeaderActions: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
             content
         }
         .modulaSoftScrollEdge()
+        .toolbar {
+            if showsHeaderActions, let hub {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CommunicationHeaderActions(dockState: hub)
+                }
+            }
+        }
         .navigationTitle("Requests")
         .navigationBarTitleDisplayMode(.inline)
         .task {

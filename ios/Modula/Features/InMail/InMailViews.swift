@@ -28,6 +28,12 @@ struct InMailInboxView: View {
     let lockedFilter: InMailListFilter?
     let showsFolderPicker: Bool
     let showsNavigationTitle: Bool
+    /// Hub pages only: draw the shared header action group (people, +,
+    /// overflow) in the trailing toolbar, like every other hub page.
+    /// Standalone folder routes keep the plain bar.
+    let showsHeaderActions: Bool
+    /// The Communications hub this list lives in (nil outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
 
     @State private var activeFilter: InMailListFilter
     @State private var moveRequest: InMailMoveRequest?
@@ -38,16 +44,33 @@ struct InMailInboxView: View {
     init(
         lockedFilter: InMailListFilter? = nil,
         showsFolderPicker: Bool = true,
-        showsNavigationTitle: Bool = true
+        showsNavigationTitle: Bool = true,
+        showsHeaderActions: Bool = false
     ) {
         self.lockedFilter = lockedFilter
         self.showsFolderPicker = showsFolderPicker
         self.showsNavigationTitle = showsNavigationTitle
+        self.showsHeaderActions = showsHeaderActions
         _activeFilter = State(initialValue: lockedFilter ?? InMailListFilter())
     }
 
     var body: some View {
         titledContent
+            .toolbar {
+                if showsHeaderActions, let hub {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        CommunicationHeaderActions(dockState: hub)
+                    }
+                }
+            }
+            // "Search correspondence" (header overflow / create menu) lands
+            // here: go to the inbox and focus its search field.
+            .onChange(of: hub?.focusMailSearch ?? false) { _, focus in
+                if focus {
+                    hub?.focusMailSearch = false
+                    searchFocused = true
+                }
+            }
             .task {
                 await app.inMail.loadFoldersIfNeeded()
                 await app.inMail.applyFilter(activeFilter)

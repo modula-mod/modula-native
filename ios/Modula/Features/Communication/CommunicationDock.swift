@@ -204,7 +204,8 @@ struct CommunicationMailImportantView: View {
         InMailInboxView(
             lockedFilter: InMailListFilter(folder: .system(.inbox), importantOnly: true),
             showsFolderPicker: false,
-            showsNavigationTitle: false
+            showsNavigationTitle: false,
+            showsHeaderActions: true
         )
         .accessibilityIdentifier("communication.mail.important")
     }
@@ -219,7 +220,8 @@ struct CommunicationMailSentView: View {
         InMailInboxView(
             lockedFilter: InMailListFilter(folder: .system(.sent)),
             showsFolderPicker: false,
-            showsNavigationTitle: false
+            showsNavigationTitle: false,
+            showsHeaderActions: true
         )
         .accessibilityIdentifier("communication.mail.sent")
     }
@@ -273,6 +275,11 @@ struct CommunicationMailMoreView: View {
             }
         }
         .modulaSoftScrollEdge()
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                CommunicationHeaderActions(dockState: dockState)
+            }
+        }
         // NOTE: a List exposes itself as a CollectionView under the
         // destination page identifier, so there is no otherElements entry
         // for "communication.mail.more" -- the test keys on the Drafts row
