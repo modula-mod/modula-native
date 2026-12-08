@@ -629,6 +629,20 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertEqual(declared.map(\.value), ["open"])
         XCTAssertEqual(declared.map(\.label), ["Open only"])
 
+        // Declared values the runtime does not honour must never reach the
+        // Picker: they would bind a tag bindingRecords silently ignores,
+        // leaving the list unfiltered. Honoured values survive in order.
+        let mixed = ProductUILayout.filterOptions(.object(["options": .array([
+            .object(["value": .string("archived"), "label": .string("Archived")]),
+            .object(["value": .string("complete"), "label": .string("Complete")]),
+            .string("active"),
+        ])]))
+        XCTAssertEqual(mixed.map(\.value), ["complete"])
+        XCTAssertEqual(mixed.map(\.label), ["Complete"])
+        // When no declared option survives, fall back to the default options.
+        let unsupportedOnly = ProductUILayout.filterOptions(.object(["options": .array([.string("archived")])]))
+        XCTAssertEqual(unsupportedOnly.map(\.value), ["", "open", "done"])
+
         // Images resolve only from real http(s) URLs in the bound data.
         let cover = ProductUIRecord(id: "3", revision: 1, data: ["coverUrl": .string("https://example.com/cover.png")], deleted: false)
         XCTAssertEqual(ProductUILayout.imageURL(node: .object(["type": .string("image")]), record: cover, runtime: runtime)?.absoluteString, "https://example.com/cover.png")

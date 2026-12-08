@@ -1372,14 +1372,20 @@ enum ProductUILayout {
         return Array(Set(types))
     }
 
-    /// Options for a `filter` node: the node's declared `options` when
-    /// present, otherwise the status values `bindingRecords` honours.
+    /// Options for a `filter` node: the node's declared `options`,
+    /// restricted to the values `bindingRecords` honours,
+    /// otherwise the default status values.
     static func filterOptions(_ node: JSONValue) -> [(value: String, label: String)] {
+        // Only values bindingRecords actually honours may reach the Picker:
+        // any other declared value would bind a tag the runtime silently
+        // ignores, leaving the list unfiltered behind a working-looking
+        // control. If no declared option survives, use the defaults below.
+        let honoured: Set<String> = ["", "open", "done", "complete"]
         let declared = (node["options"]?.array ?? []).compactMap { option -> (value: String, label: String)? in
             if let value = option.string { return (value, value) }
             guard let value = option["value"]?.string else { return nil }
             return (value, option["label"]?.string ?? value)
-        }
+        }.filter { honoured.contains($0.value) }
         if !declared.isEmpty { return declared }
         return [("", "All"), ("open", "Open"), ("done", "Done")]
     }
