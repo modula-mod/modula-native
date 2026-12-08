@@ -37,9 +37,11 @@ import Foundation
 // read as zero, and a channel or post that cannot be identified is skipped
 // rather than failing the whole list.
 
-/// Shell gate. Release builds are always off, including when a debug default
-/// was copied onto a device. Debug defaults on so the local shell can be
-/// reviewed — this matches the Community shell flag.
+/// Shell gate. On in Release (flaw-hunt H11, enabled 2026-12-08): the
+/// Greenfield channel routes are live in production (verified 2026-12-08
+/// against api.modula.digital, production commit a230515b: GET /v1/channels
+/// answers 200). Debug defaults on so the local shell can be reviewed — this
+/// matches the Community shell flag.
 enum ChannelFeatureFlags {
     static let storageKey = "dev.channels.shell"
 
@@ -54,7 +56,7 @@ enum ChannelFeatureFlags {
     }
 
     static func isEnabled(defaults: UserDefaults, release: Bool) -> Bool {
-        if release { return false }
+        if release { return true }
         guard defaults.object(forKey: storageKey) != nil else { return true }
         return defaults.bool(forKey: storageKey)
     }
@@ -65,10 +67,10 @@ enum ChannelFeatureFlags {
     }
 }
 
-/// Live Greenfield `/v1/channels` client. Off by default in Debug (key unset
-/// or false). Always off in Release until the server routes ship and the
-/// coordinator flips the default. The list screen says so honestly instead
-/// of showing placeholder channels.
+/// Live Greenfield `/v1/channels` client. On in Release (flaw-hunt H11,
+/// enabled 2026-12-08; the server routes shipped in P4 / PR 360 and are live
+/// in production). Off by default in Debug (key unset or false). The list
+/// screen says so honestly instead of showing placeholder channels.
 enum ChannelAPIFeatureFlags {
     static let storageKey = "dev.channels.api"
 
@@ -83,7 +85,7 @@ enum ChannelAPIFeatureFlags {
     }
 
     static func isEnabled(defaults: UserDefaults, release: Bool) -> Bool {
-        if release { return false }
+        if release { return true }
         return defaults.bool(forKey: storageKey)
     }
 

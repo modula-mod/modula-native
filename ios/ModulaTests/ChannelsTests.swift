@@ -48,34 +48,34 @@ final class ChannelsTests: XCTestCase {
 
     // MARK: - Flags
 
-    func testShellFlagIsOnByDefaultInDebugAndAlwaysOffInRelease() {
+    func testShellFlagIsOnByDefaultInDebugAndOnInRelease() {
         let defaults = suite()
         XCTAssertTrue(ChannelFeatureFlags.isEnabled(defaults: defaults, release: false))
         defaults.set(false, forKey: ChannelFeatureFlags.storageKey)
         XCTAssertFalse(ChannelFeatureFlags.isEnabled(defaults: defaults, release: false))
         defaults.set(true, forKey: ChannelFeatureFlags.storageKey)
         XCTAssertTrue(ChannelFeatureFlags.isEnabled(defaults: defaults, release: false))
-        XCTAssertFalse(ChannelFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(ChannelFeatureFlags.isEnabled(defaults: defaults, release: true))
     }
 
-    func testAPIFlagIsOffByDefaultAndAlwaysOffInRelease() {
+    func testAPIFlagIsOffByDefaultInDebugAndOnInRelease() {
         let defaults = suite()
         XCTAssertFalse(ChannelAPIFeatureFlags.isEnabled(defaults: defaults, release: false))
-        XCTAssertFalse(ChannelAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(ChannelAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
         defaults.set(true, forKey: ChannelAPIFeatureFlags.storageKey)
         XCTAssertTrue(ChannelAPIFeatureFlags.isEnabled(defaults: defaults, release: false))
-        XCTAssertFalse(ChannelAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(ChannelAPIFeatureFlags.isEnabled(defaults: defaults, release: true))
     }
 
-    func testRegistryListsChannelsFlagsOffAndHiddenFromProduction() {
-        XCTAssertFalse(FeatureFlagRegistry.isEnabled("channels.api"))
-        XCTAssertFalse(FeatureFlagRegistry.isEnabled("channels.shell"))
+    func testRegistryListsChannelsFlagsOnAndVisibleInProduction() {
+        XCTAssertTrue(FeatureFlagRegistry.isEnabled("channels.api"))
+        XCTAssertTrue(FeatureFlagRegistry.isEnabled("channels.shell"))
         let api = FeatureFlagRegistry.all.first { $0.id == "channels.api" }
         let shell = FeatureFlagRegistry.all.first { $0.id == "channels.shell" }
-        XCTAssertEqual(api?.enabled, false)
-        XCTAssertEqual(api?.exposedToProduction, false)
-        XCTAssertEqual(shell?.enabled, false)
-        XCTAssertEqual(shell?.exposedToProduction, false)
+        XCTAssertEqual(api?.enabled, true)
+        XCTAssertEqual(api?.exposedToProduction, true)
+        XCTAssertEqual(shell?.enabled, true)
+        XCTAssertEqual(shell?.exposedToProduction, true)
     }
 
     // MARK: - Channel decoding
