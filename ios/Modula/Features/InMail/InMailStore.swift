@@ -97,6 +97,10 @@ final class InMailStore {
         foldersDisabled = false
         foldersError = nil
         folderActionError = nil
+        // The repository's cached first page is the previous account's too:
+        // clear it or a failed first refresh serves it to the new account.
+        let repository = self.repository
+        Task { await repository.clearMemory() }
     }
 
     /// Threads for the inbox list: server-filtered normally; when the folders

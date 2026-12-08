@@ -573,6 +573,8 @@ final class AppEnvironment {
         postActions.resetForAccountChange()
         inMail.resetForAccountChange()
         reels.resetForAccountChange()
+        catalogue.resetForAccountChange()
+        scheduledPosts.resetForAccountChange()
         audioRooms.resetForAccountChange()
         familyCentre.resetForAccountChange()
         governedMissions.resetForAccountChange()
@@ -585,6 +587,7 @@ final class AppEnvironment {
     /// routes bypassed. Includes the decoded-image tiers, which no sign-out path
     /// purged before.
     private func clearAccountScopedCaches() {
+        ModulaViewerPositions.reset()
         ModulaWarmCache.clearAll()
         URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
         ModulaImageDiskCache.clear()

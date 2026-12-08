@@ -71,3 +71,90 @@ final class ProductHubLayoutTests: XCTestCase {
         )
     }
 }
+
+
+@MainActor
+final class ProductHubAccountIsolationTests: XCTestCase {
+    /// Seed account data through the local-development path (the pattern
+    /// ModuleHostEcosystemTests uses), then verify an account change drops
+    /// every account-derived field and re-arms the load flags.
+    func testResetForAccountChangeClearsSeededAccountData() async throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("devmodules-\(UUID().uuidString)", isDirectory: true)
+        let v1 = workspace.appendingPathComponent("digital.modula.basic/0.1.0", isDirectory: true)
+        try FileManager.default.createDirectory(at: v1, withIntermediateDirectories: true)
+        try Self.frontend(title: "Basic 0.1.0").write(to: v1.appendingPathComponent("frontend.manifest.json"))
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("cache-\(UUID().uuidString)", isDirectory: true)
+        let store = ProductHubStore(client: GreenfieldClient(baseURL: nil))
+        store.localDevRoots = [workspace]
+        store.accountID = "acct-a"
+        store.activation = ModuleActivationController(store: ModuleArtifactStore(root: cache))
+        store.mergeLocalDevModules()
+        let installed = await store.install("digital.modula.basic", permissions: ["settings:register"])
+        XCTAssertTrue(installed)
+        XCTAssertFalse(store.products.isEmpty)
+        XCTAssertFalse(store.installations.isEmpty)
+        XCTAssertFalse(store.localDevVersions.isEmpty)
+        XCTAssertFalse(store.reviewedGrants.isEmpty)
+        store.error = "seeded error"
+        store.lifecycleErrors["digital.modula.basic"] = "seeded"
+
+        store.resetForAccountChange()
+
+        XCTAssertTrue(store.products.isEmpty)
+        XCTAssertTrue(store.installations.isEmpty)
+        XCTAssertTrue(store.listings.isEmpty)
+        XCTAssertTrue(store.operations.isEmpty)
+        XCTAssertTrue(store.versionLists.isEmpty)
+        XCTAssertTrue(store.verifiedDescriptors.isEmpty)
+        XCTAssertTrue(store.localDevVersions.isEmpty)
+        XCTAssertTrue(store.reviewedGrants.isEmpty)
+        XCTAssertTrue(store.lifecycleErrors.isEmpty)
+        XCTAssertNil(store.error)
+        XCTAssertFalse(store.loaded)
+        XCTAssertFalse(store.loading)
+    }
+
+    /// A direct switch assigns the new account id first: that assignment alone
+    /// must clear the previous account's data and delete its grants file.
+    func testAssigningNewAccountClearsPreviousAccountData() async throws {
+        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("devmodules-\(UUID().uuidString)", isDirectory: true)
+        let v1 = workspace.appendingPathComponent("digital.modula.basic/0.1.0", isDirectory: true)
+        try FileManager.default.createDirectory(at: v1, withIntermediateDirectories: true)
+        try Self.frontend(title: "Basic 0.1.0").write(to: v1.appendingPathComponent("frontend.manifest.json"))
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("cache-\(UUID().uuidString)", isDirectory: true)
+        let store = ProductHubStore(client: GreenfieldClient(baseURL: nil))
+        store.localDevRoots = [workspace]
+        store.accountID = "acct-a"
+        store.activation = ModuleActivationController(store: ModuleArtifactStore(root: cache))
+        store.mergeLocalDevModules()
+        let installed = await store.install("digital.modula.basic", permissions: ["settings:register"])
+        XCTAssertTrue(installed)
+        XCTAssertFalse(store.installations.isEmpty)
+
+        store.accountID = "acct-b"
+
+        XCTAssertEqual(store.accountID, "acct-b")
+        XCTAssertTrue(store.products.isEmpty)
+        XCTAssertTrue(store.installations.isEmpty)
+        XCTAssertTrue(store.reviewedGrants.isEmpty)
+        XCTAssertFalse(store.loaded)
+    }
+
+    private static func frontend(title: String, productId: String = "digital.modula.basic", version: String = "0.1.0") -> Data {
+        let json = """
+        {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","mpsVersion":"1.0","productId":"\(productId)","releaseVersion":"\(version)","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"\(title)","bindings":[{"id":"items","source":"record.query","recordType":"item"}],"root":{"type":"section","children":[{"type":"text","text":"\(title)"},{"type":"search","text":"Search"},{"type":"recordList","binding":"items","action":"openRecord","children":[{"type":"recordRow","binding":"items","children":[{"type":"text","binding":"items","valuePath":"title"}]}]},{"type":"button","text":"New","action":"createRecord"}]},"states":{"loading":{"type":"loadingState","text":"Loading"},"empty":{"type":"emptyState","text":"Empty"},"error":{"type":"errorState","text":"Error"}}}],"actions":[{"id":"openRecord","family":"route.open","label":"Open","route":"/"},{"id":"createRecord","family":"record.create","label":"Create","recordType":"item"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+        """
+        return Data(json.utf8)
+    }
+}
+
+@MainActor
+final class ModulaViewerPositionsAccountIsolationTests: XCTestCase {
+    func testResetClearsSavedPositions() {
+        let url = URL(string: "https://example.invalid/video.mp4")!
+        ModulaViewerPositions.save(42, duration: 120, for: url)
+        XCTAssertEqual(ModulaViewerPositions.position(for: url), 42)
+        ModulaViewerPositions.reset()
+        XCTAssertNil(ModulaViewerPositions.position(for: url))
+    }
+}

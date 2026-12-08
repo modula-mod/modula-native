@@ -167,6 +167,20 @@ final class ScheduledPostsStore {
         self.repository = repository
     }
 
+    /// Sign-out / account switch: drop the previous account's scheduled posts
+    /// (including their text) so the next account never sees them in Drafts
+    /// while its own first load runs — or indefinitely, when that load fails.
+    /// This store is in-memory only; the server is the source of truth and it
+    /// owns no files or defaults of its own (scheduled posts do not persist
+    /// through DraftStore), so clearing memory is the complete purge here.
+    func resetForAccountChange() {
+        items = []
+        isLoading = false
+        loadError = nil
+        nextCursor = nil
+        filter = .pending
+    }
+
     func load() async {
         guard !isLoading else { return }
         isLoading = true
