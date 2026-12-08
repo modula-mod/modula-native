@@ -31,6 +31,7 @@ final class PushPreferencesModel {
             let value = try await client.authenticatedJSON("GET", path: PushAPI.preferences)
             preferences = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
             confirmed = preferences
+            if let preferences { QuietHoursWindow.mirror(preferences.quietHours) }
             error = nil
         } catch {
             self.error = Self.message(error, fallback: "Couldn’t load push settings.")
@@ -89,6 +90,7 @@ final class PushPreferencesModel {
             guard generationAtStart == generation else { return }
             preferences = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
             confirmed = preferences
+            if let preferences { QuietHoursWindow.mirror(preferences.quietHours) }
             error = nil
         } catch {
             guard generationAtStart == generation else { return }
@@ -317,7 +319,7 @@ struct PushNotificationSettingsView: View {
     private func quietHoursGroup(_ prefs: PushPreferences) -> some View {
         SettingsGroup(
             title: "Quiet Hours",
-            subtitle: "Push that arrives during this window is held and delivered when it ends. Times use \(prefs.quietHours.timezone)."
+            subtitle: "Push that arrives during this window is held and delivered when it ends. Digests and the Activity badge follow the same window — this is the one Quiet Hours setting. Times use \(prefs.quietHours.timezone)."
         ) {
             SettingsToggleCard {
                 Toggle(isOn: Binding(
