@@ -56,7 +56,6 @@ enum SettingsChangedDefaults {
         Entry(key: K.gesturesSwipeReply, title: "Swipe to Reply", symbol: "arrowshape.turn.up.left.fill", route: .gestures(.root), fallback: .bool(true)),
         Entry(key: K.keyboardCapsLock, title: "Auto‑Capitalise", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
         Entry(key: K.keyboardPeriodShortcut, title: "Autocorrect", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
-        Entry(key: K.keyboardSwipe, title: "Swipe Between Tools", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
         Entry(key: K.languageTranslationHints, title: "Translation Hints", symbol: "globe", route: .language(.root), fallback: .bool(true)),
         Entry(key: K.translateShowButton, title: "Show Translate Button", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),
         Entry(key: K.translateAutoDetect, title: "Detect Language", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),

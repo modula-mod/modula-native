@@ -105,10 +105,10 @@ enum PremiumRemote {
         return result
     }
 
-    /// `GET /v1/commerce/billing-adapters`. No declared response fields, so no card or wallet is shown.
-    static func loadBillingAdapters(client: GreenfieldClient) async throws {
-        let _: JSONValue = try await client.authenticatedJSON("GET", path: PremiumAPI.billingAdapters)
-    }
+    // No billing-adapter loader: `GET /v1/commerce/billing-adapters` returns only
+    // adapter registrations (adapter / state / last_verified_at) — never a member's
+    // payment method or billing date — so there is nothing truthful to show from it.
+    // Apple manages the payment method for a Premium subscription.
 
     /// `GET /v1/creator/insights` with no query. Profile visitors are not part of this model.
     /// `GET /v1/me/verification`. Verification is never a premium purchase, and the response schema is not declared.
@@ -176,6 +176,10 @@ struct PremiumMembershipSnapshot: Equatable, Sendable {
     let status: PremiumSubscriptionStatus
     let entitlementSource: String
     let effectiveAt: Date?
+    /// Server `expiresAt` on the membership record: when the current paid
+    /// period ends. The server explicitly reports renewal as unknown
+    /// (`renewal: {known: false}`), so this is never shown as a billing date.
+    let expiresAt: Date?
     let membershipSince: Date?
     let badgeVisible: Bool
     let revision: Int
@@ -194,6 +198,7 @@ struct PremiumMembershipSnapshot: Equatable, Sendable {
         self.status = status
         entitlementSource = source
         effectiveAt = Self.date(json["effectiveAt"]?.string)
+        expiresAt = Self.date(json["expiresAt"]?.string)
         membershipSince = Self.date(json["membershipSince"]?.string)
         self.badgeVisible = badgeVisible
         self.revision = revision
@@ -515,6 +520,7 @@ final class PremiumEntitlementStore {
     private(set) var serverStatus: PremiumSubscriptionStatus = .core
     private(set) var serverSource = "platform_default"
     private(set) var serverSince: Date?
+    private(set) var serverExpiresAt: Date?
     private(set) var serverRevision = 0
     private(set) var debugOverride: PremiumPlan?
     private(set) var debugSince: Date?
@@ -593,6 +599,7 @@ final class PremiumEntitlementStore {
         serverStatus = membership.status
         serverSource = membership.entitlementSource
         serverSince = membership.membershipSince ?? membership.effectiveAt
+        serverExpiresAt = membership.expiresAt
         serverRevision = membership.revision
         badgeVisible = membership.badgeVisible
     }
@@ -602,6 +609,7 @@ final class PremiumEntitlementStore {
         serverStatus = .core
         serverSource = "platform_default"
         serverSince = nil
+        serverExpiresAt = nil
         serverRevision = 0
         badgeVisible = true
     }
