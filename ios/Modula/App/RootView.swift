@@ -558,9 +558,23 @@ struct PresentationView: View {
         case .collectionPicker(let postID): CollectionPicker(postID: postID)
         case .communityNoteComposer(let postID): CommunityNoteComposerView(postID: postID)
         case .draftRestore: DraftRestorePrompt(
-            onContinue: {},
+            onContinue: {
+                // Resume the restorable draft for real: CreationStudioStore.start()
+                // picks up pendingResumeID and loads that draft into the composer.
+                if let latest = app.drafts.latestPostDraft(), latest.hasContent {
+                    app.drafts.pendingResumeID = latest.id
+                    app.navigation.presented = .composer(.post)
+                } else {
+                    app.navigation.presented = nil
+                }
+            },
             onStartNew: {
-                app.drafts.discardPost()
+                // Discard the actual restorable draft (not a fixed default id),
+                // then open a fresh composer.
+                if let latest = app.drafts.latestPostDraft() {
+                    app.drafts.discardPost(id: latest.id)
+                }
+                app.navigation.presented = .composer(.post)
             }
         )
         }
