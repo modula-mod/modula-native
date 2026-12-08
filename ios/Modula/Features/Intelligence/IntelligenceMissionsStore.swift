@@ -75,6 +75,33 @@ final class IntelligenceMissionsStore {
         self.client = client
     }
 
+    /// Sign-out / account switch: drop the previous account's in-memory data so the next
+    /// account never sees it while its own first page loads (stores outlive the session).
+    /// Section states return to `.idle` so the next account's first visit reloads.
+    /// View choices (missions filter, queue tab, history status) are not account data
+    /// and are left alone.
+    func resetForAccountChange() {
+        missions = []
+        missionsNextCursor = nil
+        missionsTotal = nil
+        missionsState = .idle
+        missionsUnavailable = false
+        queueItems = []
+        queueNextCursor = nil
+        queueTotal = nil
+        queueState = .idle
+        queueUnavailable = false
+        detail = nil
+        detailState = .idle
+        ledger = []
+        ledgerNextCursor = nil
+        ledgerTotal = nil
+        ledgerState = .idle
+        evidenceCount = nil
+        actionInFlight = false
+        actionError = nil
+    }
+
     // MARK: - Missions
 
     func refreshMissions() async {

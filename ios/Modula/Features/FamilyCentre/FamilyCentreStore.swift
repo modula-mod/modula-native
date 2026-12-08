@@ -80,6 +80,32 @@ final class FamilyCentreStore {
         }
     }
 
+    /// Sign-out / account switch: drop the previous account's in-memory data so the next
+    /// account never sees it while its own first page loads (stores outlive the session).
+    /// Every section state returns to `.idle`, so `loadIfNeeded()` refreshes for the new
+    /// account instead of serving the previous account's family links, children and
+    /// teen-safety settings.
+    func resetForAccountChange() {
+        serverAvailable = nil
+        capabilitiesState = .idle
+        capabilities = nil
+        ageState = .idle
+        age = nil
+        settingsState = .idle
+        settings = nil
+        linksState = .idle
+        links = nil
+        childrenState = .idle
+        children = nil
+        summaryState = .idle
+        summary = nil
+        selectedTeenActorId = nil
+        actionError = nil
+        savingKey = nil
+        linkInviteError = nil
+        inviteSentHandle = nil
+    }
+
     func refresh() async {
         actionError = nil
         settingsState = settings == nil ? .loading : settingsState

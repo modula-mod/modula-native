@@ -69,6 +69,36 @@ final class InMailStore {
         self.pinnedThreadIDs = Set(UserDefaults.standard.stringArray(forKey: Self.pinnedThreadIDsKey) ?? [])
     }
 
+    /// Sign-out / account switch: drop the previous account's in-memory data so the next
+    /// account never sees it while its own first page loads (stores outlive the session).
+    /// `loadState` / `foldersState` return to `.idle`, which re-arms `loadIfNeeded()` /
+    /// `loadFoldersIfNeeded()` — their guards otherwise refuse to refresh over stale data.
+    /// Pins stay: they are device-local by design (see the pins note above) and hold only
+    /// thread IDs, which match nothing in the next account's inbox.
+    func resetForAccountChange() {
+        threads = []
+        loadState = .idle
+        nextCursor = nil
+        hasMore = false
+        loadingMore = false
+        query = ""
+        draft = InMailDraft()
+        sendState = .sent
+        sendError = nil
+        messages = [:]
+        threadState = [:]
+        replyDrafts = [:]
+        replyingIDs = []
+        actionError = nil
+        filter = InMailListFilter()
+        folders = []
+        systemCounts = [:]
+        foldersState = .idle
+        foldersDisabled = false
+        foldersError = nil
+        folderActionError = nil
+    }
+
     /// Threads for the inbox list: server-filtered normally; when the folders
     /// flag is off the server list is unfiltered, so the current filter is
     /// applied locally from the folder state each thread carries.

@@ -399,4 +399,86 @@ final class FamilyCentreTests: XCTestCase {
         XCTAssertEqual(TeenMessagingMode.parentsOnly.rawValue, "parents-only")
         XCTAssertEqual(TeenMessagingMode.off.rawValue, "off")
     }
+
+    // MARK: - Account change
+
+    /// Account switch: reset drops the previous account's family data and
+    /// returns every section to `.idle`, so `loadIfNeeded()` refreshes for
+    /// the new account instead of serving the previous account's links,
+    /// children and teen-safety settings.
+    func testStoreResetForAccountChangeClearsAndRearms() async throws {
+        let ageValue: JSONValue = .object([
+            "ageGroup": .string("young-teen"),
+            "dateOfBirthSet": .bool(true),
+            "dateOfBirth": .string("2011-04-02")
+        ])
+        let stub = StubFamilyCentreRepository(
+            capabilities: FamilyCentrePayloadDecoder.capabilities(from: capabilitiesValue()),
+            age: try XCTUnwrap(FamilyCentrePayloadDecoder.age(from: ageValue)),
+            settings: try XCTUnwrap(FamilyCentrePayloadDecoder.settingsValue(settingsValue())),
+            links: FamilyCentrePayloadDecoder.links(from: linksValue()),
+            children: FamilyCentrePayloadDecoder.children(from: childrenValue())
+        )
+        let store = FamilyCentreStore(repository: stub)
+        await store.refresh()
+        XCTAssertEqual(store.settingsState, .loaded)
+        XCTAssertNotNil(store.settings)
+        XCTAssertEqual(store.children?.count, 1)
+        XCTAssertEqual(store.serverAvailable, true)
+
+        store.resetForAccountChange()
+        XCTAssertNil(store.serverAvailable)
+        XCTAssertNil(store.capabilities)
+        XCTAssertNil(store.age)
+        XCTAssertNil(store.settings)
+        XCTAssertNil(store.links)
+        XCTAssertNil(store.children)
+        XCTAssertEqual(store.capabilitiesState, .idle)
+        XCTAssertEqual(store.settingsState, .idle)
+        XCTAssertEqual(store.linksState, .idle)
+        XCTAssertEqual(store.childrenState, .idle)
+
+        // The next account's data loads through the re-armed guard.
+        await store.loadIfNeeded()
+        XCTAssertEqual(store.settingsState, .loaded)
+        XCTAssertEqual(store.children?.count, 1)
+    }
+}
+
+/// Minimal `FamilyCentreRepository` stub: serves the decoded fixtures for
+/// the five reads `refresh()` performs; every other route throws, as the
+/// store tests never call them.
+actor StubFamilyCentreRepository: FamilyCentreRepository {
+    private let capabilitiesResult: TeenSafetyCapabilities
+    private let ageResult: TeenAge
+    private let settingsResult: TeenSafetySettings
+    private let linksResult: FamilyLinksPage
+    private let childrenResult: [FamilyChild]
+
+    init(capabilities: TeenSafetyCapabilities, age: TeenAge, settings: TeenSafetySettings, links: FamilyLinksPage, children: [FamilyChild]) {
+        capabilitiesResult = capabilities
+        ageResult = age
+        settingsResult = settings
+        linksResult = links
+        childrenResult = children
+    }
+
+    func capabilities() async throws -> TeenSafetyCapabilities { capabilitiesResult }
+    func age() async throws -> TeenAge { ageResult }
+    func setDateOfBirth(_ dateOfBirth: String) async throws -> TeenAge { ageResult }
+    func teenSafetySettings() async throws -> TeenSafetySettings { settingsResult }
+    func updateTeenSafety(_ patch: TeenSafetySettingsPatch) async throws -> TeenSafetySettings { settingsResult }
+    func familyLinks() async throws -> FamilyLinksPage { linksResult }
+    func children() async throws -> [FamilyChild] { childrenResult }
+    func updateChildLimits(teenActorId: String, patch: TeenSafetySettingsPatch) async throws -> TeenSafetySettings { settingsResult }
+    func setAllowPublicProfile(teenActorId: String, allowed: Bool) async throws -> TeenSafetySettings { settingsResult }
+
+    func linkTeen(handle: String) async throws -> FamilyLink { throw stubError() }
+    func respondToInvite(linkId: String, accept: Bool) async throws -> FamilyLink { throw stubError() }
+    func revokeLink(linkId: String) async throws -> FamilyLink { throw stubError() }
+    func childSummary(teenActorId: String) async throws -> FamilyChildSummary { throw stubError() }
+    func resolveProfileId(handle: String) async throws -> String { throw stubError() }
+    func fileReport(_ draft: FamilyReportDraft) async throws { throw stubError() }
+
+    private func stubError() -> NSError { NSError(domain: "StubFamilyCentreRepository", code: 1, userInfo: nil) }
 }
