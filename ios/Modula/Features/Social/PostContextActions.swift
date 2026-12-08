@@ -485,6 +485,7 @@ private struct PostMenuOverlay: View {
             // Soft top fade under the tile row (X progressive-blur feel).
             ZStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 0) {
+                    if InFeedAssistantCenter.shared.isAvailable { row("ask-moliboo", "Ask \(InFeedAssistantCenter.shared.molibooName)", "sparkles") }
                     if let text = request.post.text, !text.isEmpty { row("copy-text", "Copy text", "doc.on.doc") }
                     if PostFirstLink.find(in: request.post.text) != nil { row("open-link", "Open link", "safari") }
                     if request.isOwn {
@@ -837,6 +838,8 @@ enum PostMenuExecutor {
         let post = request.post
         let hooks = request.hooks
         switch id {
+        case "ask-moliboo":
+            InFeedAssistantCenter.shared.ask(post: post)
         case "share":
             hooks.onShare()
         case "copy-link":
