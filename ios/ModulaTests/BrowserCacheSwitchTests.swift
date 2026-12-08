@@ -120,6 +120,37 @@ final class BrowserCacheSwitchTests: XCTestCase {
         XCTAssertFalse(privateAfter.contains { $0.name == cookie.name })
     }
 
+    /// Account isolation (finding 10): emptying the shared in-memory store is
+    /// not enough — a direct switch in the same process must not keep sharing
+    /// the previous account's store instance at all. `clearBrowsingData()`
+    /// (now called from the shared account-change path) drops the instance,
+    /// so the next configuration gets a fresh, empty store.
+    func testClearBrowsingDataDropsPrivateStoreInstance() async throws {
+        let oldStore = ModulaBrowserWarmup.privateStore
+        let cookie = HTTPCookie(properties: [
+            .domain: "example.com",
+            .path: "/",
+            .name: "modula-account-switch-test",
+            .value: "1",
+            .expires: Date().addingTimeInterval(3600),
+        ])!
+        await oldStore.httpCookieStore.setCookie(cookie)
+        let before = await cookies(in: oldStore)
+        XCTAssertTrue(before.contains { $0.name == cookie.name })
+
+        await ModulaBrowserWarmup.clearBrowsingData()
+
+        XCTAssertFalse(ModulaBrowserWarmup.privateStore === oldStore)
+        XCTAssertTrue(ModulaBrowserWarmup.sharedStore === ModulaBrowserWarmup.privateStore)
+        XCTAssertFalse(ModulaBrowserWarmup.sharedStore.isPersistent)
+        let newAfter = await cookies(in: ModulaBrowserWarmup.privateStore)
+        XCTAssertFalse(newAfter.contains { $0.name == cookie.name })
+        let oldAfter = await cookies(in: oldStore)
+        XCTAssertFalse(oldAfter.contains { $0.name == cookie.name })
+        let configuration = ModulaBrowserWarmup.makeConfiguration()
+        XCTAssertTrue(configuration.websiteDataStore === ModulaBrowserWarmup.privateStore)
+    }
+
     func testPreloadFollowsSwitchWhenOn() async {
         ModulaBrowserWarmup.persistentCacheEnabled = true
         ModulaBrowserPreload.request(urlA) { true }

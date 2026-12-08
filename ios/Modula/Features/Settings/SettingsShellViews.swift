@@ -202,22 +202,22 @@ struct MediaSettingsHost: View {
             .navigationTitle("Media")
             .navigationBarTitleDisplayMode(.inline)
         case .video:
-            Form {
-                Section {
-                    Picker("Playback quality", selection: $videoQuality) {
-                        Text("Auto").tag("auto")
-                        Text("Data saver").tag("saver")
-                        Text("High").tag("high")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "Auto streams feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Play video. High streams ahead except on expensive networks. Streamed videos also play at a lower bitrate in Data saver, and in Auto on cellular.") {
+                    SettingsToggleCard {
+                        Picker("Playback quality", selection: $videoQuality) {
+                            Text("Auto").tag("auto")
+                            Text("Data saver").tag("saver")
+                            Text("High").tag("high")
+                        }
+                        Toggle("Start muted", isOn: $muteStart)
                     }
-                    Toggle("Start muted", isOn: $muteStart)
-                } footer: {
-                    Text("Auto streams feed videos ahead of time on Wi‑Fi only. Data saver waits until you tap Play video. High streams ahead except on expensive networks. Streamed videos also play at a lower bitrate in Data saver, and in Auto on cellular.")
                 }
                 if ModulaPiP.isSupported {
-                    Section {
-                        Toggle("Picture in Picture when leaving the app", isOn: $autoPiP)
-                    } footer: {
-                        Text("A video playing with sound keeps playing in a floating window when you go to another app. Long-press a reel or use a video's Keep watching menu for the in-app mini player.")
+                    SettingsGroup(title: "", subtitle: "A video playing with sound keeps playing in a floating window when you go to another app. Long-press a reel or use a video's Keep watching menu for the in-app mini player.") {
+                        SettingsToggleCard {
+                            Toggle("Picture in Picture when leaving the app", isOn: $autoPiP)
+                        }
                     }
                 }
             }
@@ -225,12 +225,12 @@ struct MediaSettingsHost: View {
             .navigationTitle("Video")
             .navigationBarTitleDisplayMode(.inline)
         case .images:
-            Form {
-                Section {
-                    Toggle("Prefer high-resolution uploads", isOn: $highResUploads)
-                    Toggle("Keep original file data", isOn: $saveOriginals)
-                } footer: {
-                    Text("High resolution uploads photos up to 4096 px (2048 px when off or with Data saver). Unless you keep original file data, photos are re-encoded so location and camera details stay on your iPhone.")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "High resolution uploads photos up to 4096 px (2048 px when off or with Data saver). Unless you keep original file data, photos are re-encoded so location and camera details stay on your iPhone.") {
+                    SettingsToggleCard {
+                        Toggle("Prefer high-resolution uploads", isOn: $highResUploads)
+                        Toggle("Keep original file data", isOn: $saveOriginals)
+                    }
                 }
             }
             .modulaSoftScrollEdge()
@@ -569,10 +569,12 @@ struct ChatsSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("settings.chats")
         case .composer:
-            Form {
-                Section {
-                    Toggle("Enter to send", isOn: $enterToSend)
-                    Toggle("Spell check", isOn: $spellCheck)
+            SettingsScrollCanvas {
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Toggle("Enter to send", isOn: $enterToSend)
+                        Toggle("Spell check", isOn: $spellCheck)
+                    }
                 }
                 ComposerMascotSettingsSection()
             }
@@ -580,14 +582,15 @@ struct ChatsSettingsHost: View {
             .navigationTitle("Composer")
             .navigationBarTitleDisplayMode(.inline)
         case .previews:
-            Form {
-                Section {
-                    Toggle("Preview media inline", isOn: $previewMedia)
-                    Toggle("Link previews", isOn: $linkPreviews)
-                } footer: {
-                    Text("Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through Modula’s link preview service. Data saver turns link previews off.")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through Modula’s link preview service. Data saver turns link previews off.") {
+                    SettingsToggleCard {
+                        Toggle("Preview media inline", isOn: $previewMedia)
+                        Toggle("Link previews", isOn: $linkPreviews)
+                    }
                 }
-                Section {
+                SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari. Keep browsing data saves cookies and cached pages on this iPhone, so sites you visit again load faster; it takes effect the next time you open the browser. With it off, nothing is saved to disk. Clear browsing data erases everything saved, in either mode.") {
+                    SettingsToggleCard {
                     Toggle("Open links in Modula", isOn: $openLinksInApp)
                         .accessibilityIdentifier("settings.links.openInApp")
                         // Browser extensions: hidden unless the server advertises them.
@@ -629,19 +632,17 @@ struct ChatsSettingsHost: View {
                         }
                         .accessibilityIdentifier("settings.links.resetReader")
                     }
-                } header: {
-                    Text("Links")
-                } footer: {
-                    Text("Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari. Keep browsing data saves cookies and cached pages on this iPhone, so sites you visit again load faster; it takes effect the next time you open the browser. With it off, nothing is saved to disk. Clear browsing data erases everything saved, in either mode.")
+                    }
                 }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Previews")
             .navigationBarTitleDisplayMode(.inline)
         case .privacy:
-            Form {
+            SettingsScrollCanvas {
                 if app.messaging.capabilities.privacyControls {
-                    Section {
+                    SettingsGroup(title: "", subtitle: "These apply across your chats. Turning receipts or last seen off is reciprocal — you won't see other people's either.") {
+                        SettingsToggleCard {
                         Toggle("Read receipts", isOn: Binding(
                             get: { app.messaging.privacy.readReceipts },
                             set: { value in Task { await app.messaging.setReadReceipts(value) } }
@@ -658,10 +659,10 @@ struct ChatsSettingsHost: View {
                                 Text(item.title).tag(item)
                             }
                         }
-                    } footer: {
-                        Text("These apply across your chats. Turning receipts or last seen off is reciprocal — you won't see other people's either.")
+                        }
                     }
-                    Section {
+                    SettingsGroup(title: "", subtitle: "Controls what a message notification can show on the lock screen. Your phone still needs notifications allowed.") {
+                        SettingsToggleCard {
                         Picker("Lock screen preview", selection: Binding(
                             get: { app.messaging.privacy.notificationPreview },
                             set: { value in Task { await app.messaging.setNotificationPreview(value) } }
@@ -670,14 +671,13 @@ struct ChatsSettingsHost: View {
                                 Text(item.title).tag(item)
                             }
                         }
-                    } footer: {
-                        Text("Controls what a message notification can show on the lock screen. Your phone still needs notifications allowed.")
+                        }
                     }
                 }
-                Section {
-                    Toggle("Show read receipts (display)", isOn: $readReceiptsDisplay)
-                } footer: {
-                    Text("Only changes what you see on this iPhone. It doesn’t change what others see.")
+                SettingsGroup(title: "", subtitle: "Only changes what you see on this iPhone. It doesn’t change what others see.") {
+                    SettingsToggleCard {
+                        Toggle("Show read receipts (display)", isOn: $readReceiptsDisplay)
+                    }
                 }
             }
             .modulaSoftScrollEdge()
@@ -730,40 +730,48 @@ struct AudioSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("settings.audio")
         case .playback:
-            Form {
-                Section {
-                    Toggle("Autoplay previews", isOn: $autoplayPreviews)
-                } footer: {
-                    Text("Starts audio as soon as you open it.")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "Starts audio as soon as you open it.") {
+                    SettingsToggleCard {
+                        Toggle("Autoplay previews", isOn: $autoplayPreviews)
+                    }
                 }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Playback")
             .navigationBarTitleDisplayMode(.inline)
         case .voice:
-            Form {
-                Section {
-                    Toggle("Raise to listen", isOn: $raiseToListen)
-                } footer: {
-                    Text("While audio plays, holding your iPhone to your ear switches to the earpiece (only if Modula already has microphone access, which iOS requires for the earpiece).")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if Modula already has microphone access, which iOS requires for the earpiece).") {
+                    SettingsToggleCard {
+                        Toggle("Raise to listen", isOn: $raiseToListen)
+                    }
                 }
-                VStack(alignment: .leading) {
-                    Text("Voice playback speed")
-                    Slider(value: $voiceSpeed, in: 0.75...2.0, step: 0.25)
-                        .accessibilityLabel("Voice playback speed")
-                        .accessibilityValue(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + " times")
-                    Text(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + "×")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        VStack(alignment: .leading) {
+                            Text("Voice playback speed")
+                            Slider(value: $voiceSpeed, in: 0.75...2.0, step: 0.25)
+                                .accessibilityLabel("Voice playback speed")
+                                .accessibilityValue(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + " times")
+                            Text(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + "×")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Voice")
             .navigationBarTitleDisplayMode(.inline)
         case .haptics:
-            Form {
-                Toggle("Haptic on play", isOn: $hapticOnPlay)
-                    .settingsAnchor("audio.haptics")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Toggle("Haptic on play", isOn: $hapticOnPlay)
+                            .settingsAnchor("audio.haptics")
+                    }
+                }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Haptics")

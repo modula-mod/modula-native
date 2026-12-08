@@ -292,7 +292,7 @@ final class NavigationCoordinator {
     /// `home()` only clears the home tab, so a pushed chat (with its live 4 s poll loop)
     /// or profile on another tab stayed mounted under the next account. Also closes
     /// spatial layers (sidebar / profile sheet / dock), any presented sheet, and the
-    /// pending auth-return route. Called from `AppEnvironment.performSignOut()`.
+    /// pending auth-return route. Called from the shared `hadAccount` branch of `auth.onAccountChange` in AppEnvironment, so every exit route gets it.
     func resetAllForSignOut() {
         spatial.close()
         sidebarPresented = false

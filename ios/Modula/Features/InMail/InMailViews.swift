@@ -1374,32 +1374,37 @@ struct InMailPreferencesView: View {
     @AppStorage("inmail.listDensity") private var listDensity = InMailListDensity.comfortable
 
     var body: some View {
-        // A6a: the Settings visual system - grouped sections with footers,
-        // chevron navigation rows - instead of the flat plain list. Every
-        // destination and identifier is unchanged. The toggle needs no tint
-        // here: every Toggle app-wide already uses the Modula accent through
-        // SettingsHapticToggleStyle (root `.tint(.primary)` + the style).
-        List {
-            Section("Mail") {
-                prefsRow("Folders", systemImage: "folder", id: "inmail.prefs.folders") {
-                    app.navigation.push(.messages(.inMail(.folders)))
-                }
-                prefsRow("Digests", systemImage: "envelope.open", id: "inmail.prefs.digests") {
-                    app.navigation.push(.settings(.digests(.root)))
-                }
-                prefsRow("Notifications", systemImage: "bell", id: "inmail.prefs.notifications") {
-                    app.navigation.push(.settings(.notifications(.root)))
-                }
-                prefsRow("Push notifications", systemImage: "app.badge", id: "inmail.prefs.push") {
-                    app.navigation.push(.settings(.notifications(.push)))
-                }
-                prefsRow("Quiet hours", systemImage: "moon.zzz", id: "inmail.prefs.quiet-hours") {
-                    app.navigation.push(.settings(.notifications(.quietHours)))
+        // Canonical Settings pattern: SettingsScrollCanvas + SettingsGroup +
+        // SettingsTileRow. Every destination and identifier is unchanged.
+        SettingsScrollCanvas {
+            SettingsGroup(title: "Mail") {
+                SettingsToggleCard {
+                    prefsRow("Folders", systemImage: "folder", id: "inmail.prefs.folders") {
+                        app.navigation.push(.messages(.inMail(.folders)))
+                    }
+                    SettingsDivider()
+                    prefsRow("Digests", systemImage: "envelope.open", id: "inmail.prefs.digests") {
+                        app.navigation.push(.settings(.digests(.root)))
+                    }
+                    SettingsDivider()
+                    prefsRow("Notifications", systemImage: "bell", id: "inmail.prefs.notifications") {
+                        app.navigation.push(.settings(.notifications(.root)))
+                    }
+                    SettingsDivider()
+                    prefsRow("Push notifications", systemImage: "app.badge", id: "inmail.prefs.push") {
+                        app.navigation.push(.settings(.notifications(.push)))
+                    }
+                    SettingsDivider()
+                    prefsRow("Quiet hours", systemImage: "moon.zzz", id: "inmail.prefs.quiet-hours") {
+                        app.navigation.push(.settings(.notifications(.quietHours)))
+                    }
                 }
             }
-            Section("Display") {
-                Toggle("Show category tabs", isOn: $showCategoryTabs)
-                    .accessibilityIdentifier("inmail.prefs.category-tabs")
+            SettingsGroup(title: "Display") {
+                SettingsToggleCard {
+                    Toggle("Show category tabs", isOn: $showCategoryTabs)
+                        .accessibilityIdentifier("inmail.prefs.category-tabs")
+                }
                 // A14: comfortable / compact thread-list density, in the
                 // shared segmented control (never a system segmented Picker
                 // — the boundary check forbids it). The inbox row reads the
@@ -1411,16 +1416,7 @@ struct InMailPreferencesView: View {
                     identifier: { "inmail.prefs.density.\($0.rawValue)" }
                 )
             }
-            Section {
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Trash is emptied automatically after 30 days.")
-                    Text("Drafts are stored on this device.")
-                    Text("Mail you move to Spam stays out of the inbox.")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
+            SettingsAPIFootnote(text: "Trash is emptied automatically after 30 days. Drafts are stored on this device. Mail you move to Spam stays out of the inbox.")
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Mail Preferences")
@@ -1431,16 +1427,8 @@ struct InMailPreferencesView: View {
     /// A navigation row in the Settings language: label on the left, chevron
     /// on the right. Destinations and identifiers are unchanged.
     private func prefsRow(_ title: String, systemImage: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Label(title, systemImage: systemImage)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .accessibilityIdentifier(id)
+        SettingsTileRow(title: title, symbol: systemImage, action: action)
+            .accessibilityIdentifier(id)
     }
 }
 

@@ -7,8 +7,7 @@ struct CommunitySettingsView: View {
     private var canManage: Bool { app.communities.capabilities.canManage }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+        SettingsScrollCanvas {
                 if !app.auth.isSignedIn {
                     ModulaEmptyState(title: "Sign in required", message: "Sign in to manage community preferences.", symbol: "person.crop.circle")
                 } else if app.communities.contentState.isLoading && draft == nil {
@@ -23,11 +22,7 @@ struct CommunitySettingsView: View {
                         symbol: "gearshape"
                     )
                 }
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, ModulaSpacing.sm)
         }
-        .modulaSoftScrollEdge()
         .task { await app.communities.loadBuildersIfNeeded(signedIn: app.auth.isSignedIn) }
         .task(id: app.communities.settings?.version) { synchronizeDraft() }
     }
@@ -109,7 +104,7 @@ struct CommunitySettingsView: View {
     }
 
     private var identity: some View {
-        CommunityPanel {
+        SettingsGlassCard {
             HStack(spacing: ModulaSpacing.sm) {
                 CommunityMark()
                 VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
@@ -123,9 +118,8 @@ struct CommunitySettingsView: View {
     }
 
     private func section<Content: View>(_ title: String, footnote: String, @ViewBuilder content: @escaping () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            ModulaSectionHeader(title: title, subtitle: footnote)
-            CommunityPanel { content() }
+        SettingsGroup(title: title, subtitle: footnote) {
+            SettingsToggleCard { content() }
         }
     }
 

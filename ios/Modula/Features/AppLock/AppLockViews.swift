@@ -92,7 +92,7 @@ struct AppLockView: View {
         .accessibilityIdentifier("applock.lock")
         .confirmationDialog("Forgot how to unlock?", isPresented: $confirmsForgot, titleVisibility: .visible) {
             Button("Sign Out and Reset App Lock", role: .destructive) {
-                Task { await app.performSignOut(resetAppLock: true) }
+                Task { await app.performSignOut() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {

@@ -152,23 +152,22 @@ struct RelationshipListView: View {
     @State private var pendingUndo: RelationshipListResponse.Item?
 
     var body: some View {
-        List {
+        SettingsScrollCanvas {
             if !loaded {
-                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+                ProgressView().frame(maxWidth: .infinity)
             } else if items.isEmpty {
                 ModulaEmptyState(title: kind == .muted ? "No muted accounts" : "No blocked accounts", message: kind.emptyMessage, symbol: kind.symbol)
-                    .listRowBackground(Color.clear)
             } else {
-                Section {
-                    ForEach(items) { item in
-                        row(item)
+                SettingsGroup(title: "", subtitle: kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your profile again. They aren’t notified.") {
+                    SettingsToggleCard {
+                        ForEach(items) { item in
+                            row(item)
+                        }
                     }
-                } footer: {
-                    Text(kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your profile again. They aren’t notified.")
                 }
             }
             if let error {
-                Text(error).font(.footnote).foregroundStyle(.red).listRowBackground(Color.clear)
+                Text(error).font(.footnote).foregroundStyle(.red)
             }
         }
         .animation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion), value: items)
@@ -244,20 +243,24 @@ struct PasswordStepUpSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .focused($focused)
-                        .submitLabel(.go)
-                        .onSubmit { Task { await confirm() } }
-                } header: {
-                    Text("Confirm it’s you")
-                } footer: {
-                    Text(reason)
+            SettingsScrollCanvas {
+                SettingsGroup(title: "Confirm it’s you") {
+                    SettingsToggleCard {
+                        SecureField("Password", text: $password)
+                            .textContentType(.password)
+                            .focused($focused)
+                            .submitLabel(.go)
+                            .onSubmit { Task { await confirm() } }
+                
+                    }
                 }
-                if let error {
-                    Text(error).foregroundStyle(.red).font(.footnote)
+                Text(reason)
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        if let error {
+                                            Text(error).foregroundStyle(.red).font(.footnote)
+                                        }
+                    }
                 }
             }
             .navigationTitle("Enter Password")
@@ -457,42 +460,49 @@ struct UsernameChangeView: View {
     @State private var checking = false
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Current", value: "@\(app.auth.account?.primaryHandle ?? "—")")
-                TextField("new-username", text: $handle)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onChange(of: handle) { _, value in
-                        let cleaned = UsernameRules.sanitize(value)
-                        if cleaned != value { handle = cleaned }
-                        message = nil
-                        succeeded = false
-                        available = nil
+        SettingsScrollCanvas {
+            SettingsGroup(title: "Username") {
+                SettingsToggleCard {
+                    LabeledContent("Current", value: "@\(app.auth.account?.primaryHandle ?? "—")")
+                    TextField("new-username", text: $handle)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onChange(of: handle) { _, value in
+                            let cleaned = UsernameRules.sanitize(value)
+                            if cleaned != value { handle = cleaned }
+                            message = nil
+                            succeeded = false
+                            available = nil
+                        }
+                        .task(id: handle) { await checkAvailability() }
+                    if checking || available != nil {
+                        Label(checking ? "Checking…" : (available == true ? "@\(handle) is available" : "@\(handle) is taken"),
+                              systemImage: checking ? "hourglass" : (available == true ? "checkmark.circle.fill" : "xmark.circle.fill"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(checking ? Color.secondary : (available == true ? Color.green : Color.red))
+                            .accessibilityIdentifier("settings.username.availability")
                     }
-                    .task(id: handle) { await checkAvailability() }
-                if checking || available != nil {
-                    Label(checking ? "Checking…" : (available == true ? "@\(handle) is available" : "@\(handle) is taken"),
-                          systemImage: checking ? "hourglass" : (available == true ? "checkmark.circle.fill" : "xmark.circle.fill"))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(checking ? Color.secondary : (available == true ? Color.green : Color.red))
-                        .accessibilityIdentifier("settings.username.availability")
+            
                 }
-            } header: {
-                Text("Username")
-            } footer: {
-                Text(UsernameRules.problem(handle) ?? "Your old username stops working straight away and links to it won’t redirect.")
             }
-            if let message {
-                Text(message).font(.footnote).foregroundStyle(succeeded ? Color.green : Color.red)
-            }
-            Section {
-                Button {
-                    Task { await save() }
-                } label: {
-                    HStack { if working { ProgressView() }; Text("Change Username") }
+            Text(UsernameRules.problem(handle) ?? "Your old username stops working straight away and links to it won’t redirect.")
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    if let message {
+                                    Text(message).font(.footnote).foregroundStyle(succeeded ? Color.green : Color.red)
+                                }
                 }
-                .disabled(working || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || available == false)
+            }
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    Button {
+                        Task { await save() }
+                    } label: {
+                        HStack { if working { ProgressView() }; Text("Change Username") }
+                    }
+                    .disabled(working || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || available == false)
+            
+                }
             }
         }
         .modulaSoftScrollEdge()
