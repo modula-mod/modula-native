@@ -189,8 +189,7 @@ struct SettingsView: View {
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+        SettingsScrollCanvas {
                 if isSearching {
                     // Atlas v5 09.002: grouped matches, each with its breadcrumb; unavailable
                     // destinations say so instead of looking like working settings.
@@ -239,8 +238,8 @@ struct SettingsView: View {
                     settingsHeader
 
                     if identityAvatarURL == nil, app.auth.account != nil {
-                        TelegramSettingsCard {
-                            TelegramRow(title: "Set Profile Photo", symbol: "camera.fill", tint: .blue, titleColor: .accentColor) { openProfileEdit() }
+                        SettingsGroup(title: "") {
+                            SettingsTileRow(title: "Set Profile Photo", symbol: "camera.fill") { openProfileEdit() }
                         }
                     }
 
@@ -248,21 +247,21 @@ struct SettingsView: View {
                     // then the numbered categories, each destination listed once.
                     molibooHero
 
-                    settingsSection("Account & Membership") {
-                        TelegramRow(title: "Account", symbol: "person.fill", tint: .blue) { app.navigation.open(.settings(.account(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis", tint: .green) {
+                    SettingsGroup(title: "Account & Membership") {
+                        SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
                         if PremiumFeatureFlags.premiumEnabled() {
-                            TelegramDivider()
-                            TelegramRow(title: "Modula Premium", symbol: "sun.horizon.fill", tint: PremiumPlan.horizon.tint, value: PremiumEntitlementStore.shared.plan.shortTitle) {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Modula Premium", value: PremiumEntitlementStore.shared.plan.shortTitle, symbol: "sun.horizon.fill") {
                                 app.navigation.open(.settings(.premium(.root)))
                             }
                             .accessibilityIdentifier("settings.premium")
                         }
-                        TelegramDivider()
-                        TelegramRow(title: "Verification", symbol: "checkmark.seal.fill", tint: .blue) {
+                        SettingsDivider()
+                        SettingsTileRow(title: "Verification", symbol: "checkmark.seal.fill") {
                             app.navigation.open(.settings(.verification))
                         }
                         .accessibilityIdentifier("settings.verification.open")
@@ -270,80 +269,80 @@ struct SettingsView: View {
 
                     if query.isEmpty { SettingsRecentsCard() }
 
-                    settingsSection("Appearance & Accessibility") {
+                    SettingsGroup(title: "Appearance & Accessibility") {
                             // A plain row into the Appearance page (the inline preview block is gone).
-                            TelegramRow(title: "Appearance", symbol: "paintbrush.fill", tint: .cyan, value: themeValue) { app.navigation.open(.settings(.appearance(.root))) }
+                            SettingsTileRow(title: "Appearance", value: themeValue, symbol: "paintbrush.fill") { app.navigation.open(.settings(.appearance(.root))) }
                                 .accessibilityIdentifier("settings.appearance")
-                            TelegramDivider()
-                            TelegramRow(title: "Personalisation", symbol: "slider.horizontal.3", tint: .indigo) { app.navigation.open(.settings(.personalisation(.root))) }
-                            TelegramDivider()
-                            TelegramRow(title: "Accessibility", symbol: "accessibility", tint: .blue) { app.navigation.open(.settings(.accessibility(.root))) }
-                            TelegramDivider()
-                            TelegramRow(title: "Language", symbol: "globe", tint: .blue) { app.navigation.open(.settings(.language(.root))) }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Personalisation", symbol: "slider.horizontal.3") { app.navigation.open(.settings(.personalisation(.root))) }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
                     }
 
-                    settingsSection("Notifications & Communication") {
-                        TelegramRow(title: "Notifications and Sounds", symbol: "bell.fill", tint: .red) { app.navigation.open(.settings(.notifications(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill", tint: .green) { app.navigation.open(.settings(.chats(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill", tint: .pink) { app.navigation.open(.settings(.audio(.root))) }
+                    SettingsGroup(title: "Notifications & Communication") {
+                        SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill") { app.navigation.open(.settings(.chats(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill") { app.navigation.open(.settings(.audio(.root))) }
                     }
 
-                    settingsSection("Privacy & Security") {
-                        TelegramRow(title: "Privacy and Security", symbol: "lock.fill", tint: .gray) { app.navigation.open(.settings(.privacy(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Security Center", symbol: "lock.shield.fill", tint: .indigo) { app.navigation.open(.settings(.privacy(.security))) }
+                    SettingsGroup(title: "Privacy & Security") {
+                        SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
                             .accessibilityIdentifier("settings.security-center.open")
-                        TelegramDivider()
-                        TelegramRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands", tint: .orange) { app.navigation.open(.settings(.family(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
                             .accessibilityIdentifier("settings.family-centre.open")
-                        TelegramDivider()
-                        TelegramRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill", tint: .indigo) { showsPrivacyDashboard = true }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
                             .accessibilityIdentifier("settings.privacy-dashboard.open")
                     }
 
-                    settingsSection("Content, Social & Activity") {
-                        TelegramRow(title: "Saved", symbol: "bookmark.fill", tint: .blue) { app.navigation.open(.saved(.root)) }
-                        TelegramDivider()
-                        TelegramRow(title: "Recent Activity", symbol: "clock.fill", tint: .orange, badge: app.activity.state(for: .all).unreadCount) { app.navigation.open(.activity(.all)) }
-                        TelegramDivider()
-                        TelegramRow(title: "Feed", symbol: "rectangle.stack.fill", tint: .pink, value: feedValue) { app.navigation.open(.settings(.feed(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled", tint: .pink) { app.navigation.open(.settings(.media(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill", tint: .teal) { app.navigation.open(.settings(.gestures(.root))) }
+                    SettingsGroup(title: "Content, Social & Activity") {
+                        SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount > 0 ? "\(app.activity.state(for: .all).unreadCount) new" : nil, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled") { app.navigation.open(.settings(.media(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
                     }
 
-                    settingsSection("Modules & Intelligence") {
-                        TelegramRow(title: "Modules", symbol: "shippingbox.fill", tint: .green, value: "\(app.catalogue.installedIDs.count)") { app.navigation.open(.settings(.modules(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Intelligence", symbol: "brain", tint: .purple, value: intelligenceStatus) { app.navigation.open(.settings(.intelligence(.root))) }
+                    SettingsGroup(title: "Modules & Intelligence") {
+                        SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
                     }
 
-                    settingsSection("Devices, Storage & Sync") {
-                        TelegramRow(title: "Devices", symbol: "laptopcomputer", tint: .orange) { app.navigation.open(.settings(.account(.sessions))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Data and Storage", symbol: "internaldrive.fill", tint: .green) { app.navigation.open(.settings(.dataStorage(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill", tint: .yellow) { app.navigation.open(.settings(.dataStorage(.packages))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Power Saving", symbol: "battery.100.bolt", tint: .green, value: dataSaver ? "On" : "Off") { app.navigation.open(.settings(.battery(.root))) }
-                        TelegramDivider()
+                    SettingsGroup(title: "Devices, Storage & Sync") {
+                        SettingsTileRow(title: "Devices", symbol: "laptopcomputer") { app.navigation.open(.settings(.account(.sessions))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Data and Storage", symbol: "internaldrive.fill") { app.navigation.open(.settings(.dataStorage(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                        SettingsDivider()
                         // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
-                        TelegramRow(title: "Migration", symbol: "arrow.triangle.swap", tint: .teal, value: "Not yet available") { app.navigation.open(.settings(.migration(.root))) }
+                        SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
                             .accessibilityHint("Move your account to another GreenField node. Explanation only for now.")
                             .accessibilityIdentifier("settings.migration")
                     }
 
-                    settingsSection("Help, Legal & About") {
-                        TelegramRow(title: "Help and Status", symbol: "questionmark.bubble.fill", tint: .orange) { app.navigation.open(.settings(.help(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "What’s New", symbol: "sparkles", tint: .blue) { app.navigation.open(.settings(.whatsNew(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "About", symbol: "info.circle.fill", tint: .gray, value: shortVersion) { app.navigation.open(.settings(.about(.root))) }
-                        TelegramDivider()
-                        TelegramRow(title: "Changed Settings", symbol: "arrow.uturn.backward.circle.fill", tint: .gray, value: changedCount == 0 ? "None" : "\(changedCount)") { showsChanged = true }
+                    SettingsGroup(title: "Help, Legal & About") {
+                        SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "What’s New", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "About", value: shortVersion, symbol: "info.circle.fill") { app.navigation.open(.settings(.about(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Changed Settings", value: changedCount == 0 ? "None" : "\(changedCount)", symbol: "arrow.uturn.backward.circle.fill") { showsChanged = true }
                             .accessibilityHint("Settings on this device that differ from their defaults")
                             .accessibilityIdentifier("settings.changed.open")
                     }
@@ -372,7 +371,7 @@ struct SettingsView: View {
                     // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
                     // The Account page keeps its own copies; this is the findable one.
                     if app.auth.account != nil {
-                        settingsSection("Session") {
+                        SettingsGroup(title: "Session") {
                             Button("Sign Out", role: .destructive) {
                                 confirmSignOut = true
                             }
@@ -387,8 +386,8 @@ struct SettingsView: View {
                             } message: {
                                 Text("Signing out clears the session on this device. You can sign back in any time.")
                             }
-                            TelegramDivider()
-                            TelegramRow(title: "Delete Account", symbol: "trash.fill", tint: .red, titleColor: .red) {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
                                 app.navigation.open(.settings(.account(.deleteAccount)))
                             }
                             .accessibilityIdentifier("settings.delete-account")
@@ -409,17 +408,12 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("settings.footer.version")
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, SettingsInsets.bottom)
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
             // Only -280…150 drives anything (stretch / collapse); past that, stop re-rendering.
             let clamped = min(max(y, -281), 151)
             if abs(clamped - scrollY) >= 0.5 { scrollY = clamped }
         }
-        .modulaSoftScrollEdge()
         // Shared progressive blur instead of the system's opaque band (as on Profile / Discover):
         // hidden at rest, fades in once rows start sliding under the search bar.
         .modifier(SettingsTopEdgeEffectHidden())
@@ -438,7 +432,6 @@ struct SettingsView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         // Login's Spectral Drape world, dimmed for the glass cards (static under Reduce Motion,
         // solid under Reduce Transparency, paused off-screen by the drape itself).
-        .background(SettingsDrapeBackdrop())
         .overlay {
             if !isSearching {
                 IslandAvatarMerge(frame: avatarFrame, reduceMotion: reduceMotion) { heroAvatar(size: 100) }
@@ -640,28 +633,10 @@ struct SettingsView: View {
         .accessibilityLabel("\(label), \(count.formatted())")
     }
 
-    private func settingsSection(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.none)
-                .padding(.leading, 4)
-            TelegramSettingsCard { content() }
-        }
-        // Sections rise in once, in reading order (first screenful only; none with Reduce Motion).
-        .modulaAppear(delay: Double(min(Self.sectionOrder.firstIndex(of: title) ?? 6, 6)) * 0.035)
-    }
-
-    private static let sectionOrder = [
-        "Account & Membership", "Appearance & Accessibility", "Notifications & Communication",
-        "Privacy & Security", "Content, Social & Activity", "Modules & Intelligence",
-        "Devices, Storage & Sync", "Help, Legal & About",
-    ]
 
     /// Developer rows: each gets its own symbol and colour tile (they all looked like the same puzzle piece).
     private func tinted(_ title: String, _ symbol: String, _ tint: Color, _ route: SettingsRoute) -> some View {
-        TelegramRow(title: title, symbol: symbol, tint: tint) { app.navigation.open(.settings(route)) }
+        SettingsTileRow(title: title, symbol: symbol) { app.navigation.open(.settings(route)) }
     }
 
     private func row(_ title: String, _ symbol: String, value: String?, _ route: SettingsRoute) -> some View {
@@ -2791,27 +2766,6 @@ enum SettingsTopBlur {
     static let searchBarHeight: CGFloat = 56
 }
 
-/// Settings root background: the login screen's Spectral Drape, dimmed so glass cards stay
-/// readable. Reduce Transparency (system setting) gets the solid canvas instead; Reduce Motion
-/// and off-screen pausing are handled by `SpectralDrapeView`.
-struct SettingsDrapeBackdrop: View {
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    var body: some View {
-        Group {
-            if reduceTransparency {
-                ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
-            } else {
-                ModulaAuthBackdrop(calm: true)
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
 
 
 // MARK: - Accent live preview (t235u)
