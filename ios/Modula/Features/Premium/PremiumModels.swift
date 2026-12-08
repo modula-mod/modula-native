@@ -298,7 +298,7 @@ enum PremiumPlan: String, CaseIterable, Identifiable, Hashable, Codable, Sendabl
 
     /// Why Horizon is recommended — the recommendation always says why (default effect, honestly used).
     var recommendationReason: String? {
-        self == .recommended ? "Recommended: In-Mail, profile visitors and unlimited modules cover what most people upgrade for." : nil
+        self == .recommended ? "Recommended: In-Mail, counted activity insights and unlimited modules cover what most people upgrade for." : nil
     }
 
     var isPaid: Bool { self != .core }
@@ -651,7 +651,7 @@ enum PremiumCatalog {
         .init(area: "Modules", symbol: "shippingbox", values: ["Up to 5 installed", "Up to 10", "Unlimited", "Unlimited + early access", "Team modules, shared CRM"]),
         .init(area: "Messaging", symbol: "envelope.badge", values: ["Unlimited DMs, message requests", "3 In-Mail a month", "10 In-Mail, scheduled send", "25 In-Mail, priority filters", "50 In-Mail per seat, team inbox"]),
         .init(area: "Moliboos", symbol: "pawprint", values: ["All 115 as today, Studio", "Monthly wardrobe drop", "Exclusive scenes, seasonal outfits", "New characters (#116+), Legend scenes", "Brand Moliboo colourway"]),
-        .init(area: "Analytics", symbol: "chart.bar", values: ["Post counts", "30-day visitor count", "90-day visitors, post insights", "365-day, audience insights", "Team dashboards"]),
+        .init(area: "Analytics", symbol: "chart.bar", values: ["Post counts", "30-day post insights", "90-day post insights", "365-day, audience insights", "Team dashboards"]),
         .init(area: "Storage", symbol: "internaldrive", values: ["5 GB", "50 GB", "200 GB", "1 TB", "1 TB pooled per seat"]),
         .init(area: "AI · Nodus", symbol: "brain", values: ["On-device Nodus", "On-device composer assist", "Opt-in cloud Nodus", "Higher cloud limits", "Team AI, admin controls"]),
         .init(area: "Creator tools", symbol: "sparkles.rectangle.stack", values: ["3 scheduled posts", "10 scheduled posts", "Unlimited scheduling", "Creator subscriptions, storefront", "Catalogue, roles, invoices"]),
@@ -732,7 +732,7 @@ enum PremiumActivation {
         guard plan.isPaid else { return [] }
         var steps: [PremiumActivationStep] = [
             .init(id: "wardrobe", day: 0, title: "Claim a wardrobe item", detail: "Pick one \(plan.shortTitle) item for your Moliboo. It’s yours to keep.", plan: "When I open my Moliboo, I’ll try the new item."),
-            .init(id: "visitors", day: 1, title: "See who stopped by", detail: "Profile visitors are unlocked.", plan: "When I finish a post, I’ll check who saw my profile."),
+            .init(id: "visitors", day: 1, title: "Check your counted activity", detail: "Counted post and profile activity is live in Creator insights. Profile visitors aren’t tracked.", plan: "When I finish a post, I’ll check its counted activity."),
             .init(id: "inmail", day: 2, title: "Send your first In-Mail", detail: "The credit comes back if they reply.", plan: "When I find someone I want to work with, I’ll send an In-Mail."),
         ]
         if plan.includes(.horizon) {
