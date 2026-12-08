@@ -169,6 +169,7 @@ struct SettingsView: View {
     @State private var intelligenceStatus = "Checking local providers"
     @State private var showsPrivacyDashboard = false
     @State private var showsProfiles = false
+    @State private var showsIdentities = false
     /// Pack 3.5.2: sign out asks first — the root sign-out row only arms this.
     @State private var confirmSignOut = false
     /// Round 47: "Changed by you": how many device settings differ from their defaults.
@@ -251,6 +252,7 @@ struct SettingsView: View {
                     SettingsGroup(title: "Account & Membership") {
                         SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
                         SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
+                        SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
                         SettingsDivider()
                         SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
                             app.navigation.open(.settings(.creator(.insights)))
@@ -473,6 +475,16 @@ struct SettingsView: View {
                 ModulaSheet(sizing: .full) {
                     NavigationStack {
                         ProfileProfilesView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsIdentities) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        IdentitiesView()
                     }
                 }
             }

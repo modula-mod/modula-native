@@ -94,6 +94,9 @@ struct SocialAuthor: Identifiable, Hashable, Sendable {
     let avatarURL: URL?
     var isVerified = false
     var verification = VerificationBadge.unverified
+    /// Profile badges (identity-transfer DESIGN §7): additive, empty on
+    /// older payloads; bylines render the first badge's icon.
+    var badges: [ProfileBadge] = []
 
     /// The badge to render. The server's `verification` object wins; a legacy
     /// `isVerified: true` author falls back to the standard blue seal.
@@ -666,7 +669,8 @@ enum SocialPayloadDecoder {
             displayName: display,
             avatarURL: (value["avatarUri"]?.string ?? value["avatarUrl"]?.string ?? value["avatar"]?.string).flatMap(URL.init(string:)),
             isVerified: badge.isVerified,
-            verification: badge
+            verification: badge,
+            badges: ProfileBadge.decodeList(value["badges"])
         )
     }
 

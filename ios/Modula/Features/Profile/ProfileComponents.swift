@@ -650,6 +650,12 @@ struct ProfileIdentityBlock: View {
             .accessibilityIdentifier("profile.handle")
             }
 
+            // Profile badges (DESIGN §7): chips under the handle. Empty
+            // badges render nothing.
+            if part != .details {
+                ProfileBadgeChipsRow(badges: profile.badges)
+            }
+
             if part != .name, let headline = profile.headline, !headline.isEmpty {
                 Text(headline)
                     .font(.subheadline.weight(.semibold))
@@ -1641,6 +1647,7 @@ struct ProfilePeopleRow: View {
                             if person.effectiveBadge.isVerified {
                                 VerificationBadgeView(badge: person.effectiveBadge, size: 12)
                             }
+                            ProfileBadgeBylineIcon(badges: person.badges, size: 12)
                         }
                         Text("@\(person.handle)")
                             .font(.caption)

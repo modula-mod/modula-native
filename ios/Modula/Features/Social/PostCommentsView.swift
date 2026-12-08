@@ -1317,12 +1317,17 @@ struct PostCommentsView: View {
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 HStack(alignment: .top, spacing: ModulaSpacing.xs) {
                     VStack(alignment: .leading, spacing: 3) {
-                        CommentRowByline(
-                            name: comment.author?.displayName ?? "Someone",
-                            handle: comment.author?.handle,
-                            stamp: stamp,
-                            edited: comment.isEdited
-                        )
+                        HStack(spacing: 4) {
+                            CommentRowByline(
+                                name: comment.author?.displayName ?? "Someone",
+                                handle: comment.author?.handle,
+                                stamp: stamp,
+                                edited: comment.isEdited
+                            )
+                            if let author = comment.author {
+                                ProfileBadgeBylineIcon(badges: author.badges, size: 11)
+                            }
+                        }
                         if isOP(comment) || comment.pinned {
                             HStack(spacing: ModulaSpacing.xxs) {
                                 if isOP(comment) {

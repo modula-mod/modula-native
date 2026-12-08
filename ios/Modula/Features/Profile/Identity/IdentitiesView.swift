@@ -1,0 +1,727 @@
+import SwiftUI
+
+/// The Identities surface (identity-transfer DESIGN.md §8): the account's
+/// identities, creating a company identity, outgoing and incoming
+/// ownership transfers, and the transfer history (the deeds). Built on the
+/// canonical Settings design system. Entry points: the Profile tab's
+/// context actions and the Settings root row; both present this view.
+///
+/// Every control wires to the real endpoint through `IdentityStore` —
+/// there are no placeholder actions. Step-up follows the Security Center
+/// pattern: a `STEP_UP_REQUIRED` error opens `PasswordStepUpSheet` and
+/// the action retries once confirmed.
+struct IdentitiesView: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var detailIdentity: OwnedIdentity?
+    @State private var incomingDetail: IdentityTransfer?
+    @State private var showsCreate = false
+
+    private var store: IdentityStore { app.identities }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Identities",
+                subtitle: "The identities this account owns. A company identity can be transferred to another account; your personal identity never can.",
+                symbol: "person.2.badge.gearshape"
+            )
+
+            if let error = store.lastError {
+                SettingsGroup(title: "Something went wrong") {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                        Task { await store.load() }
+                    }
+                }
+            }
+
+            SettingsGroup(title: "Your identities") {
+                if store.isLoading && store.identities.isEmpty {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading identities…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                } else if store.identities.isEmpty && store.lastError == nil {
+                    Text("No identities found for this account yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+                ForEach(store.identities) { identity in
+                    SettingsTileRow(
+                        title: identity.displayName,
+                        subtitle: identitySubtitle(identity),
+                        value: identity.isPrimary ? "Personal" : kindLabel(identity.kind),
+                        symbol: symbol(for: identity)
+                    ) {
+                        detailIdentity = identity
+                    }
+                    if identity.actorId != store.identities.last?.actorId { SettingsDivider() }
+                }
+            }
+
+            SettingsGroup(title: "Create", subtitle: "A company identity is an asset of this account: it has its own handle, followers and posts, and it can be transferred later.") {
+                SettingsTileRow(title: "Create Company Identity", subtitle: "Organisation or team", symbol: "building.2") {
+                    showsCreate = true
+                }
+            }
+
+            SettingsGroup(title: "Incoming transfers") {
+                if store.incomingTransfers.isEmpty {
+                    Text("No one has offered you an identity.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+                ForEach(store.incomingTransfers) { transfer in
+                    SettingsTileRow(
+                        title: transfer.identityDisplayName,
+                        subtitle: "From @\(transfer.fromHandle) · \(transfer.state.capitalized)",
+                        value: transfer.isPending ? "Action needed" : nil,
+                        symbol: "tray.and.arrow.down"
+                    ) {
+                        incomingDetail = transfer
+                    }
+                    if transfer.transferId != store.incomingTransfers.last?.transferId { SettingsDivider() }
+                }
+            }
+
+            SettingsGroup(title: "Transfer history", subtitle: "Completed transfers are the permanent record of the change of ownership — the deed — visible to both parties.") {
+                if store.transfers.isEmpty {
+                    Text("No transfers yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+                ForEach(store.transfers) { transfer in
+                    transferHistoryRow(transfer)
+                    if transfer.transferId != store.transfers.last?.transferId { SettingsDivider() }
+                }
+            }
+        }
+        .navigationTitle("Identities")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await store.loadIfNeeded() }
+        .refreshable { await store.load() }
+        .sheet(item: $detailIdentity) { identity in
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        IdentityDetailView(identity: identity)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(item: $incomingDetail) { transfer in
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        IncomingTransferDetailView(transfer: transfer)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsCreate) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        CreateIdentityView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .accessibilityIdentifier("settings.identities")
+    }
+
+    private func identitySubtitle(_ identity: OwnedIdentity) -> String {
+        if identity.isPrimary {
+            return "@\(identity.handle) · Personal — cannot be transferred"
+        }
+        return "@\(identity.handle) · \(identity.followerCount) followers · \(identity.postCount) posts"
+    }
+
+    private func symbol(for identity: OwnedIdentity) -> String {
+        if identity.isPrimary { return "person.fill" }
+        return identity.kind == "team" ? "person.3.fill" : "building.2.fill"
+    }
+
+    private func kindLabel(_ kind: String) -> String {
+        switch kind {
+        case "organisation": return "Organisation"
+        case "team": return "Team"
+        case "person": return "Personal"
+        default: return kind.capitalized
+        }
+    }
+
+    @ViewBuilder
+    private func transferHistoryRow(_ transfer: IdentityTransfer) -> some View {
+        if store.incomingTransfers.contains(where: { $0.transferId == transfer.transferId }) {
+            SettingsTileRow(
+                title: transfer.identityDisplayName,
+                subtitle: "@\(transfer.fromHandle) → @\(transfer.toHandle) · \(transfer.state.capitalized)",
+                value: Self.dayLabel(transfer.completedAt ?? transfer.initiatedAt),
+                symbol: transfer.state == "accepted" ? "doc.text.fill" : "arrow.left.arrow.right"
+            ) {
+                incomingDetail = transfer
+            }
+        } else {
+            // Outgoing / closed deeds are records, not actions: a plain row,
+            // never a tappable tile that goes nowhere.
+            HStack(spacing: 12) {
+                SettingsIconTile(symbol: transfer.state == "accepted" ? "doc.text.fill" : "arrow.left.arrow.right")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(transfer.identityDisplayName).foregroundStyle(.primary)
+                    Text("@\(transfer.fromHandle) → @\(transfer.toHandle) · \(transfer.state.capitalized)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if let day = Self.dayLabel(transfer.completedAt ?? transfer.initiatedAt) {
+                    Text(day).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(minHeight: 52)
+        }
+    }
+
+    /// ISO-8601 string → short day label; falls back to nothing when the
+    /// server sent no date (never a fabricated one).
+    static func dayLabel(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        guard let date else { return nil }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+// MARK: - Identity detail
+
+/// What one identity holds (from the server summary) and, for secondaries,
+/// the Transfer ownership action.
+struct IdentityDetailView: View {
+    let identity: OwnedIdentity
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var summary: IdentitySummary?
+    @State private var summaryFailed = false
+    @State private var showsTransfer = false
+
+    private var store: IdentityStore { app.identities }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: identity.displayName,
+                subtitle: "@\(identity.handle)",
+                symbol: identity.isPrimary ? "person.fill" : "building.2.fill"
+            )
+
+            if identity.isPrimary {
+                SettingsGroup(title: "Personal identity") {
+                    Text("Personal — cannot be transferred. Your personal identity is you: it stays with this account always.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+            }
+
+            SettingsGroup(title: "What this identity holds") {
+                if let summary {
+                    IdentityMoveCountsRows(moves: summary.moves)
+                } else if !summaryFailed {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                } else {
+                    Text("The summary isn't available right now.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                        Task { await reloadSummary() }
+                    }
+                }
+            }
+
+            if identity.transferable {
+                SettingsGroup(title: "Ownership") {
+                    SettingsTileRow(title: "Transfer Ownership", subtitle: "Give this identity to another account", symbol: "arrow.left.arrow.right") {
+                        showsTransfer = true
+                    }
+                }
+                Text("The transfer is recorded and both sides must agree. Final once accepted — there is no undo.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+            }
+        }
+        .navigationTitle(identity.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+        }
+        .task { await reloadSummary() }
+        .sheet(isPresented: $showsTransfer) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        TransferFlowView(identity: identity)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+    }
+
+    private func reloadSummary() async {
+        summaryFailed = false
+        summary = await store.loadSummary(actorId: identity.actorId)
+        summaryFailed = summary == nil
+    }
+}
+
+// MARK: - Shared summary rows
+
+/// The itemised "moves" counts, shared by the detail, initiate and
+/// incoming screens so both parties read the same list.
+struct IdentityMoveCountsRows: View {
+    let moves: IdentityMoveCounts
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            row("Handle", value: nil, symbol: "at")
+            if let followers = moves.followers { row("Followers", value: followers, symbol: "person.2") }
+            if let following = moves.following { row("Following", value: following, symbol: "person.badge.plus") }
+            if let posts = moves.posts { row("Posts", value: posts, symbol: "doc.text") }
+            if let communities = moves.communities { row("Communities", value: communities, symbol: "person.3") }
+            if let channels = moves.channels { row("Channels", value: channels, symbol: "megaphone") }
+            if let publishers = moves.publishers { row("Publishers", value: publishers, symbol: "shippingbox") }
+            if moves.isEmpty {
+                Text("Nothing is recorded against this identity yet.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private func row(_ title: String, value: Int?, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .frame(width: 24)
+                .foregroundStyle(.secondary)
+            Text(title).font(.body)
+            Spacer()
+            if let value {
+                Text("\(value)").foregroundStyle(.secondary)
+            } else {
+                Text("Moves with the identity").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(minHeight: 44)
+    }
+}
+
+/// The "does not move" block: the server's explicit list when it sent one,
+/// with the design's fixed truths (§5) always stated in plain words.
+struct IdentityDoesNotMoveGroup: View {
+    let serverList: [String]
+
+    /// Server entries that restate the fixed truths below are not repeated.
+    private var extraItems: [String] {
+        serverList.filter { item in
+            let lower = item.lowercased()
+            return !lower.contains("verification") && !lower.contains("signing") && !lower.contains("personal account")
+        }
+    }
+
+    var body: some View {
+        SettingsGroup(title: "Does not move") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(extraItems, id: \.self) { item in
+                    Label(item, systemImage: "lock")
+                }
+                Label("Verification status", systemImage: "lock")
+                Label("Signing authorizations", systemImage: "lock")
+                Label("Your personal account and everything on it", systemImage: "lock")
+            }
+            .font(.subheadline)
+            .padding(.vertical, 6)
+        }
+    }
+}
+
+// MARK: - Create company identity
+
+struct CreateIdentityView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind = "organisation"
+    @State private var handle = ""
+    @State private var displayName = ""
+    @State private var bio = ""
+    @State private var working = false
+
+    private var store: IdentityStore { app.identities }
+
+    private var canSubmit: Bool {
+        !handle.trimmingCharacters(in: .whitespaces).isEmpty
+            && !displayName.trimmingCharacters(in: .whitespaces).isEmpty
+            && !working
+    }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Create Company Identity",
+                subtitle: "A separate public identity owned by this account, with its own handle, followers and posts.",
+                symbol: "building.2"
+            )
+            SettingsGroup(title: "Kind") {
+                Picker("Kind", selection: $kind) {
+                    Text("Organisation").tag("organisation")
+                    Text("Team").tag("team")
+                }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 8)
+            }
+            SettingsGroup(title: "Identity") {
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField("Handle, e.g. acme-studio", text: $handle)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Display name", text: $displayName)
+                    TextField("Bio (optional)", text: $bio, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+                .padding(.vertical, 8)
+            }
+            if let error = store.actionError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 14)
+            }
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    Button {
+                        Task { await create() }
+                    } label: {
+                        Text(working ? "Creating…" : "Create Identity")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                    .disabled(!canSubmit)
+                }
+            }
+        }
+        .navigationTitle("New Identity")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        }
+        .onAppear { store.clearActionError() }
+    }
+
+    private func create() async {
+        working = true
+        defer { working = false }
+        let created = await store.createIdentity(
+            kind: kind,
+            handle: handle.trimmingCharacters(in: .whitespaces).lowercased(),
+            displayName: displayName.trimmingCharacters(in: .whitespaces),
+            bio: bio.trimmingCharacters(in: .whitespaces).isEmpty ? nil : bio
+        )
+        if created != nil {
+            HapticEngine.shared.play(.success)
+            dismiss()
+        } else {
+            HapticEngine.shared.play(.failure)
+        }
+    }
+}
+
+// MARK: - Step-up retry plumbing
+
+/// One pending step-up retry, mirroring `SettingsSecurityCenter`: the
+/// sheet confirms identity, then the action runs again.
+struct IdentityStepUpRetry: Identifiable {
+    let id = UUID()
+    let reason: String
+    let action: @MainActor () async -> Void
+}
+
+extension View {
+    /// Presents the shared password step-up sheet for an identity flow.
+    func identityStepUpSheet(_ retry: Binding<IdentityStepUpRetry?>) -> some View {
+        sheet(item: retry) { item in
+            Group {
+                ModulaSheet(sizing: .form) {
+                    PasswordStepUpSheet(reason: item.reason) { Task { await item.action() } }
+                }
+            }
+            .modulaSheetStyle()
+        }
+    }
+}
+
+// MARK: - Transfer flow (initiate)
+
+/// Recipient handle → server summary → confirm (step-up) → pending with
+/// Cancel. The finality wording is on the confirm screen, in plain words.
+struct TransferFlowView: View {
+    let identity: OwnedIdentity
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var recipientHandle = ""
+    @State private var summary: IdentitySummary?
+    @State private var working = false
+    @State private var error: String?
+    @State private var createdTransfer: IdentityTransfer?
+    @State private var stepUpRetry: IdentityStepUpRetry?
+
+    private var store: IdentityStore { app.identities }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Transfer \(identity.displayName)",
+                subtitle: "Ownership of @\(identity.handle) moves to another account. Your personal account is never part of a transfer.",
+                symbol: "arrow.left.arrow.right"
+            )
+
+            if let transfer = createdTransfer {
+                SettingsGroup(title: "Transfer pending") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Offered to @\(transfer.toHandle)", systemImage: "tray.and.arrow.up")
+                        Text("Nothing has moved yet. The transfer completes only if @\(transfer.toHandle) accepts it; until then you can cancel it here or from Transfer history.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button(role: .destructive) {
+                            Task {
+                                await store.cancelTransfer(transferId: transfer.transferId)
+                                dismiss()
+                            }
+                        } label: {
+                            Label("Cancel Transfer", systemImage: "xmark.circle")
+                        }
+                    }
+                }
+            } else if let summary {
+                SettingsGroup(title: "Moves to @\(recipientHandle.trimmingCharacters(in: .whitespaces))") {
+                    IdentityMoveCountsRows(moves: summary.moves)
+                }
+                IdentityDoesNotMoveGroup(serverList: summary.doesNotMove)
+                SettingsGroup(title: "Before you confirm") {
+                    Text("Final once accepted — there is no undo. The other account must accept; nothing moves until they do.")
+                        .font(.subheadline)
+                        .padding(.vertical, 6)
+                }
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 14)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button {
+                            Task { await initiate() }
+                        } label: {
+                            Text(working ? "Sending…" : "Send Transfer Offer")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        .disabled(working)
+                    }
+                }
+            } else {
+                SettingsGroup(title: "Recipient", subtitle: "Enter the handle of the account that will own this identity.") {
+                    TextField("Recipient handle, e.g. new-owner", text: $recipientHandle)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .padding(.vertical, 8)
+                }
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 14)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button {
+                            Task { await loadSummary() }
+                        } label: {
+                            Text(working ? "Loading…" : "Review What Moves")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        .disabled(working || recipientHandle.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Transfer Ownership")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+        }
+        .identityStepUpSheet($stepUpRetry)
+    }
+
+    private func loadSummary() async {
+        working = true
+        defer { working = false }
+        error = nil
+        summary = await store.loadSummary(actorId: identity.actorId)
+        if summary == nil {
+            error = store.actionError ?? "Unable to load what this identity holds."
+        }
+    }
+
+    private func initiate() async {
+        working = true
+        defer { working = false }
+        error = nil
+        do {
+            createdTransfer = try await store.initiateTransfer(
+                actorId: identity.actorId,
+                recipientHandle: recipientHandle.trimmingCharacters(in: .whitespaces).lowercased()
+            )
+            HapticEngine.shared.play(.success)
+        } catch {
+            if APIError.requiresStepUp(error) != nil {
+                stepUpRetry = IdentityStepUpRetry(
+                    reason: "Confirm it's you to offer this transfer. It's valid for a short window."
+                ) {
+                    await initiate()
+                }
+            } else {
+                self.error = store.actionError ?? IdentityStore.message(error, fallback: "Unable to start that transfer.")
+                HapticEngine.shared.play(.failure)
+            }
+        }
+    }
+}
+
+// MARK: - Incoming transfer detail
+
+/// The recipient's side: the same itemised summary, Accept (step-up) /
+/// Decline, with the same finality wording.
+struct IncomingTransferDetailView: View {
+    let transfer: IdentityTransfer
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var working = false
+    @State private var error: String?
+    @State private var stepUpRetry: IdentityStepUpRetry?
+    @State private var confirmsDecline = false
+
+    private var store: IdentityStore { app.identities }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: transfer.identityDisplayName,
+                subtitle: "@\(transfer.fromHandle) offers you ownership of @\(transfer.identityHandle).",
+                symbol: "tray.and.arrow.down"
+            )
+
+            SettingsGroup(title: "Moves to you") {
+                IdentityMoveCountsRows(moves: transfer.summary.moves)
+            }
+            IdentityDoesNotMoveGroup(serverList: transfer.summary.doesNotMove)
+
+            if transfer.isPending {
+                SettingsGroup(title: "Before you decide") {
+                    Text("Final once accepted — there is no undo. Accepting makes this identity yours: its handle, followers, posts, communities, channels and publishers.")
+                        .font(.subheadline)
+                        .padding(.vertical, 6)
+                }
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 14)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button {
+                            Task { await accept() }
+                        } label: {
+                            Text(working ? "Accepting…" : "Accept Transfer")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        .disabled(working)
+                        Button(role: .destructive) { confirmsDecline = true } label: {
+                            Label("Decline", systemImage: "xmark.circle")
+                        }
+                        .disabled(working)
+                    }
+                }
+            } else {
+                SettingsGroup(title: "State") {
+                    Text("This transfer is \(transfer.state). Nothing further can happen with it.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+            }
+        }
+        .navigationTitle("Incoming Transfer")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+        }
+        .identityStepUpSheet($stepUpRetry)
+        .confirmationDialog("Decline this transfer?", isPresented: $confirmsDecline, titleVisibility: .visible) {
+            Button("Decline Transfer", role: .destructive) {
+                Task {
+                    await store.declineTransfer(transferId: transfer.transferId)
+                    dismiss()
+                }
+            }
+        } message: {
+            Text("The identity stays with @\(transfer.fromHandle). Declining is final for this offer.")
+        }
+    }
+
+    private func accept() async {
+        working = true
+        defer { working = false }
+        error = nil
+        do {
+            _ = try await store.acceptTransfer(transferId: transfer.transferId)
+            HapticEngine.shared.play(.success)
+            dismiss()
+        } catch {
+            if APIError.requiresStepUp(error) != nil {
+                stepUpRetry = IdentityStepUpRetry(
+                    reason: "Confirm it's you to accept this transfer. It's valid for a short window."
+                ) {
+                    await accept()
+                }
+            } else {
+                self.error = store.actionError ?? IdentityStore.message(error, fallback: "Unable to accept that transfer.")
+                HapticEngine.shared.play(.failure)
+            }
+        }
+    }
+}

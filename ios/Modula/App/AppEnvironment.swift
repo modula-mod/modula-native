@@ -45,6 +45,9 @@ final class AppEnvironment {
     /// profile tabs, plus the capture/apply engine for profile switches.
     let profileAssemblies: ProfileAssemblyStore
     let profileTabs: ProfileTabStore
+    /// Identity ownership transfer + badges (identity-transfer DESIGN §8):
+    /// the account's identities and their transfers.
+    let identities: IdentityStore
     let profileApplier: ProfileAssemblyApplier
     let drafts: DraftStore
     let draftMedia: DraftMediaStore
@@ -152,6 +155,7 @@ final class AppEnvironment {
         collections = CollectionStore(client: client)
         profileAssemblies = ProfileAssemblyStore(client: client)
         profileTabs = ProfileTabStore(client: client)
+        identities = IdentityStore(client: client)
         draftMedia = DraftMediaStore()
         drafts = DraftStore(client: client, mediaStore: draftMedia)
         scheduledPosts = ScheduledPostsStore(repository: GreenfieldScheduledPostRepository(client: client))
@@ -600,6 +604,7 @@ final class AppEnvironment {
         collections.resetForAccountChange()
         profileAssemblies.resetForAccountChange()
         profileTabs.resetForAccountChange()
+        identities.resetForAccountChange()
         molibooOwnership.resetForAccountChange()
         // P14 E2E: an account switch destroys E2E keys, sessions and trust
         // records, so nothing encrypted for the previous account survives.

@@ -30,6 +30,7 @@ struct ProfileView: View {
     @State private var showsShareSheet = false
     @State private var showsModulaCode = false
     @State private var showsProfiles = false
+    @State private var showsIdentities = false
     @State private var showsTabEditor = false
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
@@ -237,6 +238,16 @@ struct ProfileView: View {
                 ModulaSheet(sizing: .full) {
                     NavigationStack {
                         ProfileProfilesView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsIdentities) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        IdentitiesView()
                     }
                 }
             }
@@ -2339,6 +2350,9 @@ struct ProfileView: View {
             HapticEngine.shared.play(.navigation)
         case "profiles":
             showsProfiles = true
+            HapticEngine.shared.play(.navigation)
+        case "identities":
+            showsIdentities = true
             HapticEngine.shared.play(.navigation)
         case "edit":
             openSection(.edit)

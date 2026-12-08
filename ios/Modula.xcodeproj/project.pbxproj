@@ -297,6 +297,10 @@
 		40C4F5F54E3A9902F8396AC2 /* GreenfieldClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */; };
 		F40D43B205FB87D7994CC055 /* GreenfieldClient+Intelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */; };
 		F9A500000000000000000011 /* GreenfieldClient+Profiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000001 /* GreenfieldClient+Profiles.swift */; };
+		F9A500000000000000000014 /* GreenfieldClient+Identities.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000004 /* GreenfieldClient+Identities.swift */; };
+		F9A500000000000000000015 /* IdentityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000005 /* IdentityStore.swift */; };
+		F9A500000000000000000016 /* IdentitiesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000006 /* IdentitiesView.swift */; };
+		F9A500000000000000000017 /* ProfileBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000007 /* ProfileBadgeView.swift */; };
 		F9A500000000000000000012 /* ProfileAssemblyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000002 /* ProfileAssemblyStore.swift */; };
 		F9A500000000000000000013 /* ProfileProfilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000003 /* ProfileProfilesView.swift */; };
 		4154C7AA00AF7AB56F7031B3 /* ActivityRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3DC1AD1EDCCBBF93362A45C /* ActivityRepository.swift */; };
@@ -1168,6 +1172,10 @@
 		9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = GreenfieldClient.swift; path = Core/Networking/GreenfieldClient.swift; sourceTree = "<group>"; };
 		BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Intelligence.swift"; path = "Core/Networking/GreenfieldClient+Intelligence.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000001 /* GreenfieldClient+Profiles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Profiles.swift"; path = "Core/Networking/GreenfieldClient+Profiles.swift"; sourceTree = "<group>"; };
+		F9A500000000000000000004 /* GreenfieldClient+Identities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Identities.swift"; path = "Core/Networking/GreenfieldClient+Identities.swift"; sourceTree = "<group>"; };
+		F9A500000000000000000005 /* IdentityStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IdentityStore.swift; path = "Features/Profile/Identity/IdentityStore.swift"; sourceTree = "<group>"; };
+		F9A500000000000000000006 /* IdentitiesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IdentitiesView.swift; path = "Features/Profile/Identity/IdentitiesView.swift"; sourceTree = "<group>"; };
+		F9A500000000000000000007 /* ProfileBadgeView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileBadgeView.swift; path = "Features/Verification/ProfileBadgeView.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000002 /* ProfileAssemblyStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileAssemblyStore.swift; path = "Features/Profile/Assembly/ProfileAssemblyStore.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000003 /* ProfileProfilesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileProfilesView.swift; path = "Features/Profile/Assembly/ProfileProfilesView.swift"; sourceTree = "<group>"; };
 		9F1039644652AD5B7287B4F0 /* BraveDeveloperSearchProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BraveDeveloperSearchProvider.swift; path = Core/Intelligence/Nodus/Search/BraveDeveloperSearchProvider.swift; sourceTree = "<group>"; };
@@ -2475,6 +2483,10 @@
 				9DD632C1523A313A40D2B0D3 /* GreenfieldClient.swift */,
 				BC25ED47B4A079A846D96523 /* GreenfieldClient+Intelligence.swift */,
 				F9A500000000000000000001 /* GreenfieldClient+Profiles.swift */,
+				F9A500000000000000000004 /* GreenfieldClient+Identities.swift */,
+				F9A500000000000000000005 /* IdentityStore.swift */,
+				F9A500000000000000000006 /* IdentitiesView.swift */,
+				F9A500000000000000000007 /* ProfileBadgeView.swift */,
 				F9A500000000000000000002 /* ProfileAssemblyStore.swift */,
 				F9A500000000000000000003 /* ProfileProfilesView.swift */,
 				093D191569CDD66161FC3552 /* JSONValue.swift */,
@@ -3569,6 +3581,10 @@
 				40C4F5F54E3A9902F8396AC2 /* GreenfieldClient.swift in Sources */,
 				F40D43B205FB87D7994CC055 /* GreenfieldClient+Intelligence.swift in Sources */,
 				F9A500000000000000000011 /* GreenfieldClient+Profiles.swift in Sources */,
+				F9A500000000000000000014 /* GreenfieldClient+Identities.swift in Sources */,
+				F9A500000000000000000015 /* IdentityStore.swift in Sources */,
+				F9A500000000000000000016 /* IdentitiesView.swift in Sources */,
+				F9A500000000000000000017 /* ProfileBadgeView.swift in Sources */,
 				F9A500000000000000000012 /* ProfileAssemblyStore.swift in Sources */,
 				F9A500000000000000000013 /* ProfileProfilesView.swift in Sources */,
 				EC29FF07954140DE802361CB /* JSONValue.swift in Sources */,
