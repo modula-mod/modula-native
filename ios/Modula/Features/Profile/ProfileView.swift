@@ -582,7 +582,7 @@ struct ProfileView: View {
                 case .links:
                     linksSection(profile)
                 case .connections:
-                    connectionsUnavailable
+                    connectionsSection(profile)
                 case .edit:
                     EmptyView()
                 }
@@ -860,9 +860,6 @@ struct ProfileView: View {
                 Task { await toggleFollowPrimary(profile) }
             },
             onMessage: { openMessaging(for: profile) },
-            onNotify: {
-                app.navigation.flash("Profile notifications are coming soon", symbol: "bell.badge")
-            },
             onMore: { handleContextAction($0, profile: profile) }
         )
         .accessibilitySortPriority(90)
@@ -1701,19 +1698,63 @@ struct ProfileView: View {
         }
     }
 
-    private var connectionsUnavailable: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let profile {
-                sectionHero(profile)
+    /// Connections are the two-way edge of the real social graph, from the same
+    /// followers/following data as the Followers and Following sections: on your own
+    /// profile, people who follow you and whom you follow back; on someone else's,
+    /// people you follow who also follow them (the mutuals behind the header's
+    /// "Followed by \u2026" line, computed by `mutualFollowers`).
+    private func connectionsSection(_ profile: ModulaProfile) -> some View {
+        let people = connectionPeople(profile)
+        return VStack(alignment: .leading, spacing: 0) {
+            sectionHero(profile)
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if connectionListsLoading, people.isEmpty {
+                    ModulaSkeletonList(title: "Loading connections", rows: 5, showsMedia: false)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                } else if people.isEmpty {
+                    ModulaEmptyState(
+                        title: "No connections yet",
+                        message: isOwnProfile
+                            ? "When someone you follow follows you back, they\u2019ll show up here."
+                            : "People you follow who also follow this profile will show up here.",
+                        symbol: "person.2"
+                    )
+                    .padding(.top, 20)
+                } else {
+                    ForEach(people) { person in
+                        ProfilePeopleRow(
+                            person: person,
+                            followBusy: followBusyIDs.contains(person.routeID),
+                            showsFollow: !isSameAsViewer(person),
+                            onOpen: { openPerson(person) },
+                            onFollow: {
+                                Task { await toggleFollow(person) }
+                            }
+                        )
+                        .modulaScrollReveal()
+                        Divider().opacity(0.3)
+                    }
+                }
             }
-            ModulaEmptyState(
-                title: "Connections unavailable",
-                message: "People connections aren’t available on profiles yet.",
-                symbol: "person.2.slash"
-            )
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 24)
         }
+    }
+
+    private func connectionPeople(_ profile: ModulaProfile) -> [ModulaProfile] {
+        if isOwnProfile {
+            let followed = Set(session.following.items.map { $0.handle.lowercased() })
+            guard !followed.isEmpty else { return [] }
+            return session.followers.items.filter {
+                followed.contains($0.handle.lowercased()) && !isSameAsViewer($0)
+            }
+        }
+        return mutualFollowers(profile)
+    }
+
+    private var connectionListsLoading: Bool {
+        if session.followers.loadState == .loading { return true }
+        if isOwnProfile { return session.following.loadState == .loading }
+        return app.profile.session(for: .me, handleHint: accountHandle).following.loadState == .loading
     }
 
     private func sectionHero(_ profile: ModulaProfile) -> some View {
@@ -1968,7 +2009,14 @@ struct ProfileView: View {
             await app.profile.loadFollowersIfNeeded(identity, handle: handle)
         case .following:
             await app.profile.loadFollowingIfNeeded(identity, handle: handle)
-        case .overview, .links, .connections, .edit:
+        case .connections:
+            if isOwnProfile {
+                await app.profile.loadFollowersIfNeeded(identity, handle: handle)
+                await app.profile.loadFollowingIfNeeded(identity, handle: handle)
+            } else if let profile {
+                await loadMutuals(profile)
+            }
+        case .overview, .links, .edit:
             break
         }
     }
@@ -1999,7 +2047,15 @@ struct ProfileView: View {
             await app.profile.refreshFollowers(identity, handle: handle)
         case .following:
             await app.profile.refreshFollowing(identity, handle: handle)
-        case .overview, .links, .connections, .edit:
+        case .connections:
+            if isOwnProfile {
+                await app.profile.refreshFollowers(identity, handle: handle)
+                await app.profile.refreshFollowing(identity, handle: handle)
+            } else {
+                await app.profile.refreshFollowers(identity, handle: handle)
+                if let profile { await loadMutuals(profile) }
+            }
+        case .overview, .links, .edit:
             break
         }
     }

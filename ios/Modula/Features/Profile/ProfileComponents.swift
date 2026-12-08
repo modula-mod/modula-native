@@ -1137,7 +1137,7 @@ struct ProfileChipFlowLayout: Layout {
 // MARK: - Hero actions (Edit / Share · Follow / Message / Notify / More)
 
 /// Primary profile buttons in Modula Liquid Glass. Own profile: Edit profile, Share
-/// profile, QR. Others: Follow (morphs to Following), Message, notifications bell, more.
+/// profile, QR. Others: Follow (morphs to Following), Message, more.
 struct ProfileHeroActions: View {
     var isOwn: Bool
     var tint: Color
@@ -1151,7 +1151,6 @@ struct ProfileHeroActions: View {
     var onCode: () -> Void = {}
     var onFollow: () -> Void = {}
     var onMessage: () -> Void = {}
-    var onNotify: () -> Void = {}
     var onMore: (ModulaContextAction) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion

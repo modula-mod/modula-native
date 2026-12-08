@@ -334,7 +334,7 @@ final class NavigationCoordinator {
 }
 
 enum AppPresentation: Identifiable, Hashable {
-    case composer(ComposeRoute), share(AppRoute), filters, modulePermissions(String), appearancePicker(AppearanceSettingsRoute)
+    case composer(ComposeRoute), share(AppRoute), appearancePicker(AppearanceSettingsRoute)
     case activitySummary, activityFilter, discoverFilter
     case homeSummary, homeFeedTools, homeFeeds
     case installedModules
