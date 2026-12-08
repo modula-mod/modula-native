@@ -689,23 +689,25 @@ struct ImmersivePostCard: View {
             if !chips.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(Array(chips.enumerated()), id: \.offset) { index, chip in
-                        Button {
-                            if chip.0 == "shippingbox.fill", let module = canonical.context.module {
+                        // Only the module and location chips have destinations; the
+                        // audio chip used to be a Button whose action did nothing.
+                        if chip.0 == "shippingbox.fill", let module = canonical.context.module {
+                            Button {
                                 onOpenModule?(module)
-                            } else if chip.0 == "mappin.and.ellipse" {
-                                app.navigation.push(.search(.section(.posts, chip.1)))
+                            } label: {
+                                chipLabel(chip)
                             }
-                        } label: {
-                            Label(chip.1, systemImage: chip.0)
-                                .font(.system(.caption2, design: font, weight: .semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                                .labelStyle(TightLabelStyle())
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .modulaGlass(in: Capsule(), interactive: true)
+                            .buttonStyle(.plain)
+                        } else if chip.0 == "mappin.and.ellipse" {
+                            Button {
+                                app.navigation.push(.search(.section(.posts, chip.1)))
+                            } label: {
+                                chipLabel(chip)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            chipLabel(chip)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -736,6 +738,17 @@ struct ImmersivePostCard: View {
         .padding(.bottom, isVideo ? 64 : 48)
     }
 
+    private func chipLabel(_ chip: (String, String)) -> some View {
+        Label(chip.1, systemImage: chip.0)
+            .font(.system(.caption2, design: font, weight: .semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .labelStyle(TightLabelStyle())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .modulaGlass(in: Capsule(), interactive: true)
+    }
+
     // MARK: Rail
 
     private var reacted: Bool { post.liked || post.viewerReaction != nil }
@@ -757,7 +770,9 @@ struct ImmersivePostCard: View {
                 onSave()
             }
                 .accessibilityIdentifier("home.action.save.\(post.id)")
-            railButton("Share", symbol: "paperplane.fill", count: post.repostCount, active: false) {
+            // No count: the repost count belongs to Repost (see the pill row and
+            // PostActionRail, where Share carries no count).
+            railButton("Share", symbol: "paperplane.fill", count: 0, active: false) {
                 HapticEngine.shared.play(.contextOpen)
                 share()
             }
