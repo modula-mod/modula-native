@@ -535,6 +535,11 @@
 		7D76A1A1175DFE7C5268C0A4 /* RecapRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D30DCB0374669B4688A5BA1 /* RecapRepository.swift */; };
 		81A739AAE3747DBC955BFB03 /* RecapStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47FC929A6EA2DDD064340A6F /* RecapStore.swift */; };
 		4E33AFF473500628B1DA1FF0 /* RecapViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D12C653F7DE35B817E6F1A5 /* RecapViews.swift */; };
+		BED8754E7D4DC45BD8619C0A /* MiniAppModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93C89B492A3FE20F7A0AAD98 /* MiniAppModels.swift */; };
+		704031B5976531C24C6E9117 /* MiniAppRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48F4904DD0BC98E368781A47 /* MiniAppRepository.swift */; };
+		E9DF7B631D633B97AB808078 /* MiniAppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 864CA9951A31813B40EBB89A /* MiniAppStore.swift */; };
+		63705695FA98153891C4895C /* MiniAppHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = F157DD1EBC591FF07A8186E4 /* MiniAppHost.swift */; };
+		43CD85093AC4F2B057492721 /* MiniAppViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BED8F156904EBB456CB665A0 /* MiniAppViews.swift */; };
 		EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */; };
 		3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C10C1790002279D7D437A3 /* FeedsScreen.swift */; };
 		738767E0866D6EF68B33DD6C /* StarterPackViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00D55C3B5A8DC389E999C97 /* StarterPackViews.swift */; };
@@ -1348,6 +1353,11 @@
 		1D30DCB0374669B4688A5BA1 /* RecapRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecapRepository.swift; path = Features/Recap/RecapRepository.swift; sourceTree = "<group>"; };
 		47FC929A6EA2DDD064340A6F /* RecapStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecapStore.swift; path = Features/Recap/RecapStore.swift; sourceTree = "<group>"; };
 		8D12C653F7DE35B817E6F1A5 /* RecapViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecapViews.swift; path = Features/Recap/RecapViews.swift; sourceTree = "<group>"; };
+		93C89B492A3FE20F7A0AAD98 /* MiniAppModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MiniAppModels.swift; path = Features/MiniApps/MiniAppModels.swift; sourceTree = "<group>"; };
+		48F4904DD0BC98E368781A47 /* MiniAppRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MiniAppRepository.swift; path = Features/MiniApps/MiniAppRepository.swift; sourceTree = "<group>"; };
+		864CA9951A31813B40EBB89A /* MiniAppStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MiniAppStore.swift; path = Features/MiniApps/MiniAppStore.swift; sourceTree = "<group>"; };
+		F157DD1EBC591FF07A8186E4 /* MiniAppHost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MiniAppHost.swift; path = Features/MiniApps/MiniAppHost.swift; sourceTree = "<group>"; };
+		BED8F156904EBB456CB665A0 /* MiniAppViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MiniAppViews.swift; path = Features/MiniApps/MiniAppViews.swift; sourceTree = "<group>"; };
 		2016255B19E2445494D208EF /* ChannelModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChannelModels.swift; path = Features/Channels/ChannelModels.swift; sourceTree = "<group>"; };
 		38481D5F89C54DE5BEC9B928 /* ChannelsRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChannelsRepository.swift; path = Features/Channels/ChannelsRepository.swift; sourceTree = "<group>"; };
 		235039FA90EB4B1488DEBA78 /* ChannelsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ChannelsStore.swift; path = Features/Channels/ChannelsStore.swift; sourceTree = "<group>"; };
@@ -2501,6 +2511,11 @@
 				1D30DCB0374669B4688A5BA1 /* RecapRepository.swift */,
 				47FC929A6EA2DDD064340A6F /* RecapStore.swift */,
 				8D12C653F7DE35B817E6F1A5 /* RecapViews.swift */,
+				93C89B492A3FE20F7A0AAD98 /* MiniAppModels.swift */,
+				48F4904DD0BC98E368781A47 /* MiniAppRepository.swift */,
+				864CA9951A31813B40EBB89A /* MiniAppStore.swift */,
+				F157DD1EBC591FF07A8186E4 /* MiniAppHost.swift */,
+				BED8F156904EBB456CB665A0 /* MiniAppViews.swift */,
 				2016255B19E2445494D208EF /* ChannelModels.swift */,
 				38481D5F89C54DE5BEC9B928 /* ChannelsRepository.swift */,
 				235039FA90EB4B1488DEBA78 /* ChannelsStore.swift */,
@@ -3555,6 +3570,11 @@
 				7D76A1A1175DFE7C5268C0A4 /* RecapRepository.swift in Sources */,
 				81A739AAE3747DBC955BFB03 /* RecapStore.swift in Sources */,
 				4E33AFF473500628B1DA1FF0 /* RecapViews.swift in Sources */,
+				BED8754E7D4DC45BD8619C0A /* MiniAppModels.swift in Sources */,
+				704031B5976531C24C6E9117 /* MiniAppRepository.swift in Sources */,
+				E9DF7B631D633B97AB808078 /* MiniAppStore.swift in Sources */,
+				63705695FA98153891C4895C /* MiniAppHost.swift in Sources */,
+				43CD85093AC4F2B057492721 /* MiniAppViews.swift in Sources */,
 				EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */,
 				3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */,
 				738767E0866D6EF68B33DD6C /* StarterPackViews.swift in Sources */,

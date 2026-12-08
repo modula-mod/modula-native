@@ -2127,6 +2127,7 @@ struct ProductHubView: View {
                 // featured carousel, chips, recommended and installed — the games entry
                 // stays reachable, it just no longer pushes the carousel down.
                 GubicProductHubEntry()
+                MiniAppsProductHubEntry()
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.top, 10)

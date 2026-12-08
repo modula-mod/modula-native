@@ -3873,7 +3873,12 @@ struct MessageBubble: View {
                         .padding(6)
                         .background { bubbleBackground }
                 }
-                if message.kind != .voice, !message.isDeleted, let jumbo = MessageJumboEmoji.pointSize(for: parsed.text) {
+                if !message.isDeleted, message.kind != .voice, let miniAppLink = MiniAppDeepLink.parse(parsed.text) {
+                    // P18: a Mini App card is a deep link rendered from registry metadata; inert until tapped.
+                    MiniAppCardView(link: miniAppLink)
+                        .padding(6)
+                        .background { bubbleBackground }
+                } else if message.kind != .voice, !message.isDeleted, let jumbo = MessageJumboEmoji.pointSize(for: parsed.text) {
                     // Delight: one to three emoji on their own are drawn big, without a bubble.
                     // Animated (once, then rest) when the cell is visible; static under Reduce Motion / Low Power.
                     MessageJumboEmojiView(text: parsed.text, pointSize: jumbo)
@@ -3918,6 +3923,10 @@ struct MessageBubble: View {
                 if !message.isOwn, !message.isDeleted, !isPreview, !selecting, message.kind != .voice,
                    MessageSmartDetail.mightContain(parsed.text) {
                     MessageSmartChips(text: parsed.text)
+                }
+                // P18: a bot message may carry a native inline keyboard.
+                if !message.isOwn, !message.isDeleted, !isPreview {
+                    BotMessageAccessoryView(messageId: message.id, conversationId: message.conversationID)
                 }
                 // Photo and video attachments (voice notes have their own player above): videos get the poster
                 // tile with a duration badge and play full screen; photos use the inline image pipeline.

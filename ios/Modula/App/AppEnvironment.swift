@@ -18,6 +18,8 @@ final class AppEnvironment {
     let discover: DiscoverStore
     let feeds: FeedsStore
     let recap: RecapStore
+    /// P18 — Mini Apps + Bots catalogue, installs and launch verification.
+    let miniApps: MiniAppStore
     let starterPacks: StarterPackStore
     /// P17 — Teen Accounts + Family Centre state (teen settings, links, parent dashboard).
     let familyCentre: FamilyCentreStore
@@ -125,6 +127,7 @@ final class AppEnvironment {
         discover = DiscoverStore(client: client)
         feeds = FeedsStore(client: client)
         recap = RecapStore(client: client)
+        miniApps = MiniAppStore(client: client)
         starterPacks = StarterPackStore(client: client)
         familyCentre = FamilyCentreStore(client: client)
         communities = CommunityStore(client: client)
@@ -566,6 +569,7 @@ final class AppEnvironment {
         discover.resetForAccountChange()
         feeds.resetForAccountChange()
         recap.resetForAccountChange()
+        miniApps.resetForAccountChange()
         starterPacks.resetForAccountChange()
         channels.resetForAccountChange()
         profile.resetForAccountChange()
