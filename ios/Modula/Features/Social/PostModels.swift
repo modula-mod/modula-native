@@ -22,7 +22,7 @@ enum SocialPostKind: String, Hashable, Sendable {
         case "audio", "music": self = .audio
         case "movie": self = .movie
         case "article": self = .article
-        case "long-post", "long_post", "longform", "longform-post", "snippet": self = .longPost
+        case "long", "long-post", "long_post", "longform", "longform-post", "snippet": self = .longPost
         default: self = .unknown
         }
     }
@@ -496,13 +496,16 @@ enum SocialPayloadDecoder {
             if kind == .media, media.count > 1 { return .carousel }
             return kind
         }()
-        // P12: article payload ("article" / "articleContent"); a long-post
-        // or article kind with text but no article object becomes a
+        // P12: article payload ("article" / "articleContent") — on feed and
+        // profile payloads this is the SUMMARY only; the reader fetches the
+        // full body. Long posts (kind "long") deliberately get NO article:
+        // they render as long text with the existing collapse + reading-time
+        // label. Only an article kind missing its object falls back to a
         // single-paragraph article so the reader still works.
         let article: SocialArticle? = {
             if let value = value["article"] ?? value["articleContent"],
                let decoded = SocialArticle(json: value) { return decoded }
-            guard resolvedKind == .article || resolvedKind == .longPost else { return nil }
+            guard resolvedKind == .article else { return nil }
             guard let text = emptyToNil(value["text"]?.string ?? value["caption"]?.string) else { return nil }
             return SocialArticle(longPostText: text)
         }()

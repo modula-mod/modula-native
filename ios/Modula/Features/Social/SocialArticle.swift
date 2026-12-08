@@ -5,48 +5,52 @@ import UIKit
 //
 // FEATURES.md §12 P12: X Articles model — blog-style long-form (title, header
 // image, headings, formatting, inline media); Threads Snippets (10,000 chars)
-// as the lighter variant. Build order: 10,000-char "long post" first, then
-// full Articles. Server side (migration 150, branch server/p12-long-form) is
-// being built in parallel by a sibling agent; this file codes against the
-// contract below and notes every assumption, so the two sides can reconcile
-// at review time.
+// as the lighter variant. Server contract: server PR 363 (merged, migration
+// 156) — `packages/api-contracts/src/posts.ts` (CreatePostInput,
+// CreateArticleInput, ArticleBlock, PostArticleSummaryDto, PostArticleDto)
+// and `services/greenfield-api/src/domains/posts/article-content.ts`.
 //
-// ── Wire contract (assumed; sibling server agent to confirm) ──────────────
+// ── Wire contract (server, verified against merged main) ─────────────────
 // POST /v1/posts — long post:
-//   { "text": "<up to 10,000 chars>", "kind": "long-post",
+//   { "text": "<up to 10,000 chars>", "kind": "long",
 //     "audience": "public|followers|private", "idempotencyKey": "<uuid>" }
-// POST /v1/posts — article:
-//   { "kind": "article", "audience": "...", "idempotencyKey": "<uuid>",
-//     "text": "<plain-text excerpt, first ~500 chars, for clients without
-//              article support>",
+//   Only "long" is client-selectable; any other requested kind is rejected.
+// POST /v1/posts — article (kind is DERIVED from the article payload; the
+//   post text must be empty — the article body is the content):
+//   { "text": "", "audience": "...", "idempotencyKey": "<uuid>",
 //     "article": {
-//       "title": "<=200 chars>", "subtitle": "<=280 chars, optional>",
-//       "headerImage": { "attachmentId": "<id>", "altText": "..." },
-//       "blocks": [
-//         { "type": "heading", "level": 1|2|3, "text": "..." },
-//         { "type": "paragraph", "text": "..." },   // **bold** _italic_ `code`
-//         { "type": "quote", "text": "..." },
+//       "title": "<=200 chars>",
+//       "headerImageAttachmentId": "<owned ready attachment uuid, optional>",
+//       "body": [
+//         { "type": "heading", "level": 1|2|3, "spans": [span, ...] },
+//         { "type": "paragraph", "spans": [span, ...] },
+//         { "type": "quote", "spans": [span, ...] },
 //         { "type": "divider" },
-//         { "type": "list", "items": ["...", "..."] },
-//         { "type": "image", "attachmentId": "<id>", "altText": "...",
-//           "caption": "..." }
+//         { "type": "list", "ordered": false, "items": [[span, ...], ...] },
+//         { "type": "image", "attachmentId": "<uuid>", "altText": "...",
+//           "caption": "..." },
+//         { "type": "code", "language": "swift", "text": "..." }
 //       ] } }
-// GET /v1/posts/:id and feed items echo the same shape: kind "article" or
-// "long-post" with the "article" object attached. Decoding below is tolerant:
-// kind strings "article", "long-post", "long_post", "longform", "snippet"
-// all parse; the article object is read from "article" (or
-// "articleContent"); blocks from "blocks" (or "content"); the header image
-// from "headerImage" / "header_image" / "coverImage". If the server sends a
-// long-post/article kind with text but no article object, the text becomes a
-// single-paragraph article so the reader still works.
-// ── Assumptions ───────────────────────────────────────────────────────────
-// A1. 10,000 chars is the long-post cap (Threads Snippets); 100,000 chars
-//     is the article cap (X Articles, ~100k reported). Title <= 200 chars.
-// A2. Article images are Greenfield attachments (POST /v1/attachments/uploads,
-//     same session flow as the composer) referenced by attachmentId.
-// A3. Reading speed is 230 wpm (PostReadingTime.wordsPerMinute), shared with
-//     long text posts so "X min read" agrees across surfaces.
-// A4. No Premium gate: FEATURES.md notes X gates Articles behind Premium /
+//   span = { "text": "...", "bold"?, "italic"?, "underline"?,
+//            "strikethrough"?, "link"? } — plain strings are NOT accepted
+//   for text blocks; every text block carries spans.
+// Feed/profile items carry only the article SUMMARY on the post:
+//   article = { title, headerImageUrl?, excerpt, readingTimeMinutes,
+//               wordCount } and the post text is the same excerpt.
+// The full body lives behind GET /v1/posts/:postId/article (PostArticleDto:
+//   the summary fields + postId, body, renderedHtml, version, dates).
+// Server limits: 500 blocks, 20 image blocks, 100,000 body chars, reading
+//   time at 200 words per minute.
+// ── Notes ────────────────────────────────────────────────────────────────
+// N1. Article images are Greenfield attachments (POST /v1/attachments/uploads,
+//     same session flow as the composer) referenced by attachmentId. The
+//     full-article DTO returns image blocks with attachmentId only (no
+//     resolved URL), so the reader shows a placeholder for in-body images
+//     until the server resolves block URLs; the header image DOES resolve
+//     (headerImageUrl on both DTOs).
+// N2. The editor's subtitle is a local draft field only — the server
+//     contract has no subtitle, so it is never sent on publish.
+// N3. No Premium gate: FEATURES.md notes X gates Articles behind Premium /
 //     Premium+; Modula ships long-form free (P2 monetisation is a separate
 //     decision — a gate can be added later without changing this model).
 
@@ -55,42 +59,157 @@ import UIKit
 enum SocialArticleLimits {
     /// Threads Snippets parity: the lighter long-form variant.
     static let longPostMaxChars = 10_000
-    /// X Articles parity (~100k reported).
+    /// Server ARTICLE_BODY_TEXT_MAX.
     static let articleMaxChars = 100_000
     static let titleMaxChars = 200
     static let subtitleMaxChars = 280
-    static let maxBlocks = 200
+    /// Server ARTICLE_BLOCK_MAX.
+    static let maxBlocks = 500
+    /// Server ARTICLE_IMAGE_BLOCK_MAX.
     static let maxImages = 20
-    /// Excerpt put in the plain "text" field for clients without article support.
-    static let excerptMaxChars = 500
+    /// Server ARTICLE_READING_WORDS_PER_MINUTE — article reading labels use
+    /// the server speed so the card, the reader and the server agree. (Plain
+    /// long text posts keep PostReadingTime's 230 wpm label.)
+    static let wordsPerMinute = 200
+}
+
+// MARK: - Spans
+
+/// One run of text with inline formatting — the server's ArticleSpan.
+/// The editor composes plain text with light markup (**bold**, _italic_);
+/// `parse(markup:)` turns that into spans for the wire, and spans render
+/// natively in the reader via `attributedString`.
+struct SocialArticleSpan: Hashable, Sendable {
+    var text: String
+    var bold = false
+    var italic = false
+    var underline = false
+    var strikethrough = false
+    var link: String?
+
+    init(text: String, bold: Bool = false, italic: Bool = false, underline: Bool = false, strikethrough: Bool = false, link: String? = nil) {
+        self.text = text
+        self.bold = bold
+        self.italic = italic
+        self.underline = underline
+        self.strikethrough = strikethrough
+        self.link = link
+    }
+
+    init?(json value: JSONValue) {
+        guard let text = value["text"]?.string, !text.isEmpty else { return nil }
+        self.init(
+            text: text,
+            bold: value["bold"]?.bool ?? false,
+            italic: value["italic"]?.bool ?? false,
+            underline: value["underline"]?.bool ?? false,
+            strikethrough: value["strikethrough"]?.bool ?? false,
+            link: value["link"]?.string
+        )
+    }
+
+    func jsonValue() -> JSONValue {
+        var object: [String: JSONValue] = ["text": .string(text)]
+        if bold { object["bold"] = .bool(true) }
+        if italic { object["italic"] = .bool(true) }
+        if underline { object["underline"] = .bool(true) }
+        if strikethrough { object["strikethrough"] = .bool(true) }
+        if let link { object["link"] = .string(link) }
+        return .object(object)
+    }
+
+    /// Parses the editor's light markup into spans: **bold** and _italic_
+    /// (or *italic*). Unmatched markers stay literal text. No nesting.
+    static func parse(markup: String) -> [SocialArticleSpan] {
+        var spans: [SocialArticleSpan] = []
+        var rest = Substring(markup)
+        func appendPlain(_ text: Substring) {
+            guard !text.isEmpty else { return }
+            if var last = spans.last, !last.bold, !last.italic, !last.underline, !last.strikethrough, last.link == nil {
+                last.text += text
+                spans[spans.count - 1] = last
+            } else {
+                spans.append(SocialArticleSpan(text: String(text)))
+            }
+        }
+        while !rest.isEmpty {
+            if rest.hasPrefix("**"), let close = rest.dropFirst(2).range(of: "**") {
+                let inner = rest.dropFirst(2)[..<close.lowerBound]
+                if !inner.isEmpty {
+                    spans.append(SocialArticleSpan(text: String(inner), bold: true))
+                    rest = rest[close.upperBound...]
+                    continue
+                }
+            }
+            let marker: Character? = rest.first == "_" || rest.first == "*" ? rest.first : nil
+            if let marker, !rest.hasPrefix("**") {
+                let after = rest.dropFirst()
+                if let close = after.firstIndex(of: marker) {
+                    let inner = after[..<close]
+                    if !inner.isEmpty, !inner.contains("\n") {
+                        spans.append(SocialArticleSpan(text: String(inner), italic: true))
+                        rest = after[after.index(after: close)...]
+                        continue
+                    }
+                }
+            }
+            let first = rest.removeFirst()
+            appendPlain(Substring(String(first)))
+        }
+        return spans.isEmpty ? [SocialArticleSpan(text: markup)] : spans
+    }
+}
+
+extension [SocialArticleSpan] {
+    var plainText: String { map(\.text).joined() }
+
+    /// SwiftUI-ready attributed string carrying the span formatting.
+    var attributedString: AttributedString {
+        var result = AttributedString()
+        for span in self {
+            var part = AttributedString(span.text)
+            var intent: InlinePresentationIntent = []
+            if span.bold { intent.insert(.stronglyEmphasized) }
+            if span.italic { intent.insert(.emphasized) }
+            if !intent.isEmpty { part.inlinePresentationIntent = intent }
+            if span.underline { part.underlineStyle = .single }
+            if span.strikethrough { part.strikethroughStyle = .single }
+            if let link = span.link, let url = URL(string: link) { part.link = url }
+            result += part
+        }
+        return result
+    }
 }
 
 // MARK: - Blocks
 
 enum SocialArticleBlock: Hashable, Sendable {
-    case paragraph(text: String)
-    case heading(level: Int, text: String)
-    case quote(text: String)
+    case paragraph(spans: [SocialArticleSpan])
+    case heading(level: Int, spans: [SocialArticleSpan])
+    case quote(spans: [SocialArticleSpan])
     case divider
-    case list(items: [String])
+    case list(ordered: Bool, items: [[SocialArticleSpan]])
     case image(media: SocialPostMedia, caption: String?)
+    case code(text: String, language: String?)
 
     var plainText: String {
         switch self {
-        case .paragraph(let text), .heading(_, let text), .quote(let text): return text
+        case .paragraph(let spans), .heading(_, let spans), .quote(let spans): return spans.plainText
         case .divider: return ""
-        case .list(let items): return items.joined(separator: "\n")
+        case .list(_, let items): return items.map(\.plainText).joined(separator: "\n")
         case .image(let media, let caption): return caption ?? media.altText ?? ""
+        case .code(let text, _): return text
         }
     }
 
     var isEmpty: Bool {
         switch self {
-        case .paragraph(let text), .heading(_, let text), .quote(let text):
-            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .paragraph(let spans), .heading(_, let spans), .quote(let spans):
+            return spans.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .divider: return false
-        case .list(let items): return items.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        case .list(_, let items): return items.allSatisfy { $0.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         case .image: return false
+        case .code(let text, _): return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
@@ -99,14 +218,25 @@ enum SocialArticleBlock: Hashable, Sendable {
         return false
     }
 
-    /// Decodes one block. Accepts the contract shapes above plus the server's
-    /// existing content-attachment shape ({type, attachment{...}, caption}).
+    /// Decodes one block in the server shape (spans-based). A legacy plain
+    /// "text" string is still accepted and run through the markup parser,
+    /// so older local previews keep rendering.
     init?(json value: JSONValue) {
         let rawType = (value["type"]?.string ?? value["kind"]?.string ?? "").lowercased()
+        func spans() -> [SocialArticleSpan]? {
+            if let array = value["spans"]?.array {
+                let decoded = array.compactMap(SocialArticleSpan.init(json:))
+                return decoded.isEmpty ? nil : decoded
+            }
+            if let text = value["text"]?.string, !text.isEmpty {
+                return SocialArticleSpan.parse(markup: text)
+            }
+            return nil
+        }
         switch rawType {
         case "paragraph", "text", "body":
-            guard let text = value["text"]?.string, !text.isEmpty else { return nil }
-            self = .paragraph(text: text)
+            guard let spans = spans() else { return nil }
+            self = .paragraph(spans: spans)
         case "heading", "h1", "h2", "h3":
             let level: Int
             if let explicit = value["level"]?.int { level = min(max(explicit, 1), 3) }
@@ -114,17 +244,27 @@ enum SocialArticleBlock: Hashable, Sendable {
             else if rawType == "h2" { level = 2 }
             else if rawType == "h3" { level = 3 }
             else { level = 2 }
-            guard let text = value["text"]?.string, !text.isEmpty else { return nil }
-            self = .heading(level: level, text: text)
+            guard let spans = spans() else { return nil }
+            self = .heading(level: level, spans: spans)
         case "quote", "blockquote":
-            guard let text = value["text"]?.string, !text.isEmpty else { return nil }
-            self = .quote(text: text)
+            guard let spans = spans() else { return nil }
+            self = .quote(spans: spans)
         case "divider", "hr", "separator":
             self = .divider
-        case "list", "bullets", "bullet-list", "unordered-list":
-            let items = (value["items"]?.array ?? []).compactMap(\.string).filter { !$0.isEmpty }
+        case "list", "bullets", "bullet-list", "unordered-list", "ordered-list":
+            let rawItems = value["items"]?.array ?? []
+            let items: [[SocialArticleSpan]] = rawItems.compactMap { item in
+                if let array = item.array {
+                    let decoded = array.compactMap(SocialArticleSpan.init(json:))
+                    return decoded.isEmpty ? nil : decoded
+                }
+                if let text = item.string, !text.isEmpty {
+                    return SocialArticleSpan.parse(markup: text)
+                }
+                return nil
+            }
             guard !items.isEmpty else { return nil }
-            self = .list(items: items)
+            self = .list(ordered: value["ordered"]?.bool ?? (rawType == "ordered-list"), items: items)
         case "image", "photo":
             let mediaValue = value["media"] ?? value["attachment"] ?? value
             let attachmentID = value["attachmentId"]?.string ?? value["attachment_id"]?.string
@@ -156,38 +296,52 @@ enum SocialArticleBlock: Hashable, Sendable {
                 media: media,
                 caption: value["caption"]?.string ?? mediaValue["caption"]?.string
             )
+        case "code":
+            guard let text = value["text"]?.string, !text.isEmpty else { return nil }
+            self = .code(text: text, language: value["language"]?.string)
         default:
             // Unknown block with text still renders as a paragraph rather
             // than dropping the author's words.
-            if let text = value["text"]?.string, !text.isEmpty {
-                self = .paragraph(text: text)
+            if let spans = spans() {
+                self = .paragraph(spans: spans)
             } else {
                 return nil
             }
         }
     }
 
-    /// Encodes one block per the publish contract.
+    /// Encodes one block per the server contract (article-content.ts):
+    /// text blocks carry spans, lists carry span-array items + ordered,
+    /// images carry attachmentId OR url, never both.
     func jsonValue() -> JSONValue {
         switch self {
-        case .paragraph(let text):
-            return .object(["type": .string("paragraph"), "text": .string(text)])
-        case .heading(let level, let text):
-            return .object(["type": .string("heading"), "level": .number(Double(level)), "text": .string(text)])
-        case .quote(let text):
-            return .object(["type": .string("quote"), "text": .string(text)])
+        case .paragraph(let spans):
+            return .object(["type": .string("paragraph"), "spans": .array(spans.map { $0.jsonValue() })])
+        case .heading(let level, let spans):
+            return .object(["type": .string("heading"), "level": .number(Double(level)), "spans": .array(spans.map { $0.jsonValue() })])
+        case .quote(let spans):
+            return .object(["type": .string("quote"), "spans": .array(spans.map { $0.jsonValue() })])
         case .divider:
             return .object(["type": .string("divider")])
-        case .list(let items):
-            return .object(["type": .string("list"), "items": .array(items.map(JSONValue.string))])
+        case .list(let ordered, let items):
+            return .object([
+                "type": .string("list"),
+                "ordered": .bool(ordered),
+                "items": .array(items.map { .array($0.map { $0.jsonValue() }) })
+            ])
         case .image(let media, let caption):
-            var object: [String: JSONValue] = [
-                "type": .string("image"),
-                "attachmentId": .string(media.id)
-            ]
+            var object: [String: JSONValue] = ["type": .string("image")]
+            if let url = media.url, media.id.isEmpty {
+                object["url"] = .string(url.absoluteString)
+            } else {
+                object["attachmentId"] = .string(media.id)
+            }
             if let alt = media.altText, !alt.isEmpty { object["altText"] = .string(alt) }
             if let caption, !caption.isEmpty { object["caption"] = .string(caption) }
-            if let url = media.url { object["url"] = .string(url.absoluteString) }
+            return .object(object)
+        case .code(let text, let language):
+            var object: [String: JSONValue] = ["type": .string("code"), "text": .string(text)]
+            if let language, !language.isEmpty { object["language"] = .string(language) }
             return .object(object)
         }
     }
@@ -197,16 +351,26 @@ enum SocialArticleBlock: Hashable, Sendable {
 
 struct SocialArticle: Hashable, Sendable {
     let title: String
+    /// Local editor field only — the server contract has no subtitle, so it
+    /// is never sent on publish and never decoded from the wire.
     let subtitle: String?
     let headerImage: SocialPostMedia?
     let blocks: [SocialArticleBlock]
+    /// Summary fields carried on feed/profile post payloads
+    /// (PostArticleSummaryDto). When present they win over locally computed
+    /// values, so card labels match the server exactly.
+    let summaryExcerpt: String?
+    let summaryReadingMinutes: Int?
+    let summaryWordCount: Int?
 
     var plainText: String {
         blocks.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
-    /// First ~240 chars of body text, for the feed card.
+    /// The server excerpt when this article came from a feed summary;
+    /// otherwise the first ~240 chars of body text, for the feed card.
     var excerpt: String {
+        if let summaryExcerpt, !summaryExcerpt.isEmpty { return summaryExcerpt }
         let text = plainText.replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count > 240 else { return text }
@@ -216,11 +380,13 @@ struct SocialArticle: Hashable, Sendable {
 
     var charCount: Int { title.count + blocks.reduce(0) { $0 + $1.plainText.count } }
 
-    var wordCount: Int { PostReadingTime.wordCount(plainText) }
+    var wordCount: Int { summaryWordCount ?? PostReadingTime.wordCount(plainText) }
 
-    /// Whole minutes, rounded up (230 wpm, shared with PostReadingTime).
+    /// Whole minutes, rounded up, at the server's 200 wpm — or the server's
+    /// own figure when this article is a feed summary.
     var readingMinutes: Int {
-        max(1, Int((Double(wordCount) / Double(PostReadingTime.wordsPerMinute)).rounded(.up)))
+        if let summaryReadingMinutes { return max(1, summaryReadingMinutes) }
+        return max(1, Int((Double(wordCount) / Double(SocialArticleLimits.wordsPerMinute)).rounded(.up)))
     }
 
     var readingLabel: String {
@@ -232,8 +398,8 @@ struct SocialArticle: Hashable, Sendable {
     /// Headings in reading order, for the reader's contents sheet.
     var headings: [(blockIndex: Int, level: Int, text: String)] {
         blocks.enumerated().compactMap { index, block in
-            guard case .heading(let level, let text) = block else { return nil }
-            return (index, level, text)
+            guard case .heading(let level, let spans) = block else { return nil }
+            return (index, level, spans.plainText)
         }
     }
 
@@ -244,28 +410,64 @@ struct SocialArticle: Hashable, Sendable {
         } + (headerImage == nil ? 0 : 1)
     }
 
+    /// True when this article carries only the feed summary (no body) and
+    /// the full body must be fetched from GET /v1/posts/:postId/article.
+    var isSummaryOnly: Bool { blocks.isEmpty }
+
     init(title: String, subtitle: String?, headerImage: SocialPostMedia?, blocks: [SocialArticleBlock]) {
+        self.init(title: title, subtitle: subtitle, headerImage: headerImage, blocks: blocks, summaryExcerpt: nil, summaryReadingMinutes: nil, summaryWordCount: nil)
+    }
+
+    init(title: String, subtitle: String?, headerImage: SocialPostMedia?, blocks: [SocialArticleBlock], summaryExcerpt: String?, summaryReadingMinutes: Int?, summaryWordCount: Int?) {
         self.title = title
         self.subtitle = subtitle
         self.headerImage = headerImage
         self.blocks = blocks
+        self.summaryExcerpt = summaryExcerpt
+        self.summaryReadingMinutes = summaryReadingMinutes
+        self.summaryWordCount = summaryWordCount
     }
 
     /// Single-paragraph article built from long-post text (no article object
     /// on the wire — the reader still works).
     init(longPostText text: String) {
-        self.init(title: "", subtitle: nil, headerImage: nil, blocks: [.paragraph(text: text)])
+        self.init(title: "", subtitle: nil, headerImage: nil, blocks: [.paragraph(spans: SocialArticleSpan.parse(markup: text))])
     }
 
+    /// Decodes the article object in BOTH server shapes:
+    /// - the feed/profile summary (title, headerImageUrl, excerpt,
+    ///   readingTimeMinutes, wordCount — no body), and
+    /// - the full article from GET /v1/posts/:postId/article (same fields
+    ///   plus body).
     init?(json value: JSONValue) {
         guard case .object = value else { return nil }
         let title = (value["title"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let rawBlocks = value["blocks"]?.array ?? value["content"]?.array ?? []
+        let rawBlocks = value["body"]?.array ?? value["blocks"]?.array ?? value["content"]?.array ?? []
         let blocks = rawBlocks.compactMap(SocialArticleBlock.init(json:))
-        guard !title.isEmpty || !blocks.isEmpty else { return nil }
-        let headerValue = value["headerImage"] ?? value["header_image"] ?? value["coverImage"]
+        let summaryExcerpt = value["excerpt"]?.string
+        guard !title.isEmpty || !blocks.isEmpty || summaryExcerpt != nil else { return nil }
         var headerImage: SocialPostMedia? = nil
-        if let headerValue {
+        if let headerURL = value["headerImageUrl"]?.string.flatMap(URL.init(string:)) {
+            headerImage = SocialPostMedia(
+                id: "header",
+                url: headerURL,
+                altText: nil,
+                kind: "image",
+                aspectRatio: nil,
+                previewURL: nil,
+                thumbnailURL: nil,
+                mimeType: nil,
+                filename: nil,
+                byteSize: nil,
+                width: nil,
+                height: nil,
+                duration: nil,
+                pageCount: nil,
+                title: nil,
+                creator: nil,
+                status: nil
+            )
+        } else if let headerValue = value["headerImage"] ?? value["header_image"] ?? value["coverImage"] {
             let id = headerValue["attachmentId"]?.string ?? headerValue["attachment_id"]?.string
                 ?? headerValue["id"]?.string ?? UUID().uuidString
             let url = (headerValue["url"]?.string ?? headerValue["originalURL"]?.string
@@ -293,25 +495,25 @@ struct SocialArticle: Hashable, Sendable {
         }
         self.init(
             title: title,
-            subtitle: (value["subtitle"]?.string ?? value["description"]?.string)
-                .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 },
+            subtitle: nil,
             headerImage: headerImage,
-            blocks: blocks
+            blocks: blocks,
+            summaryExcerpt: summaryExcerpt,
+            summaryReadingMinutes: value["readingTimeMinutes"]?.int,
+            summaryWordCount: value["wordCount"]?.int
         )
     }
 
-    /// Encodes the article object for POST /v1/posts.
+    /// Encodes the CreateArticleInput object for POST /v1/posts:
+    /// {title, headerImageAttachmentId?, body}. No subtitle, no nested
+    /// headerImage object — the server rejects both shapes.
     func jsonValue() -> JSONValue {
         var object: [String: JSONValue] = [
             "title": .string(title),
-            "blocks": .array(blocks.map { $0.jsonValue() })
+            "body": .array(blocks.map { $0.jsonValue() })
         ]
-        if let subtitle, !subtitle.isEmpty { object["subtitle"] = .string(subtitle) }
         if let headerImage {
-            var image: [String: JSONValue] = ["attachmentId": .string(headerImage.id)]
-            if let alt = headerImage.altText, !alt.isEmpty { image["altText"] = .string(alt) }
-            if let url = headerImage.url { image["url"] = .string(url.absoluteString) }
-            object["headerImage"] = .object(image)
+            object["headerImageAttachmentId"] = .string(headerImage.id)
         }
         return .object(object)
     }

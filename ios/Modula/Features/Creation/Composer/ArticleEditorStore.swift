@@ -76,6 +76,7 @@ final class ArticleEditorStore {
         if draft.subtitle.count > SocialArticleLimits.subtitleMaxChars { return "Subtitles hold up to 280 characters." }
         if articleCharCount > SocialArticleLimits.articleMaxChars { return "Articles hold up to 100,000 characters." }
         if articleImageCount > SocialArticleLimits.maxImages { return "Articles hold up to 20 images." }
+        if draft.blocks.count > SocialArticleLimits.maxBlocks { return "Articles hold up to 500 blocks." }
         let hasBody = draft.blocks.contains { block in
             block.kind != "divider"
                 && (!block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || block.image != nil)
@@ -88,10 +89,12 @@ final class ArticleEditorStore {
 
     var publishLabel: String { mode == .longPost ? "Publish long post" : "Publish article" }
 
-    /// Honest gate: the server type has not shipped yet (sibling server PR,
-    /// migration 150). Same pattern as the poll flag — the editor stays fully
-    /// usable (compose, preview, save draft) and says so instead of failing
-    /// against a 5,000-char cap or an unknown kind.
+    /// Honest gate: the server type has shipped in the backend (server PR
+    /// 363, migration 156) but the capabilities flags stay off until the
+    /// production deploy carrying it lands. Same pattern as the poll flag —
+    /// the editor stays fully usable (compose, preview, save draft) and says
+    /// so instead of failing against a server that does not have the type
+    /// yet.
     var publishGateMessage: String? {
         if mode == .longPost {
             return capabilities.longPostPublish ? nil : "Long posts aren’t live on the server yet. Your draft is saved on this device."
@@ -106,24 +109,25 @@ final class ArticleEditorStore {
             return SocialArticle(longPostText: draft.longPostText)
         }
         let blocks: [SocialArticleBlock] = draft.blocks.compactMap { block in
+            let spans = SocialArticleSpan.parse(markup: block.text)
             switch block.kind {
-            case "paragraph": return block.text.isEmpty ? nil : .paragraph(text: block.text)
-            case "heading1": return block.text.isEmpty ? nil : .heading(level: 1, text: block.text)
-            case "heading2": return block.text.isEmpty ? nil : .heading(level: 2, text: block.text)
-            case "heading3": return block.text.isEmpty ? nil : .heading(level: 3, text: block.text)
-            case "quote": return block.text.isEmpty ? nil : .quote(text: block.text)
+            case "paragraph": return block.text.isEmpty ? nil : .paragraph(spans: spans)
+            case "heading1": return block.text.isEmpty ? nil : .heading(level: 1, spans: spans)
+            case "heading2": return block.text.isEmpty ? nil : .heading(level: 2, spans: spans)
+            case "heading3": return block.text.isEmpty ? nil : .heading(level: 3, spans: spans)
+            case "quote": return block.text.isEmpty ? nil : .quote(spans: spans)
             case "divider": return .divider
             case "image":
                 guard let image = block.image else { return nil }
                 return .image(media: previewMedia(for: image), caption: nil)
-            default: return block.text.isEmpty ? nil : .paragraph(text: block.text)
+            default: return block.text.isEmpty ? nil : .paragraph(spans: spans)
             }
         }
         return SocialArticle(
             title: draft.title,
             subtitle: draft.subtitle.isEmpty ? nil : draft.subtitle,
             headerImage: draft.headerImage.map { previewMedia(for: $0) },
-            blocks: blocks.isEmpty ? [.paragraph(text: "")] : blocks
+            blocks: blocks.isEmpty ? [.paragraph(spans: [SocialArticleSpan(text: "")])] : blocks
         )
     }
 
@@ -169,7 +173,11 @@ final class ArticleEditorStore {
 
     private func previewMedia(for image: SocialArticleDraft.ArticleDraftImage) -> SocialPostMedia {
         SocialPostMedia(
-            id: image.id,
+            // The uploaded remote attachment id wins: publish encodes this
+            // media id as the block/header attachmentId, and the server
+            // requires an owned, ready attachment — the local draft id
+            // would be rejected.
+            id: image.remoteAttachmentID ?? image.id,
             url: image.remoteURLString.flatMap(URL.init(string:)),
             altText: image.altText.isEmpty ? nil : image.altText,
             kind: "image",
@@ -335,20 +343,22 @@ final class ArticleEditorStore {
     private func publishBody() -> JSONValue {
         let audienceValue = draft.audience
         if mode == .longPost {
+            // The server accepts only kind "long" (10,000-char cap).
             return .object([
                 "text": .string(draft.longPostText),
-                "kind": .string("long-post"),
+                "kind": .string("long"),
                 "audience": .string(audienceValue),
                 "idempotencyKey": .string(UUID().uuidString)
             ])
         }
-        let article = previewArticle
+        // Article create: NO kind (the server derives "article" from the
+        // payload) and the post text must be empty — the article body is
+        // the content.
         return .object([
-            "kind": .string("article"),
+            "text": .string(""),
             "audience": .string(audienceValue),
             "idempotencyKey": .string(UUID().uuidString),
-            "text": .string(String(article.plainText.prefix(SocialArticleLimits.excerptMaxChars))),
-            "article": article.jsonValue()
+            "article": previewArticle.jsonValue()
         ])
     }
 

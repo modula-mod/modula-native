@@ -14,7 +14,7 @@ import UIKit
 @Observable
 final class ArticleReaderModel {
     let post: SocialPost
-    let article: SocialArticle
+    private(set) var article: SocialArticle
     private let store: ArticleReadingStore
 
     var chromeVisible = true
@@ -40,6 +40,17 @@ final class ArticleReaderModel {
         self.store = store
         let saved = store.lastBlock(for: post.id)
         topBlock = saved > 0 ? min(saved, max(article.blocks.count - 1, 0)) : nil
+    }
+
+    /// Swaps in the full article once GET /v1/posts/:postId/article lands
+    /// (feed payloads carry only the summary). Keeps the saved position
+    /// clamped to the real block count.
+    func replaceArticle(_ full: SocialArticle) {
+        article = full
+        if let top = topBlock {
+            topBlock = min(top, max(full.blocks.count - 1, 0))
+        }
+        runSearch()
     }
 
     var hasSavedPosition: Bool { store.lastBlock(for: post.id) > 0 }
@@ -97,7 +108,9 @@ final class ArticleReaderModel {
 
 struct ArticleReaderView: View {
     let post: SocialPost
-    let article: SocialArticle
+    /// Starts as the feed summary when the post came from a feed; the full
+    /// body is fetched on appear (see loadFullArticleIfNeeded).
+    @State private var article: SocialArticle
     /// Editor preview: block media id → local image (not yet uploaded).
     var localImages: [String: UIImage] = [:]
 
@@ -109,9 +122,27 @@ struct ArticleReaderView: View {
 
     init(post: SocialPost, article: SocialArticle, localImages: [String: UIImage] = [:]) {
         self.post = post
-        self.article = article
+        _article = State(initialValue: article)
         self.localImages = localImages
         _model = State(initialValue: ArticleReaderModel(post: post, article: article))
+    }
+
+    /// Feed/profile payloads carry only the article summary (no body). The
+    /// full body lives behind GET /v1/posts/:postId/article — fetch it once
+    /// when the reader opens on a summary-only article. Editor previews
+    /// (localImages set) and long posts never fetch.
+    private func loadFullArticleIfNeeded() async {
+        guard article.isSummaryOnly, post.kind == .article, localImages.isEmpty else { return }
+        do {
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/posts/\(post.id)/article")
+            if let full = SocialArticle(json: value["article"] ?? value), !full.isSummaryOnly {
+                article = full
+                model.replaceArticle(full)
+            }
+        } catch {
+            // Keep the summary: the header + excerpt still render, and the
+            // reader chrome stays usable. A later open retries.
+        }
     }
 
     private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
@@ -137,6 +168,7 @@ struct ArticleReaderView: View {
             }
         }
         .background(Color(.systemBackground))
+        .task { await loadFullArticleIfNeeded() }
         .onDisappear { model.savePosition() }
         .animation(motion, value: model.chromeVisible)
         .sensoryFeedback(.success, trigger: model.copiedTick)
@@ -212,6 +244,15 @@ struct ArticleReaderView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if article.isSummaryOnly, !article.excerpt.isEmpty {
+                // Summary-only (full body still loading or unavailable):
+                // show the server excerpt rather than an empty page.
+                Text(article.excerpt)
+                    .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("article.reader.excerpt")
+            }
             HStack(spacing: ModulaSpacing.xs) {
                 if let author = post.author {
                     Text(author.displayName)
@@ -244,25 +285,25 @@ struct ArticleReaderView: View {
         let highlighted = model.highlightedBlock == index
         Group {
             switch block {
-            case .paragraph(let text):
-                Text(ModulaRichText.attributed(text, revealSpoilers: false))
+            case .paragraph(let spans):
+                Text(spans.attributedString)
                     .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign))
                     .lineSpacing(6 * model.textScale)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, ModulaSpacing.lg)
                     .padding(.vertical, 7)
-            case .heading(let level, let text):
+            case .heading(let level, let spans):
                 let size: CGFloat = level == 1 ? 24 : level == 2 ? 20 : 17
-                Text(ModulaRichText.plainText(text))
+                Text(spans.plainText)
                     .font(.system(size: size * model.textScale, weight: .bold, design: app.appearance.fontDesign))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, ModulaSpacing.lg)
                     .padding(.top, level == 1 ? 22 : 16)
                     .padding(.bottom, 6)
-            case .quote(let text):
+            case .quote(let spans):
                 HStack(spacing: ModulaSpacing.sm) {
                     Capsule().fill(app.appearance.liveAccent).frame(width: 3)
-                    Text(ModulaRichText.attributed(text, revealSpoilers: false))
+                    Text(spans.attributedString)
                         .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign).italic())
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -273,12 +314,12 @@ struct ArticleReaderView: View {
                 Divider()
                     .padding(.horizontal, ModulaSpacing.lg)
                     .padding(.vertical, 14)
-            case .list(let items):
+            case .list(let ordered, let items):
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    ForEach(Array(items.enumerated()), id: \.offset) { itemIndex, item in
                         HStack(alignment: .top, spacing: 8) {
-                            Text("•").font(.system(size: 17 * model.textScale))
-                            Text(ModulaRichText.attributed(item, revealSpoilers: false))
+                            Text(ordered ? "\(itemIndex + 1)." : "•").font(.system(size: 17 * model.textScale))
+                            Text(item.attributedString)
                                 .font(.system(size: 17 * model.textScale, design: app.appearance.fontDesign))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -286,6 +327,15 @@ struct ArticleReaderView: View {
                 }
                 .padding(.horizontal, ModulaSpacing.lg)
                 .padding(.vertical, 7)
+            case .code(let text, _):
+                Text(text)
+                    .font(.system(size: 14 * model.textScale, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(ModulaSpacing.sm)
+                    .background(Color.primary.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    .padding(.vertical, 7)
             case .image(let media, let caption):
                 VStack(alignment: .leading, spacing: 6) {
                     if let local = localImages[media.id] {
@@ -312,6 +362,14 @@ struct ArticleReaderView: View {
                                     .frame(height: 120)
                             }
                         }
+                    } else {
+                        // The full-article DTO returns in-body image blocks
+                        // with an attachmentId but no resolved URL (only the
+                        // header image resolves). Show an honest placeholder
+                        // instead of a silent gap until the server resolves
+                        // block URLs.
+                        ContentUnavailableView("Image unavailable", systemImage: "photo")
+                            .frame(height: 120)
                     }
                     if let caption, !caption.isEmpty {
                         Text(caption)

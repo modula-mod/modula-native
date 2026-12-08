@@ -124,17 +124,20 @@ struct ArticleEditorView: View {
     }
 
     private var modePicker: some View {
-        Picker("Format", selection: Binding(
-            get: { store.mode },
-            set: { store.mode = $0 }
-        )) {
-            Text("Long post").tag(SocialArticleDraft.Mode.longPost)
-            Text("Article").tag(SocialArticleDraft.Mode.article)
-        }
-        .pickerStyle(.segmented)
+        ModulaSegmentedControl(
+            segments: [
+                .init(id: SocialArticleDraft.Mode.longPost, title: "Long post"),
+                .init(id: SocialArticleDraft.Mode.article, title: "Article")
+            ],
+            selection: Binding(
+                get: { store.mode },
+                set: { store.mode = $0 }
+            ),
+            accessibilityLabel: "Format",
+            identifier: { "article.editor.mode.\($0.rawValue)" }
+        )
         .padding(.horizontal, ModulaSpacing.lg)
         .padding(.bottom, ModulaSpacing.sm)
-        .accessibilityIdentifier("article.editor.mode")
     }
 
     private func gateBanner(_ message: String) -> some View {
@@ -225,16 +228,17 @@ struct ArticleEditorView: View {
     }
 
     private var audiencePicker: some View {
-        Picker("Who can see this", selection: Binding(
-            get: { store.audience },
-            set: { store.audience = $0 }
-        )) {
-            ForEach(AudienceSelection.allCases, id: \.self) { audience in
-                Text(audience.title).tag(audience)
-            }
-        }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier("article.editor.audience")
+        ModulaSegmentedControl(
+            segments: AudienceSelection.allCases.map { audience in
+                .init(id: audience, title: audience.title)
+            },
+            selection: Binding(
+                get: { store.audience },
+                set: { store.audience = $0 }
+            ),
+            accessibilityLabel: "Who can see this",
+            identifier: { "article.editor.audience.\($0.rawValue)" }
+        )
     }
 
     // MARK: Article
