@@ -4,6 +4,9 @@ struct RootView: View {
     @State private var visitedTabs: Set<AppTab> = []
     /// Custom navigation › Double-tap "Refresh": bumping a tab's token rebuilds its root screen.
     @State private var tabRefreshTokens: [AppTab: Int] = [:]
+    /// The expandable tab bar's one state machine (tab-bar DESIGN §1.4),
+    /// owned here so policy, navigation and keyboard changes can drive it.
+    @State private var expandableBar = ExpandableTabBarStore()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
@@ -22,7 +25,7 @@ struct RootView: View {
         @Bindable var appearance = app.appearance
         let palette = ModulaPalette.resolve(appearance, scheme: scheme,
             increasedContrast: systemContrast == .increased || appearance.contrastTransparency == .higherContrast)
-        let policy = ShellChromePolicy.policy(for: navigation.currentRoute, isTabRoot: navigation.isAtTabRoot)
+        let policy = ShellChromePolicy.policy(for: navigation.currentRoute, isTabRoot: navigation.isAtTabRoot, boardEditing: app.boardEdit.isEditing)
         let edgeSide = appearance.edgePicker.side
         let clearance = EdgeInteractionSafeArea.contentClearance(
             side: edgeSide,
@@ -125,6 +128,18 @@ struct RootView: View {
                 app.navigation.open(.search(.root(nil)))
             }
         )
+        .onChange(of: policy.bottomBarVisible, initial: true) { _, visible in
+            // ShellChromePolicy is the bar's only visibility decider.
+            expandableBar.applyPolicy(bottomBarVisible: visible)
+        }
+        .onChange(of: navigation.currentRoute) { _, _ in
+            // Expansion never survives a navigation (DESIGN §1.4).
+            expandableBar.collapse()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            // The bar never floats over the keyboard (DESIGN §3).
+            expandableBar.collapse()
+        }
         .onChange(of: scenePhase) { previous, phase in
             if phase == .active {
                 if previous == .background { app.runtime.lifecycle("foregrounded") }
@@ -160,61 +175,29 @@ struct RootView: View {
 
     @ViewBuilder
     private func shell(navigation: NavigationCoordinator, policy: ShellChromePolicy) -> some View {
-        if experimentalChrome {
-            // Settings → Labs → "Experimental chrome": Modula's own floating bottom
-            // chrome instead of the system tab bar, on every iOS version.
+        // One bar on every path (tab-bar DESIGN §5.2): the expandable bar is
+        // Modula's own floating chrome over the system TabView's navigation
+        // semantics, on iOS 26 and below alike. The system bar and the old
+        // ModulaBottomChrome are retired as bar renderers, so bar behaviour
+        // exists exactly once and cannot drift between paths (the F2 lesson).
+        ZStack {
             tabs(navigation: navigation, hidesSystemTabBar: true)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if policy.bottomBarVisible {
-                        ModulaBottomChrome(route: navigation.currentRoute, showsAccessory: policy.shellAccessoryVisible)
-                    }
-                }
-        } else if #available(iOS 26.1, *) {
-            tabs(navigation: navigation, accessoryClearance: policy.shellAccessoryVisible ? ModulaLayout.accessoryClearance : 0)
-                .toolbar(policy.bottomBarVisible ? .visible : .hidden, for: .tabBar)
-                .tabViewBottomAccessory(isEnabled: policy.shellAccessoryVisible) {
-                    ShellAccessorySystemSlot(route: navigation.currentRoute)
-                }
-                .tabBarMinimizeBehavior(Self.tabBarMinimizes(on: navigation.selectedTab, size: TabBarCustomization.shared.size) ? .onScrollDown : .never)
-        } else if #available(iOS 26.0, *) {
-            tabs(navigation: navigation, accessoryClearance: policy.shellAccessoryVisible ? ModulaLayout.accessoryClearance : 0)
-                .toolbar(policy.bottomBarVisible ? .visible : .hidden, for: .tabBar)
-                .tabViewBottomAccessory {
-                    if policy.shellAccessoryVisible {
-                        ShellAccessorySystemSlot(route: navigation.currentRoute)
-                    }
-                }
-                .tabBarMinimizeBehavior(Self.tabBarMinimizes(on: navigation.selectedTab, size: TabBarCustomization.shared.size) ? .onScrollDown : .never)
-        } else {
-            tabs(navigation: navigation, hidesSystemTabBar: true)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if policy.bottomBarVisible {
-                        ModulaBottomChrome(route: navigation.currentRoute, showsAccessory: policy.shellAccessoryVisible)
-                    }
-                }
+            if expandableBar.state == .panel || expandableBar.state == .menu {
+                // Scrim over the content only — the bar lives in the inset
+                // below and stays interactive. An outside tap dismisses one
+                // step: menu to panel, panel to resting (DESIGN §2.3).
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { expandableBar.dismiss() }
+                    .accessibilityLabel("Dismiss identity panel")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { expandableBar.dismiss() }
+            }
         }
-    }
-
-    /// On Activity the minimised bar collapses to a lone bell + red badge bubble (bottom-left),
-    /// which read as a stray notifications button. On Discover it collapses to a lone compass
-    /// bubble with the Tools pill squeezed in beside it, both floating over the rails —
-    /// keep the bar expanded on those tabs so the bottom chrome has one stable shape.
-    /// On Home the collapse also moves the bottom chrome mid-scroll, and the page's bottom
-    /// soft-edge fade re-anchors with it — the blur "jumps up" over content that should be
-    /// fully visible. Home keeps its bar expanded so the fade stays pinned above the tab bar.
-    /// Custom navigation › Size: Compact always shrinks on scroll, Regular never does.
-    static func tabBarMinimizes(on tab: AppTab, size: TabBarSize) -> Bool {
-        switch size {
-        case .compact: true
-        case .regular: false
-        case .automatic: tabBarMinimizes(on: tab)
-        }
-    }
-
-    static func tabBarMinimizes(on tab: AppTab) -> Bool {
-        switch tab {
-        case .activity, .discover, .home: false
-        default: true
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if policy.bottomBarVisible {
+                ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: policy.shellAccessoryVisible, store: expandableBar)
+            }
         }
     }
 
@@ -258,7 +241,9 @@ struct RootView: View {
             let activityCount = activityBadge
             let draftsCount = draftsBadge
             let chatsCount = app.messaging.accountUnreadCount ?? 0
-            ForEach(navigation.visibleTabs) { tab in
+            // Accessories is a pseudo-tab with no root of its own: the
+            // expandable bar renders it, the TabView never builds it.
+            ForEach(navigation.visibleTabs.filter { $0 != .accessories }) { tab in
                 NavigationStack(path: navigation.binding(for: tab)) {
                     Group {
                         // Lazy tabs: TabView builds every tab's root at launch; Messages,
@@ -321,8 +306,8 @@ struct RootView: View {
         .onChange(of: app.appearance.tabBar, initial: true) { _, bar in
             if navigation.visibleTabs != bar { navigation.visibleTabs = bar }
         }
-        // Profile left the tab bar: keep a direct VoiceOver route to it (also: right-edge swipe, sidebar).
-        .accessibilityAction(named: Text("Open Profile")) {
+        // Identity left the tab bar for the capsule: keep a direct VoiceOver route to it (also: right-edge swipe, sidebar).
+        .accessibilityAction(named: Text("Open Identity")) {
             navigation.select(.profile)
         }
         .overlay {

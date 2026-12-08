@@ -78,6 +78,12 @@ final class NavigationCoordinator {
     }
 
     func select(_ tab: AppTab) {
+        // Accessories is a pseudo-tab (tab-bar DESIGN §1.2a): its tap opens
+        // the Modules Dock; it never becomes the selected tab.
+        if tab == .accessories {
+            if spatialEnabled { spatial.openDock() } else { presented = .installedModules }
+            return
+        }
         // Profile is a sheet from the right, not a tab root swap, when spatial navigation is on.
         if tab == .profile, spatialEnabled {
             spatial.openProfile(.me)
@@ -354,6 +360,14 @@ struct ModulaBanner: Identifiable, Hashable { let id = UUID(); var message: Stri
     static func dismiss(in navigation: NavigationCoordinator) { navigation.presented = nil }
 }
 
+/// Board edit-mode state, shared between BoardView (which owns the mode)
+/// and the shell, which feeds it to `ShellChromePolicy` as an input. The
+/// policy remains the single decider of bar visibility (DESIGN §3).
+@MainActor @Observable
+final class BoardEditState {
+    var isEditing = false
+}
+
 struct ShellChromePolicy: Equatable {
     enum TopBarStyle: Equatable { case standard, floating, hidden }
     var bottomBarVisible: Bool
@@ -364,6 +378,15 @@ struct ShellChromePolicy: Equatable {
     var showsClose: Bool
     var immersive: Bool
     var hidesForKeyboard: Bool
+
+    /// Board edit mode (DESIGN §3, Q5 decided): editing the Board
+    /// suppresses the bar for the duration. The edit state arrives as an
+    /// input — the policy is still the only place that decides.
+    static func policy(for route: AppRoute, isTabRoot: Bool = true, boardEditing: Bool) -> Self {
+        var result = policy(for: route, isTabRoot: isTabRoot)
+        if boardEditing, route == .board { result.bottomBarVisible = false }
+        return result
+    }
 
     static func policy(for route: AppRoute, isTabRoot: Bool = true) -> Self {
         switch route {

@@ -48,6 +48,9 @@ final class AppEnvironment {
     /// Identity ownership transfer + badges (identity-transfer DESIGN §8):
     /// the account's identities and their transfers.
     let identities: IdentityStore
+    /// Board edit mode, shared with the shell so `ShellChromePolicy` can
+    /// suppress the tab bar while the Board is being edited (DESIGN §3/Q5).
+    let boardEdit = BoardEditState()
     let profileApplier: ProfileAssemblyApplier
     let drafts: DraftStore
     let draftMedia: DraftMediaStore

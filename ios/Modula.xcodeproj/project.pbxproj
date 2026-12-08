@@ -436,6 +436,7 @@
 		B637DBFC1210A7DB95458A0E /* NodusMemoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AD8456C7280E326DC1741F3 /* NodusMemoryStore.swift */; };
 		B6A6AE2B292755C9AEBA6A4F /* NodusContextBudget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A05D1CCD30E918E9BEC8E68 /* NodusContextBudget.swift */; };
 		B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */ = {isa = PBXBuildFile; fileRef = EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */; };
+		F7E100000000000000000002 /* ExpandableTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E100000000000000000001 /* ExpandableTabBar.swift */; };
 		95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */; };
 		F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17891DB169C242E1913665F6 /* QuickAccessSections.swift */; };
 		B9825B0168E160AB5B8411B9 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8ECAD5355D79305D770912A /* ProfileView.swift */; };
@@ -501,6 +502,7 @@
 		D50100000000000000000016 /* SpotlightIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000016 /* SpotlightIndex.swift */; };
 		D50100000000000000000017 /* KeyboardCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000017 /* KeyboardCommands.swift */; };
 		D50100000000000000000018 /* N4DTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000018 /* N4DTests.swift */; };
+		F7E100000000000000000004 /* ExpandableTabBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7E100000000000000000003 /* ExpandableTabBarTests.swift */; };
 		42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 553B63B742BE664695A48D4F /* Round38Tests.swift */; };
 		D50100000000000000000019 /* ShellSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000019 /* ShellSidebar.swift */; };
 		D5010000000000000000001A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D4010000000000000000001A /* Assets.xcassets */; };
@@ -1331,6 +1333,7 @@
 		D40100000000000000000016 /* SpotlightIndex.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SpotlightIndex.swift; path = Features/SystemIntegration/SpotlightIndex.swift; sourceTree = "<group>"; };
 		D40100000000000000000017 /* KeyboardCommands.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KeyboardCommands.swift; path = Features/SystemIntegration/KeyboardCommands.swift; sourceTree = "<group>"; };
 		D40100000000000000000018 /* N4DTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = N4DTests.swift; sourceTree = "<group>"; };
+		F7E100000000000000000003 /* ExpandableTabBarTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ExpandableTabBarTests.swift; sourceTree = "<group>"; };
 		553B63B742BE664695A48D4F /* Round38Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round38Tests.swift; path = Round38Tests.swift; sourceTree = "<group>"; };
 		D40100000000000000000019 /* ShellSidebar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellSidebar.swift; path = Features/Sidebar/ShellSidebar.swift; sourceTree = "<group>"; };
 		D4010000000000000000001A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -1498,6 +1501,7 @@
 		9A1B00000000000000000001 /* InMailInboxUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = InMailInboxUITests.swift; sourceTree = "<group>"; };
 		EB03DB7121ABD1E492F3AC7E /* IntelligenceProvider.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IntelligenceProvider.swift; path = Core/Intelligence/Contracts/IntelligenceProvider.swift; sourceTree = "<group>"; };
 		EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellAccessory.swift; path = DesignSystem/ShellAccessory.swift; sourceTree = "<group>"; };
+		F7E100000000000000000001 /* ExpandableTabBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExpandableTabBar.swift; path = DesignSystem/ExpandableTabBar.swift; sourceTree = "<group>"; };
 		6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchOverlayHeader.swift; path = DesignSystem/SearchOverlayHeader.swift; sourceTree = "<group>"; };
 		17891DB169C242E1913665F6 /* QuickAccessSections.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuickAccessSections.swift; path = DesignSystem/QuickAccessSections.swift; sourceTree = "<group>"; };
 		F00100000000000000000001 /* ProfileModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileModels.swift; path = Features/Profile/ProfileModels.swift; sourceTree = "<group>"; };
@@ -1864,6 +1868,7 @@
 				A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */,
 				V40100000000000000000003 /* ModuleVersionSwitchTests.swift */,
 				D40100000000000000000018 /* N4DTests.swift */,
+				F7E100000000000000000003 /* ExpandableTabBarTests.swift */,
 				553B63B742BE664695A48D4F /* Round38Tests.swift */,
 				A40100000000000000000017 /* N4ETests.swift */,
 				8C1352784EA02469A98720F3 /* Round39Tests.swift */,
@@ -2529,6 +2534,7 @@
 				DD60DAFD3B7F4EEEB33301B9 /* ActivityRedesign.swift */,
 				A5E0D5A04B04831431C46FFA /* ActivityScreen.swift */,
 				EECC47A5007CE1E5BB063A97 /* ShellAccessory.swift */,
+				F7E100000000000000000001 /* ExpandableTabBar.swift */,
 				6202CF0C2E13E2FA6E7E2FDD /* SearchOverlayHeader.swift */,
 				17891DB169C242E1913665F6 /* QuickAccessSections.swift */,
 				E10100000000000000000001 /* DiscoverModels.swift */,
@@ -3117,6 +3123,7 @@
 				125C654D42EAE82AB09536F0 /* MolibooGenesisTests.swift in Sources */,
 				A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */,
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
+				F7E100000000000000000004 /* ExpandableTabBarTests.swift in Sources */,
 				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
 				A50100000000000000000017 /* N4ETests.swift in Sources */,
 				4EA02469A98720F385CDE57D /* Round39Tests.swift in Sources */,
@@ -3611,6 +3618,7 @@
 				E79A781ECF6B4DBD88C72C5B /* ActivityRedesign.swift in Sources */,
 				22CC6AB6F1DCAECE01085714 /* ActivityScreen.swift in Sources */,
 				B7E661790BD11DE3A721C204 /* ShellAccessory.swift in Sources */,
+				F7E100000000000000000002 /* ExpandableTabBar.swift in Sources */,
 				95CFBEDCF0B28DE0F40E21FC /* SearchOverlayHeader.swift in Sources */,
 				F1A4D0853291497BA9A469FB /* QuickAccessSections.swift in Sources */,
 				E20100000000000000000001 /* DiscoverModels.swift in Sources */,

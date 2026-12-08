@@ -1,7 +1,7 @@
 import Foundation
 
 enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
-    case home, discover, modules, activity, profile
+    case home, discover, modules, accessories, activity, profile
     /// Optional bar destinations (Settings › Appearance › Custom navigation).
     case messages, search, reels, saved, drafts, communities, channels, teams
     /// More bar destinations (t226u): Phone (calls), In-Mail, Moliboo world, Modula Connect.
@@ -11,6 +11,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     var id: Self { self }
     var title: String {
         switch self {
+        case .profile: "Identity"
         case .messages: "Chats"
         case .inMail: "In-Mail"
         default: rawValue.capitalized
@@ -22,8 +23,9 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .home: "Your feed"
         case .discover: "Trending, people and topics"
         case .modules: "Product hub and modules"
+        case .accessories: "Modules Dock and accessories"
         case .activity: "Notifications and mentions"
-        case .profile: "Your profile"
+        case .profile: "Your identity"
         case .messages: "Chats inbox"
         case .search: "Search everything"
         case .reels: "Short videos"
@@ -44,6 +46,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .home: "house"
         case .discover: "safari"
         case .modules: "shippingbox"
+        case .accessories: "puzzlepiece.extension"
         case .activity: "bell"
         case .profile: "person.crop.circle"
         case .messages: "bubble.left.and.bubble.right"
@@ -66,6 +69,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .home: "house.fill"
         case .discover: "safari.fill"
         case .modules: "shippingbox.fill"
+        case .accessories: "puzzlepiece.extension.fill"
         case .activity: "bell.fill"
         case .profile: "person.crop.circle.fill"
         case .messages: "bubble.left.and.bubble.right.fill"
@@ -98,6 +102,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         case .communities: .community(.hub)
         case .channels: .channel(.list)
         case .teams: .home(ModulaPreferences.feedDefaultMode.rawValue) // Legacy stored bars only: Teams was erased (E-D1); a pinned Teams tab lands on Home.
+        case .accessories: .home(ModulaPreferences.feedDefaultMode.rawValue) // Never routed: Accessories opens the Modules Dock instead of navigating (tab-bar DESIGN §1.2a); this only satisfies the model.
         case .phone: .messages(.calls)
         case .inMail: .messages(.inMail(.inbox))
         case .moliboo: .settings(.moliboo)
@@ -106,11 +111,13 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
         }
     }
 
-    /// Default bottom bar. Profile is not a tab any more: it opens from the right-edge swipe,
-    /// the sidebar, or the VoiceOver "Open Profile" action.
-    static let defaultBar: [AppTab] = [.home, .discover, .modules, .activity]
+    /// Default bottom bar (tab-bar DESIGN §7 Q1): Home · Discover · Modules ·
+    /// Accessories · Activity. Identity is not a strip tab: it lives in the
+    /// bar's identity capsule, and opens from the right-edge swipe, the
+    /// sidebar, or the VoiceOver "Open Identity" action.
+    static let defaultBar: [AppTab] = [.home, .discover, .modules, .accessories, .activity]
     /// Everything the user can put in the bar, in picker order (Home always first).
-    static let barCandidates: [AppTab] = [.home, .discover, .modules, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .phone, .inMail, .moliboo, .connect, .board]
+    static let barCandidates: [AppTab] = [.home, .discover, .modules, .accessories, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .phone, .inMail, .moliboo, .connect, .board]
     static let minBarCount = 2
     static let maxBarCount = 5
 

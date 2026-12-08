@@ -48,7 +48,7 @@ final class N4DRouteTests: XCTestCase {
     }
 
     func testFiveRootTabsUnchanged() {
-        XCTAssertEqual(AppTab.defaultBar.map(\.rawValue), ["home", "discover", "modules", "activity"])
+        XCTAssertEqual(AppTab.defaultBar.map(\.rawValue), ["home", "discover", "modules", "accessories", "activity"])
         XCTAssertNil(AppRoute.command.tab)
         XCTAssertEqual(AppRoute.saved(.root).tab, .profile)
     }

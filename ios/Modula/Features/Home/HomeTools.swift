@@ -2480,7 +2480,8 @@ struct BoardView: View {
             guard !Task.isCancelled, store.lastRemoved?.widget.id == shown else { return }
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { store.clearUndo() }
         }
-        .onDisappear { store.flush(); store.clearUndo() }
+        .onDisappear { store.flush(); store.clearUndo(); app.boardEdit.isEditing = false }
+        .onChange(of: editing) { _, isEditing in app.boardEdit.isEditing = isEditing }
         .onChange(of: phase) { _, p in
             if p == .active { store.appBecameActive() } else if p == .background { store.appResigned() }
         }
