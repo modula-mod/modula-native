@@ -11,7 +11,6 @@ struct NodusSearchSettingsView: View {
     var body: some View {
         SettingsScrollCanvas {
             SettingsGroup(title: "Provider") {
-                SettingsToggleCard {
                     LabeledContent("Provider", value: "Brave Search")
                     LabeledContent("Status", value: configured ? "Configured" : "Not configured")
                     SecureField(configured ? "Replace masked key" : "API key", text: $apiKey)
@@ -21,25 +20,20 @@ struct NodusSearchSettingsView: View {
                     Button("Remove API Key", role: .destructive) { remove() }
                         .disabled(!configured)
             
-                }
             }
             SettingsGroup(title: "Connection") {
-                SettingsToggleCard {
                     Button(testing ? "Testing…" : "Test Connection") { Task { await test() } }
                         .disabled(!configured || testing)
                     LabeledContent("Result", value: status)
             
-                }
             }
             SettingsGroup(title: "Privacy") {
-                SettingsToggleCard {
                     Text("Before a real search, the query is sent to the configured search provider. Nodus model inference remains local. Search is never used when the chat Search control is off.")
                         .font(.footnote).foregroundStyle(.secondary)
                     LabeledContent("Key storage", value: "Keychain")
                     LabeledContent("Key in exports", value: "No")
                     LabeledContent("Remote model calls", value: "0")
             
-                }
             }
         }
         .modulaSoftScrollEdge()

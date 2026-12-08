@@ -451,7 +451,6 @@ struct ModuleSettingsHost: View {
         case .updates:
             SettingsScrollCanvas {
                 SettingsGroup(title: "") {
-                    SettingsToggleCard {
                         ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) }) { product in
                                             LabeledContent(product.name, value: product.latestVersion ?? "Unknown version")
                                         }
@@ -459,7 +458,6 @@ struct ModuleSettingsHost: View {
                                             Text("No installed modules to update.")
                                                 .foregroundStyle(.secondary)
                                         }
-                    }
                 }
             }
             .modulaSoftScrollEdge()
@@ -508,7 +506,6 @@ private struct ModulePermissionsOverview: View {
         SettingsScrollCanvas {
             ForEach(app.runtime.manifests, id: \.id) { manifest in
                 SettingsGroup(title: manifest.name) {
-                    SettingsToggleCard {
                         if manifest.permissions.isEmpty {
                             Text("This module declares no HostBridge permissions.")
                                 .foregroundStyle(.secondary)
@@ -517,7 +514,6 @@ private struct ModulePermissionsOverview: View {
                                 LabeledContent(permission, value: "Granted by manifest")
                             }
                         }
-                    }
                 }
             }
         }

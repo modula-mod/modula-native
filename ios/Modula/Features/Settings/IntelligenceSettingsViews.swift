@@ -309,25 +309,20 @@ struct IntelligencePrivacySettingsView: View {
     var body: some View {
         SettingsScrollCanvas {
             SettingsGroup(title: "") {
-                SettingsToggleCard {
                     LabeledContent("Default policy", value: "Local only")
                     Text("Requests stay on this device. If on-device processing isn’t available, Modula won’t quietly send them elsewhere.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
             
-                }
             }
             SettingsGroup(title: "Off-device processing") {
-                SettingsToggleCard {
                     LabeledContent("Allowed", value: remotePermitted ? "Yes" : "No")
                     Text("This is set by Modula’s intelligence service. There’s no option here to choose a remote model.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
             
-                }
             }
             SettingsGroup(title: "Privacy levels") {
-                SettingsToggleCard {
                     ForEach(IntelligencePrivacy.allCases, id: \.self) { policy in
                         VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(policyTitle(policy))
@@ -338,7 +333,6 @@ struct IntelligencePrivacySettingsView: View {
                         .accessibilityElement(children: .combine)
                     }
             
-                }
             }
         }
         .modulaCanvas()

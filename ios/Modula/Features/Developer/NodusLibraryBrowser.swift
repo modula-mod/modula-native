@@ -507,34 +507,28 @@ struct NodusChatSettingsSheet: View {
                     SettingsToggleCard {
                         Toggle("Important", isOn: importantBinding)
                         Toggle("Pinned", isOn: pinnedBinding)
-                        TextField("Instructions for this chat", text: $instructions, axis: .vertical)
-                            .lineLimit(3 ... 8)
-                        Button("Save instructions") {
-                            guard let conversation else { return }
-                            Task { await model.setInstructions(conversation, instructions: instructions) }
-                        }
-                        .disabled(conversation == nil)
-                        Text("Instructions are sent with the question. Colour, spacing, and timestamps are in Customise.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                
                     }
+                    TextField("Instructions for this chat", text: $instructions, axis: .vertical)
+                        .lineLimit(3 ... 8)
+                    Button("Save instructions") {
+                        guard let conversation else { return }
+                        Task { await model.setInstructions(conversation, instructions: instructions) }
+                    }
+                    .disabled(conversation == nil)
+                    Text("Instructions are sent with the question. Colour, spacing, and timestamps are in Customise.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
-                SettingsGroup(title: "") {
-                    SettingsToggleCard {
-                        if let project {
-                                            Section("Project instructions") {
-                                                TextField(project.name, text: $projectInstructions, axis: .vertical)
-                                                    .lineLimit(3 ... 8)
-                                                Button("Save project instructions") {
-                                                    Task { await model.updateProject(project, name: project.name, symbol: project.symbol, brief: projectInstructions) }
-                                                }
-                                            }
-                                        }
+                if let project {
+                    SettingsGroup(title: "Project instructions") {
+                        TextField(project.name, text: $projectInstructions, axis: .vertical)
+                            .lineLimit(3 ... 8)
+                        Button("Save project instructions") {
+                            Task { await model.updateProject(project, name: project.name, symbol: project.symbol, brief: projectInstructions) }
+                        }
                     }
                 }
                 SettingsGroup(title: "Reply budget") {
-                    SettingsToggleCard {
                         HStack {
                             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                 Text(model.thinkStep.title).font(.body.weight(.semibold))
@@ -556,20 +550,17 @@ struct NodusChatSettingsSheet: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                 
-                    }
                 }
                 SettingsGroup(title: "Modes") {
                     SettingsToggleCard {
                         Toggle("Search", isOn: searchBinding)
                         Toggle("Memory", isOn: memoryBinding)
-                        Text("The Think button on the composer turns Review and Deep on or off. The slider above sets the reply budget. Search sends only the query.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                
                     }
+                    Text("The Think button on the composer turns Review and Deep on or off. The slider above sets the reply budget. Search sends only the query.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 SettingsGroup(title: "Saved prompts") {
-                    SettingsToggleCard {
                         let prompts = model.library.prompts(for: project?.id)
                         if prompts.isEmpty {
                             Text("Nothing saved yet. Add prompts from the Marketplace.")
@@ -588,7 +579,6 @@ struct NodusChatSettingsSheet: View {
                             }
                         }
                 
-                    }
                 }
             }
             .navigationTitle("Chat Settings")

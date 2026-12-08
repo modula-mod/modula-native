@@ -125,19 +125,14 @@ struct ConnectorsSettingsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    if !connections.isEmpty {
-                                    Section("Connected") {
-                                        ForEach(Array(connections.enumerated()), id: \.offset) { _, connection in
-                                            Label(Self.connectionTitle(connection), systemImage: "link")
-                                        }
-                                    }
-                                }
+            if !connections.isEmpty {
+                SettingsGroup(title: "Connected") {
+                    ForEach(Array(connections.enumerated()), id: \.offset) { _, connection in
+                        Label(Self.connectionTitle(connection), systemImage: "link")
+                    }
                 }
             }
             SettingsGroup(title: "Services", subtitle: "Each service needs its own sign-in credentials registered on Modula’s servers before you can connect it. Nothing is shared with a service until you connect it and choose what it can access.") {
-                SettingsToggleCard {
                     if let providers {
                         ForEach(providers) { provider in
                             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
@@ -161,7 +156,6 @@ struct ConnectorsSettingsView: View {
                         ProgressView()
                     }
             
-                }
             }
         }
         .modulaSoftScrollEdge()
