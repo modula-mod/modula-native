@@ -284,8 +284,12 @@ struct ReelQuickMenu: View {
     var onPictureInPicture: (() -> Void)? = nil
     var onCopyCaption: (() -> Void)? = nil
     var onShareCard: (() -> Void)? = nil
-    /// Remix / Duet: shown, but gated until the server can create derived reels.
+    /// Remix / Duet: opens the P7 editor (Duet / Stitch / Remix + templates).
     var onRemix: (() -> Void)? = nil
+    /// P7: add this reel to a Series.
+    var onAddToSeries: (() -> Void)? = nil
+    /// P7: retention insights — only passed for the viewer's own reels.
+    var onInsights: (() -> Void)? = nil
     var onSleepTimer: ((Int) -> Void)? = nil
     var sleepMinutesLeft: Int? = nil
     var onDismiss: () -> Void
@@ -357,8 +361,12 @@ struct ReelQuickMenu: View {
                 }
                 if let onRemix {
                     row("Remix or Duet", symbol: "rectangle.split.2x1", id: "reels.menu.remix", action: onRemix)
-                        .opacity(0.55)
-                        .accessibilityHint("Not available yet")
+                }
+                if let onAddToSeries {
+                    row("Add to Series", symbol: "rectangle.stack", id: "reels.menu.series", action: onAddToSeries)
+                }
+                if let onInsights {
+                    row("Reel insights", symbol: "chart.bar", id: "reels.menu.insights", action: onInsights)
                 }
             }
             .padding(.vertical, ModulaSpacing.xxs)

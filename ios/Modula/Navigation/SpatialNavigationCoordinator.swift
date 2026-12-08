@@ -60,9 +60,11 @@ struct SpatialProfileTarget: Hashable, Sendable {
     static let sheetSections: Set<ProfileSection> = [.overview, .posts, .modules]
 }
 
-/// Modules Dock presentation. Collapsed = just the normal bottom bar.
+/// Modules Dock presentation: closed, or the full-body panel. There is no
+/// in-between state — the dock covers the whole screen (Andrei, 2026-12-06),
+/// so the old half / expanded detents are gone.
 enum SpatialDockState: Int, CaseIterable, Comparable, Sendable {
-    case collapsed, half, expanded
+    case collapsed, open
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
 }
 
@@ -148,31 +150,17 @@ final class SpatialNavigationCoordinator {
 
     func openSidebar() { open(.sidebar) }
     func openProfile(_ target: SpatialProfileTarget = .me) { open(.profile(target)) }
-    func openDock(_ state: SpatialDockState = .half) { open(.dock(state)) }
+    /// Opens the Modules Dock full-body over the current screen.
+    func openDock() { open(.dock(.open)) }
 
-    /// Moves the dock between collapsed / half / expanded. Collapsing dismisses it.
+    /// Opens the dock full-body, or dismisses it (collapsed). Opening replaces
+    /// any other layer, like every spatial surface.
     func setDock(_ state: SpatialDockState) {
         if state == .collapsed {
             if activeSheet?.kind == .dock { close() }
             return
         }
         open(.dock(state))
-    }
-
-    /// One step up (collapsed → half → expanded).
-    func raiseDock() {
-        switch dockState {
-        case .collapsed: setDock(.half)
-        case .half, .expanded: setDock(.expanded)
-        }
-    }
-
-    /// One step down (expanded → half → collapsed).
-    func lowerDock() {
-        switch dockState {
-        case .expanded: setDock(.half)
-        case .half, .collapsed: setDock(.collapsed)
-        }
     }
 
     func toggleSidebar() { isSidebarOpen ? close() : openSidebar() }
@@ -253,43 +241,28 @@ final class SpatialNavigationCoordinator {
         return min(max(base + signed / width, 0), 1)
     }
 
-    /// Dock heights for a container height: half ≈ 46 %, expanded ≈ 88 %.
-    /// When the half dock's measured height is known (`contentHeight`: handle +
-    /// panel content + bottom inset), half is that height, capped at 46 % — a
-    /// half dock with two modules is as tall as its content, not half the
-    /// screen. Unknown content (`nil`) keeps the old 46 % fallback, which is
-    /// also what the bottom-bar swipe-up settle uses before the dock renders.
-    nonisolated static func dockHeight(
-        for state: SpatialDockState,
-        container: CGFloat,
-        contentHeight: CGFloat? = nil
-    ) -> CGFloat {
-        switch state {
-        case .collapsed: return 0
-        case .half:
-            guard let contentHeight else { return (container * 0.46).rounded() }
-            return min(contentHeight, (container * 0.46).rounded())
-        case .expanded: return (container * 0.88).rounded()
-        }
+    /// Converts the bottom-bar summon drag into dock progress: 0 while the
+    /// finger is at rest, 1 once it has travelled the full container height.
+    /// `translation` is the gesture's height value (negative = up). The
+    /// release decision itself is the shared `settlesOpen` rule — the drag
+    /// settles the dock open or closed, never at an intermediate height.
+    nonisolated static func dockDragProgress(translation: CGFloat, container: CGFloat) -> CGFloat {
+        guard container > 0 else { return 0 }
+        return min(max(-translation / container, 0), 1)
     }
+}
 
-    /// Picks the dock detent when a vertical drag ends. `translation` / `predicted` are the
-    /// gesture's height values (negative = up).
-    nonisolated static func settledDock(
-        from state: SpatialDockState,
-        translation: CGFloat,
-        predicted: CGFloat,
-        container: CGFloat,
-        contentHeight: CGFloat? = nil
-    ) -> SpatialDockState {
-        let start = dockHeight(for: state, container: container, contentHeight: contentHeight)
-        let current = start - translation
-        let projected = start - predicted
-        let target = abs(projected - current) > container * 0.18 ? projected : current
-        return SpatialDockState.allCases.min {
-            abs(dockHeight(for: $0, container: container, contentHeight: contentHeight) - target)
-                < abs(dockHeight(for: $1, container: container, contentHeight: contentHeight) - target)
-        } ?? state
+// MARK: - Modules Dock geometry
+
+/// The Modules Dock is a full-body panel (Andrei, 2026-12-06): settled, it
+/// covers the whole screen — the same full rect the Search panel settles to —
+/// and it slides up from the bottom edge, so at progress 0 it is parked
+/// exactly below the screen. There are no intermediate heights.
+enum SpatialDockGeometry {
+    static func panelRect(containerWidth: CGFloat, containerHeight: CGFloat, progress: CGFloat) -> CGRect {
+        let clamped = min(max(progress, 0), 1)
+        return CGRect(x: 0, y: (1 - clamped) * containerHeight,
+                      width: containerWidth, height: containerHeight)
     }
 }
 

@@ -237,7 +237,6 @@ struct DiscoverScreen: View {
                     onPost: openPost,
                     onModule: openModule,
                     onSeeModules: { app.navigation.replaceContext(with: .discover(.modules)) },
-                    onFeeds: { app.navigation.open(.feeds(.list)) },
                     onReel: { reel in self.openReel(reel, seed: dashboard.reels) }
                 )
             }

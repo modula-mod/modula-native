@@ -77,82 +77,12 @@ struct CameraSettingsHost: View {
 
 // MARK: - Gestures
 
-struct GesturesSettingsHost: View {
-    let route: GesturesSettingsRoute
-    @AppStorage("settings.gestures.edgeBack") private var edgeBack = true
-    @AppStorage("settings.gestures.doubleTapLike") private var doubleTapLike = true
-    @AppStorage("settings.gestures.swipeReply") private var swipeReply = true
-    @AppStorage("chat.screenEffects") private var chatScreenEffects = true
-    @AppStorage(ModulaKeepAwake.reelsKey) private var keepAwakeReels = false
-    @AppStorage(InboxSwipeAction.storageKey) private var inboxSwipe = InboxSwipeAction.readToggle.rawValue
-    @AppStorage(InboxSwipeAction.trailingKey) private var inboxSwipeLeft = ""
-    @AppStorage(ModulaKeepAwake.readerKey) private var keepAwakeReader = false
-    /// Double-tap a chat bubble to react with this ("" = your most recent reaction, else ❤️).
-    @AppStorage("messages.doubleTapReaction") private var doubleTapReaction = ""
-    @AppStorage("settings.gestures.shakeUndo") private var shakeUndo = false
-    /// Gesture Navigation (Profile side sheet, sidebar mirror, Modules Dock). Same key as the
-    /// dev switch, so turning it off here is the off switch.
-    @AppStorage(SpatialNavigationFeature.enabledKey) private var gestureNavigation = true
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        switch route {
-        case .root:
-            SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Gestures", subtitle: "Touch shortcuts for browsing and chat.", symbol: "hand.draw")
-                SettingsSceneGraphic(style: .orbit)
-                SettingsToggleCard {
-                    Toggle("Gesture Navigation", isOn: $gestureNavigation)
-                        .accessibilityHint("Swipe from the right edge for your profile, up from the tab bar for the Modules Dock")
-                        .accessibilityIdentifier("settings.gestures.spatial")
-                        .onChange(of: gestureNavigation) { _, on in
-                            // Off: whatever layer is up goes away; Profile goes back to a tab.
-                            if !on { app.navigation.spatial.close() }
-                            HapticEngine.shared.play(.selection)
-                        }
-                }
-                SettingsToggleCard {
-                    Toggle("Edge swipe to go back", isOn: $edgeBack)
-                    Toggle("Double-tap to like", isOn: $doubleTapLike)
-                    Toggle("Swipe to reply in chats", isOn: $swipeReply)
-                    Toggle("Chat screen effects", isOn: $chatScreenEffects)
-                        .accessibilityHint("Confetti, hearts, balloons or sparkles when you send words like congrats or happy birthday")
-                    Toggle("Shake to undo compose", isOn: $shakeUndo)
-                }
-                SettingsToggleCard {
-                    Toggle("Keep screen on in Reels", isOn: $keepAwakeReels)
-                        .accessibilityHint("Your phone won't auto-lock while you're watching Reels")
-                        .accessibilityIdentifier("settings.keepAwake.reels")
-                    Toggle("Keep screen on in Reader", isOn: $keepAwakeReader)
-                        .accessibilityHint("Your phone won't auto-lock while an article is open in Reader")
-                        .accessibilityIdentifier("settings.keepAwake.reader")
-                }
-                SettingsToggleCard {
-                    Picker("Double-tap reaction in chats", selection: $doubleTapReaction) {
-                        Text("Last used").tag("")
-                        ForEach(["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "👀"], id: \.self) { Text($0).tag($0) }
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("settings.gestures.doubleTapReaction")
-                    Picker("Swipe right on a chat", selection: $inboxSwipe) {
-                        ForEach(InboxSwipeAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0.rawValue) }
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("settings.gestures.inboxSwipe")
-                    Picker("Swipe left on a chat", selection: $inboxSwipeLeft) {
-                        Label("Pin, Archive, Mute", systemImage: "square.stack").tag("")
-                        ForEach(InboxSwipeAction.allCases) { Label("\($0.title) first", systemImage: $0.symbol).tag($0.rawValue) }
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("settings.gestures.inboxSwipeLeft")
-                }
-                SettingsAPIFootnote(text: "Double-tap likes posts with photos or video. Swipe right on a chat bubble to quote it in your reply, or left to see its exact time. Double-tap a bubble to react. Shake to undo works in Modula’s text fields. Edge Picker options are in Appearance. Gesture Navigation: swipe in from the right edge on Home for your profile, from the left for the sidebar, and up on the tab bar for the Modules Dock; every swipe also has a button.")
-            }
-            .navigationTitle("Gestures")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-    }
-}
+// The Gestures page is `GeneralBehaviourSettingsPage` (SettingsChrome.swift):
+// `SettingsDestinationHost` routes .gestures/.keyboard/.sharing/.photos/.focus
+// there. The old `GesturesSettingsHost` was unreachable and duplicated that page's
+// toggles while holding the only copies of several live ones (double-tap to like,
+// swipe to reply, keep-awake, inbox swipe actions) — those controls now live on
+// the reachable page and this host was removed (UI audit 2026-12-08).
 
 // MARK: - Finder (search prefs — not Discover)
 

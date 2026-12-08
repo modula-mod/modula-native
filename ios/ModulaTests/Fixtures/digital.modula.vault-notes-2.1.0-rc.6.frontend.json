@@ -1,0 +1,4608 @@
+{
+  "$schema": "https://modula.digital/schemas/product-standard/1.0/frontend.schema.json",
+  "accessibility": {
+    "declaration": "host-baseline-with-product-semantics",
+    "keyboardNavigation": true,
+    "reduceMotion": true,
+    "scalableText": true,
+    "screenReader": true
+  },
+  "actions": [
+    {
+      "family": "route.open",
+      "icon": "system.plus",
+      "id": "newNote",
+      "label": "New note",
+      "route": "/new"
+    },
+    {
+      "family": "route.open",
+      "id": "openHome",
+      "label": "Browse notes",
+      "route": "/"
+    },
+    {
+      "family": "route.open",
+      "id": "openNote",
+      "label": "Open note",
+      "recordParam": "noteId",
+      "route": "/note/:noteId"
+    },
+    {
+      "family": "route.open",
+      "id": "editNote",
+      "label": "Edit note",
+      "route": "/note/:noteId/edit"
+    },
+    {
+      "family": "route.open",
+      "id": "openHistory",
+      "label": "Revision history",
+      "route": "/note/:noteId/history"
+    },
+    {
+      "family": "route.open",
+      "id": "openRevision",
+      "label": "Open revision",
+      "recordParam": "revisionId",
+      "route": "/note/:noteId/history/:revisionId"
+    },
+    {
+      "family": "route.open",
+      "id": "openFolder",
+      "label": "Open folder",
+      "recordParam": "folderId",
+      "route": "/folder/:folderId"
+    },
+    {
+      "family": "route.open",
+      "icon": "system.folder.badge.plus",
+      "id": "newFolder",
+      "label": "New folder",
+      "route": "/folders/new"
+    },
+    {
+      "family": "route.open",
+      "id": "editFolder",
+      "label": "Rename folder",
+      "route": "/folder/:folderId/edit"
+    },
+    {
+      "family": "record.create",
+      "id": "createFolder",
+      "input": {
+        "defaults": {
+          "position": 0
+        }
+      },
+      "inputBinding": "folderForm",
+      "label": "Create folder",
+      "recordType": "folder"
+    },
+    {
+      "family": "record.update",
+      "id": "updateFolder",
+      "inputBinding": "folderForm",
+      "label": "Save folder",
+      "recordIdBinding": "folder",
+      "recordType": "folder"
+    },
+    {
+      "confirm": true,
+      "family": "record.delete",
+      "id": "deleteFolder",
+      "label": "Delete folder",
+      "recordIdBinding": "folder",
+      "recordType": "folder"
+    },
+    {
+      "family": "route.open",
+      "id": "openTag",
+      "label": "Open tag",
+      "recordParam": "tagId",
+      "route": "/tag/:tagId"
+    },
+    {
+      "family": "route.open",
+      "icon": "system.number",
+      "id": "newTag",
+      "label": "New tag",
+      "route": "/tags/new"
+    },
+    {
+      "family": "route.open",
+      "id": "editTag",
+      "label": "Rename tag",
+      "route": "/tag/:tagId/edit"
+    },
+    {
+      "family": "record.create",
+      "id": "createTag",
+      "input": {
+        "transforms": [
+          {
+            "source": "name",
+            "target": "normalizedName",
+            "transform": "text.slug@1"
+          }
+        ]
+      },
+      "inputBinding": "tagForm",
+      "label": "Create tag",
+      "recordType": "tag"
+    },
+    {
+      "family": "record.update",
+      "id": "updateTag",
+      "input": {
+        "transforms": [
+          {
+            "source": "name",
+            "target": "normalizedName",
+            "transform": "text.slug@1"
+          }
+        ]
+      },
+      "inputBinding": "tagForm",
+      "label": "Save tag",
+      "recordIdBinding": "tag",
+      "recordType": "tag"
+    },
+    {
+      "confirm": true,
+      "family": "record.delete",
+      "id": "deleteTag",
+      "label": "Delete tag",
+      "recordIdBinding": "tag",
+      "recordType": "tag"
+    },
+    {
+      "family": "route.open",
+      "id": "openSearch",
+      "label": "Search",
+      "route": "/search"
+    },
+    {
+      "family": "route.open",
+      "icon": "system.pin",
+      "id": "openPinned",
+      "label": "Pinned",
+      "route": "/pinned"
+    },
+    {
+      "family": "route.open",
+      "id": "openRecent",
+      "label": "Recent",
+      "route": "/recent"
+    },
+    {
+      "family": "route.open",
+      "icon": "system.star",
+      "id": "openFavourites",
+      "label": "Favourites",
+      "route": "/favourites"
+    },
+    {
+      "family": "route.open",
+      "id": "openArchived",
+      "label": "Archived",
+      "route": "/archived"
+    },
+    {
+      "family": "route.open",
+      "icon": "system.trash",
+      "id": "openTrash",
+      "label": "Trash",
+      "route": "/trash"
+    },
+    {
+      "family": "route.open",
+      "icon": "system.folder",
+      "id": "openFolders",
+      "label": "Folders",
+      "route": "/folders"
+    },
+    {
+      "family": "route.open",
+      "icon": "system.number",
+      "id": "openTags",
+      "label": "Tags",
+      "route": "/tags"
+    },
+    {
+      "family": "route.open",
+      "id": "openTemplates",
+      "label": "Templates",
+      "route": "/templates"
+    },
+    {
+      "family": "route.open",
+      "id": "openDaily",
+      "label": "Daily Note",
+      "route": "/daily"
+    },
+    {
+      "family": "route.open",
+      "id": "openAttachments",
+      "label": "Attachments",
+      "route": "/attachments"
+    },
+    {
+      "family": "route.open",
+      "id": "openSavedSearches",
+      "label": "Saved Searches",
+      "route": "/saved-searches"
+    },
+    {
+      "family": "route.open",
+      "id": "openGraph",
+      "label": "Graph",
+      "route": "/graph"
+    },
+    {
+      "family": "route.open",
+      "id": "openSettings",
+      "label": "Settings",
+      "route": "/settings"
+    },
+    {
+      "family": "record.create",
+      "id": "createNote",
+      "input": {
+        "defaults": {
+          "archived": false,
+          "attachmentIds": [],
+          "contentFormat": "blocks-v1",
+          "dataSchemaVersion": "1.0.0",
+          "document": {
+            "blocks": [],
+            "schemaVersion": "1.0.0"
+          },
+          "favourite": false,
+          "intelligencePolicy": "preferLocal",
+          "pinned": false,
+          "properties": {
+            "values": [],
+            "version": "1.0.0"
+          },
+          "sensitive": false,
+          "tagIds": []
+        },
+        "transforms": [
+          {
+            "source": "document",
+            "target": "plainTextProjection",
+            "transform": "richText.plainText@1"
+          }
+        ]
+      },
+      "inputBinding": "noteForm",
+      "label": "Create note",
+      "recordType": "note"
+    },
+    {
+      "family": "record.update",
+      "id": "updateNote",
+      "input": {
+        "transforms": [
+          {
+            "source": "document",
+            "target": "plainTextProjection",
+            "transform": "richText.plainText@1"
+          }
+        ]
+      },
+      "inputBinding": "noteForm",
+      "label": "Save changes",
+      "recordIdBinding": "note",
+      "recordType": "note"
+    },
+    {
+      "confirm": true,
+      "family": "record.delete",
+      "id": "deleteNote",
+      "label": "Move to Trash",
+      "recordIdBinding": "note",
+      "recordType": "note"
+    },
+    {
+      "capability": "share.native@1",
+      "family": "share",
+      "id": "shareNote",
+      "label": "Share",
+      "recordIdBinding": "note"
+    },
+    {
+      "capability": "ui.mediaAttach@1",
+      "family": "media.attach",
+      "id": "attachNoteMedia",
+      "label": "Attach file",
+      "recordIdBinding": "note",
+      "recordType": "note"
+    },
+    {
+      "activeLabel": "Unpin",
+      "family": "record.toggle",
+      "id": "togglePin",
+      "label": "Pin",
+      "recordField": "pinned",
+      "recordIdBinding": "note",
+      "recordType": "note"
+    },
+    {
+      "activeLabel": "Remove from Favourites",
+      "family": "record.toggle",
+      "id": "toggleFavourite",
+      "label": "Add to Favourites",
+      "recordField": "favourite",
+      "recordIdBinding": "note",
+      "recordType": "note"
+    },
+    {
+      "capability": "ui.mediaOpen@1",
+      "family": "media.open",
+      "id": "openNoteMedia",
+      "label": "Open file"
+    },
+    {
+      "confirm": true,
+      "family": "media.detach",
+      "id": "detachNoteMedia",
+      "label": "Remove attachment",
+      "recordIdBinding": "note",
+      "recordType": "note"
+    },
+    {
+      "family": "record.restore",
+      "id": "restoreNote",
+      "label": "Restore note",
+      "recordType": "note"
+    },
+    {
+      "confirm": true,
+      "family": "record.purge",
+      "id": "purgeNote",
+      "label": "Delete permanently",
+      "recordType": "note"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatHeading",
+      "input": {
+        "defaults": {
+          "command": "heading"
+        }
+      },
+      "label": "Heading"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatBold",
+      "input": {
+        "defaults": {
+          "command": "bold"
+        }
+      },
+      "label": "Bold"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatItalic",
+      "input": {
+        "defaults": {
+          "command": "italic"
+        }
+      },
+      "label": "Italic"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatStrike",
+      "input": {
+        "defaults": {
+          "command": "strikethrough"
+        }
+      },
+      "label": "Strike"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatCode",
+      "input": {
+        "defaults": {
+          "command": "code"
+        }
+      },
+      "label": "Code"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatQuote",
+      "input": {
+        "defaults": {
+          "command": "quote"
+        }
+      },
+      "label": "Quote"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatBulletList",
+      "input": {
+        "defaults": {
+          "command": "bulletList"
+        }
+      },
+      "label": "Bullets"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatNumberedList",
+      "input": {
+        "defaults": {
+          "command": "numberedList"
+        }
+      },
+      "label": "Numbered list"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatChecklist",
+      "input": {
+        "defaults": {
+          "command": "checklist"
+        }
+      },
+      "label": "Checklist"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "insertLink",
+      "input": {
+        "defaults": {
+          "command": "link"
+        }
+      },
+      "label": "Link"
+    },
+    {
+      "capability": "ui.reference-picker@1",
+      "family": "capability.invoke",
+      "id": "insertReference",
+      "input": {
+        "defaults": {
+          "command": "recordReference",
+          "recordType": "note"
+        }
+      },
+      "label": "Reference"
+    },
+    {
+      "capability": "media.picker@1",
+      "family": "capability.invoke",
+      "id": "insertAttachment",
+      "input": {
+        "defaults": {
+          "command": "assetReference"
+        }
+      },
+      "label": "Attachment"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "formatCallout",
+      "input": {
+        "defaults": {
+          "command": "callout"
+        }
+      },
+      "label": "Callout"
+    },
+    {
+      "capability": "ui.richText.commands@1",
+      "family": "capability.invoke",
+      "id": "insertTable",
+      "input": {
+        "defaults": {
+          "command": "table"
+        }
+      },
+      "label": "Table"
+    },
+    {
+      "capability": "ui.property-editor@1",
+      "family": "capability.invoke",
+      "id": "editProperties",
+      "input": {
+        "defaults": {
+          "schema": "vault-note-properties@1"
+        }
+      },
+      "label": "Edit typed properties"
+    },
+    {
+      "family": "function.invoke",
+      "functionId": "digital.modula.vault-notes.function.note.create",
+      "id": "createFromTemplate",
+      "input": {
+        "defaults": {
+          "requireReview": true,
+          "source": "template"
+        }
+      },
+      "inputBinding": "templates",
+      "label": "Create from template"
+    },
+    {
+      "family": "function.invoke",
+      "functionId": "digital.modula.vault-notes.function.note.create-daily",
+      "id": "createDailyNote",
+      "input": {
+        "defaults": {
+          "idempotent": true,
+          "source": "daily-route"
+        }
+      },
+      "label": "Open today’s note"
+    },
+    {
+      "capability": "media.picker@1",
+      "family": "capability.invoke",
+      "id": "pickAttachment",
+      "input": {
+        "defaults": {
+          "assetRoles": [
+            "image",
+            "document",
+            "pdf",
+            "audio",
+            "file"
+          ]
+        }
+      },
+      "label": "Choose attachment"
+    },
+    {
+      "family": "function.invoke",
+      "functionId": "digital.modula.vault-notes.function.note.attach",
+      "id": "attachToNote",
+      "inputBinding": "attachmentForm",
+      "label": "Attach to note"
+    },
+    {
+      "confirm": true,
+      "family": "record.restore",
+      "id": "restoreRevision",
+      "label": "Restore as new revision",
+      "recordIdBinding": "note",
+      "recordType": "note",
+      "sourceRevisionParam": "revisionId"
+    },
+    {
+      "capability": "ui.local-intelligence@1",
+      "family": "capability.invoke",
+      "id": "intelligenceSummarize",
+      "input": {
+        "defaults": {
+          "executionPolicy": "preferLocal",
+          "operation": "intelligence.summarize"
+        }
+      },
+      "label": "Summarize"
+    },
+    {
+      "capability": "ui.local-intelligence@1",
+      "family": "capability.invoke",
+      "id": "intelligenceRewrite",
+      "input": {
+        "defaults": {
+          "executionPolicy": "preferLocal",
+          "operation": "intelligence.rewrite"
+        }
+      },
+      "label": "Rewrite"
+    },
+    {
+      "capability": "ui.local-intelligence@1",
+      "family": "capability.invoke",
+      "id": "intelligenceExtractTasks",
+      "input": {
+        "defaults": {
+          "executionPolicy": "preferLocal",
+          "operation": "intelligence.extract",
+          "requireReview": true,
+          "schema": "task-candidates"
+        }
+      },
+      "label": "Extract tasks"
+    },
+    {
+      "capability": "ui.local-intelligence@1",
+      "family": "capability.invoke",
+      "id": "intelligenceSuggestTags",
+      "input": {
+        "defaults": {
+          "executionPolicy": "preferLocal",
+          "operation": "intelligence.classify",
+          "schema": "tags"
+        }
+      },
+      "label": "Suggest tags"
+    },
+    {
+      "capability": "ui.local-intelligence@1",
+      "family": "capability.invoke",
+      "id": "intelligenceSuggestTitle",
+      "input": {
+        "defaults": {
+          "executionPolicy": "preferLocal",
+          "operation": "intelligence.classify",
+          "schema": "title"
+        }
+      },
+      "label": "Suggest title"
+    },
+    {
+      "capability": "ui.local-intelligence@1",
+      "family": "capability.invoke",
+      "id": "intelligenceAskNote",
+      "input": {
+        "defaults": {
+          "executionPolicy": "preferLocal",
+          "operation": "intelligence.ask"
+        }
+      },
+      "label": "Ask this note"
+    },
+    {
+      "capability": "ui.local-intelligence@1",
+      "family": "capability.invoke",
+      "id": "intelligenceRelated",
+      "input": {
+        "defaults": {
+          "executionPolicy": "preferLocal",
+          "operation": "intelligence.semanticSearch"
+        }
+      },
+      "label": "Find related notes"
+    },
+    {
+      "family": "settings.update",
+      "id": "saveSettings",
+      "label": "Save settings",
+      "settingsKey": "vaultNotes.preferences"
+    }
+  ],
+  "capabilities": {
+    "optional": [
+      "share.native@1",
+      "ui.richText.commands@1",
+      "ui.reference-picker@1",
+      "ui.property-editor@1",
+      "ui.attachment-gallery@1",
+      "media.picker@1",
+      "ui.revision-browser@1",
+      "ui.graph@1",
+      "ui.table@1",
+      "ui.board@1",
+      "ui.local-intelligence@1"
+    ],
+    "required": [
+      "ui.richText@1",
+      "ui.textTransform@1",
+      "ui.recordRevisions@1",
+      "ui.mediaAttach@1",
+      "ui.mediaOpen@1"
+    ]
+  },
+  "entry": "home",
+  "frontendSchemaVersion": "1.0.0",
+  "hostRuntime": {
+    "versionRange": ">=1.1.0 <2.0.0"
+  },
+  "mode": "declarative",
+  "mpsVersion": "1.0",
+  "navigation": {
+    "backBehavior": "host",
+    "rootView": "home",
+    "secondary": [
+      {
+        "id": "pinned",
+        "label": "Pinned",
+        "viewId": "pinned"
+      },
+      {
+        "id": "recent",
+        "label": "Recent",
+        "viewId": "recent"
+      },
+      {
+        "id": "favourites",
+        "label": "Favourites",
+        "viewId": "favourites"
+      },
+      {
+        "id": "folders",
+        "label": "Folders",
+        "viewId": "folders"
+      },
+      {
+        "id": "tags",
+        "label": "Tags",
+        "viewId": "tags"
+      },
+      {
+        "id": "trash",
+        "label": "Trash",
+        "viewId": "trash"
+      },
+      {
+        "id": "settings",
+        "label": "Settings",
+        "viewId": "settings"
+      }
+    ],
+    "tabs": [
+      {
+        "icon": "system.note",
+        "id": "notes",
+        "label": "Notes",
+        "viewId": "home"
+      },
+      {
+        "icon": "system.search",
+        "id": "search",
+        "label": "Search",
+        "viewId": "search"
+      }
+    ]
+  },
+  "platformRequirements": {
+    "platforms": [
+      "ios",
+      "android",
+      "web"
+    ]
+  },
+  "productId": "digital.modula.vault-notes",
+  "releaseVersion": "2.1.0-rc.6",
+  "routes": [
+    {
+      "path": "/",
+      "viewId": "home"
+    },
+    {
+      "path": "/new",
+      "presentation": "sheet",
+      "viewId": "newEditor"
+    },
+    {
+      "path": "/note/:noteId",
+      "viewId": "detail"
+    },
+    {
+      "path": "/note/:noteId/edit",
+      "presentation": "sheet",
+      "viewId": "editor"
+    },
+    {
+      "path": "/note/:noteId/history",
+      "viewId": "history"
+    },
+    {
+      "path": "/note/:noteId/history/:revisionId",
+      "viewId": "revision"
+    },
+    {
+      "path": "/search",
+      "viewId": "search"
+    },
+    {
+      "path": "/pinned",
+      "viewId": "pinned"
+    },
+    {
+      "path": "/recent",
+      "viewId": "recent"
+    },
+    {
+      "path": "/favourites",
+      "viewId": "favourites"
+    },
+    {
+      "path": "/archived",
+      "viewId": "archived"
+    },
+    {
+      "path": "/trash",
+      "viewId": "trash"
+    },
+    {
+      "path": "/folders",
+      "viewId": "folders"
+    },
+    {
+      "path": "/folders/new",
+      "presentation": "sheet",
+      "viewId": "newFolder"
+    },
+    {
+      "path": "/folder/:folderId",
+      "viewId": "folder"
+    },
+    {
+      "path": "/folder/:folderId/edit",
+      "presentation": "sheet",
+      "viewId": "editFolder"
+    },
+    {
+      "path": "/tags",
+      "viewId": "tags"
+    },
+    {
+      "path": "/tags/new",
+      "presentation": "sheet",
+      "viewId": "newTag"
+    },
+    {
+      "path": "/tag/:tagId",
+      "viewId": "tag"
+    },
+    {
+      "path": "/tag/:tagId/edit",
+      "presentation": "sheet",
+      "viewId": "editTag"
+    },
+    {
+      "path": "/templates",
+      "viewId": "templates"
+    },
+    {
+      "path": "/daily",
+      "viewId": "daily"
+    },
+    {
+      "path": "/attachments",
+      "viewId": "attachments"
+    },
+    {
+      "path": "/saved-searches",
+      "viewId": "savedSearches"
+    },
+    {
+      "path": "/graph",
+      "viewId": "graph"
+    },
+    {
+      "path": "/settings",
+      "viewId": "settings"
+    }
+  ],
+  "schema": "modula.frontend.1.0",
+  "settings": {
+    "viewId": "settings"
+  },
+  "views": [
+    {
+      "bindings": [
+        {
+          "id": "notes",
+          "query": {
+            "filterParam": "filter",
+            "filters": {
+              "archived": false
+            },
+            "limit": 100,
+            "recordState": "active",
+            "searchParam": "q",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "home",
+      "kind": "collection",
+      "root": {
+        "accessibility": {
+          "label": "Vault Notes home"
+        },
+        "children": [
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "role": "header"
+                },
+                "text": "Notes",
+                "type": "text"
+              },
+              {
+                "action": "newNote",
+                "text": "New note",
+                "type": "button"
+              }
+            ],
+            "layout": {
+              "gap": "regular"
+            },
+            "type": "row"
+          },
+          {
+            "accessibility": {
+              "label": "Search notes",
+              "role": "search"
+            },
+            "binding": "notes",
+            "text": "Search notes",
+            "type": "search"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "role": "header"
+                },
+                "text": "Collections",
+                "type": "text"
+              },
+              {
+                "children": [
+                  {
+                    "action": "openPinned",
+                    "text": "Pinned",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openFavourites",
+                    "text": "Favourites",
+                    "type": "button"
+                  }
+                ],
+                "layout": {
+                  "gap": "compact"
+                },
+                "type": "row"
+              },
+              {
+                "children": [
+                  {
+                    "action": "openFolders",
+                    "text": "Folders",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openTags",
+                    "text": "Tags",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openTrash",
+                    "text": "Trash",
+                    "type": "button"
+                  }
+                ],
+                "layout": {
+                  "gap": "compact"
+                },
+                "type": "row"
+              },
+              {
+                "children": [
+                  {
+                    "action": "openSearch",
+                    "text": "Search",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openRecent",
+                    "text": "Recent",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openArchived",
+                    "text": "Archived",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openTemplates",
+                    "text": "Templates",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openDaily",
+                    "text": "Daily Note",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openSavedSearches",
+                    "text": "Saved Searches",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openAttachments",
+                    "text": "Attachments",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openGraph",
+                    "text": "Graph",
+                    "type": "button"
+                  },
+                  {
+                    "action": "openSettings",
+                    "text": "Settings",
+                    "type": "button"
+                  }
+                ],
+                "layout": {
+                  "gap": "compact",
+                  "scroll": "horizontal"
+                },
+                "type": "row"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          },
+          {
+            "accessibility": {
+              "role": "header"
+            },
+            "text": "All notes",
+            "type": "text"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Sort notes"
+                },
+                "binding": "notes",
+                "text": "Sort results",
+                "type": "sort"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "compact"
+            },
+            "type": "stack"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "All Vault Notes",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "actions": [
+                  "togglePin",
+                  "toggleFavourite"
+                ],
+                "binding": "notes",
+                "children": [
+                  {
+                    "binding": "notes",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Vault Notes",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "children": [
+            {
+              "action": "newNote",
+              "text": "Create your first note",
+              "type": "button"
+            }
+          ],
+          "text": "No notes yet",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Vault Notes could not be loaded",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading your notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This host cannot open uncached notes while offline",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to read this vault",
+          "type": "errorState"
+        }
+      },
+      "title": "Vault Notes"
+    },
+    {
+      "bindings": [
+        {
+          "id": "note",
+          "recordIdParam": "noteId",
+          "recordType": "note",
+          "source": "record.detail"
+        },
+        {
+          "id": "noteMedia",
+          "recordIdParam": "noteId",
+          "recordType": "note",
+          "source": "record.media"
+        }
+      ],
+      "id": "detail",
+      "kind": "detail",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "action": "openHome",
+                    "text": "Notes",
+                    "type": "button"
+                  },
+                  {
+                    "action": "editNote",
+                    "text": "Edit",
+                    "type": "button"
+                  },
+                  {
+                    "children": [
+                      {
+                        "action": "openHistory",
+                        "text": "History",
+                        "type": "button"
+                      },
+                      {
+                        "action": "shareNote",
+                        "text": "Share",
+                        "type": "button"
+                      },
+                      {
+                        "action": "togglePin",
+                        "text": "Pin",
+                        "type": "button"
+                      },
+                      {
+                        "action": "toggleFavourite",
+                        "text": "Add to Favourites",
+                        "type": "button"
+                      },
+                      {
+                        "action": "deleteNote",
+                        "text": "Move to Trash",
+                        "type": "button"
+                      }
+                    ],
+                    "text": "More",
+                    "type": "menu"
+                  }
+                ],
+                "text": "Note actions",
+                "type": "toolbar"
+              },
+              {
+                "accessibility": {
+                  "role": "header"
+                },
+                "binding": "note",
+                "type": "text",
+                "valuePath": "title"
+              },
+              {
+                "accessibility": {
+                  "label": "Note body"
+                },
+                "binding": "note",
+                "type": "text",
+                "valuePath": "document"
+              },
+              {
+                "children": [
+                  {
+                    "action": "attachNoteMedia",
+                    "text": "Attach file",
+                    "type": "button"
+                  },
+                  {
+                    "accessibility": {
+                      "label": "Attached files",
+                      "role": "list"
+                    },
+                    "action": "openNoteMedia",
+                    "actions": [
+                      "detachNoteMedia"
+                    ],
+                    "binding": "noteMedia",
+                    "children": [
+                      {
+                        "accessibility": {
+                          "label": "Attached file",
+                          "role": "listitem"
+                        },
+                        "binding": "noteMedia",
+                        "children": [
+                          {
+                            "binding": "noteMedia",
+                            "type": "text",
+                            "valuePath": "filename"
+                          },
+                          {
+                            "binding": "noteMedia",
+                            "type": "metadata",
+                            "valuePath": "contentType"
+                          }
+                        ],
+                        "type": "recordRow"
+                      }
+                    ],
+                    "type": "recordList"
+                  }
+                ],
+                "text": "Attachments",
+                "type": "section"
+              },
+              {
+                "accessibility": {
+                  "label": "Sensitive note; intelligence is local only",
+                  "role": "status"
+                },
+                "binding": "note",
+                "type": "badge",
+                "valuePath": "sensitive"
+              },
+              {
+                "children": [
+                  {
+                    "accessibility": {
+                      "label": "Updated date"
+                    },
+                    "binding": "note",
+                    "type": "metadata",
+                    "valuePath": "updatedAt"
+                  }
+                ],
+                "layout": {
+                  "gap": "compact"
+                },
+                "type": "row"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Note",
+        "type": "section"
+      },
+      "states": {
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This note is unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading note",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This note is not cached for offline access on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to read this note",
+          "type": "errorState"
+        }
+      },
+      "title": "Note"
+    },
+    {
+      "bindings": [
+        {
+          "id": "noteForm",
+          "source": "installation"
+        }
+      ],
+      "id": "newEditor",
+      "kind": "form",
+      "root": {
+        "children": [
+          {
+            "action": "openHome",
+            "text": "Notes",
+            "type": "button"
+          },
+          {
+            "accessibility": {
+              "label": "Note editor",
+              "role": "form"
+            },
+            "action": "createNote",
+            "children": [
+              {
+                "children": [
+                  {
+                    "binding": "noteForm",
+                    "field": {
+                      "id": "title",
+                      "label": "Title",
+                      "presentation": "documentTitle",
+                      "required": true,
+                      "type": "text",
+                      "validation": {
+                        "maxLength": 240
+                      }
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "binding": "noteForm",
+                    "field": {
+                      "capability": "ui.richText@1",
+                      "id": "document",
+                      "label": "Body",
+                      "placeholder": "Start writing",
+                      "presentation": "documentBody",
+                      "type": "richText"
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "children": [
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "folderId",
+                          "label": "Folder",
+                          "placeholder": "Optional folder",
+                          "recordType": "folder",
+                          "type": "recordReference"
+                        },
+                        "type": "field"
+                      },
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "tagIds",
+                          "label": "Tags",
+                          "placeholder": "Add tags",
+                          "recordType": "tag",
+                          "type": "tags"
+                        },
+                        "type": "field"
+                      },
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "pinned",
+                          "label": "Pinned",
+                          "type": "boolean"
+                        },
+                        "type": "field"
+                      },
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "favourite",
+                          "label": "Favourite",
+                          "type": "boolean"
+                        },
+                        "type": "field"
+                      }
+                    ],
+                    "collapsible": true,
+                    "text": "Organize",
+                    "type": "section"
+                  }
+                ],
+                "layout": {
+                  "direction": "vertical",
+                  "gap": "regular"
+                },
+                "type": "stack"
+              }
+            ],
+            "type": "section"
+          }
+        ],
+        "text": "New Note",
+        "type": "section"
+      },
+      "states": {
+        "capabilityUnavailable": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Writing tools are unavailable on this device",
+          "type": "errorState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "The note could not be saved",
+          "type": "errorState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Connect to create a note",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to create notes",
+          "type": "errorState"
+        }
+      },
+      "title": "New Note"
+    },
+    {
+      "bindings": [
+        {
+          "id": "note",
+          "recordIdParam": "noteId",
+          "recordType": "note",
+          "source": "record.detail"
+        },
+        {
+          "id": "noteForm",
+          "source": "installation"
+        }
+      ],
+      "id": "editor",
+      "kind": "form",
+      "root": {
+        "children": [
+          {
+            "action": "openHome",
+            "text": "Notes",
+            "type": "button"
+          },
+          {
+            "accessibility": {
+              "label": "Note editor",
+              "role": "form"
+            },
+            "action": "updateNote",
+            "children": [
+              {
+                "children": [
+                  {
+                    "binding": "noteForm",
+                    "field": {
+                      "id": "title",
+                      "label": "Title",
+                      "presentation": "documentTitle",
+                      "required": true,
+                      "type": "text",
+                      "validation": {
+                        "maxLength": 240
+                      }
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "binding": "noteForm",
+                    "field": {
+                      "capability": "ui.richText@1",
+                      "id": "document",
+                      "label": "Body",
+                      "placeholder": "Start writing",
+                      "presentation": "documentBody",
+                      "type": "richText"
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "children": [
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "folderId",
+                          "label": "Folder",
+                          "placeholder": "Optional folder",
+                          "recordType": "folder",
+                          "type": "recordReference"
+                        },
+                        "type": "field"
+                      },
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "tagIds",
+                          "label": "Tags",
+                          "placeholder": "Add tags",
+                          "recordType": "tag",
+                          "type": "tags"
+                        },
+                        "type": "field"
+                      },
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "pinned",
+                          "label": "Pinned",
+                          "type": "boolean"
+                        },
+                        "type": "field"
+                      },
+                      {
+                        "binding": "noteForm",
+                        "field": {
+                          "id": "favourite",
+                          "label": "Favourite",
+                          "type": "boolean"
+                        },
+                        "type": "field"
+                      },
+                      {
+                        "action": "attachNoteMedia",
+                        "text": "Attach file",
+                        "type": "button"
+                      }
+                    ],
+                    "collapsible": true,
+                    "text": "Organize",
+                    "type": "section"
+                  }
+                ],
+                "layout": {
+                  "direction": "vertical",
+                  "gap": "regular"
+                },
+                "type": "stack"
+              }
+            ],
+            "type": "section"
+          }
+        ],
+        "text": "Edit Note",
+        "type": "section"
+      },
+      "states": {
+        "capabilityUnavailable": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Writing tools are unavailable on this device",
+          "type": "errorState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "The note could not be saved. Your draft is still here.",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading note editor",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Connect to save this note",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to edit this note",
+          "type": "errorState"
+        }
+      },
+      "title": "Edit Note"
+    },
+    {
+      "bindings": [
+        {
+          "id": "searchResults",
+          "query": {
+            "filterParam": "filter",
+            "filters": {
+              "archived": false
+            },
+            "limit": 100,
+            "recordState": "active",
+            "searchParam": "q",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "search",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Search notes",
+                  "role": "search"
+                },
+                "binding": "searchResults",
+                "text": "Search notes",
+                "type": "search"
+              },
+              {
+                "children": [
+                  {
+                    "accessibility": {
+                      "label": "Sort notes"
+                    },
+                    "binding": "searchResults",
+                    "text": "Sort results",
+                    "type": "sort"
+                  }
+                ],
+                "layout": {
+                  "direction": "vertical",
+                  "gap": "compact"
+                },
+                "type": "stack"
+              },
+              {
+                "text": "Search note titles and readable document text.",
+                "type": "text"
+              },
+              {
+                "accessibility": {
+                  "role": "status"
+                },
+                "text": "Results come from your Vault Notes account records.",
+                "type": "text"
+              },
+              {
+                "accessibility": {
+                  "label": "Search results",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "binding": "searchResults",
+                "children": [
+                  {
+                    "accessibility": {
+                      "label": "Search result",
+                      "role": "listitem"
+                    },
+                    "binding": "searchResults",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "accessibility": {
+                              "role": "header"
+                            },
+                            "binding": "searchResults",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "accessibility": {
+                              "label": "Note preview",
+                              "role": "text"
+                            },
+                            "binding": "searchResults",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "accessibility": {
+                                  "label": "Updated date"
+                                },
+                                "binding": "searchResults",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Search",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "No notes match this search",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Search is unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Search"
+    },
+    {
+      "bindings": [
+        {
+          "id": "notes",
+          "query": {
+            "filterParam": "filter",
+            "filters": {
+              "archived": false,
+              "pinned": true
+            },
+            "limit": 100,
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "pinned",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "binding": "notes",
+            "text": "Pinned notes",
+            "type": "filter"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Pinned notes",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "actions": [
+                  "togglePin",
+                  "toggleFavourite"
+                ],
+                "binding": "notes",
+                "children": [
+                  {
+                    "binding": "notes",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Pinned",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "children": [
+            {
+              "text": "Keep important notes close by pinning them in the editor.",
+              "type": "text"
+            },
+            {
+              "action": "openHome",
+              "text": "Browse notes",
+              "type": "button"
+            }
+          ],
+          "text": "No pinned notes yet",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Pinned notes are unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Pinned notes"
+    },
+    {
+      "bindings": [
+        {
+          "id": "notes",
+          "query": {
+            "filterParam": "filter",
+            "filters": {
+              "archived": false
+            },
+            "limit": 100,
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "recent",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "binding": "notes",
+            "text": "Recently edited",
+            "type": "filter"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Recently edited notes",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "actions": [
+                  "togglePin",
+                  "toggleFavourite"
+                ],
+                "binding": "notes",
+                "children": [
+                  {
+                    "binding": "notes",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Recently edited",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "No recent notes",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Recent notes are unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Recently edited"
+    },
+    {
+      "bindings": [
+        {
+          "id": "notes",
+          "query": {
+            "filterParam": "filter",
+            "filters": {
+              "archived": false,
+              "favourite": true
+            },
+            "limit": 100,
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "favourites",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "binding": "notes",
+            "text": "Favourite notes",
+            "type": "filter"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Favourite notes",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "actions": [
+                  "togglePin",
+                  "toggleFavourite"
+                ],
+                "binding": "notes",
+                "children": [
+                  {
+                    "binding": "notes",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Favourites",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "children": [
+            {
+              "text": "Mark a note as a favourite in its editor to find it here.",
+              "type": "text"
+            },
+            {
+              "action": "openHome",
+              "text": "Browse notes",
+              "type": "button"
+            }
+          ],
+          "text": "No favourites yet",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Favourite notes are unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Favourite notes"
+    },
+    {
+      "bindings": [
+        {
+          "id": "notes",
+          "query": {
+            "filterParam": "filter",
+            "filters": {
+              "archived": true
+            },
+            "limit": 100,
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "archived",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "binding": "notes",
+            "text": "Archived notes",
+            "type": "filter"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Archived notes",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "actions": [
+                  "togglePin",
+                  "toggleFavourite"
+                ],
+                "binding": "notes",
+                "children": [
+                  {
+                    "binding": "notes",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Archived",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "No archived notes",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Archived notes are unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Archived notes"
+    },
+    {
+      "bindings": [
+        {
+          "id": "notes",
+          "query": {
+            "filterParam": "filter",
+            "limit": 100,
+            "recordState": "deleted",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "trash",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "binding": "notes",
+            "text": "Deleted notes",
+            "type": "filter"
+          },
+          {
+            "accessibility": {
+              "label": "Deleted notes",
+              "role": "list"
+            },
+            "action": "restoreNote",
+            "actions": [
+              "restoreNote",
+              "purgeNote"
+            ],
+            "binding": "notes",
+            "children": [
+              {
+                "binding": "notes",
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "accessibility": {
+                                  "label": "Deleted date"
+                                },
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "deletedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      },
+                      {
+                        "accessibility": {
+                          "label": "Restore"
+                        },
+                        "text": "Restore",
+                        "type": "text"
+                      }
+                    ],
+                    "layout": {
+                      "gap": "regular"
+                    },
+                    "type": "row"
+                  }
+                ],
+                "type": "recordRow"
+              }
+            ],
+            "type": "recordList"
+          }
+        ],
+        "text": "Trash",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Trash is empty",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Trash is unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Trash"
+    },
+    {
+      "bindings": [
+        {
+          "id": "folders",
+          "query": {
+            "limit": 100,
+            "searchParam": "q",
+            "sortParam": "sort"
+          },
+          "recordType": "folder",
+          "source": "record.query"
+        }
+      ],
+      "id": "folders",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "action": "newFolder",
+            "text": "New folder",
+            "type": "button"
+          },
+          {
+            "binding": "folders",
+            "text": "Search folders",
+            "type": "search"
+          },
+          {
+            "accessibility": {
+              "label": "Vault folders",
+              "role": "list"
+            },
+            "action": "openFolder",
+            "binding": "folders",
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Folder",
+                  "role": "listitem"
+                },
+                "binding": "folders",
+                "children": [
+                  {
+                    "binding": "folders",
+                    "type": "text",
+                    "valuePath": "name"
+                  }
+                ],
+                "type": "recordRow"
+              }
+            ],
+            "type": "recordList"
+          }
+        ],
+        "text": "Folders",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "children": [
+            {
+              "text": "Create a folder to keep related notes together.",
+              "type": "text"
+            },
+            {
+              "action": "newFolder",
+              "text": "Create folder",
+              "type": "button"
+            }
+          ],
+          "text": "No folders yet",
+          "type": "emptyState"
+        },
+        "error": {
+          "text": "Folders are unavailable",
+          "type": "text"
+        },
+        "loading": {
+          "text": "Loading folders…",
+          "type": "text"
+        },
+        "offline": {
+          "text": "Folders are unavailable while offline",
+          "type": "text"
+        },
+        "permissionDenied": {
+          "text": "You do not have permission to view folders",
+          "type": "text"
+        }
+      },
+      "title": "Folders"
+    },
+    {
+      "bindings": [
+        {
+          "id": "folderForm",
+          "source": "installation"
+        }
+      ],
+      "id": "newFolder",
+      "kind": "form",
+      "root": {
+        "children": [
+          {
+            "action": "openHome",
+            "text": "Notes",
+            "type": "button"
+          },
+          {
+            "action": "createFolder",
+            "children": [
+              {
+                "binding": "folderForm",
+                "field": {
+                  "id": "name",
+                  "label": "Folder name",
+                  "placeholder": "Name your folder",
+                  "required": true,
+                  "type": "text",
+                  "validation": {
+                    "maxLength": 120
+                  }
+                },
+                "type": "field"
+              }
+            ],
+            "type": "section"
+          }
+        ],
+        "text": "New folder",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Name this folder",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Folder could not be created",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "New folder"
+    },
+    {
+      "bindings": [
+        {
+          "id": "folder",
+          "recordIdParam": "folderId",
+          "recordType": "folder",
+          "source": "record.detail"
+        },
+        {
+          "id": "notes",
+          "query": {
+            "filterParam": "folderId",
+            "filters": {
+              "archived": false
+            },
+            "limit": 100,
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "folder",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              },
+              {
+                "children": [
+                  {
+                    "action": "editFolder",
+                    "text": "Rename folder",
+                    "type": "button"
+                  },
+                  {
+                    "action": "deleteFolder",
+                    "text": "Delete folder",
+                    "type": "button"
+                  }
+                ],
+                "text": "More",
+                "type": "menu"
+              }
+            ],
+            "text": "Folder actions",
+            "type": "toolbar"
+          },
+          {
+            "accessibility": {
+              "role": "header"
+            },
+            "binding": "folder",
+            "type": "text",
+            "valuePath": "name"
+          },
+          {
+            "text": "This list may be empty or include notes from other folders.",
+            "type": "text"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Notes in folder",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "actions": [
+                  "togglePin",
+                  "toggleFavourite"
+                ],
+                "binding": "notes",
+                "children": [
+                  {
+                    "binding": "notes",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Folder",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This folder is empty",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This folder is unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Folder"
+    },
+    {
+      "bindings": [
+        {
+          "id": "folder",
+          "recordIdParam": "folderId",
+          "recordType": "folder",
+          "source": "record.detail"
+        },
+        {
+          "id": "folderForm",
+          "source": "installation"
+        }
+      ],
+      "id": "editFolder",
+      "kind": "form",
+      "root": {
+        "children": [
+          {
+            "action": "openHome",
+            "text": "Notes",
+            "type": "button"
+          },
+          {
+            "action": "updateFolder",
+            "children": [
+              {
+                "binding": "folderForm",
+                "field": {
+                  "id": "name",
+                  "label": "Folder name",
+                  "placeholder": "Name your folder",
+                  "required": true,
+                  "type": "text",
+                  "validation": {
+                    "maxLength": 120
+                  }
+                },
+                "type": "field"
+              }
+            ],
+            "type": "section"
+          }
+        ],
+        "text": "Rename folder",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Folder unavailable",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Folder could not be renamed",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Rename folder"
+    },
+    {
+      "bindings": [
+        {
+          "id": "tags",
+          "query": {
+            "limit": 100,
+            "searchParam": "q",
+            "sortParam": "sort"
+          },
+          "recordType": "tag",
+          "source": "record.query"
+        }
+      ],
+      "id": "tags",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "action": "newTag",
+            "text": "New tag",
+            "type": "button"
+          },
+          {
+            "binding": "tags",
+            "text": "Search tags",
+            "type": "search"
+          },
+          {
+            "accessibility": {
+              "label": "Vault tags",
+              "role": "list"
+            },
+            "action": "openTag",
+            "binding": "tags",
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Tag",
+                  "role": "listitem"
+                },
+                "binding": "tags",
+                "children": [
+                  {
+                    "accessibility": {
+                      "label": "Vault tag"
+                    },
+                    "binding": "tags",
+                    "type": "badge",
+                    "valuePath": "name"
+                  }
+                ],
+                "type": "recordRow"
+              }
+            ],
+            "type": "recordList"
+          }
+        ],
+        "text": "Tags",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "children": [
+            {
+              "text": "Create a tag to connect notes across folders.",
+              "type": "text"
+            },
+            {
+              "action": "newTag",
+              "text": "Create tag",
+              "type": "button"
+            }
+          ],
+          "text": "No tags yet",
+          "type": "emptyState"
+        },
+        "error": {
+          "text": "Tags are unavailable",
+          "type": "text"
+        },
+        "loading": {
+          "text": "Loading tags…",
+          "type": "text"
+        },
+        "offline": {
+          "text": "Tags are unavailable while offline",
+          "type": "text"
+        },
+        "permissionDenied": {
+          "text": "You do not have permission to view tags",
+          "type": "text"
+        }
+      },
+      "title": "Tags"
+    },
+    {
+      "bindings": [
+        {
+          "id": "tagForm",
+          "source": "installation"
+        }
+      ],
+      "id": "newTag",
+      "kind": "form",
+      "root": {
+        "children": [
+          {
+            "action": "openHome",
+            "text": "Notes",
+            "type": "button"
+          },
+          {
+            "action": "createTag",
+            "children": [
+              {
+                "binding": "tagForm",
+                "field": {
+                  "id": "name",
+                  "label": "Tag name",
+                  "placeholder": "Name your tag",
+                  "required": true,
+                  "type": "text",
+                  "validation": {
+                    "maxLength": 80
+                  }
+                },
+                "type": "field"
+              }
+            ],
+            "type": "section"
+          }
+        ],
+        "text": "New tag",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Name this tag",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Tag could not be created",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "New tag"
+    },
+    {
+      "bindings": [
+        {
+          "id": "tag",
+          "recordIdParam": "tagId",
+          "recordType": "tag",
+          "source": "record.detail"
+        },
+        {
+          "id": "notes",
+          "query": {
+            "filters": {
+              "archived": false
+            },
+            "limit": 100,
+            "membership": {
+              "field": "tagIds",
+              "param": "tagId"
+            },
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        }
+      ],
+      "id": "tag",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              },
+              {
+                "children": [
+                  {
+                    "action": "editTag",
+                    "text": "Rename tag",
+                    "type": "button"
+                  },
+                  {
+                    "action": "deleteTag",
+                    "text": "Delete tag",
+                    "type": "button"
+                  }
+                ],
+                "text": "More",
+                "type": "menu"
+              }
+            ],
+            "text": "Tag actions",
+            "type": "toolbar"
+          },
+          {
+            "accessibility": {
+              "label": "Selected tag"
+            },
+            "binding": "tag",
+            "type": "badge",
+            "valuePath": "name"
+          },
+          {
+            "text": "This list may be empty or include notes without this tag.",
+            "type": "text"
+          },
+          {
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Notes with tag",
+                  "role": "list"
+                },
+                "action": "openNote",
+                "actions": [
+                  "togglePin",
+                  "toggleFavourite"
+                ],
+                "binding": "notes",
+                "children": [
+                  {
+                    "binding": "notes",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "title"
+                          },
+                          {
+                            "binding": "notes",
+                            "type": "text",
+                            "valuePath": "plainTextProjection"
+                          },
+                          {
+                            "children": [
+                              {
+                                "binding": "notes",
+                                "type": "metadata",
+                                "valuePath": "updatedAt"
+                              },
+                              {
+                                "accessibility": {
+                                  "label": "Sensitive note; intelligence is local only",
+                                  "role": "status"
+                                },
+                                "binding": "notes",
+                                "type": "badge",
+                                "valuePath": "sensitive"
+                              }
+                            ],
+                            "layout": {
+                              "gap": "compact"
+                            },
+                            "type": "row"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Tag",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "No notes use this tag",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This tag is unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Tag"
+    },
+    {
+      "bindings": [
+        {
+          "id": "tag",
+          "recordIdParam": "tagId",
+          "recordType": "tag",
+          "source": "record.detail"
+        },
+        {
+          "id": "tagForm",
+          "source": "installation"
+        }
+      ],
+      "id": "editTag",
+      "kind": "form",
+      "root": {
+        "children": [
+          {
+            "action": "openHome",
+            "text": "Notes",
+            "type": "button"
+          },
+          {
+            "action": "updateTag",
+            "children": [
+              {
+                "binding": "tagForm",
+                "field": {
+                  "id": "name",
+                  "label": "Tag name",
+                  "placeholder": "Name your tag",
+                  "required": true,
+                  "type": "text",
+                  "validation": {
+                    "maxLength": 80
+                  }
+                },
+                "type": "field"
+              }
+            ],
+            "type": "section"
+          }
+        ],
+        "text": "Rename tag",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Tag unavailable",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Tag could not be renamed",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Rename tag"
+    },
+    {
+      "bindings": [
+        {
+          "id": "templates",
+          "query": {
+            "limit": 100,
+            "searchParam": "q",
+            "sortParam": "sort"
+          },
+          "recordType": "template",
+          "source": "record.query"
+        }
+      ],
+      "id": "templates",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "accessibility": {
+              "role": "status"
+            },
+            "text": "This action requires an installed, reviewed Vault function and normal account permissions.",
+            "type": "text"
+          },
+          {
+            "children": [
+              {
+                "binding": "templates",
+                "text": "Search note templates",
+                "type": "search"
+              },
+              {
+                "accessibility": {
+                  "label": "Vault Notes templates",
+                  "role": "list"
+                },
+                "binding": "templates",
+                "children": [
+                  {
+                    "accessibility": {
+                      "label": "Note template",
+                      "role": "listitem"
+                    },
+                    "binding": "templates",
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "accessibility": {
+                              "role": "header"
+                            },
+                            "binding": "templates",
+                            "type": "text",
+                            "valuePath": "name"
+                          },
+                          {
+                            "binding": "templates",
+                            "type": "text",
+                            "valuePath": "description"
+                          },
+                          {
+                            "binding": "templates",
+                            "type": "metadata",
+                            "valuePath": "category"
+                          },
+                          {
+                            "action": "createFromTemplate",
+                            "text": "Create note from template",
+                            "type": "button"
+                          }
+                        ],
+                        "layout": {
+                          "direction": "vertical",
+                          "gap": "compact"
+                        },
+                        "type": "stack"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Templates",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "No templates are installed",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Templates are unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Templates"
+    },
+    {
+      "id": "daily",
+      "kind": "detail",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "text": "Daily notes use the account-local calendar date and exactly-one module function.",
+                    "type": "text"
+                  },
+                  {
+                    "accessibility": {
+                      "role": "status"
+                    },
+                    "text": "This action requires an installed, reviewed Vault function and normal account permissions.",
+                    "type": "text"
+                  },
+                  {
+                    "action": "createDailyNote",
+                    "text": "Open today’s note",
+                    "type": "button"
+                  }
+                ],
+                "layout": {
+                  "direction": "vertical",
+                  "gap": "regular"
+                },
+                "type": "stack"
+              }
+            ],
+            "text": "Today",
+            "type": "section"
+          }
+        ],
+        "text": "Daily Note",
+        "type": "section"
+      },
+      "states": {
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Daily Note requires the reviewed note.createDaily function",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Resolving today’s note",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Offline Daily Note creation requires idempotent module sync",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to create today’s note",
+          "type": "errorState"
+        }
+      },
+      "title": "Daily Note"
+    },
+    {
+      "bindings": [
+        {
+          "id": "revisions",
+          "query": {
+            "limit": 100
+          },
+          "recordIdParam": "noteId",
+          "recordType": "note",
+          "source": "record.revisions"
+        }
+      ],
+      "id": "history",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "text": "Restores create a new revision and never delete intervening history.",
+            "type": "text"
+          },
+          {
+            "text": "This list may be empty until revision history can be loaded.",
+            "type": "text"
+          },
+          {
+            "accessibility": {
+              "label": "Note revisions",
+              "role": "list"
+            },
+            "action": "openRevision",
+            "binding": "revisions",
+            "children": [
+              {
+                "accessibility": {
+                  "label": "Note revision",
+                  "role": "listitem"
+                },
+                "binding": "revisions",
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "binding": "revisions",
+                        "type": "text",
+                        "valuePath": "revision"
+                      },
+                      {
+                        "binding": "revisions",
+                        "type": "metadata",
+                        "valuePath": "createdAt"
+                      },
+                      {
+                        "binding": "revisions",
+                        "type": "metadata",
+                        "valuePath": "changeSource"
+                      }
+                    ],
+                    "layout": {
+                      "gap": "regular"
+                    },
+                    "type": "row"
+                  }
+                ],
+                "type": "recordRow"
+              }
+            ],
+            "type": "recordList"
+          }
+        ],
+        "text": "Revision history",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "No revision checkpoints are available",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Generic revision history is unavailable on this host",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Revision history"
+    },
+    {
+      "bindings": [
+        {
+          "id": "revision",
+          "recordIdParam": "noteId",
+          "recordType": "note",
+          "revisionParam": "revisionId",
+          "source": "record.revision"
+        },
+        {
+          "id": "note",
+          "recordIdParam": "noteId",
+          "recordType": "note",
+          "source": "record.detail"
+        }
+      ],
+      "id": "revision",
+      "kind": "detail",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "binding": "note",
+            "type": "text",
+            "valuePath": "title"
+          },
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "binding": "revision",
+                    "type": "metadata",
+                    "valuePath": "revision"
+                  },
+                  {
+                    "binding": "revision",
+                    "type": "metadata",
+                    "valuePath": "createdAt"
+                  },
+                  {
+                    "binding": "revision",
+                    "type": "metadata",
+                    "valuePath": "changeSource"
+                  },
+                  {
+                    "accessibility": {
+                      "role": "header"
+                    },
+                    "binding": "revision",
+                    "type": "text",
+                    "valuePath": "snapshot.title"
+                  },
+                  {
+                    "binding": "revision",
+                    "type": "text",
+                    "valuePath": "snapshot.document"
+                  }
+                ],
+                "layout": {
+                  "direction": "vertical",
+                  "gap": "regular"
+                },
+                "type": "stack"
+              }
+            ],
+            "text": "Revision checkpoint",
+            "type": "section"
+          },
+          {
+            "action": "restoreRevision",
+            "text": "Restore as new revision",
+            "type": "button"
+          }
+        ],
+        "text": "Revision",
+        "type": "section"
+      },
+      "states": {
+        "capabilityUnavailable": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Generic revision view and restore APIs are required",
+          "type": "errorState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This revision is unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading revision",
+          "type": "loadingState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this revision",
+          "type": "errorState"
+        }
+      },
+      "title": "Revision"
+    },
+    {
+      "id": "attachments",
+      "kind": "detail",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "text": "Open a note to add, view, or remove its files.",
+                "type": "text"
+              },
+              {
+                "action": "openHome",
+                "text": "Browse notes",
+                "type": "button"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Attachments",
+        "type": "section"
+      },
+      "title": "Attachments"
+    },
+    {
+      "bindings": [
+        {
+          "id": "savedSearches",
+          "query": {
+            "limit": 100,
+            "searchParam": "q",
+            "sortParam": "sort"
+          },
+          "recordType": "saved-search",
+          "source": "record.query"
+        }
+      ],
+      "id": "savedSearches",
+      "kind": "collection",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "children": [
+              {
+                "text": "You can see saved searches here, but they can't be opened yet.",
+                "type": "text"
+              },
+              {
+                "binding": "savedSearches",
+                "text": "Search saved searches",
+                "type": "search"
+              },
+              {
+                "accessibility": {
+                  "label": "Saved searches",
+                  "role": "list"
+                },
+                "binding": "savedSearches",
+                "children": [
+                  {
+                    "accessibility": {
+                      "label": "Saved search",
+                      "role": "listitem"
+                    },
+                    "binding": "savedSearches",
+                    "children": [
+                      {
+                        "binding": "savedSearches",
+                        "type": "text",
+                        "valuePath": "name"
+                      },
+                      {
+                        "binding": "savedSearches",
+                        "type": "text",
+                        "valuePath": "query"
+                      }
+                    ],
+                    "type": "recordRow"
+                  }
+                ],
+                "type": "recordList"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "text": "Saved Searches",
+        "type": "section"
+      },
+      "states": {
+        "empty": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "No saved searches yet",
+          "type": "emptyState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Saved searches are unavailable",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault Notes",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "This collection is unavailable while offline on this host",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to view this Vault content",
+          "type": "errorState"
+        }
+      },
+      "title": "Saved Searches"
+    },
+    {
+      "bindings": [
+        {
+          "id": "graphNotes",
+          "query": {
+            "filterParam": "filter",
+            "limit": 100,
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note",
+          "source": "record.query"
+        },
+        {
+          "id": "graphLinks",
+          "query": {
+            "filterParam": "filter",
+            "limit": 100,
+            "recordState": "active",
+            "sortParam": "sort"
+          },
+          "recordType": "note-link",
+          "source": "record.query"
+        },
+        {
+          "capability": "ui.graph@1",
+          "id": "graphCapability",
+          "source": "capability"
+        }
+      ],
+      "id": "graph",
+      "kind": "dashboard",
+      "root": {
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              }
+            ],
+            "text": "Screen navigation",
+            "type": "toolbar"
+          },
+          {
+            "accessibility": {
+              "label": "Vault relationship graph"
+            },
+            "children": [
+              {
+                "children": [
+                  {
+                    "accessibility": {
+                      "label": "Graph renderer capability status"
+                    },
+                    "binding": "graphCapability",
+                    "type": "metadata",
+                    "valuePath": "status"
+                  },
+                  {
+                    "text": "Nodes are note IDs and titles; edges are stable note-reference records.",
+                    "type": "text"
+                  },
+                  {
+                    "accessibility": {
+                      "label": "Graph note count"
+                    },
+                    "binding": "graphNotes",
+                    "type": "metadata",
+                    "valuePath": "count"
+                  },
+                  {
+                    "accessibility": {
+                      "label": "Graph edge count"
+                    },
+                    "binding": "graphLinks",
+                    "type": "metadata",
+                    "valuePath": "count"
+                  },
+                  {
+                    "accessibility": {
+                      "role": "status"
+                    },
+                    "text": "Rendering requires a bounded, accessible generic ui.graph primitive with a list fallback.",
+                    "type": "errorState"
+                  }
+                ],
+                "layout": {
+                  "direction": "vertical",
+                  "gap": "regular"
+                },
+                "type": "stack"
+              }
+            ],
+            "text": "Note graph",
+            "type": "section"
+          }
+        ],
+        "text": "Note Graph",
+        "type": "section"
+      },
+      "states": {
+        "capabilityUnavailable": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "The note graph is unavailable on this device",
+          "type": "errorState"
+        },
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Graph data could not be loaded",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading graph projection",
+          "type": "loadingState"
+        },
+        "offline": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "The complete graph is unavailable offline",
+          "type": "errorState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to inspect this graph",
+          "type": "errorState"
+        }
+      },
+      "title": "Note Graph"
+    },
+    {
+      "bindings": [
+        {
+          "id": "preferences",
+          "settingsKey": "vaultNotes.preferences",
+          "source": "settings"
+        }
+      ],
+      "id": "settings",
+      "kind": "settings",
+      "root": {
+        "accessibility": {
+          "label": "Vault Notes settings",
+          "role": "form"
+        },
+        "children": [
+          {
+            "children": [
+              {
+                "action": "openHome",
+                "text": "Notes",
+                "type": "button"
+              },
+              {
+                "children": [
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "showWordCount",
+                      "label": "Show word count",
+                      "type": "boolean"
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "showCharacterCount",
+                      "label": "Show character count",
+                      "type": "boolean"
+                    },
+                    "type": "field"
+                  }
+                ],
+                "text": "Editor",
+                "type": "section"
+              },
+              {
+                "children": [
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "defaultCollectionView",
+                      "label": "Default view",
+                      "options": [
+                        {
+                          "label": "List",
+                          "value": "list"
+                        },
+                        {
+                          "label": "Compact list",
+                          "value": "compact-list"
+                        },
+                        {
+                          "label": "Grid",
+                          "value": "grid"
+                        }
+                      ],
+                      "type": "singleSelect"
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "defaultSort",
+                      "label": "Default sort",
+                      "options": [
+                        {
+                          "label": "Recently updated",
+                          "value": "updatedAt"
+                        },
+                        {
+                          "label": "Recently created",
+                          "value": "createdAt"
+                        },
+                        {
+                          "label": "Title",
+                          "value": "title"
+                        }
+                      ],
+                      "type": "singleSelect"
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "defaultFolderId",
+                      "label": "Default folder",
+                      "recordType": "folder",
+                      "type": "recordReference"
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "newNoteTemplateId",
+                      "label": "New-note template",
+                      "recordType": "template",
+                      "type": "recordReference"
+                    },
+                    "type": "field"
+                  }
+                ],
+                "text": "Organization",
+                "type": "section"
+              },
+              {
+                "children": [
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "dailyNoteEnabled",
+                      "label": "Enable daily notes",
+                      "type": "boolean"
+                    },
+                    "type": "field"
+                  }
+                ],
+                "text": "Daily Notes",
+                "type": "section"
+              },
+              {
+                "children": [
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "showBacklinks",
+                      "label": "Show backlinks",
+                      "type": "boolean"
+                    },
+                    "type": "field"
+                  },
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "searchSensitiveNotes",
+                      "label": "Search sensitive notes",
+                      "type": "boolean"
+                    },
+                    "type": "field"
+                  }
+                ],
+                "text": "Search",
+                "type": "section"
+              },
+              {
+                "children": [
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "intelligencePreference",
+                      "label": "Local intelligence",
+                      "options": [
+                        {
+                          "label": "Disabled",
+                          "value": "disabled"
+                        },
+                        {
+                          "label": "Local only",
+                          "value": "localOnly"
+                        },
+                        {
+                          "label": "Prefer local",
+                          "value": "preferLocal"
+                        }
+                      ],
+                      "type": "singleSelect"
+                    },
+                    "type": "field"
+                  }
+                ],
+                "text": "Intelligence",
+                "type": "section"
+              },
+              {
+                "children": [
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "confirmPermanentDeletion",
+                      "label": "Confirm permanent deletion",
+                      "type": "boolean"
+                    },
+                    "type": "field"
+                  }
+                ],
+                "text": "Privacy",
+                "type": "section"
+              },
+              {
+                "children": [
+                  {
+                    "binding": "preferences",
+                    "field": {
+                      "id": "defaultExportFormat",
+                      "label": "Default export format",
+                      "options": [
+                        {
+                          "label": "Vault backup",
+                          "value": "json"
+                        },
+                        {
+                          "label": "Markdown",
+                          "value": "markdown"
+                        },
+                        {
+                          "label": "Plain text",
+                          "value": "plain-text"
+                        },
+                        {
+                          "label": "ZIP archive",
+                          "value": "zip"
+                        }
+                      ],
+                      "type": "singleSelect"
+                    },
+                    "type": "field"
+                  }
+                ],
+                "text": "Import and Export",
+                "type": "section"
+              },
+              {
+                "action": "saveSettings",
+                "text": "Save settings",
+                "type": "button"
+              }
+            ],
+            "layout": {
+              "direction": "vertical",
+              "gap": "regular"
+            },
+            "type": "stack"
+          }
+        ],
+        "type": "section"
+      },
+      "states": {
+        "error": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Vault settings could not be loaded",
+          "type": "errorState"
+        },
+        "loading": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "Loading Vault settings",
+          "type": "loadingState"
+        },
+        "permissionDenied": {
+          "accessibility": {
+            "role": "status"
+          },
+          "text": "You do not have permission to change Vault settings",
+          "type": "errorState"
+        }
+      },
+      "title": "Vault Notes settings"
+    }
+  ]
+}

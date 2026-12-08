@@ -17,6 +17,12 @@ enum ModuleCapabilityBroker {
         "ui.recordTable@1",
         "ui.recordBoard@1",
         "ui.commandMenu@1",
+        // Host capabilities: the visual builder canvas and AI generation.
+        // The broker only records presence; the runtime owns the canvas
+        // project state, and `AiGenerateService` owns provider selection —
+        // presence of `ai.generate@1` never means a model is available.
+        "ui.canvas@1",
+        "ai.generate@1",
         "mediaPicker",
         "share",
         "biometrics",

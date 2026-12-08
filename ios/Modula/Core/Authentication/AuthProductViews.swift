@@ -535,6 +535,12 @@ struct RegisterView: View {
                 AuthEmailSuggestion(email: $email)
                 AuthGlassField(title: "Username", symbol: "at", text: $handle, message: handleMessage,
                                focus: $focus, focusValue: Field.handle, identifier: "auth.register.handle")
+                    .onChange(of: handle) { _, value in
+                        // Canonicalise like the server (lowercase, allowed characters
+                        // only) so what the user sees is what gets submitted.
+                        let cleaned = UsernameRules.sanitize(value)
+                        if cleaned != value { handle = cleaned }
+                    }
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -607,9 +613,16 @@ struct RegisterView: View {
         return nil
     }
 
+    private var trimmedHandle: String { handle.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// Mirrors the server handle rules (`accounts/handle.ts`: 3-30 chars,
+    /// lowercase letters/numbers with single separators) via `UsernameRules`,
+    /// the same check the change-username screen uses, so an invalid handle
+    /// gets an inline message here instead of a server rejection.
     private var handleMessage: String? {
         guard attempted else { return nil }
-        return handle.trimmingCharacters(in: .whitespaces).isEmpty ? "Choose a username." : nil
+        if trimmedHandle.isEmpty { return "Choose a username." }
+        return UsernameRules.problem(trimmedHandle)
     }
 
     private var trimmedDisplayName: String { displayName.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -621,7 +634,7 @@ struct RegisterView: View {
     }
 
     private var canSubmit: Bool {
-        SignInView.looksLikeEmail(trimmedEmail) && !handle.trimmingCharacters(in: .whitespaces).isEmpty
+        SignInView.looksLikeEmail(trimmedEmail) && UsernameRules.problem(trimmedHandle) == nil
             && (2...80).contains(trimmedDisplayName.count)
             && password.count >= AuthPasswordRequirement.minimumLength && acceptedTerms && !busy
     }
@@ -646,7 +659,7 @@ struct RegisterView: View {
             _ = try await app.auth.register(payload: RegistrationPayload(
                 email: trimmedEmail,
                 password: password,
-                handle: handle.trimmingCharacters(in: .whitespacesAndNewlines),
+                handle: trimmedHandle,
                 displayName: trimmedDisplayName,
                 inviteCode: nil,
                 acceptedTerms: acceptedTerms

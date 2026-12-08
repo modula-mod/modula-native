@@ -402,8 +402,8 @@ struct MolibooSettingsView: View {
             }
             .modulaGlass(in: Capsule(), specular: true)
             .accessibilityIdentifier("moliboo.hub.sort")
-            ModulaGlassIconButton(title: "Create custom Moliboo", systemImage: "plus", size: 36, tint: .blue, foreground: .white) { route = .studio(.custom) }
-                .accessibilityIdentifier("moliboo.hub.add")
+            // No "+" create button here: the Create card below (moliboo.hub.create) is the
+            // single entry to the custom-Moliboo creator on this screen.
         }
     }
 

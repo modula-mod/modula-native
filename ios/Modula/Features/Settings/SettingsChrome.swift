@@ -800,11 +800,31 @@ enum SettingsAudit {
 
 
 /// Gestures + Typing + Search + Sharing + Photos + Focus: six thin pages folded into one.
-/// Same storage keys as the old pages. Toggles no code reads (double-tap like, swipe to reply,
-/// composer tool swipe) are not shown.
+/// Same storage keys as the old pages. The one toggle no code reads (composer tool swipe,
+/// `ModulaPreferences.composerToolSwipe` has no consumer) is not shown.
 struct GeneralBehaviourSettingsPage: View {
+    @Environment(AppEnvironment.self) private var app
     @AppStorage("settings.gestures.edgeBack") private var edgeBack = true
     @AppStorage("settings.gestures.shakeUndo") private var shakeUndo = false
+    /// Live readers: `ModulaPreferences.doubleTapToLike` gates double-tap-to-like in
+    /// PostComponents / ImmersivePostCard / ReelViewer; `swipeToReply` gates the chat
+    /// swipe-to-reply gesture in MessagesViews. Both toggles used to live only in the
+    /// unreachable `GesturesSettingsHost`, so they could not be changed in the app.
+    @AppStorage("settings.gestures.doubleTapLike") private var doubleTapLike = true
+    @AppStorage("settings.gestures.swipeReply") private var swipeReply = true
+    @AppStorage("chat.screenEffects") private var chatScreenEffects = true
+    @AppStorage(ModulaKeepAwake.reelsKey) private var keepAwakeReels = false
+    @AppStorage(ModulaKeepAwake.readerKey) private var keepAwakeReader = false
+    /// Double-tap a chat bubble to react with this ("" = your most recent reaction).
+    @AppStorage("messages.doubleTapReaction") private var doubleTapReaction = ""
+    @AppStorage(InboxSwipeAction.storageKey) private var inboxSwipe = InboxSwipeAction.readToggle.rawValue
+    @AppStorage(InboxSwipeAction.trailingKey) private var inboxSwipeLeft = ""
+    /// Gesture Navigation (Profile side sheet, sidebar mirror, Modules Dock). Same key
+    /// Labs binds, so this is the same switch, on the page its name belongs to.
+    @AppStorage(SpatialNavigationFeature.enabledKey) private var gestureNavigation = SpatialNavigationFeature.defaultValue
+    /// Same key `PostSwipeActions` reads (`gestures.postSwipeActions`, no
+    /// `settings.` prefix): the toggle and the feed read one stored value.
+    @AppStorage("gestures.postSwipeActions") private var postSwipeActions = true
     @AppStorage("settings.keyboard.periodShortcut") private var autocorrect = true
     @AppStorage("settings.keyboard.capsLock") private var autoCaps = true
     @AppStorage("settings.finder.includeModules") private var includeModules = true
@@ -821,9 +841,73 @@ struct GeneralBehaviourSettingsPage: View {
     var body: some View {
         SettingsScrollCanvas {
             SettingsGroup(title: "Gestures") {
+                SettingsTileToggle(title: "Gesture Navigation", symbol: "hand.draw.fill", isOn: $gestureNavigation)
+                    .accessibilityIdentifier("settings.gestures.spatial")
+                    .onChange(of: gestureNavigation) { _, on in
+                        // Off: whatever layer is up goes away; Profile goes back to a tab.
+                        if !on { app.navigation.spatial.close() }
+                        HapticEngine.shared.play(.selection)
+                    }
+                SettingsDivider()
                 SettingsTileToggle(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
                 SettingsDivider()
                 SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo)
+                SettingsDivider()
+                SettingsTileToggle(title: "Swipe posts to save or share", symbol: "arrow.left.arrow.right", isOn: $postSwipeActions).settingsAnchor("gestures.postSwipeActions")
+                SettingsDivider()
+                SettingsTileToggle(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike)
+                SettingsDivider()
+                SettingsTileToggle(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply)
+                SettingsDivider()
+                SettingsTileToggle(title: "Chat screen effects", symbol: "sparkles", isOn: $chatScreenEffects)
+                SettingsDivider()
+                SettingsTileToggle(title: "Keep screen on in Reels", symbol: "play.rectangle.fill", isOn: $keepAwakeReels)
+                    .accessibilityIdentifier("settings.keepAwake.reels")
+                SettingsDivider()
+                SettingsTileToggle(title: "Keep screen on in Reader", symbol: "book.fill", isOn: $keepAwakeReader)
+                    .accessibilityIdentifier("settings.keepAwake.reader")
+            }
+            SettingsGroup(title: "Chat Swipes & Reactions") {
+                HStack(spacing: 12) {
+                    SettingsIconTile(symbol: "face.smiling")
+                    Text("Double-tap reaction in chats")
+                    Spacer()
+                    Picker("Double-tap reaction in chats", selection: $doubleTapReaction) {
+                        Text("Last used").tag("")
+                        ForEach(["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "👀"], id: \.self) { Text($0).tag($0) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                .frame(minHeight: 52)
+                .accessibilityIdentifier("settings.gestures.doubleTapReaction")
+                SettingsDivider()
+                HStack(spacing: 12) {
+                    SettingsIconTile(symbol: "arrow.right")
+                    Text("Swipe right on a chat")
+                    Spacer()
+                    Picker("Swipe right on a chat", selection: $inboxSwipe) {
+                        ForEach(InboxSwipeAction.allCases) { Label($0.title, systemImage: $0.symbol).tag($0.rawValue) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                .frame(minHeight: 52)
+                .accessibilityIdentifier("settings.gestures.inboxSwipe")
+                SettingsDivider()
+                HStack(spacing: 12) {
+                    SettingsIconTile(symbol: "arrow.left")
+                    Text("Swipe left on a chat")
+                    Spacer()
+                    Picker("Swipe left on a chat", selection: $inboxSwipeLeft) {
+                        Label("Pin, Archive, Mute", systemImage: "square.stack").tag("")
+                        ForEach(InboxSwipeAction.allCases) { Label("\($0.title) first", systemImage: $0.symbol).tag($0.rawValue) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                .frame(minHeight: 52)
+                .accessibilityIdentifier("settings.gestures.inboxSwipeLeft")
             }
             SettingsGroup(title: "Typing") {
                 SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect)

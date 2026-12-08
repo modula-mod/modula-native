@@ -17,6 +17,16 @@ extension View {
     }
 }
 
+extension Notification.Name {
+    /// Posted by `PostSwipeActions` when its pan takes over a touch while the
+    /// reaction picker is open. Picker state lives in the card
+    /// (`ImmersivePostCard.showsReactions`); the swipe modifier cannot close it
+    /// directly, so this is the deterministic close signal: without it, a swipe
+    /// that cancels the card's scrub gesture leaves the picker open and the
+    /// feed scroll-locked until a tap on the scrim or the 10s watchdog (H-S1).
+    static let modulaPostSwipeTookOver = Notification.Name("ModulaPostSwipeTookOver")
+}
+
 /// Centralized gesture ownership thresholds for the post interaction system.
 enum PostGestureThresholds {
     /// Long-press duration for post body / card chrome (preview + options sheet).

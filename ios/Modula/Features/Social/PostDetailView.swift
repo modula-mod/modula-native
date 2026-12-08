@@ -16,6 +16,8 @@ struct PostDetailView: View {
     @State private var showsShareSheet = false
     @State private var attachmentViewerItem: ModulaAttachment?
     @State private var confirmDelete = false
+    @State private var giftsLive = false
+    @State private var showsGiftSheet = false
     @State private var editText = ""
     @State private var moreFrame: CGRect = .zero
 
@@ -44,6 +46,7 @@ struct PostDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .task(id: postID) { await load() }
+        .task(id: post?.author?.handle) { await loadGiftState() }
         .sheet(isPresented: $showsShareSheet) {
             Group {
                 // Shared-sheet step 5.
@@ -98,6 +101,8 @@ struct PostDetailView: View {
                                     .modulaAppear()
                                 engagementSummary(resolved)
                                     .modulaAppear(delay: 0.08)
+                                giftRow(resolved)
+                                    .modulaAppear(delay: 0.12)
                                 Divider().opacity(0.45)
                             }
                         ),
@@ -203,13 +208,19 @@ struct PostDetailView: View {
     @ViewBuilder
     private func engagementSummary(_ post: SocialPost) -> some View {
         let reactions = max(post.reactionCount, post.likeCount)
-        if reactions > 0 || post.repostCount > 0 {
+        // Only the reactions breakdown is a real destination: the server returns
+        // reaction counts by type (`reactionsSummary`), but no likes or shares
+        // people list (`likesList` / `sharesList` are false), so a "See who liked
+        // this" / "See who reposted this" link landed on the placeholder
+        // PostPeopleListView. Mirrors the gating in PostMenuExecutor /
+        // ImmersivePostCard.openReactors.
+        if reactions > 0 {
             Button {
-                app.navigation.open(.post(postID, reactions > 0 ? .likes : .shares))
+                app.navigation.open(.post(postID, .reactions))
                 HapticEngine.shared.play(.navigation)
             } label: {
                 HStack(spacing: ModulaSpacing.xxs) {
-                    Text(reactions > 0 ? "See who liked this" : "See who reposted this")
+                    Text("See reactions")
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold))
                 }
                 .font(.footnote.weight(.semibold))
@@ -299,6 +310,13 @@ struct PostDetailView: View {
             post = loaded
             editText = loaded.text ?? ""
             isLoading = false
+            // P15: the shown note arrives via the display endpoint, not the post
+            // payload — fetch it without blocking the post itself.
+            Task {
+                if await app.postActions.refreshCommunityNote(loaded) != nil {
+                    post = app.postActions.cachedPost(id: postID) ?? loaded
+                }
+            }
         } catch let api as APIError {
             if api == .invalidResponse || api.code == nil {
                 loadError = "This post isn't available."
@@ -309,6 +327,50 @@ struct PostDetailView: View {
         } catch {
             loadError = "This post isn't available."
             isLoading = false
+        }
+    }
+
+    /// Send-a-gift row for other people's posts. Shown only once the gift
+    /// catalogue loads — a 404 means monetisation isn't live yet, so the
+    /// row stays out of the way. Gifts go to the post's author; whether
+    /// that author has monetisation enabled is enforced by the server
+    /// when the gift is sent.
+    @ViewBuilder
+    private func giftRow(_ post: SocialPost) -> some View {
+        if !isOwn, app.auth.isSignedIn, giftsLive, let author = post.author {
+            Button {
+                showsGiftSheet = true
+                HapticEngine.shared.play(.selection)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "gift")
+                    Text("Send \(author.displayName) a gift")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("post.gift")
+            .sheet(isPresented: $showsGiftSheet) {
+                ModulaSheet(sizing: .form) {
+                    GiftPickerSheet(target: .post(postId: post.id, authorHandle: author.handle, authorDisplayName: author.displayName))
+                }
+                .modulaSheetStyle()
+            }
+        }
+    }
+
+    private func loadGiftState() async {
+        guard let handle = post?.author?.handle, !handle.isEmpty else { return }
+        do {
+            let catalogue = try await MonetisationService(client: app.client).giftCatalogue()
+            giftsLive = !catalogue.isEmpty
+        } catch {
+            giftsLive = false
         }
     }
 
@@ -431,12 +493,46 @@ struct PostEditView: View {
     @Binding var text: String
     var onSave: () -> Void
 
+    /// P13: the 1-hour / 5-edit policy, evaluated live so the screen never offers
+    /// a save the server would reject.
+    private var availability: PostEditPolicy.Availability {
+        PostEditPolicy.availability(createdAt: post.createdAt, editCount: post.editCount)
+    }
+
+    private var canSave: Bool {
+        if case .available = availability {
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return false
+    }
+
     var body: some View {
         Form {
             Section("Body") {
                 TextField("What's happening?", text: $text, axis: .vertical)
                     .lineLimit(4...12)
                     .accessibilityIdentifier("post.edit.body")
+            }
+            // P13: the edit rules, in plain words, with what is left. Edited posts
+            // carry an "Edited" label in the feed (see PostComponents).
+            Section {
+                Text("You can edit this post for 1 hour, up to 5 times.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                switch availability {
+                case .available(let remaining):
+                    Text("Edits left: \(remaining) · Editing closes \(post.editWindowEndsAt.formatted(date: .abbreviated, time: .shortened)).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                case .windowClosed:
+                    Text("The 1-hour editing window has closed.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                case .limitReached:
+                    Text("This post has already been edited 5 times.")
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
             }
             if post.hasMedia {
                 Section {
@@ -452,7 +548,7 @@ struct PostEditView: View {
                 .buttonStyle(.modulaPrimary)
                 .frame(maxWidth: .infinity)
                 .padding()
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canSave)
                 .accessibilityIdentifier("post.edit.save")
         }
     }
