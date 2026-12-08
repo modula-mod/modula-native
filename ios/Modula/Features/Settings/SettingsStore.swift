@@ -307,6 +307,7 @@ extension AppTab {
         case .home: extra = [("house.circle", "house.circle.fill"), ("square.grid.2x2", "square.grid.2x2.fill")]
         case .discover: extra = [("sparkles", "sparkles"), ("star", "star.fill")]
         case .modules: extra = [("square.stack.3d.up", "square.stack.3d.up.fill"), ("puzzlepiece", "puzzlepiece.fill")]
+        case .accessories: extra = [("square.grid.2x2", "square.grid.2x2.fill"), ("puzzlepiece", "puzzlepiece.fill")]
         case .activity: extra = [("heart", "heart.fill"), ("bolt", "bolt.fill")]
         case .profile: extra = [("person", "person.fill")]
         case .messages: extra = [("message", "message.fill"), ("bubble.left", "bubble.left.fill")]

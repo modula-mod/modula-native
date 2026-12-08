@@ -460,10 +460,10 @@ struct Lab30PeekCard: View {
 }
 
 extension View {
-    /// Long-press an avatar to peek the profile; tap "View profile" to open it.
+    /// Long-press an avatar to peek the identity; tap "View identity" to open it.
     func lab30ProfilePeek(_ profile: Lab30PeekProfile, open: @escaping () -> Void) -> some View {
         contextMenu {
-            Button("View profile", systemImage: "person.crop.circle", action: open)
+            Button("View identity", systemImage: "person.crop.circle", action: open)
             Button("Copy handle", systemImage: "doc.on.doc") { UIPasteboard.general.string = "@\(profile.handle)" }
         } preview: { Lab30PeekCard(profile: profile) }
     }
