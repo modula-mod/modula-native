@@ -56,7 +56,6 @@ enum ModulaPreferences {
         static let gesturesSwipeReply = "settings.gestures.swipeReply"
         static let keyboardCapsLock = "settings.keyboard.capsLock"
         static let keyboardPeriodShortcut = "settings.keyboard.periodShortcut"
-        static let keyboardSwipe = "settings.keyboard.swipe"
         static let labsDebugOverlays = "settings.labs.debugOverlays"
         static let labsExperimentalChrome = "settings.labs.experimentalChrome"
         static let labsVerboseLogging = "settings.labs.verboseLogging"
@@ -196,8 +195,9 @@ enum ModulaPreferences {
     static var composerAutoCapitalise: Bool { bool(Key.keyboardCapsLock, true) }
     /// "Autocorrect" in Modula's composers.
     static var composerAutocorrect: Bool { bool(Key.keyboardPeriodShortcut, true) }
-    /// Swipe left/right on the composer tool strip to move between tools.
-    static var composerToolSwipe: Bool { bool(Key.keyboardSwipe, true) }
+    // No composerToolSwipe: the "Swipe between composer tools" setting was removed
+    // in the no-fakes pass — no composer behaviour ever read it, and the composer
+    // tool strip is a row of direct-action buttons, not swipeable panels.
 
     // MARK: Labs
 

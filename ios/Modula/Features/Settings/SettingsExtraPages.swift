@@ -362,7 +362,6 @@ struct TimeUnitsSettingsHost: View {
 
 struct KeyboardSettingsHost: View {
     let route: KeyboardSettingsRoute
-    @AppStorage("settings.keyboard.swipe") private var swipe = true
     @AppStorage("settings.keyboard.periodShortcut") private var periodShortcut = true
     @AppStorage("settings.keyboard.capsLock") private var capsLock = true
 
@@ -373,7 +372,6 @@ struct KeyboardSettingsHost: View {
                 SettingsHeroBanner(title: "Keyboard", subtitle: "Typing shortcuts inside Modula.", symbol: "keyboard")
                 SettingsSceneGraphic(style: .pulse)
                 SettingsToggleCard {
-                    Toggle("Swipe between composer tools", isOn: $swipe)
                     Toggle("Autocorrect in composers", isOn: $periodShortcut)
                     Toggle("Auto-capitalise sentences", isOn: $capsLock)
                 }

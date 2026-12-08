@@ -800,8 +800,8 @@ enum SettingsAudit {
 
 
 /// Gestures + Typing + Search + Sharing + Photos + Focus: six thin pages folded into one.
-/// Same storage keys as the old pages. The one toggle no code reads (composer tool swipe,
-/// `ModulaPreferences.composerToolSwipe` has no consumer) is not shown.
+/// Same storage keys as the old pages. The composer-tool-swipe toggle is not shown:
+/// no composer behaviour ever read it, and it was removed entirely in the no-fakes pass.
 struct GeneralBehaviourSettingsPage: View {
     @Environment(AppEnvironment.self) private var app
     @AppStorage("settings.gestures.edgeBack") private var edgeBack = true
