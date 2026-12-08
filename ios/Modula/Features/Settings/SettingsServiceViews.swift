@@ -469,57 +469,61 @@ struct SupportCaseComposer: View {
     }
 
     private var form: some View {
-        Form {
-            Section("About") {
-                Picker("Topic", selection: $draft.category) {
-                    ForEach(SupportCategory.allCases) { category in
-                        Label(category.title, systemImage: category.symbol).tag(category)
-                    }
-                }
-                .pickerStyle(.navigationLink)
-            }
-            Section {
-                TextField("Subject", text: $draft.subject)
-                    .focused($focus, equals: .subject)
-                    .submitLabel(.next)
-                    .onSubmit { focus = .message }
-                if showProblems, let problem = draft.subjectProblem {
-                    Text(problem).font(.caption).foregroundStyle(.red)
-                }
-                TextField("What happened? Include steps if something broke.", text: $draft.message, axis: .vertical)
-                    .lineLimit(6...14)
-                    .focused($focus, equals: .message)
-                if showProblems, let problem = draft.messageProblem {
-                    Text(problem).font(.caption).foregroundStyle(.red)
-                }
-            } header: {
-                Text("Message")
-            } footer: {
-                Text("\(draft.trimmedMessage.count) / \(contact?.limits.messageMax ?? SupportCaseDraft.messageRange.upperBound)")
-                    .monospacedDigit()
-            }
-            Section {
-                Toggle("Attach diagnostics", isOn: $draft.attachDiagnostics.animation())
-                if draft.attachDiagnostics {
-                    DisclosureGroup("Review what’s sent (\(diagnostics.count))") {
-                        ForEach(diagnostics) { item in
-                            LabeledContent(item.label, value: item.value)
-                                .font(.footnote)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "About") {
+                SettingsToggleCard {
+                    Picker("Topic", selection: $draft.category) {
+                        ForEach(SupportCategory.allCases) { category in
+                            Label(category.title, systemImage: category.symbol).tag(category)
                         }
                     }
-                }
-            } footer: {
-                Text("Device facts only: app version, iOS version, device model, network type, and display settings. No messages, contacts, location, or tokens.")
-            }
-            if let error {
-                Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                    .pickerStyle(.navigationLink)
+            
                 }
             }
-            if sending {
-                Section {
-                    HStack { ProgressView(); Text("Sending…") }
+            SettingsGroup(title: "Message") {
+                SettingsToggleCard {
+                    TextField("Subject", text: $draft.subject)
+                        .focused($focus, equals: .subject)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .message }
+                    if showProblems, let problem = draft.subjectProblem {
+                        Text(problem).font(.caption).foregroundStyle(.red)
+                    }
+                    TextField("What happened? Include steps if something broke.", text: $draft.message, axis: .vertical)
+                        .lineLimit(6...14)
+                        .focused($focus, equals: .message)
+                    if showProblems, let problem = draft.messageProblem {
+                        Text(problem).font(.caption).foregroundStyle(.red)
+                    }
+            
+                }
+            }
+            Text("\(draft.trimmedMessage.count) / \(contact?.limits.messageMax ?? SupportCaseDraft.messageRange.upperBound)")
+                                .monospacedDigit()
+            SettingsGroup(title: "", subtitle: "Device facts only: app version, iOS version, device model, network type, and display settings. No messages, contacts, location, or tokens.") {
+                SettingsToggleCard {
+                    Toggle("Attach diagnostics", isOn: $draft.attachDiagnostics.animation())
+                    if draft.attachDiagnostics {
+                        DisclosureGroup("Review what’s sent (\(diagnostics.count))") {
+                            ForEach(diagnostics) { item in
+                                LabeledContent(item.label, value: item.value)
+                                    .font(.footnote)
+                            }
+                        }
+                    }
+            
+                }
+            }
+            if error != nil || sending {
+                SettingsGroup(title: "") {
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    if sending {
+                        HStack { ProgressView(); Text("Sending…") }
+                    }
                 }
             }
         }

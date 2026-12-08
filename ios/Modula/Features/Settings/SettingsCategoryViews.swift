@@ -199,30 +199,34 @@ struct PushAuthorizationView: View {
     @State private var requesting = false
 
     var body: some View {
-        Form {
-            LabeledContent("Status", value: label)
-                .accessibilityIdentifier("settings.push.status")
-            if status == .denied {
-                Button("Open iOS Settings") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    LabeledContent("Status", value: label)
+                    .accessibilityIdentifier("settings.push.status")
+                                if status == .denied {
+                                    Button("Open iOS Settings") {
+                                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                                            UIApplication.shared.open(url)
+                                        }
+                                    }
+                                } else if status == .notDetermined {
+                                    Text("Notifications haven’t been requested yet. iOS asks once; you can change it later in iOS Settings.")
+                                        .foregroundStyle(.secondary)
+                                    Button {
+                                        Task {
+                                            requesting = true
+                                            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+                                            requesting = false
+                                            await refresh()
+                                            AccessibilityNotification.Announcement("Notifications \(label.lowercased())").post()
+                                        }
+                                    } label: {
+                                        if requesting { ProgressView() } else { Label("Allow Notifications", systemImage: "bell.badge") }
+                                    }
+                                    .disabled(requesting)
+                                }
                 }
-            } else if status == .notDetermined {
-                Text("Notifications haven’t been requested yet. iOS asks once; you can change it later in iOS Settings.")
-                    .foregroundStyle(.secondary)
-                Button {
-                    Task {
-                        requesting = true
-                        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
-                        requesting = false
-                        await refresh()
-                        AccessibilityNotification.Announcement("Notifications \(label.lowercased())").post()
-                    }
-                } label: {
-                    if requesting { ProgressView() } else { Label("Allow Notifications", systemImage: "bell.badge") }
-                }
-                .disabled(requesting)
             }
         }
         .modulaSoftScrollEdge()
@@ -652,31 +656,36 @@ struct DataStorageHost: View {
             // Walking the cache folders can take a while; measure off the main thread.
             .task { usage = await Task.detached(priority: .utility) { StorageUsageSnapshot.measure() }.value }
         case .cache:
-            Form {
-                Text("Clears cached network responses only. Account sessions, drafts and offline module data are kept.")
-                    .foregroundStyle(.secondary)
-                Button("Clear Cache", role: .destructive) {
-                    confirmingClearCache = true
-                    HapticEngine.shared.play(.warning)
-                }
-                .disabled(clearingCache)
-                .confirmationDialog("Clear cache?", isPresented: $confirmingClearCache, titleVisibility: .visible) {
-                    Button("Clear Cache", role: .destructive) {
-                        clearingCache = true
-                        Task {
-                            // Clear only the known rebuildable response cache.
-                            await Task.detached(priority: .userInitiated) { StorageUsageSnapshot.clearCache() }.value
-                            clearingCache = false
-                            cleared = true
-                            HapticEngine.shared.play(.confirmation)
-                            AccessibilityNotification.Announcement("Cache cleared").post()
-                        }
+            SettingsScrollCanvas {
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Text("Clears cached network responses only. Account sessions, drafts and offline module data are kept.")
+                        .foregroundStyle(.secondary)
+                                        Button("Clear Cache", role: .destructive) {
+                                            confirmingClearCache = true
+                                            HapticEngine.shared.play(.warning)
+                                        }
+                        .disabled(clearingCache)
+                                        .confirmationDialog("Clear cache?", isPresented: $confirmingClearCache, titleVisibility: .visible) {
+                                            Button("Clear Cache", role: .destructive) {
+                                                clearingCache = true
+                                                Task {
+                                                    // Clear only the known rebuildable response cache.
+                                                    await Task.detached(priority: .userInitiated) { StorageUsageSnapshot.clearCache() }.value
+                                                    clearingCache = false
+                                                    cleared = true
+                                                    HapticEngine.shared.play(.confirmation)
+                                                    AccessibilityNotification.Announcement("Cache cleared").post()
+                                                }
+                                            }
+                                        }
+                        message: {
+                                            Text("Images and temporary files will download again when needed.")
+                                        }
+                        if cleared {
+                                            Text("Cache cleared.")
+                                        }
                     }
-                } message: {
-                    Text("Images and temporary files will download again when needed.")
-                }
-                if cleared {
-                    Text("Cache cleared.")
                 }
             }
             .modulaSoftScrollEdge()
@@ -979,64 +988,70 @@ struct AccessibilitySettingsHost: View {
     // Psychology: "status, then explanation, then the one place to change it" lowers decision cost; every row
     // shows the live system value (visibility of system status) and nothing here overrides an iOS setting.
     var body: some View {
-        Form {
+        SettingsScrollCanvas {
             switch route {
             case .root, .text:
-                Section {
-                    AccessibilityPreviewGraphic(
-                        sample: "Modula text follows the system size you choose.",
-                        scale: dynamicTypeSize.isAccessibilitySize ? 1.35 : 1
-                    )
-                    LabeledContent("Dynamic Type", value: dynamicTypeSize.settingsLabel)
-                    LabeledContent("Bold Text", value: legibilityWeight == .bold ? "On" : "Off")
-                    if route == .root {
-                        Button { app.navigation.open(.settings(.appearance(.textSize))) } label: {
-                            Label("Modula Text Size", systemImage: "textformat.size")
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                } header: { Text("Text") } footer: {
-                    Text("Modula follows the text size and Bold Text you set in iOS. Modula Text Size adds a small extra scale on top and never overrides Dynamic Type.")
-                }
+                SettingsGroup(title: "Text", subtitle: "Modula follows the text size and Bold Text you set in iOS. Modula Text Size adds a small extra scale on top and never overrides Dynamic Type.") {
+    SettingsToggleCard {
+        AccessibilityPreviewGraphic(
+            sample: "Modula text follows the system size you choose.",
+            scale: dynamicTypeSize.isAccessibilitySize ? 1.35 : 1
+        )
+        LabeledContent("Dynamic Type", value: dynamicTypeSize.settingsLabel)
+        LabeledContent("Bold Text", value: legibilityWeight == .bold ? "On" : "Off")
+        if route == .root {
+            Button { app.navigation.open(.settings(.appearance(.textSize))) } label: {
+                Label("Modula Text Size", systemImage: "textformat.size")
+            }
+            .foregroundStyle(.primary)
+        }
+                
+    }
+}
                 if route == .root {
-                    Section {
-                        Button { app.navigation.open(.settings(.accessibility(.motion))) } label: {
-                            LabeledContent { Text(reduceMotion ? "Reduced" : "Full") } label: { Label("Motion", systemImage: "figure.walk.motion") }
-                        }
-                        LabeledContent { Text(reduceTransparency ? "On" : "Off") } label: { Label("Reduce Transparency", systemImage: "square.on.square.intersection.dashed") }
-                        Button { app.navigation.open(.settings(.accessibility(.contrast))) } label: {
-                            LabeledContent { Text(contrast == .increased ? "Increased" : "Standard") } label: { Label("Contrast", systemImage: "circle.lefthalf.filled") }
-                        }
-                    } header: { Text("Vision & motion") } footer: {
-                        Text("With Reduce Motion on, Moliboos hold a still pose and screens fade instead of sliding. With Reduce Transparency on, glass surfaces become solid so text stays readable.")
-                    }
+                    SettingsGroup(title: "Vision & motion", subtitle: "With Reduce Motion on, Moliboos hold a still pose and screens fade instead of sliding. With Reduce Transparency on, glass surfaces become solid so text stays readable.") {
+    SettingsToggleCard {
+        Button { app.navigation.open(.settings(.accessibility(.motion))) } label: {
+            LabeledContent { Text(reduceMotion ? "Reduced" : "Full") } label: { Label("Motion", systemImage: "figure.walk.motion") }
+        }
+        LabeledContent { Text(reduceTransparency ? "On" : "Off") } label: { Label("Reduce Transparency", systemImage: "square.on.square.intersection.dashed") }
+        Button { app.navigation.open(.settings(.accessibility(.contrast))) } label: {
+            LabeledContent { Text(contrast == .increased ? "Increased" : "Standard") } label: { Label("Contrast", systemImage: "circle.lefthalf.filled") }
+        }
+                    
+    }
+}
                     .foregroundStyle(.primary)
-                    Section {
-                        LabeledContent { Text(voiceOver ? "Running" : "Off") } label: { Label("VoiceOver", systemImage: "speaker.wave.2") }
-                    } header: { Text("Screen reader") } footer: {
-                        Text("Buttons, Moliboos and list rows have spoken labels, and long-press actions are also offered in the VoiceOver rotor.")
-                    }
-                    Section {
-                        Button("Open iOS Accessibility Settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
-                    } footer: {
-                        Text("These are system settings, so changing them affects every app on your iPhone.")
-                    }
+                    SettingsGroup(title: "Screen reader", subtitle: "Buttons, Moliboos and list rows have spoken labels, and long-press actions are also offered in the VoiceOver rotor.") {
+    SettingsToggleCard {
+        LabeledContent { Text(voiceOver ? "Running" : "Off") } label: { Label("VoiceOver", systemImage: "speaker.wave.2") }
+                    
+    }
+}
+                    SettingsGroup(title: "", subtitle: "These are system settings, so changing them affects every app on your iPhone.") {
+    SettingsToggleCard {
+        Button("Open iOS Accessibility Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        }
+                    
+    }
+}
                 }
             case .contrast:
-                Section {
-                    LabeledContent("System contrast", value: contrast == .increased ? "Increased" : "Standard")
-                    LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
-                } footer: {
-                    Text("Increase Contrast in iOS Settings is respected. Appearance › Contrast & Transparency can raise contrast further without disabling system settings.")
-                }
+                SettingsGroup(title: "", subtitle: "Increase Contrast in iOS Settings is respected. Appearance › Contrast & Transparency can raise contrast further without disabling system settings.") {
+    SettingsToggleCard {
+        LabeledContent("System contrast", value: contrast == .increased ? "Increased" : "Standard")
+        LabeledContent("Reduce Transparency", value: reduceTransparency ? "On" : "Off")
+                
+    }
+}
             case .motion:
-                Section {
-                    LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
-                } footer: {
-                    Text("Modula never overrides Reduce Motion. Motion Personality only applies when the system allows motion; otherwise animations become simple fades.")
-                }
+                SettingsGroup(title: "", subtitle: "Modula never overrides Reduce Motion. Motion Personality only applies when the system allows motion; otherwise animations become simple fades.") {
+    SettingsToggleCard {
+        LabeledContent("Reduce Motion", value: reduceMotion ? "On" : "Off")
+                
+    }
+}
             }
         }
         .modulaSoftScrollEdge()
@@ -1074,7 +1089,9 @@ struct UpdateSettingsHost: View {
     let route: UpdateSettingsRoute
 
     var body: some View {
-        Form {
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+
             switch route {
             case .root, .channel, .stable:
                 LabeledContent("Distribution", value: channelTitle)
@@ -1087,6 +1104,7 @@ struct UpdateSettingsHost: View {
                 Text("Version Lock applies to modules, not to the Modula app itself. App updates are managed by the App Store.")
                     .foregroundStyle(.secondary)
             }
+                    }
         }
         .modulaSoftScrollEdge()
         .navigationTitle(title)
@@ -1118,22 +1136,26 @@ struct DeveloperSettingsHost: View {
         #if DEBUG
         switch route {
         case .root:
-            Form {
-                CommunityDeveloperEntry()
-                CollectionDraftSyncDeveloperEntry()
-                Button("Module Studio") { app.navigation.open(.developer(.studio)) }
-                    .accessibilityIdentifier("developer.settings.studio")
-                Button("Call Screens") { app.navigation.open(.developer(.callScreens)) }
-                    .accessibilityIdentifier("developer.settings.callScreens")
-                Button("Board") { app.navigation.open(.board) }
-                Button("Runtime") { app.navigation.open(.settings(.developer(.runtime))) }
-                Button("Modules") { app.navigation.open(.settings(.developer(.modules))) }
-                Button("Network") { app.navigation.open(.settings(.developer(.network))) }
-                Button("Feature Flags") { app.navigation.open(.settings(.developer(.featureFlags))) }
-                Button("Environment") { app.navigation.open(.settings(.developer(.environment))) }
-                Button("Components") { app.navigation.open(.settings(.developer(.components))) }
-                Button("Diagnostics") { app.navigation.open(.settings(.developer(.diagnostics))) }
-                Button("Local Intelligence") { app.navigation.open(.settings(.developer(.intelligence))) }
+            SettingsScrollCanvas {
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        CommunityDeveloperEntry()
+                                        CollectionDraftSyncDeveloperEntry()
+                                        Button("Module Studio") { app.navigation.open(.developer(.studio)) }
+                        .accessibilityIdentifier("developer.settings.studio")
+                                        Button("Call Screens") { app.navigation.open(.developer(.callScreens)) }
+                        .accessibilityIdentifier("developer.settings.callScreens")
+                                        Button("Board") { app.navigation.open(.board) }
+                        Button("Runtime") { app.navigation.open(.settings(.developer(.runtime))) }
+                        Button("Modules") { app.navigation.open(.settings(.developer(.modules))) }
+                        Button("Network") { app.navigation.open(.settings(.developer(.network))) }
+                        Button("Feature Flags") { app.navigation.open(.settings(.developer(.featureFlags))) }
+                        Button("Environment") { app.navigation.open(.settings(.developer(.environment))) }
+                        Button("Components") { app.navigation.open(.settings(.developer(.components))) }
+                        Button("Diagnostics") { app.navigation.open(.settings(.developer(.diagnostics))) }
+                        Button("Local Intelligence") { app.navigation.open(.settings(.developer(.intelligence))) }
+                    }
+                }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Developer")
@@ -1162,20 +1184,28 @@ struct DeveloperSettingsHost: View {
             .modulaSoftScrollEdge()
             .navigationTitle("Developer Modules")
         case .network:
-            Form {
-                LabeledContent("API host", value: apiHost)
-                Text("Tokens are never shown here.")
-                    .foregroundStyle(.secondary)
+            SettingsScrollCanvas {
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        LabeledContent("API host", value: apiHost)
+                        Text("Tokens are never shown here.")
+                        .foregroundStyle(.secondary)
+                    }
+                }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Network")
         case .featureFlags:
             FeatureSettingsHost(route: .root)
         case .environment:
-            Form {
-                LabeledContent("Bundle", value: Bundle.main.bundleIdentifier ?? "—")
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
-                LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        LabeledContent("Bundle", value: Bundle.main.bundleIdentifier ?? "—")
+                        LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                        LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
+                    }
+                }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Environment")
@@ -1215,33 +1245,36 @@ struct AboutSettingsHost: View {
     }
 
     private var aboutForm: some View {
-        Form {
+        SettingsScrollCanvas {
             switch route {
             case .root, .version:
-                Section {
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
-                    LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
-                    LabeledContent("Name", value: "Modula")
-                } header: { Text("This app") } footer: {
-                    Text("Include the version and build when you contact support so we can find the right fix faster.")
-                }
+                SettingsGroup(title: "This app", subtitle: "Include the version and build when you contact support so we can find the right fix faster.") {
+    SettingsToggleCard {
+        LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+        LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
+        LabeledContent("Name", value: "Modula")
+                
+    }
+}
                 if route == .root {
                     AboutPerformanceSection()
-                    Section {
-                        Button { app.navigation.open(.settings(.about(.privacy))) } label: { Label("Privacy Policy", systemImage: "hand.raised") }
-                        Button { app.navigation.open(.settings(.about(.terms))) } label: { Label("Terms of Service", systemImage: "doc.text") }
-                        Button { app.navigation.open(.settings(.about(.licenses))) } label: { Label("Open-source licenses", systemImage: "doc.plaintext") }
-                    } header: { Text("Legal") } footer: {
-                        Text("The Privacy Policy explains what Modula stores and why; the Terms explain the rules for using it. Both open inside the app.")
-                    }
+                    SettingsGroup(title: "Legal", subtitle: "The Privacy Policy explains what Modula stores and why; the Terms explain the rules for using it. Both open inside the app.") {
+    SettingsToggleCard {
+        Button { app.navigation.open(.settings(.about(.privacy))) } label: { Label("Privacy Policy", systemImage: "hand.raised") }
+        Button { app.navigation.open(.settings(.about(.terms))) } label: { Label("Terms of Service", systemImage: "doc.text") }
+        Button { app.navigation.open(.settings(.about(.licenses))) } label: { Label("Open-source licenses", systemImage: "doc.plaintext") }
+                    
+    }
+}
                     .foregroundStyle(.primary)
-                    Section {
-                        Button { app.navigation.open(.settings(.help(.status))) } label: { Label("Service Status", systemImage: "waveform.path.ecg") }
-                        Button { app.navigation.open(.settings(.whatsNew(.root))) } label: { Label("What’s New", systemImage: "sparkles") }
-                        Button { app.navigation.open(.settings(.help(.root))) } label: { Label("Help & Support", systemImage: "questionmark.circle") }
-                    } header: { Text("Service") } footer: {
-                        Text("Status shows live health from Modula’s servers, so you can tell whether a problem is on our side.")
-                    }
+                    SettingsGroup(title: "Service", subtitle: "Status shows live health from Modula’s servers, so you can tell whether a problem is on our side.") {
+    SettingsToggleCard {
+        Button { app.navigation.open(.settings(.help(.status))) } label: { Label("Service Status", systemImage: "waveform.path.ecg") }
+        Button { app.navigation.open(.settings(.whatsNew(.root))) } label: { Label("What’s New", systemImage: "sparkles") }
+        Button { app.navigation.open(.settings(.help(.root))) } label: { Label("Help & Support", systemImage: "questionmark.circle") }
+                    
+    }
+}
                     .foregroundStyle(.primary)
                 }
             case .licenses:
