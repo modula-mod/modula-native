@@ -544,6 +544,7 @@ final class AppEnvironment {
         postActions.resetForAccountChange()
         inMail.resetForAccountChange()
         reels.resetForAccountChange()
+        audioRooms.resetForAccountChange()
         familyCentre.resetForAccountChange()
         governedMissions.resetForAccountChange()
     }
