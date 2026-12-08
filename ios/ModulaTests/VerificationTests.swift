@@ -29,7 +29,7 @@ final class VerificationTests: XCTestCase {
             ("ink_squircle", .inkSquircle, "Verified organisation"),
             ("slate_hexagon", .slateHexagon, "Verified public body"),
             ("developer_seal", .developerSeal, "Verified module developer"),
-            ("trusted_verifier_seal", .trustedVerifierSeal, "Verified by a trusted verifier"),
+            ("trusted_verifier_scallop", .trustedVerifierScallop, "Trusted verifier organisation"),
         ]
         for (raw, expectedMark, expectedTitle) in cases {
             let badge = VerificationBadge(json: .object([
@@ -82,62 +82,73 @@ final class VerificationTests: XCTestCase {
         }
     }
 
-    func testTrustedVerifierBadgeFromVerifiedByOrganisation() {
-        let badge = VerificationBadge(json: .object([
-            "status": .string("verified"),
-            "type": .string("person"),
-            "mark": .string("blue_identity_seal"),
-            "verifiedBy": .object([
-                "organisationId": .string("org-1"),
-                "organisationName": .string("The Newsroom Trust"),
-                "organisationHandle": .string("newsroom-trust"),
+    func testTrustedVerifierScallopFromPublicIdentitySibling() {
+        // The scallop belongs to the verifier organisation's own account and
+        // arrives as a trustedVerifier sibling inside publicIdentity — never
+        // inside the verification object.
+        let badge = VerificationBadge.from(payload: .object([
+            "publicIdentity": .object([
+                "verification": .object([
+                    "status": .string("verified"),
+                    "type": .string("organization"),
+                    "mark": .string("ink_squircle"),
+                ]),
+                "trustedVerifier": .object([
+                    "orgId": .string("org-1"),
+                    "name": .string("The Newsroom Trust"),
+                    "mark": .string("trusted_verifier_scallop"),
+                    "status": .string("active"),
+                ]),
             ]),
         ]))
         XCTAssertTrue(badge.isVerified)
         XCTAssertTrue(badge.isTrustedVerifier)
-        XCTAssertEqual(badge.verifiedBy?.name, "The Newsroom Trust")
-        XCTAssertEqual(badge.verifiedBy?.handle, "newsroom-trust")
-        XCTAssertEqual(badge.accessibilityLabel, "Verified by The Newsroom Trust")
+        XCTAssertEqual(badge.trustedVerifier?.name, "The Newsroom Trust")
+        XCTAssertEqual(badge.accessibilityLabel, "Trusted verifier organisation")
     }
 
-    func testTrustedVerifierBadgeAcceptsAmericanSpelling() {
-        let badge = VerificationBadge(json: .object([
-            "status": .string("verified"),
-            "type": .string("person"),
-            "mark": .string("trusted_verifier_seal"),
-            "verifiedBy": .object([
-                "organizationId": .string("org-2"),
-                "organizationName": .string("Press Association"),
-            ]),
-        ]))
-        XCTAssertTrue(badge.isTrustedVerifier)
-        XCTAssertEqual(badge.verifiedBy?.name, "Press Association")
-        XCTAssertNil(badge.verifiedBy?.handle)
-    }
-
-    func testTrustedVerifierMarkWithoutAnOrganisationStillCounts() {
-        let badge = VerificationBadge(json: .object([
-            "status": .string("verified"),
-            "type": .string("person"),
-            "mark": .string("trusted_verifier_seal"),
-        ]))
-        XCTAssertTrue(badge.isTrustedVerifier)
-        XCTAssertNil(badge.verifiedBy)
-    }
-
-    func testUnverifiedBadgeWithAVerifierIsNotTrusted() {
-        let badge = VerificationBadge(json: .object([
-            "status": .string("unverified"),
-            "type": .string("person"),
-            "mark": .string("blue_identity_seal"),
-            "verifiedBy": .object([
-                "organisationId": .string("org-1"),
-                "organisationName": .string("The Newsroom Trust"),
+    func testTrustedVerifierScallopRendersForAnUnverifiedOrgAccount() {
+        let badge = VerificationBadge.from(payload: .object([
+            "trustedVerifier": .object([
+                "orgId": .string("org-2"),
+                "name": .string("Press Association"),
+                "mark": .string("trusted_verifier_scallop"),
+                "status": .string("active"),
             ]),
         ]))
         XCTAssertFalse(badge.isVerified)
+        XCTAssertTrue(badge.isTrustedVerifier)
+    }
+
+    func testSuspendedTrustedVerifierShowsNoScallop() {
+        // A suspended org arrives with mark null and status suspended.
+        let badge = VerificationBadge.from(payload: .object([
+            "trustedVerifier": .object([
+                "orgId": .string("org-1"),
+                "name": .string("The Newsroom Trust"),
+                "mark": .null,
+                "status": .string("suspended"),
+            ]),
+        ]))
         XCTAssertFalse(badge.isTrustedVerifier)
-        XCTAssertNil(badge.verifiedBy)
+        XCTAssertEqual(badge.trustedVerifier?.isActive, false)
+    }
+
+    func testVerifiedByInsideVerificationIsIgnored() {
+        // The old assumed shape: a verifiedBy object inside verification.
+        // The real server never sends it, and it must not produce a scallop.
+        let badge = VerificationBadge(json: .object([
+            "status": .string("verified"),
+            "type": .string("person"),
+            "mark": .string("blue_identity_seal"),
+            "verifiedBy": .object([
+                "orgId": .string("org-1"),
+                "name": .string("The Newsroom Trust"),
+            ]),
+        ]))
+        XCTAssertTrue(badge.isVerified)
+        XCTAssertFalse(badge.isTrustedVerifier)
+        XCTAssertNil(badge.trustedVerifier)
     }
 
     // MARK: - Status response
@@ -199,6 +210,50 @@ final class VerificationTests: XCTestCase {
         XCTAssertEqual(status.appeals.count, 1)
         XCTAssertEqual(status.appeals.first?.state, .pending)
         XCTAssertEqual(status.appealableApplication?.applicationId, "app-1")
+    }
+
+    func testStatusResponseParsesSnakeCaseAppeals() throws {
+        // The server spreads appeals raw from the database row: appeal_id,
+        // application_id and review_reason are snake_case; only the dates
+        // are camelCase.
+        let status = try XCTUnwrap(VerificationStatusResponse(json: statusJSON(
+            state: "denied",
+            appeals: .array([
+                .object([
+                    "appeal_id": .string("apl-9"),
+                    "application_id": .string("app-1"),
+                    "state": .string("denied"),
+                    "statement": .string("Here is more evidence."),
+                    "review_reason": .string("Still not enough."),
+                    "revision": .number(1),
+                    "createdAt": .string("2026-12-04T12:00:00Z"),
+                    "updatedAt": .string("2026-12-04T12:00:00Z"),
+                ]),
+            ])
+        )))
+        XCTAssertEqual(status.appeals.count, 1)
+        XCTAssertEqual(status.appeals.first?.appealId, "apl-9")
+        XCTAssertEqual(status.appeals.first?.applicationId, "app-1")
+        XCTAssertEqual(status.appeals.first?.reviewReason, "Still not enough.")
+    }
+
+    func testStatusResponseParsesTrustedVerifierAndProvenance() throws {
+        var object = statusJSON()
+        guard case .object(var fields) = object else { return XCTFail("statusJSON shape") }
+        fields["verifiedVia"] = .string("trusted_verifier")
+        fields["verifiedByOrgId"] = .string("org-1")
+        fields["trustedVerifier"] = .object([
+            "orgId": .string("org-1"),
+            "name": .string("The Newsroom Trust"),
+            "mark": .string("trusted_verifier_scallop"),
+            "status": .string("active"),
+        ])
+        object = .object(fields)
+        let status = try XCTUnwrap(VerificationStatusResponse(json: object))
+        XCTAssertEqual(status.verifiedVia, "trusted_verifier")
+        XCTAssertEqual(status.verifiedByOrgId, "org-1")
+        XCTAssertEqual(status.trustedVerifier?.name, "The Newsroom Trust")
+        XCTAssertEqual(status.trustedVerifier?.showsScallop, true)
     }
 
     func testCanApplyBlocksWhileAnApplicationIsActive() throws {

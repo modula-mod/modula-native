@@ -91,7 +91,7 @@ struct VerificationSettingsView: View {
                                         isVerified: true,
                                         type: type,
                                         mark: VerificationBadge.mark(for: type),
-                                        verifiedBy: nil
+                                        trustedVerifier: nil
                                     ),
                                     size: 22
                                 )
@@ -200,7 +200,7 @@ struct VerificationSettingsView: View {
                     }
                     .padding(.vertical, 10)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.modulaPrimary)
                 .disabled(store.isSubmitting || !VerificationModels.isValidStatement(statement, required: false))
                 .accessibilityIdentifier("settings.verification.submit")
             }
@@ -358,7 +358,7 @@ struct VerificationSettingsView: View {
                         }
                         .padding(.vertical, 10)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.modulaPrimary)
                     .disabled(store?.isSubmitting == true || !VerificationModels.isValidStatement(appealStatement, required: true))
                     .accessibilityIdentifier("settings.verification.appeal.submit")
                 }

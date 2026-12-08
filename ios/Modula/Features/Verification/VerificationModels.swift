@@ -11,13 +11,19 @@ import Observation
 // FEATURES.md §12 P19: Bluesky Trusted Verifiers model (approved organisations
 // verify accounts directly, scalloped badge) + a paid Meta Verified-style tier.
 //
-// The trusted-verifier organisation shape is NOT in the live server yet — the
-// P19 server agent builds it in parallel (migration 154). The native client
-// therefore decodes it defensively: `verifiedBy` is optional, both
-// organisation/organization spellings are accepted, and an unknown `mark`
-// falls back to the standard seal instead of failing the whole payload.
-// If the server names the trusted-verifier mark differently, the scalloped
-// badge still renders whenever `verifiedBy` is present.
+// Trusted-verifier contract (server PR 365, merged; `premium/badges.ts` +
+// `premium/trusted-verifiers.ts`): the scalloped badge belongs to the
+// trusted-verifier organisation's OWN account. It is carried in a top-level
+// `trustedVerifier` object ({orgId, name, mark, status}) inside
+// `publicIdentity` and in the `GET /v1/me/verification` response — never
+// inside `verification`, and accounts verified BY a trusted verifier carry
+// no verifier field at all (provenance lives only on the me response as
+// `verifiedVia` / `verifiedByOrgId`). The mark string is
+// `trusted_verifier_scallop`, present only while the org is active.
+// Appeals in the me response are spread raw from the database row, so they
+// arrive with snake_case keys (`appeal_id`, `application_id`,
+// `review_reason`); applications are presented camelCase. Both spellings
+// are decoded below.
 //
 // Paid tier: billing depends on P2 (Stripe). This file carries NO billing
 // flow, NO price and NO purchase action — see `VerificationPaidTier` below.
@@ -70,16 +76,16 @@ enum VerificationType: String, CaseIterable, Hashable, Sendable {
 /// The mark the server assigns per verified type (`verificationMark(type)` in
 /// `premium/badges.ts`): blue seal for people, squircle for organisations,
 /// hexagon for public bodies, developer seal for module developers.
-/// `trustedVerifierSeal` is the P19 addition for accounts verified by an
-/// approved trusted-verifier organisation (Bluesky model). The exact server
-/// string for that mark is an assumption — see the file header. Unknown marks
-/// decode to `.unknown` and render as the standard seal.
+/// `trustedVerifierScallop` is the P19 trusted-verifier mark. It never
+/// appears inside `verification.mark` — it is the `mark` of the top-level
+/// `trustedVerifier` object on the verifier organisation's own account.
+/// Unknown marks decode to `.unknown` and render as the standard seal.
 enum VerificationMark: String, Hashable, Sendable {
     case blueIdentitySeal = "blue_identity_seal"
     case inkSquircle = "ink_squircle"
     case slateHexagon = "slate_hexagon"
     case developerSeal = "developer_seal"
-    case trustedVerifierSeal = "trusted_verifier_seal"
+    case trustedVerifierScallop = "trusted_verifier_scallop"
     case unknown
 
     init(parsing raw: String?) {
@@ -97,7 +103,7 @@ enum VerificationMark: String, Hashable, Sendable {
         case .inkSquircle: "Verified organisation"
         case .slateHexagon: "Verified public body"
         case .developerSeal: "Verified module developer"
-        case .trustedVerifierSeal: "Verified by a trusted verifier"
+        case .trustedVerifierScallop: "Trusted verifier organisation"
         case .unknown: "Verified account"
         }
     }
@@ -105,22 +111,33 @@ enum VerificationMark: String, Hashable, Sendable {
 
 // MARK: - Trusted-verifier organisation
 
-/// The organisation that verified this account, when verification came
-/// through a trusted verifier rather than Modula directly (P19, Bluesky
-/// model). Optional everywhere: the live server does not send it yet.
-struct VerificationVerifierOrganisation: Hashable, Sendable {
-    let id: String
+/// The trusted-verifier organisation this account OWNS, if any (P19,
+/// Bluesky model). The server sends it as a top-level `trustedVerifier`
+/// object in `publicIdentity` and in the `me` response:
+/// `{orgId, name, mark, status}`. The scalloped badge renders for the
+/// organisation's own account while the org is active; a suspended org
+/// carries `mark: null` and shows no scallop.
+struct VerificationTrustedVerifier: Hashable, Sendable {
+    let orgId: String
     let name: String
-    let handle: String?
+    let mark: VerificationMark
+    let status: String
+
+    var isActive: Bool { status == "active" }
+
+    /// The scallop shows only for an active org (the server sends the mark
+    /// only then, but both conditions are checked so a stale payload cannot
+    /// resurrect it).
+    var showsScallop: Bool { isActive && mark == .trustedVerifierScallop }
 
     init?(json: JSONValue?) {
         guard let json else { return nil }
-        let id = json["organisationId"]?.string ?? json["organizationId"]?.string ?? json["id"]?.string
-        let name = json["organisationName"]?.string ?? json["organizationName"]?.string ?? json["name"]?.string
-        guard let id, !id.isEmpty, let name, !name.isEmpty else { return nil }
-        self.id = id
+        guard let orgId = json["orgId"]?.string, !orgId.isEmpty,
+              let name = json["name"]?.string, !name.isEmpty else { return nil }
+        self.orgId = orgId
         self.name = name
-        self.handle = json["organisationHandle"]?.string ?? json["organizationHandle"]?.string ?? json["handle"]?.string
+        self.mark = VerificationMark(parsing: json["mark"]?.string)
+        self.status = json["status"]?.string ?? ""
     }
 }
 
@@ -135,22 +152,25 @@ struct VerificationBadge: Hashable, Sendable {
     let isVerified: Bool
     let type: VerificationType?
     let mark: VerificationMark
-    let verifiedBy: VerificationVerifierOrganisation?
+    /// The trusted-verifier organisation this account owns, if any. A
+    /// sibling of `verification` in the payload — never inside it.
+    let trustedVerifier: VerificationTrustedVerifier?
 
-    static let unverified = VerificationBadge(isVerified: false, type: nil, mark: .unknown, verifiedBy: nil)
+    static let unverified = VerificationBadge(isVerified: false, type: nil, mark: .unknown, trustedVerifier: nil)
 
     /// A verified badge with no mark or type (legacy `isVerified: true`
     /// payloads). Renders as the standard blue seal.
-    static let legacyVerified = VerificationBadge(isVerified: true, type: nil, mark: .blueIdentitySeal, verifiedBy: nil)
+    static let legacyVerified = VerificationBadge(isVerified: true, type: nil, mark: .blueIdentitySeal, trustedVerifier: nil)
 
-    init(isVerified: Bool, type: VerificationType?, mark: VerificationMark, verifiedBy: VerificationVerifierOrganisation?) {
+    init(isVerified: Bool, type: VerificationType?, mark: VerificationMark, trustedVerifier: VerificationTrustedVerifier?) {
         self.isVerified = isVerified
         self.type = type
         self.mark = mark
-        self.verifiedBy = verifiedBy
+        self.trustedVerifier = trustedVerifier
     }
 
-    /// Decode from a `verification` object (`{status, type, mark, verifiedBy?}`).
+    /// Decode from a `verification` object (`{status, type, mark}`). The
+    /// trusted-verifier object is NOT part of it — see `from(payload:)`.
     init(json: JSONValue?) {
         guard let json else {
             self = .unverified
@@ -160,31 +180,44 @@ struct VerificationBadge: Hashable, Sendable {
         let verified = status == "verified"
         let type = VerificationType(parsing: json["type"]?.string)
         let mark = VerificationMark(parsing: json["mark"]?.string)
-        let verifiedBy = VerificationVerifierOrganisation(json: json["verifiedBy"] ?? json["verifier"])
         self.init(
             isVerified: verified,
             type: type,
-            mark: verified ? (mark == .unknown && verifiedBy != nil ? .trustedVerifierSeal : mark) : .unknown,
-            verifiedBy: verified ? verifiedBy : nil
+            mark: verified ? mark : .unknown,
+            trustedVerifier: nil
         )
     }
 
     /// Decode from a whole profile/author payload: reads
     /// `verification` (or `publicIdentity.verification`), then falls back to
-    /// the top-level `isVerified` / `verifiedType` fields.
+    /// the top-level `isVerified` / `verifiedType` fields. The
+    /// `trustedVerifier` sibling (top-level or inside `publicIdentity`) is
+    /// attached on every path, including the unverified one — the scallop
+    /// belongs to the verifier organisation's own account, verified or not.
     static func from(payload: JSONValue?) -> VerificationBadge {
         guard let payload else { return .unverified }
+        let trustedVerifier = VerificationTrustedVerifier(
+            json: payload["trustedVerifier"] ?? payload["publicIdentity"]?["trustedVerifier"]
+        )
         if let verification = payload["verification"] ?? payload["publicIdentity"]?["verification"] {
-            let badge = VerificationBadge(json: verification)
-            if badge.isVerified { return badge }
+            let decoded = VerificationBadge(json: verification)
+            let badge = VerificationBadge(
+                isVerified: decoded.isVerified,
+                type: decoded.type,
+                mark: decoded.mark,
+                trustedVerifier: trustedVerifier
+            )
+            if badge.isVerified || badge.isTrustedVerifier { return badge }
         }
         let verified = payload["isVerified"]?.bool ?? payload["verified"]?.bool ?? false
-        guard verified else { return .unverified }
+        guard verified else {
+            return VerificationBadge(isVerified: false, type: nil, mark: .unknown, trustedVerifier: trustedVerifier)
+        }
         let type = VerificationType(parsing: payload["verifiedType"]?.string ?? payload["verificationType"]?.string)
         if let type {
-            return VerificationBadge(isVerified: true, type: type, mark: mark(for: type), verifiedBy: nil)
+            return VerificationBadge(isVerified: true, type: type, mark: mark(for: type), trustedVerifier: trustedVerifier)
         }
-        return .legacyVerified
+        return VerificationBadge(isVerified: true, type: nil, mark: .blueIdentitySeal, trustedVerifier: trustedVerifier)
     }
 
     /// The server's mark for a type, mirroring `verificationMark(type)`.
@@ -197,23 +230,23 @@ struct VerificationBadge: Hashable, Sendable {
         }
     }
 
-    /// True when the account was verified by a trusted-verifier organisation
-    /// (Bluesky model): either the mark says so or a verifier is named.
+    /// True when this account IS an active trusted-verifier organisation
+    /// (Bluesky model) and so carries the scalloped badge.
     var isTrustedVerifier: Bool {
-        verifiedBy != nil || mark == .trustedVerifierSeal
+        trustedVerifier?.showsScallop ?? false
     }
 
     var accessibilityLabel: String {
-        if let verifiedBy {
-            return "Verified by \(verifiedBy.name)"
+        if isTrustedVerifier {
+            return "Trusted verifier organisation"
         }
         return mark.title
     }
 
     /// One-line explainer for the badge sheet and the settings page.
     var explainer: String {
-        if let verifiedBy {
-            return "This account was verified by \(verifiedBy.name), an approved trusted verifier. Verification confirms identity — it is never bought."
+        if let trustedVerifier, trustedVerifier.showsScallop {
+            return "This is the account of \(trustedVerifier.name), an approved trusted verifier organisation. It can verify other accounts directly. Verification confirms identity — it is never bought."
         }
         switch mark {
         case .blueIdentitySeal:
@@ -224,8 +257,8 @@ struct VerificationBadge: Hashable, Sendable {
             return "Modula confirmed this is the official account for this public body."
         case .developerSeal:
             return "Modula confirmed this is an official module developer."
-        case .trustedVerifierSeal:
-            return "This account was verified by an approved trusted verifier. Verification confirms identity — it is never bought."
+        case .trustedVerifierScallop:
+            return "This account is an approved trusted verifier organisation. Verification confirms identity — it is never bought."
         case .unknown:
             return "This account is verified. Verification confirms identity — it is never bought."
         }
@@ -325,14 +358,17 @@ struct VerificationAppeal: Hashable, Sendable, Identifiable {
     let updatedAt: Date?
 
     init?(json: JSONValue) {
-        guard let appealId = json["appealId"]?.string, !appealId.isEmpty,
-              let applicationId = json["applicationId"]?.string, !applicationId.isEmpty,
+        // The server spreads appeals raw from the database row, so the id
+        // and reason keys arrive snake_case (only the dates are camelCase).
+        // Decode both spellings so the history actually parses.
+        guard let appealId = json["appealId"]?.string ?? json["appeal_id"]?.string, !appealId.isEmpty,
+              let applicationId = json["applicationId"]?.string ?? json["application_id"]?.string, !applicationId.isEmpty,
               let revision = json["revision"]?.int else { return nil }
         self.appealId = appealId
         self.applicationId = applicationId
         self.state = VerificationAccountState(parsing: json["state"]?.string)
         self.statement = VerificationModels.trimmed(json["statement"]?.string)
-        self.reviewReason = VerificationModels.trimmed(json["reviewReason"]?.string)
+        self.reviewReason = VerificationModels.trimmed(json["reviewReason"]?.string ?? json["review_reason"]?.string)
         self.revision = revision
         self.createdAt = VerificationModels.date(json["createdAt"]?.string)
         self.updatedAt = VerificationModels.date(json["updatedAt"]?.string)
@@ -347,6 +383,13 @@ struct VerificationStatusResponse: Hashable, Sendable {
     let effectiveAt: Date?
     let reverificationDueAt: Date?
     let revision: Int
+    /// How this account was verified: "application" or "trusted_verifier".
+    let verifiedVia: String?
+    /// The trusted-verifier org that verified this account, by id only
+    /// (the server sends no name here).
+    let verifiedByOrgId: String?
+    /// The trusted-verifier organisation this account owns, if any.
+    let trustedVerifier: VerificationTrustedVerifier?
     let applications: [VerificationApplication]
     let appeals: [VerificationAppeal]
 
@@ -358,6 +401,9 @@ struct VerificationStatusResponse: Hashable, Sendable {
         self.effectiveAt = VerificationModels.date(json["effectiveAt"]?.string)
         self.reverificationDueAt = VerificationModels.date(json["reverificationDueAt"]?.string)
         self.revision = revision
+        self.verifiedVia = json["verifiedVia"]?.string
+        self.verifiedByOrgId = json["verifiedByOrgId"]?.string
+        self.trustedVerifier = VerificationTrustedVerifier(json: json["trustedVerifier"])
         self.applications = (json["applications"]?.array ?? []).compactMap(VerificationApplication.init(json:))
         self.appeals = (json["appeals"]?.array ?? []).compactMap(VerificationAppeal.init(json:))
     }

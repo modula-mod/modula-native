@@ -71,14 +71,15 @@ struct VerificationBadgeView: View {
 
     var body: some View {
         Group {
-            if badge.isVerified {
-                // A badge issued by a trusted-verifier organisation is always
-                // scalloped, whatever mark string the server sent with it.
-                if badge.isTrustedVerifier {
-                    trustedVerifierBadge
-                } else {
+            // The scallop belongs to the trusted-verifier organisation's own
+            // account and renders whenever the org is active, whether or not
+            // the account also carries a Modula verification mark.
+            if badge.isTrustedVerifier {
+                trustedVerifierBadge
+            } else if badge.isVerified {
+                Group {
                     switch badge.mark {
-                    case .blueIdentitySeal, .unknown, .trustedVerifierSeal:
+                    case .blueIdentitySeal, .unknown, .trustedVerifierScallop:
                         Image(systemName: "checkmark.seal.fill")
                             .font(.system(size: size, weight: .semibold))
                             .foregroundStyle(.blue)
@@ -113,9 +114,10 @@ struct VerificationBadgeView: View {
         .accessibilityLabel(badge.accessibilityLabel)
     }
 
-    /// The scalloped trusted-verifier badge. Rendered whenever the badge was
-    /// issued by a trusted-verifier organisation, even if the server sends a
-    /// mark string this build does not know yet.
+    /// The scalloped trusted-verifier badge. Rendered for the account of an
+    /// active trusted-verifier organisation (the server sends the
+    /// trusted_verifier_scallop mark on that account's trustedVerifier
+    /// object only while the org is active).
     private var trustedVerifierBadge: some View {
         ZStack {
             ScallopedBadgeShape()
@@ -140,14 +142,14 @@ struct VerificationBadgeExplainerView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 VerificationBadgeView(badge: badge, size: 32)
-                Text(badge.mark.title)
+                Text(badge.isTrustedVerifier ? badge.trustedVerifier?.mark.title ?? badge.mark.title : badge.mark.title)
                     .font(.headline)
             }
             Text(badge.explainer)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            if let verifiedBy = badge.verifiedBy {
-                Text("Verified by \(verifiedBy.name)\(verifiedBy.handle.map { " (@\($0))" } ?? "")")
+            if let trustedVerifier = badge.trustedVerifier, trustedVerifier.showsScallop {
+                Text("Trusted verifier: \(trustedVerifier.name)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
