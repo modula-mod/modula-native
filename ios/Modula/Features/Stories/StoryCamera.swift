@@ -83,6 +83,11 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     private var effectSpec: CameraEffectSpec?
     private var effectIntensity: Double = 1
     private var faceTrackingOverride = false
+    // P9 Stage 2: a spec's segmentation section (background blur /
+    // replace) runs here, in the same frame path the captured still
+    // is flattened from — never preview-only.
+    private var specSegmentation: CameraEffectTracking.Segmentation?
+    private var segmentationBackdrop: CIImage?
     private var device: AVCaptureDevice?
     private var configured = false
     private var frameIndex = 0
@@ -96,7 +101,19 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     // P9 Stage 1: the selected effect's spec, strength and face
     // tracking. All three are lock-guarded and read on the frame
     // queue alongside filterID / effect.
-    func set(spec: CameraEffectSpec?) { lock.withLock { effectSpec = spec } }
+    func set(spec: CameraEffectSpec?) {
+        lock.withLock {
+            effectSpec = spec
+            specSegmentation = spec?.tracking?.segmentation
+            if specSegmentation == nil { segmentationBackdrop = nil }
+        }
+    }
+    /// The downloaded replace-background for a spec segmentation
+    /// effect (loaded by the stage via CameraARAssetLoader).
+    func set(segmentationBackdrop image: UIImage?) {
+        let ci = image.flatMap { $0.cgImage.map { CIImage(cgImage: $0) } }
+        lock.withLock { segmentationBackdrop = ci }
+    }
     func set(intensity value: Double) { lock.withLock { effectIntensity = min(max(value, 0), 1) } }
     func set(faceTracking enabled: Bool) {
         let clearsFaces = lock.withLock { () -> Bool in
@@ -276,14 +293,25 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
 
     nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let (filterID, effect, backdrop, effectSpec, effectIntensity, faceTracking) = lock.withLock {
-            (self.filterID, self.effect, self.backdrop, self.effectSpec, self.effectIntensity, self.faceTrackingOverride)
+        let (filterID, effect, backdrop, effectSpec, effectIntensity, faceTracking, specSegmentation, segmentationBackdrop) = lock.withLock {
+            (self.filterID, self.effect, self.backdrop, self.effectSpec, self.effectIntensity, self.faceTrackingOverride, self.specSegmentation, self.segmentationBackdrop)
         }
         var image = CIImage(cvPixelBuffer: pixels)
         let extent = image.extent
         frameIndex &+= 1
 
-        if effect.needsSegmentation {
+        // Cover-fit a source image into the frame extent (backdrop and
+        // segmentation-replace backgrounds share the maths).
+        func cover(_ source: CIImage) -> CIImage {
+            let s = max(extent.width / source.extent.width, extent.height / source.extent.height)
+            let scaled = source.transformed(by: CGAffineTransform(scaleX: s, y: s))
+            return scaled.transformed(by: CGAffineTransform(
+                translationX: (extent.width - scaled.extent.width) / 2 - scaled.extent.minX,
+                y: (extent.height - scaled.extent.height) / 2 - scaled.extent.minY
+            )).cropped(to: extent)
+        }
+
+        if effect.needsSegmentation || specSegmentation != nil {
             let request = VNGeneratePersonSegmentationRequest()
             request.qualityLevel = .balanced
             request.outputPixelFormat = kCVPixelFormatType_OneComponent8
@@ -292,13 +320,19 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
                 var mask = CIImage(cvPixelBuffer: maskBuffer)
                 mask = mask.transformed(by: CGAffineTransform(scaleX: extent.width / mask.extent.width, y: extent.height / mask.extent.height))
                 let background: CIImage
-                if effect == .greenScreen, let backdrop {
-                    let s = max(extent.width / backdrop.extent.width, extent.height / backdrop.extent.height)
-                    let scaled = backdrop.transformed(by: CGAffineTransform(scaleX: s, y: s))
-                    background = scaled.transformed(by: CGAffineTransform(
-                        translationX: (extent.width - scaled.extent.width) / 2 - scaled.extent.minX,
-                        y: (extent.height - scaled.extent.height) / 2 - scaled.extent.minY
-                    )).cropped(to: extent)
+                if let specSegmentation {
+                    // Stage 2 spec segmentation: replace uses the
+                    // downloaded backdrop once it has arrived; until
+                    // then (and for blur) the background is the blurred
+                    // frame — a real effect in both cases, applied to
+                    // the captured still as well as the preview.
+                    if specSegmentation.background == .replace, let segmentationBackdrop {
+                        background = cover(segmentationBackdrop)
+                    } else {
+                        background = image.clampedToExtent().applyingGaussianBlur(sigma: 22).cropped(to: extent)
+                    }
+                } else if effect == .greenScreen, let backdrop {
+                    background = cover(backdrop)
                 } else if effect == .greenScreen {
                     background = CIImage(color: CIColor(red: 0.2, green: 0.85, blue: 0.45)).cropped(to: extent)
                 } else {
@@ -467,12 +501,22 @@ struct StoryCaptureStage: View {
     @State private var merging = false
     // AR world stickers
     @StateObject private var ar = StoryARController()
+    // P9 Stage 2: the ARKit session for an anchor-bearing effect.
+    @StateObject private var arEffect = CameraAREffectController()
+    @State private var arEffectActive = false
     @State private var arSticker = "✨"
     private static let arStickers = ["✨", "💜", "🔥", "🎉", "🌟", "🦋", "🍕", "👑", "🫧", "😍"]
     private var clipsTotal: Double { clips.reduce(0) { $0 + $1.seconds / $1.speed } }
 
+    /// True while an anchor-bearing Stage 2 effect is selected: the
+    /// ARKit session is the camera, and only Photo mode is offered —
+    /// recorded video taps the raw capture session, so the props
+    /// would be missing from the output.
+    private var usesAREffect: Bool { selectedEffect.usesARSession }
+
     private var modes: [StoryCaptureMode] {
         (allowedModes ?? StoryCaptureMode.allCases).filter { item in
+            if usesAREffect, item != .photo { return false }
             if item == .video, !canVideo { return false }
             if item == .ar, !StoryARController.isSupported { return false }
             return true
@@ -501,6 +545,32 @@ struct StoryCaptureStage: View {
         engine.set(spec: effect.spec)
         engine.set(intensity: effectIntensity)
         engine.set(faceTracking: effect.isForgeFace)
+        // Stage 2 session hand-off: an anchor effect stops the
+        // capture engine and runs ARKit instead; leaving one restarts
+        // the engine. A segmentation replace background is downloaded
+        // (verified, size-capped) and handed to the engine.
+        let wasAR = arEffectActive
+        arEffectActive = effect.usesARSession
+        if effect.usesARSession {
+            if mode != .photo { mode = .photo }
+            engine.stop()
+            Task { await arEffect.prepare(effect: effect) }
+        } else {
+            arEffect.stop()
+            if wasAR { engine.start() }
+        }
+        if let segmentation = effect.spec?.tracking?.segmentation,
+           segmentation.background == .replace,
+           let assetUrl = segmentation.assetUrl,
+           let sizeBytes = segmentation.assetSizeBytes {
+            Task {
+                if let image = try? await CameraARAssetLoader.loadImage(from: assetUrl, declaredSizeBytes: sizeBytes) {
+                    engine.set(segmentationBackdrop: image)
+                }
+            }
+        } else {
+            engine.set(segmentationBackdrop: nil)
+        }
     }
     private var recordLimit: Double {
         switch mode {
@@ -513,7 +583,15 @@ struct StoryCaptureStage: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if mode == .ar {
+            if usesAREffect {
+                if let message = arEffect.loadError {
+                    notice(message, symbol: "arkit", settings: false)
+                        .ignoresSafeArea()
+                } else {
+                    CameraAREffectView(controller: arEffect)
+                        .ignoresSafeArea()
+                }
+            } else if mode == .ar {
                 StoryARView(controller: ar)
                     .ignoresSafeArea()
             } else {
@@ -546,7 +624,7 @@ struct StoryCaptureStage: View {
                 await effectsStore?.loadThumbnailsIfNeeded()
             }
         }
-        .onDisappear { countdownTask?.cancel(); holdTask?.cancel(); engine.stop() }
+        .onDisappear { countdownTask?.cancel(); holdTask?.cancel(); engine.stop(); arEffect.stop() }
         .onChange(of: filterID) { _, id in
             engine.set(filter: id ?? "none")
             HapticEngine.shared.play(.selection)
@@ -570,6 +648,7 @@ struct StoryCaptureStage: View {
             }
         }
         .onChange(of: mode) { old, new in
+            if usesAREffect { return }
             if new == .ar { engine.stop() } else if old == .ar { engine.start() }
         }
         .onChange(of: backdropItems) { _, items in
@@ -1214,7 +1293,11 @@ struct StoryCaptureStage: View {
     private func fire() {
         switch mode {
         case .photo:
-            capturePhoto()
+            if usesAREffect {
+                captureAREffectPhoto()
+            } else {
+                capturePhoto()
+            }
         case .ar:
             if let image = ar.snapshot() {
                 HapticEngine.shared.play(.actionConfirmed)
@@ -1229,6 +1312,21 @@ struct StoryCaptureStage: View {
             HapticEngine.shared.play(.lightImpact)
         default:
             break
+        }
+    }
+
+    /// Capture for an anchor effect: the ARSCNView snapshot (camera +
+    /// rendered props, the exact preview pixels) with the spec's
+    /// colour pipeline applied — so the published photo carries the
+    /// whole effect, props and grading alike.
+    private func captureAREffectPhoto() {
+        guard let snapshot = arEffect.snapshot() else { return }
+        let effect = selectedEffect
+        let intensity = effectIntensity
+        Task {
+            let processed = await CameraEffectPipeline.apply(effect, intensity: intensity, to: snapshot)
+            HapticEngine.shared.play(.actionConfirmed)
+            onPhoto(processed)
         }
     }
 

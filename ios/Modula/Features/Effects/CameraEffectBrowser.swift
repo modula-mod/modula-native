@@ -198,6 +198,18 @@ struct CameraEffectBrowser: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                if !effect.requiredCapabilities.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(effect.requiredCapabilities, id: \.self) { capability in
+                            Text(capability.badgeTitle)
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.85), in: Capsule())
+                        }
+                    }
+                }
             }
         }
         .buttonStyle(.plain)
@@ -212,7 +224,9 @@ struct CameraEffectBrowser: View {
                 store.toggleFavourite(effect)
             }
         }
-        .accessibilityLabel("\(effect.title) effect")
+        .accessibilityLabel(effect.requiredCapabilities.isEmpty
+            ? "\(effect.title) effect"
+            : "\(effect.title) effect, needs \(effect.requiredCapabilities.map(\.title).joined(separator: ", "))")
         .accessibilityAddTraits(effect.id == selectedID ? .isSelected : [])
         .accessibilityIdentifier("effects.tile.\(effect.id)")
     }
