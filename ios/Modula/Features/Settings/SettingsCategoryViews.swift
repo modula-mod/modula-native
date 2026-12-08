@@ -465,13 +465,15 @@ struct ModuleSettingsHost: View {
         case .installed:
             ModuleInstalledList()
         case .updates:
-            Form {
-                ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) }) { product in
-                    LabeledContent(product.name, value: product.latestVersion ?? "Unknown version")
-                }
-                if app.catalogue.installedIDs.isEmpty {
-                    Text("No installed modules to update.")
-                        .foregroundStyle(.secondary)
+            SettingsScrollCanvas {
+                SettingsGroup(title: "") {
+                        ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) }) { product in
+                                            LabeledContent(product.name, value: product.latestVersion ?? "Unknown version")
+                                        }
+                        if app.catalogue.installedIDs.isEmpty {
+                                            Text("No installed modules to update.")
+                                                .foregroundStyle(.secondary)
+                                        }
                 }
             }
             .modulaSoftScrollEdge()
@@ -490,17 +492,19 @@ struct ModuleSettingsHost: View {
 private struct ModuleInstalledList: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        List {
-            ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }) { product in
-                Button {
-                    app.navigation.open(.settings(.modules(.module(product.id, .general))))
-                } label: {
-                    Label(product.name, systemImage: "shippingbox")
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    ForEach(app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) || bundled($0.id) }) { product in
+                        SettingsTileRow(title: product.name, symbol: "shippingbox") {
+                            app.navigation.open(.settings(.modules(.module(product.id, .general))))
+                        }
+                    }
+                    if app.catalogue.installedIDs.isEmpty && app.runtime.manifests.isEmpty {
+                        Text("No modules are installed on this account.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-            }
-            if app.catalogue.installedIDs.isEmpty && app.runtime.manifests.isEmpty {
-                Text("No modules are installed on this account.")
-                    .foregroundStyle(.secondary)
             }
         }
         .modulaSoftScrollEdge()
@@ -515,17 +519,17 @@ private struct ModuleInstalledList: View {
 private struct ModulePermissionsOverview: View {
     @Environment(AppEnvironment.self) private var app
     var body: some View {
-        List {
+        SettingsScrollCanvas {
             ForEach(app.runtime.manifests, id: \.id) { manifest in
-                Section(manifest.name) {
-                    if manifest.permissions.isEmpty {
-                        Text("This module declares no HostBridge permissions.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(manifest.permissions, id: \.self) { permission in
-                            LabeledContent(permission, value: "Granted by manifest")
+                SettingsGroup(title: manifest.name) {
+                        if manifest.permissions.isEmpty {
+                            Text("This module declares no HostBridge permissions.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(manifest.permissions, id: \.self) { permission in
+                                LabeledContent(permission, value: "Granted by manifest")
+                            }
                         }
-                    }
                 }
             }
         }
@@ -542,7 +546,9 @@ private struct InstalledModuleSettings: View {
     var body: some View {
         let product = app.catalogue.product(moduleID)
         let manifest = app.runtime.manifests.first { $0.id == moduleID }
-        Form {
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+
             switch section {
             case .general:
                 LabeledContent("Name", value: product?.name ?? manifest?.name ?? moduleID)
@@ -574,6 +580,7 @@ private struct InstalledModuleSettings: View {
             case .about:
                 Text(product?.description ?? "No description yet.")
             }
+                    }
         }
         .modulaSoftScrollEdge()
         .modulaCanvas()

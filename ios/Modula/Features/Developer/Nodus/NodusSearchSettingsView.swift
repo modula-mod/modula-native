@@ -9,28 +9,31 @@ struct NodusSearchSettingsView: View {
     @State private var testing = false
 
     var body: some View {
-        Form {
-            Section("Provider") {
-                LabeledContent("Provider", value: "Brave Search")
-                LabeledContent("Status", value: configured ? "Configured" : "Not configured")
-                SecureField(configured ? "Replace masked key" : "API key", text: $apiKey)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("Save API Key") { save() }
-                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Remove API Key", role: .destructive) { remove() }
-                    .disabled(!configured)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "Provider") {
+                    LabeledContent("Provider", value: "Brave Search")
+                    LabeledContent("Status", value: configured ? "Configured" : "Not configured")
+                    SecureField(configured ? "Replace masked key" : "API key", text: $apiKey)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Save API Key") { save() }
+                        .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Remove API Key", role: .destructive) { remove() }
+                        .disabled(!configured)
+            
             }
-            Section("Connection") {
-                Button(testing ? "Testing…" : "Test Connection") { Task { await test() } }
-                    .disabled(!configured || testing)
-                LabeledContent("Result", value: status)
+            SettingsGroup(title: "Connection") {
+                    Button(testing ? "Testing…" : "Test Connection") { Task { await test() } }
+                        .disabled(!configured || testing)
+                    LabeledContent("Result", value: status)
+            
             }
-            Section("Privacy") {
-                Text("Before a real search, the query is sent to the configured search provider. Nodus model inference remains local. Search is never used when the chat Search control is off.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                LabeledContent("Key storage", value: "Keychain")
-                LabeledContent("Key in exports", value: "No")
-                LabeledContent("Remote model calls", value: "0")
+            SettingsGroup(title: "Privacy") {
+                    Text("Before a real search, the query is sent to the configured search provider. Nodus model inference remains local. Search is never used when the chat Search control is off.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    LabeledContent("Key storage", value: "Keychain")
+                    LabeledContent("Key in exports", value: "No")
+                    LabeledContent("Remote model calls", value: "0")
+            
             }
         }
         .modulaSoftScrollEdge()

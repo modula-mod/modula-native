@@ -124,41 +124,38 @@ struct ConnectorsSettingsView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
+        SettingsScrollCanvas {
             if !connections.isEmpty {
-                Section("Connected") {
+                SettingsGroup(title: "Connected") {
                     ForEach(Array(connections.enumerated()), id: \.offset) { _, connection in
                         Label(Self.connectionTitle(connection), systemImage: "link")
                     }
                 }
             }
-            Section {
-                if let providers {
-                    ForEach(providers) { provider in
-                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                            HStack {
-                                Text(provider.displayName).font(.body.weight(.medium))
-                                Spacer()
-                                Text(provider.statusLabel)
-                                    .font(.caption)
-                                    .foregroundStyle(provider.canConnect ? AnyShapeStyle(app.appearance.liveAccent) : AnyShapeStyle(.secondary))
+            SettingsGroup(title: "Services", subtitle: "Each service needs its own sign-in credentials registered on Modula’s servers before you can connect it. Nothing is shared with a service until you connect it and choose what it can access.") {
+                    if let providers {
+                        ForEach(providers) { provider in
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                                HStack {
+                                    Text(provider.displayName).font(.body.weight(.medium))
+                                    Spacer()
+                                    Text(provider.statusLabel)
+                                        .font(.caption)
+                                        .foregroundStyle(provider.canConnect ? AnyShapeStyle(app.appearance.liveAccent) : AnyShapeStyle(.secondary))
+                                }
+                                if let privacy = provider.privacySummary {
+                                    Text(privacy).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
-                            if let privacy = provider.privacySummary {
-                                Text(privacy).font(.caption).foregroundStyle(.secondary)
-                            }
+                            .padding(.vertical, ModulaSpacing.hairline)
+                            .accessibilityElement(children: .combine)
                         }
-                        .padding(.vertical, ModulaSpacing.hairline)
-                        .accessibilityElement(children: .combine)
+                    } else if let error {
+                        Text(error).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView()
                     }
-                } else if let error {
-                    Text(error).foregroundStyle(.secondary)
-                } else {
-                    ProgressView()
-                }
-            } header: {
-                Text("Services")
-            } footer: {
-                Text("Each service needs its own sign-in credentials registered on Modula’s servers before you can connect it. Nothing is shared with a service until you connect it and choose what it can access.")
+            
             }
         }
         .modulaSoftScrollEdge()
