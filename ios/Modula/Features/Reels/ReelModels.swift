@@ -309,12 +309,17 @@ final class ReelStore {
     /// account never sees it while its own first page loads (stores outlive the session).
     /// `pendingOwn` must go too: it holds the previous account's own just-posted reels,
     /// and `loadIfNeeded()` counts it when deciding the feed still needs fetching.
+    /// The pending remix handoff must go too: left in place, the next account's
+    /// first reel publish inside the 4-hour window would consume it and mark the
+    /// previous account's remix draft published with the new account's post id.
     func resetForAccountChange() {
         items = []
         loadState = .idle
         activeID = nil
         restoredID = nil
         pendingOwn = []
+        pendingRemixDraftID = nil
+        pendingRemixHandoffAt = nil
     }
 
     /// Reels the viewer just posted. GET /v1/reels only lists a post once its video attachment

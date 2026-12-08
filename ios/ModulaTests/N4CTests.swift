@@ -3504,19 +3504,23 @@ final class ReelDomainTests: XCTestCase {
         XCTAssertFalse(ReelBackendCapabilities.production.audioAttribution)
     }
 
-    /// Account switch: reset drops the previous account's reel feed and
-    /// playback position, returning the store to its initial state.
+    /// Account switch: reset drops the previous account's reel feed,
+    /// playback position and pending remix handoff, returning the store
+    /// to its initial state.
     func testReelResetForAccountChangeClearsFeed() {
         let store = ReelStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
         #if DEBUG
         store.installDebugReels([ReelFixtures.preview])
         XCTAssertFalse(store.items.isEmpty)
         XCTAssertNotNil(store.activeID)
+        store.noteRemixHandoff(draftID: "draft-a")
+        XCTAssertEqual(store.pendingRemixDraftID, "draft-a")
         store.resetForAccountChange()
         XCTAssertTrue(store.items.isEmpty)
         XCTAssertEqual(store.loadState, .idle)
         XCTAssertNil(store.activeID)
         XCTAssertNil(store.restoredID)
+        XCTAssertNil(store.pendingRemixDraftID)
         #endif
     }
 
