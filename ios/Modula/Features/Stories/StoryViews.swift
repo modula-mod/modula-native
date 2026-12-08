@@ -1493,7 +1493,6 @@ struct StoryViewer: View {
                             showsEditSheet = true
                         }
                     }
-                    Button("Share story", systemImage: "square.and.arrow.up") { share(item) }
                     Button("Copy link", systemImage: "link") { copyLink(item) }
                     if let media = item.media, media.url != nil, media.kind == .image || media.kind == .video {
                         Button("Save to Photos", systemImage: "arrow.down.to.line") { saveOwnStory(item) }
@@ -1506,7 +1505,6 @@ struct StoryViewer: View {
                     if canReply {
                         Button("Reply in Messages", systemImage: "bubble.left") { reply(item) }
                     }
-                    Button("Share", systemImage: "square.and.arrow.up") { share(item) }
                     Button("Copy link", systemImage: "link") { copyLink(item) }
                     Button("Mute", systemImage: "speaker.slash") { confirmMute = true }
                     Button("Report", systemImage: "flag", role: .destructive) { confirmReport = true }
