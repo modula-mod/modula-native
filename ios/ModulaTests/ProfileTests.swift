@@ -458,8 +458,6 @@ final class ShareSheetTests: XCTestCase {
     /// scrollable lists, full only for destinations.
     func testCentralPresentationSizing() {
         XCTAssertEqual(AppPresentation.draftRestore.sheetSizing, .card)
-        XCTAssertEqual(AppPresentation.filters.sheetSizing, .content())
-        XCTAssertEqual(AppPresentation.modulePermissions("vault-notes").sheetSizing, .content())
         let halfSheets: [AppPresentation] = [
             .share(.me(.overview)),
             .universalShare(.link(url: URL(string: "https://modula.digital/docs")!, title: "Docs")),

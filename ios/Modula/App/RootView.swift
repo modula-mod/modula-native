@@ -540,8 +540,6 @@ struct PresentationView: View {
             ModulaActivityShareView(items: [shareURL(for: route)]) { app.navigation.presented = nil }
                 .ignoresSafeArea()
                 .accessibilityIdentifier("share.sheet")
-        case .filters: DevelopmentRouteView(title: "Filters", symbol: "line.3.horizontal.decrease.circle", fillsHeight: false)
-        case .modulePermissions: DevelopmentRouteView(title: "Module Permissions", symbol: "hand.raised", fillsHeight: false)
         case .appearancePicker(let route): AppearanceSettingsView(focus: route)
         case .activitySummary: ActivitySummarySheet()
         case .activityFilter: ActivityFilterSheet()
@@ -619,10 +617,8 @@ extension AppPresentation {
     /// `.form`, never `.content`.
     var sheetSizing: ModulaSheetSizing {
         switch self {
-        // Measured: a short prompt (~180 pt) and two empty states that hug
-        // their content (fillsHeight: false above).
+        // Measured: a short prompt (~180 pt) that hugs its content.
         case .draftRestore: .card
-        case .filters, .modulePermissions: .content()
         // Scrollable lists and option sheets: open at half, pull to full.
         // (`.installedModules` is the step-2 panel: a greedy ScrollView, so
         // `.content()` would fall back to half with no large option — `.form`

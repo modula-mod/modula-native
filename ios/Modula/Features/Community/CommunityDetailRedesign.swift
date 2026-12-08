@@ -37,7 +37,7 @@ import SwiftUI
 /// `CommunityHubViews.swift`, or `CommunityDetailViews.swift` — and
 /// `CommunityBuildersTab` is left untouched for the legacy view.
 enum CommunityDetailTab: String, CaseIterable, Hashable, Identifiable, Sendable {
-    case overview, feed, projects, events, members, about
+    case overview, feed, events, members, about
 
     var id: String { rawValue }
 
@@ -45,7 +45,6 @@ enum CommunityDetailTab: String, CaseIterable, Hashable, Identifiable, Sendable 
         switch self {
         case .overview: "Overview"
         case .feed: "Feed"
-        case .projects: "Projects"
         case .events: "Events"
         case .members: "Members"
         case .about: "About"
@@ -56,7 +55,6 @@ enum CommunityDetailTab: String, CaseIterable, Hashable, Identifiable, Sendable 
         switch self {
         case .overview: "house"
         case .feed: "text.bubble"
-        case .projects: "cube.box"
         case .events: "calendar"
         case .members: "person.2"
         case .about: "info.circle"
@@ -289,11 +287,6 @@ struct CommunityDetailRedesignView: View {
             overviewBody
         case .feed:
             feedBody
-        case .projects:
-            CommunityPanel {
-                Text("No projects have been published in this community.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
         case .events:
             eventsBody
         case .members:

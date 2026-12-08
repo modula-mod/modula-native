@@ -110,7 +110,7 @@ enum AppTab: String, CaseIterable, Codable, Hashable, Identifiable {
     /// the sidebar, or the VoiceOver "Open Profile" action.
     static let defaultBar: [AppTab] = [.home, .discover, .modules, .activity]
     /// Everything the user can put in the bar, in picker order (Home always first).
-    static let barCandidates: [AppTab] = [.home, .discover, .modules, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .teams, .phone, .inMail, .moliboo, .connect, .board]
+    static let barCandidates: [AppTab] = [.home, .discover, .modules, .activity, .messages, .search, .reels, .saved, .drafts, .communities, .channels, .phone, .inMail, .moliboo, .connect, .board]
     static let minBarCount = 2
     static let maxBarCount = 5
 
