@@ -71,8 +71,7 @@ struct ShellAccessoryConfiguration: Equatable {
                 symbol: "person.crop.circle",
                 actions: [
                     ShellAccessoryAction(id: "edit", title: "Edit", symbol: "pencil", enabled: true, accessibilityIdentifier: "accessory.edit"),
-                    ShellAccessoryAction(id: "share", title: "Share", symbol: "square.and.arrow.up", enabled: true, accessibilityIdentifier: "accessory.share"),
-                    ShellAccessoryAction(id: "more-profile", title: "More", symbol: "ellipsis", enabled: true, accessibilityIdentifier: "accessory.profile-more")
+                    ShellAccessoryAction(id: "share", title: "Share", symbol: "square.and.arrow.up", enabled: true, accessibilityIdentifier: "accessory.share")
                 ],
                 showsSearch: false,
                 showsMore: false
@@ -904,9 +903,6 @@ struct ShellAccessoryHost: View {
         case "share":
             PresentationCoordinator.present(.share(route), in: app.navigation)
             HapticEngine.shared.play(.lightImpact)
-        case "more-profile":
-            PresentationCoordinator.present(.share(route), in: app.navigation)
-            HapticEngine.shared.play(.contextOpen)
         default:
             break
         }
@@ -971,8 +967,26 @@ struct ModulaTabBar: View {
                 let selected = navigation.selectedTab == tab
                 let tint = custom.tint(for: tab).color
                 Button {
-                    navigation.select(tab)
-                    if custom.haptics { HapticEngine.shared.play(.navigation) }
+                    if selected {
+                        // Reselect parity with the system TabView binding in RootView:
+                        // re-tapping the current tab was a no-op here, so the user's
+                        // Custom navigation › Reselect setting silently did nothing
+                        // on the custom chrome (iOS < 26 / Experimental chrome).
+                        // `.refresh` needs RootView's rebuild token, which this bar
+                        // does not own; it falls back to scroll-to-top here.
+                        if !navigation.path(for: tab).isEmpty {
+                            if custom.reselect != .nothing {
+                                navigation.binding(for: tab).wrappedValue = []
+                                if custom.haptics { HapticEngine.shared.play(.selection) }
+                            }
+                        } else if custom.reselect == .scrollToTop || custom.reselect == .refresh {
+                            ModulaTabReselect.post(tab)
+                            if custom.haptics { HapticEngine.shared.play(.selection) }
+                        }
+                    } else {
+                        navigation.select(tab)
+                        if custom.haptics { HapticEngine.shared.play(.navigation) }
+                    }
                 } label: {
                     VStack(spacing: ModulaSpacing.hairline) {
                         ZStack(alignment: .topTrailing) {

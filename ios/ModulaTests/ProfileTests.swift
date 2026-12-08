@@ -342,7 +342,7 @@ final class ProfileTests: XCTestCase {
             signedIn: true
         )
         XCTAssertEqual(config.title, "Tools")
-        XCTAssertEqual(Set(config.actions.map(\.id)), Set(["edit", "share", "more-profile"]))
+        XCTAssertEqual(Set(config.actions.map(\.id)), Set(["edit", "share"]))
         XCTAssertFalse(config.showsMore)
     }
 
