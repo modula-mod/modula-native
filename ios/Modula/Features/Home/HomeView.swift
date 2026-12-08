@@ -2218,7 +2218,7 @@ private struct HomeComposerPrompt: View {
             .accessibilityIdentifier("home.composer.prompt")
             icon("photo.on.rectangle", "Photo", .photo)
             icon("video", "Video", .video)
-            icon("plus", "More ways to post", .post, prominent: true)
+            createPickerIcon
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
@@ -2267,6 +2267,25 @@ private struct HomeComposerPrompt: View {
     private func open(_ route: ComposeRoute) {
         app.navigation.open(.compose(route))
         HapticEngine.shared.play(.navigation)
+    }
+
+    /// The + is not a second post button: it opens the full create picker
+    /// (post, story, reel and the rest), like the sidebar's long-press menu.
+    private var createPickerIcon: some View {
+        Button {
+            app.navigation.presented = .createPicker
+            HapticEngine.shared.play(.navigation)
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.modulaOnPrimary)
+                .frame(width: 36, height: 36)
+                .background { Circle().fill(Color.modulaPrimaryFill) }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
+        .accessibilityLabel("More ways to post")
     }
 }
 
