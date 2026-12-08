@@ -140,3 +140,38 @@ final class Round4SocialTests: XCTestCase {
         XCTAssertEqual(String(attributed.characters), text, "text is never changed or cut")
     }
 }
+
+/// A-D1 (PR #497): Stories root tile modes — the store's take-and-clear
+/// semantics and the restored-draft precedence decision the composer launch
+/// task is built on.
+@MainActor
+final class StoryCreateModeRoutingTests: XCTestCase {
+
+    func testTakeCreateModeReturnsThePendingModeOnceAndClearsIt() {
+        let store = StoryStore(client: GreenfieldClient(baseURL: nil))
+        XCTAssertNil(store.takeCreateMode(), "no entry point asked for a mode")
+        store.pendingCreateMode = .text
+        XCTAssertEqual(store.takeCreateMode(), .text)
+        XCTAssertNil(store.pendingCreateMode, "taking the mode must clear it, so it cannot leak into a later composer launch")
+        XCTAssertNil(store.takeCreateMode(), "a taken mode stays taken")
+    }
+
+    func testAccountChangeClearsAPendingCreateMode() {
+        let store = StoryStore(client: GreenfieldClient(baseURL: nil))
+        store.pendingCreateMode = .photo
+        store.resetForAccountChange()
+        XCTAssertNil(store.pendingCreateMode)
+        XCTAssertNil(store.takeCreateMode())
+    }
+
+    func testModeAppliesOnlyWhenNoDraftWasRestored() {
+        XCTAssertEqual(StoryCreateLaunch.modeToApply(pendingMode: .camera, draftRestored: false), .camera)
+        XCTAssertEqual(StoryCreateLaunch.modeToApply(pendingMode: .text, draftRestored: false), .text)
+        XCTAssertEqual(StoryCreateLaunch.modeToApply(pendingMode: .photo, draftRestored: false), .photo)
+        XCTAssertNil(StoryCreateLaunch.modeToApply(pendingMode: .text, draftRestored: true),
+                     "a restored draft's own state wins over the tile's mode")
+        XCTAssertNil(StoryCreateLaunch.modeToApply(pendingMode: .photo, draftRestored: true))
+        XCTAssertNil(StoryCreateLaunch.modeToApply(pendingMode: nil, draftRestored: false))
+        XCTAssertNil(StoryCreateLaunch.modeToApply(pendingMode: nil, draftRestored: true))
+    }
+}

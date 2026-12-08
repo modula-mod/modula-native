@@ -732,6 +732,28 @@ struct StoryBackendRepository: Sendable {
     }
 }
 
+/// How the story composer should start, chosen by the entry point that opened
+/// it (A-D1): the Stories root tiles used to all run one identical create, so
+/// "Text" did not start a text story and "Photo" did not open the library.
+/// The mode rides the store (same pattern as the Add Yours prompt) because
+/// the route itself carries no mode.
+enum StoryCreateMode: String, Sendable {
+    case camera, text, photo
+}
+
+/// The composer's launch decision for a pending create mode (A-D1): the
+/// mode applies only when no saved draft was restored — a restored draft's
+/// own state wins, and the text path would clear its media. Kept as a pure
+/// function so the routing is pinned by tests; the caller must still take
+/// (consume) the pending mode unconditionally, so a mode skipped because a
+/// draft was restored cannot leak into a later composer launch.
+enum StoryCreateLaunch {
+    static func modeToApply(pendingMode: StoryCreateMode?, draftRestored: Bool) -> StoryCreateMode? {
+        guard !draftRestored else { return nil }
+        return pendingMode
+    }
+}
+
 @MainActor @Observable
 final class StoryStore {
     private var repository: StoryBackendRepository
@@ -780,6 +802,7 @@ final class StoryStore {
         viewedItemIDs = []
         loadState = .idle
         pendingAddYoursPrompt = nil
+        pendingCreateMode = nil
     }
 
     func viewers(itemID: StoryID, cursor: String? = nil) async -> StoryViewerPage? {
@@ -815,6 +838,14 @@ final class StoryStore {
     func takeAddYoursPrompt() -> String? {
         defer { pendingAddYoursPrompt = nil }
         return pendingAddYoursPrompt
+    }
+
+    /// The create mode chosen at the entry point, waiting for the composer.
+    var pendingCreateMode: StoryCreateMode?
+
+    func takeCreateMode() -> StoryCreateMode? {
+        defer { pendingCreateMode = nil }
+        return pendingCreateMode
     }
 
     func canEditStory(_ item: StoryItem) -> Bool {
