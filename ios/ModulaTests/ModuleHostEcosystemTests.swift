@@ -16,6 +16,45 @@ final class ModuleHostEcosystemTests: XCTestCase {
         }
     }
 
+    func testProductUIDocumentParsesResourcesAndRuntimeResolvesThem() throws {
+        let sha = String(repeating: "a", count: 64)
+        let json = """
+        {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","productId":"digital.modula.basic","releaseVersion":"0.1.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"Basic","root":{"type":"section","children":[{"type":"image","resource":"cover"}]}}],"actions":[],"resources":[{"id":"cover","path":"assets/cover.png","sha256":"\(sha)","alt":"Cover art"},{"id":"broken","path":"assets/broken.png"}]}
+        """.data(using: .utf8)!
+        let document = try ProductUIDocument.parse(data: json, productId: "digital.modula.basic", version: "0.1.0")
+        // Only the fully declared resource survives parsing.
+        XCTAssertEqual(document.resources.count, 1)
+        XCTAssertEqual(document.resource(id: "cover")?.path, "assets/cover.png")
+        XCTAssertEqual(document.resource(id: "cover")?.alt, "Cover art")
+        XCTAssertNil(document.resource(id: "broken"))
+
+        let session = ModuleSession(manifest: Self.manifest("digital.modula.basic", "0.1.0"), environment: environment)
+        let runtime = ProductUIRuntime(document: document, session: session, initialPath: "/")
+        let node = try JSONDecoder().decode(JSONValue.self, from: Data("{\"type\":\"image\",\"resource\":\"cover\"}".utf8))
+        // No resolver (no verified package): nothing is served.
+        XCTAssertNil(runtime.resourceImageData(for: node))
+        runtime.resourceResolver = { resource in resource.id == "cover" ? Data([1, 2, 3]) : nil }
+        XCTAssertEqual(runtime.resourceImageData(for: node), Data([1, 2, 3]))
+        XCTAssertEqual(runtime.resourceAlt(for: node), "Cover art")
+    }
+
+    func testBindingRecordsOpenFilterExcludesCompleted() throws {
+        let document = try ProductUIDocument.parse(data: Self.frontend(title: "Tasks", productId: "digital.modula.tasks"), productId: "digital.modula.tasks", version: "0.1.0")
+        let session = ModuleSession(manifest: Self.manifest("digital.modula.tasks", "0.1.0"), environment: environment)
+        let runtime = ProductUIRuntime(document: document, session: session, initialPath: "/")
+        runtime.recordSource = { _, _ in
+            [
+                ProductUIRecord(id: "1", revision: 1, data: ["title": .string("Open"), "status": .string("open")], deleted: false),
+                ProductUIRecord(id: "2", revision: 1, data: ["title": .string("Completed"), "status": .string("completed")], deleted: false),
+            ]
+        }
+        runtime.refresh()
+        runtime.filter = "open"
+        XCTAssertEqual(runtime.bindingRecords("items").map(\.id), ["1"])
+        runtime.filter = "done"
+        XCTAssertEqual(runtime.bindingRecords("items").map(\.id), ["2"])
+    }
+
     func testIdentityMismatchAndOversizedFrontendFailClosed() {
         XCTAssertThrowsError(try ProductUIDocument.parse(data: Self.frontend(title: "Basic"), productId: "other.module", version: "0.1.0"))
         let huge = Data(repeating: 0x61, count: ProductUIDocument.maxBytes + 1)
