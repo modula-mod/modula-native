@@ -6,6 +6,10 @@ import SwiftUI
 final class MessagingStore {
     private let repository: GreenfieldMessagingRepository
     private let client: GreenfieldClient
+    /// P14 composer swap: sends in E2EE-enabled direct chats route
+    /// through E2EEService; every other send takes the plaintext path
+    /// below unchanged. See E2EEComposerRouter.
+    private let e2eeRouter: E2EEComposerRouter
     private(set) var capabilities: MessagingBackendCapabilities
     /// People typing in each open chat (`GET /v1/conversations/:id/typing`, v2 only).
     private(set) var typingPeople: [ConversationID: [ConversationParticipant]] = [:]
@@ -103,6 +107,7 @@ final class MessagingStore {
     init(client: GreenfieldClient, capabilities: MessagingBackendCapabilities = .production) {
         self.client = client
         self.repository = GreenfieldMessagingRepository(client: client, capabilities: capabilities)
+        self.e2eeRouter = E2EEComposerRouter.live(client: client)
         var caps = capabilities
         caps.report = true
         caps.block = true
@@ -585,15 +590,71 @@ final class MessagingStore {
         let knownIDs = Set(existing.map(\.id))
         let oldestFresh = fresh.first?.sentAt
         let olderKept = existing.filter { m in
-            !m.id.hasPrefix("local-") && !serverIDs.contains(m.id) && (oldestFresh.map { m.sentAt < $0 } ?? false)
+            !m.id.hasPrefix("local-") && !m.id.hasPrefix("e2ee-") && !serverIDs.contains(m.id) && (oldestFresh.map { m.sentAt < $0 } ?? false)
         }
-        let locals = existing.filter { $0.id.hasPrefix("local-") }
+        // Local optimistic bubbles and merged E2EE envelopes (prefix
+        // "e2ee-") are both kept across plaintext refreshes: the server
+        // page can never contain either, so without this they would
+        // vanish on the next poll.
+        let locals = existing.filter { $0.id.hasPrefix("local-") || $0.id.hasPrefix("e2ee-") }
         threads[id] = olderKept + fresh + locals
         if olderKept.isEmpty {
             threadCursors[id] = page.nextCursor
             threadHasMore[id] = page.hasMore
         }
         return fresh.filter { !knownIDs.contains($0.id) }
+    }
+
+    /// P14 receive wiring: E2EEService.receive existed in #517 but was
+    /// never called, so encrypted envelopes could not render at all.
+    /// For an enabled direct chat, fetch and decrypt envelopes on
+    /// thread refresh/poll and merge them as messages (ids prefixed
+    /// "e2ee-" so mergeLatest preserves them across plaintext
+    /// refreshes). Envelopes withheld by the key-change gate render as
+    /// an honest held-back notice — never as garbled text and never
+    /// silently dropped — and screenshot alerts render as the design's
+    /// in-chat event (section 9). Edit/delete/reaction envelope kinds
+    /// are not rendered by this minimal wiring. Returns how many
+    /// messages were newly added.
+    @discardableResult
+    private func mergeEncryptedEnvelopes(into id: ConversationID) async -> Int {
+        guard E2EEEnabledStore.isEnabled(conversationID: id),
+              let conversation = conversation(id: id), conversation.kind == .direct,
+              let remote = conversation.participants.first else { return 0 }
+        let service = E2EEService(client: client)
+        guard let envelopes = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
+        var items = threads[id] ?? []
+        let known = Set(items.map(\.id))
+        var added = 0
+        for envelope in envelopes {
+            let messageID = "e2ee-\(envelope.envelopeID)"
+            guard !known.contains(messageID) else { continue }
+            let sentAt = MessagingPayloadDecoder.decodeDate(envelope.createdAt) ?? Date()
+            if envelope.identityKeyChanged {
+                items.append(Message(
+                    id: messageID, conversationID: id, sender: remote,
+                    body: .text("This message is being held back because \(remote.displayName)'s security code changed. It has not been decrypted. Open the encryption info for this chat to review the new code."),
+                    sentAt: sentAt, delivery: .delivered, isOwn: false
+                ))
+                added += 1
+            } else if envelope.contentType == "screenshot-alert" {
+                items.append(Message(
+                    id: messageID, conversationID: id, sender: remote,
+                    body: .text("\(remote.displayName) took a screenshot."),
+                    sentAt: sentAt, delivery: .delivered, isOwn: false
+                ))
+                added += 1
+            } else if envelope.contentType == "message", let text = envelope.text {
+                items.append(Message(
+                    id: messageID, conversationID: id, sender: remote,
+                    body: .text(text), sentAt: sentAt, delivery: .delivered, isOwn: false
+                ))
+                added += 1
+                await service.markRead(envelopeID: envelope.envelopeID)
+            }
+        }
+        if added > 0 { threads[id] = MessagingOrdering.messagesChronological(items) }
+        return added
     }
 
     /// Older history, one server page at a time (`GET /v1/conversations/:id/messages?cursor=`).
@@ -627,11 +688,12 @@ final class MessagingStore {
             typingPeople[id] = (try? await repository.typing(conversation: id)) ?? []
         }
         let added = mergeLatest(page, into: id).filter { !$0.isOwn }
-        if !added.isEmpty { typingPeople[id] = [] }
+        let encryptedAdded = await mergeEncryptedEnvelopes(into: id)
+        if !added.isEmpty || encryptedAdded > 0 { typingPeople[id] = [] }
         if !added.isEmpty, capabilities.markRead, (try? await repository.markRead(conversation: id)) != nil {
             clearUnreadLocally(id)
         }
-        return added.count
+        return added.count + encryptedAdded
     }
 
     /// Quiet inbox refresh for polling: never shows a spinner or an error banner.
@@ -980,6 +1042,7 @@ final class MessagingStore {
         do {
             let page = try await repository.conversation(id, cursor: nil)
             mergeLatest(page, into: id)
+            await mergeEncryptedEnvelopes(into: id)
             threadState[id] = .loaded
             if markRead, capabilities.markRead {
                 if (try? await repository.markRead(conversation: id)) != nil { clearUnreadLocally(id) }
@@ -1009,10 +1072,40 @@ final class MessagingStore {
             return false
         }
         do {
-            let confirmed = try await repository.send(
-                conversation: id,
-                message: MessageDraft(conversationID: id, text: text, clientMessageId: freshClientMessageId())
-            )
+            var confirmed: Message?
+            let route = try await e2eeRouter.perform(
+                text: text,
+                conversationID: id,
+                remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
+                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds
+            ) {
+                confirmed = try await repository.send(
+                    conversation: id,
+                    message: MessageDraft(conversationID: id, text: text, clientMessageId: freshClientMessageId())
+                )
+            }
+            if route == .encrypted {
+                // The relay returns no Message to confirm with. Append a
+                // local sent copy when the thread is loaded, reusing the
+                // sender identity of an earlier own message in it.
+                if threads[id] != nil, let own = (threads[id] ?? []).last(where: { $0.isOwn }) {
+                    let stored = Message(
+                        id: "local-\(UUID().uuidString)",
+                        conversationID: id,
+                        sender: own.sender,
+                        body: .text(text),
+                        sentAt: Date(),
+                        delivery: .sent,
+                        isOwn: true,
+                        localDraft: nil
+                    )
+                    threads[id] = (threads[id] ?? []) + [stored]
+                    noteLocalSend(stored, preview: text)
+                }
+                NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
+                return true
+            }
+            guard let confirmed else { return false }
             let stored = Message(
                 id: confirmed.id,
                 conversationID: confirmed.conversationID,
@@ -1033,7 +1126,11 @@ final class MessagingStore {
             NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
             return true
         } catch {
-            actionError = "Couldn't send message."
+            if (error as? E2EECryptoError) == .identityKeyChanged {
+                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
+            } else {
+                actionError = "Couldn't send message."
+            }
             return false
         }
     }
@@ -1071,10 +1168,43 @@ final class MessagingStore {
         drafts[id] = ""
         sendingIDs.insert(localID)
         do {
-            let confirmed = try await repository.send(
-                conversation: id,
-                message: MessageDraft(conversationID: id, text: text, replyToID: capabilities.reply ? replyTo?.id : nil, clientMessageId: clientMessageId)
-            )
+            var confirmed: Message?
+            let route = try await e2eeRouter.perform(
+                text: text,
+                conversationID: id,
+                remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
+                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds
+            ) {
+                confirmed = try await repository.send(
+                    conversation: id,
+                    message: MessageDraft(conversationID: id, text: text, replyToID: capabilities.reply ? replyTo?.id : nil, clientMessageId: clientMessageId)
+                )
+            }
+            if route == .encrypted {
+                // The relay returns no Message to confirm with: the
+                // optimistic bubble itself becomes the sent copy. Its
+                // local id keeps the composer's undo affordance off —
+                // delete-for-everyone for envelopes is not wired here.
+                // The reply preview stays on the bubble locally; the
+                // envelope contract has no reply-to field.
+                var sent = optimistic
+                sent.delivery = .sent
+                sent.localDraft = nil
+                replace(localID: localID, in: id, with: sent)
+                sendingIDs.remove(localID)
+                noteLocalSend(sent, preview: text)
+                NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
+                HapticEngine.shared.play(.success)
+                return sent
+            }
+            guard let confirmed else {
+                markFailed(localID: localID, in: id)
+                sendingIDs.remove(localID)
+                drafts[id] = text
+                actionError = "Couldn't send message."
+                HapticEngine.shared.play(.failure)
+                return nil
+            }
             replace(localID: localID, in: id, with: confirmedWithDelivery(confirmed, fallbackReply: optimistic.replyTo))
             sendingIDs.remove(localID)
             HapticEngine.shared.play(.success)
@@ -1083,7 +1213,15 @@ final class MessagingStore {
             markFailed(localID: localID, in: id)
             sendingIDs.remove(localID)
             drafts[id] = text
-            actionError = "Couldn't send message."
+            if (error as? E2EECryptoError) == .identityKeyChanged {
+                // Section 5.4: the key-change gate blocked this send.
+                // Same paused state the banner and the encryption info
+                // screen describe; the draft is restored above and
+                // nothing was sent in plaintext instead.
+                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
+            } else {
+                actionError = "Couldn't send message."
+            }
             HapticEngine.shared.play(.failure)
             return nil
         }

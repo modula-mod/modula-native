@@ -113,6 +113,7 @@ enum E2EEKeyStore {
         try? KeychainStore(namespace: namespace).clear()
         E2EESessionStore.purgeAll()
         E2EETrustStore.purgeAll()
+        E2EEEnabledStore.purgeAll()
     }
 }
 
