@@ -741,6 +741,19 @@ enum StoryCreateMode: String, Sendable {
     case camera, text, photo
 }
 
+/// The composer's launch decision for a pending create mode (A-D1): the
+/// mode applies only when no saved draft was restored — a restored draft's
+/// own state wins, and the text path would clear its media. Kept as a pure
+/// function so the routing is pinned by tests; the caller must still take
+/// (consume) the pending mode unconditionally, so a mode skipped because a
+/// draft was restored cannot leak into a later composer launch.
+enum StoryCreateLaunch {
+    static func modeToApply(pendingMode: StoryCreateMode?, draftRestored: Bool) -> StoryCreateMode? {
+        guard !draftRestored else { return nil }
+        return pendingMode
+    }
+}
+
 @MainActor @Observable
 final class StoryStore {
     private var repository: StoryBackendRepository

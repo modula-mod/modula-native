@@ -2772,7 +2772,14 @@ struct StoryCreateView: View {
     @State private var draftMedia: CreationMedia?
     @State private var visibility = "public"
     @State private var published = false
+    /// True once a restore attempt has finished (saveDraft waits for it, so a
+    /// saved draft is never overwritten before it has been read). This is NOT
+    /// "a draft was found" — see draftRestored.
     @State private var restored = false
+    /// True only when restoreDraft actually loaded a saved draft. The create
+    /// mode gate reads this, never restored: a launch with no saved draft
+    /// must still apply the mode its entry point asked for.
+    @State private var draftRestored = false
     @State private var draftID = "story-primary"
     @State private var filter = StoryFilter.catalog[0]
     @State private var videoURL: URL?
@@ -2916,11 +2923,14 @@ struct StoryCreateView: View {
             Task { await loadCollage(items) }
         }
         .task {
-            await restoreDraft()
-            // A-D1: start in the mode the entry point asked for. Skipped when
-            // a draft was restored — the draft's own state wins, and the text
-            // path would clear its media.
-            if !restored, let mode = app.stories.takeCreateMode() {
+            // A-D1: consume the pending mode unconditionally, before anything
+            // can skip it — a mode left pending would leak into a later
+            // composer launch (including an Add Yours launch, which never
+            // sets one). It is applied only when no draft was restored: the
+            // draft's own state wins, and the text path would clear its media.
+            let pendingMode = app.stories.takeCreateMode()
+            let draftWasRestored = await restoreDraft()
+            if let mode = StoryCreateLaunch.modeToApply(pendingMode: pendingMode, draftRestored: draftWasRestored) {
                 switch mode {
                 case .camera:
                     break
@@ -4979,6 +4989,7 @@ struct StoryCreateView: View {
         clearMedia()
         caption = ""
         restored = false
+        draftRestored = false
         app.drafts.pendingResumeID = id
         Task { await restoreDraft() }
     }
@@ -4999,8 +5010,14 @@ struct StoryCreateView: View {
             caption: caption, lastEdited: Date(), media: draftMedia, visibility: visibility), debounce: false)
     }
 
-    private func restoreDraft() async {
-        guard !restored else { return }
+    /// Loads the saved draft for draftID, if one exists. Returns true only
+    /// when a saved draft was actually loaded (draftRestored); the separate
+    /// restored flag still flips on every path via defer, because saveDraft
+    /// and the re-entry guard above rely on it meaning "the restore attempt
+    /// finished", not "a draft was found".
+    @discardableResult
+    private func restoreDraft() async -> Bool {
+        guard !restored else { return draftRestored }
         defer { restored = true }
         if let resume = app.drafts.pendingResumeID, app.drafts.stories.contains(where: { $0.id == resume }) {
             draftID = resume
@@ -5008,14 +5025,15 @@ struct StoryCreateView: View {
         }
         guard let saved = app.drafts.stories.first(where: { $0.id == draftID }) else {
             showsCamera = true
-            return
+            return false
         }
+        draftRestored = true
         caption = saved.caption
         visibility = ["followers", "close"].contains(saved.visibility ?? "") ? (saved.visibility ?? "public") : "public"
         draftMedia = saved.media
         guard let media = saved.media else {
             showsCamera = true
-            return
+            return true
         }
         do {
             // Speed: read and decode the draft photo off the main actor, at the editor's working
@@ -5035,6 +5053,7 @@ struct StoryCreateView: View {
             app.stories.setActionError("The draft photo couldn’t be restored. Choose it again to continue.")
             showsCamera = true
         }
+        return true
     }
 }
 
