@@ -19,7 +19,18 @@ private enum PackagePlanningError: LocalizedError {
 final class ProductHubStore {
     private let client: GreenfieldClient
     var activation: ModuleActivationController?
-    var accountID: String?
+    /// Assigning a different account is itself the scope change: the previous
+    /// account's in-memory data is cleared and its reviewed-grants file is
+    /// deleted at the moment of assignment, before the new account's load
+    /// runs. This matters because `AppEnvironment.onAccountChange` assigns
+    /// the new id before it calls `resetAccountScopedStores()`.
+    var accountID: String? {
+        didSet {
+            guard accountID != oldValue else { return }
+            if let oldValue { deleteReviewedGrantsFile(for: oldValue) }
+            clearAccountData()
+        }
+    }
     private var packagePlans: [String: PackageInstallPlan] = [:]
     private(set) var products: [CatalogueProduct] = []
     /// Account installations keyed by module id, including transitional states.
@@ -227,16 +238,72 @@ final class ProductHubStore {
         loaded = false
     }
 
-    /// Drops the signed-in account's hub installation list. Cached bytes stay in that
-    /// account's store and are not offered again until the same account signs in.
-    func dropAccountScope() {
-        accountID = nil
+    /// Clears every account-derived in-memory field in one place, so sign-out
+    /// and a direct account switch cannot drift apart. The offline catalogue
+    /// assets on disk are device-level (verified local releases, re-keyed by
+    /// account on restore) and are left alone; the per-account reviewed-grants
+    /// files are account-derived and are deleted by the callers that know the
+    /// departing account id.
+    func clearAccountData() {
         packagePlans = [:]
+        products = []
         installations = [:]
+        listings = [:]
+        listingFailed = []
+        operations = [:]
+        lifecycleErrors = [:]
+        versionLists = [:]
+        versionsFailed = []
+        verifiedDescriptors = [:]
         eligibleGameReleases = [:]
         eligibleModulePackageReleases = [:]
         eligibleRollbackReleases = [:]
         eligibilityCache = [:]
+        eligibilityTask?.cancel()
+        eligibilityTask = nil
+        eligibilityRerunRequested = false
+        localDevVersions = [:]
+        reviewedGrants = [:]
+        loading = false
+        loaded = false
+        error = nil
+        loadTask?.cancel()
+        loadTask = nil
+    }
+
+    /// Deletes the departing account's reviewed-grants file, if any. Grants
+    /// are account-derived; leaving the file would keep a departed identity's
+    /// permission reviews on the device.
+    private func deleteReviewedGrantsFile(for departingAccountID: String?) {
+        guard let departingAccountID else { return }
+        try? FileManager.default.removeItem(at: grantsURL(departingAccountID))
+    }
+
+    /// Drops the signed-in account's hub installation list. Cached bytes stay in that
+    /// account's store and are not offered again until the same account signs in.
+    func dropAccountScope() {
+        // Setting `accountID` fires `didSet`, which deletes the departing
+        // account's grants file and clears; the explicit clear also covers
+        // the already-nil case (the shared account-change path ran first).
+        accountID = nil
+        clearAccountData()
+    }
+
+    /// Direct account switch / sign-out via the shared account-change path:
+    /// the previous account's catalogue, installations, descriptors, grants,
+    /// version lists and operations must not survive into the next account,
+    /// and `loaded` must fall so `installGate` cannot answer from the old
+    /// account's data and a failed reload cannot leave its catalogue on
+    /// screen. Clearing `loading`/`loaded` also makes the in-flight load
+    /// dedup moot for the switch: the post-switch load in `onAccountChange`
+    /// is gated on the scope having changed, not on the stale flags.
+    func resetForAccountChange() {
+        // By the time the shared account-change path runs this, `accountID`
+        // already holds the new account's id (or nil): clearing must not
+        // delete the new account's grants file or nil its id, or its load
+        // would run scopeless. The departing account's grants file was
+        // already deleted by `accountID`'s `didSet` at assignment time.
+        clearAccountData()
     }
 
     func product(_ id: String) -> CatalogueProduct? { products.first { $0.moduleId == id } }
