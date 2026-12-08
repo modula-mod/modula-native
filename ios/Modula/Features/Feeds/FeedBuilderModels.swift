@@ -170,8 +170,9 @@ struct CustomFeedDefinition: Hashable, Sendable {
 }
 
 /// A profile handle resolved to the actor id the `profiles` rule needs.
-/// Resolution goes through `GET /v1/profiles/:handle`, whose `id` is the
-/// actor id — handles alone are never sent to the server.
+/// Resolution goes through `GET /v1/profiles/:handle`, whose `actorId` is
+/// the actor id — its `id` is the profile id, a different id space.
+/// Handles alone are never sent to the server.
 struct ResolvedFeedProfile: Hashable, Sendable {
     let actorID: String
     let handle: String

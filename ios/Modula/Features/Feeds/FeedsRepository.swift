@@ -205,7 +205,9 @@ actor GreenfieldFeedsRepository: FeedsRepository {
 
     /// Resolve a `@handle` to the actor id a `profiles` rule needs, via
     /// `GET /v1/profiles/:handle`. The handle is never sent as the rule
-    /// value — only the resolved id is.
+    /// value — only the resolved id is. The payload's `actorId` is that
+    /// actor id; its `id` is the PROFILE id (a different id space) and is
+    /// only a fallback for servers too old to emit `actorId`.
     func resolveProfile(handle: String) async throws -> ResolvedFeedProfile {
         let trimmed = handle.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -213,7 +215,7 @@ actor GreenfieldFeedsRepository: FeedsRepository {
         guard let profile = ProfilePayloadDecoder.profile(from: value) else {
             throw APIError.invalidResponse
         }
-        return ResolvedFeedProfile(actorID: profile.id, handle: profile.handle, displayName: profile.displayName)
+        return ResolvedFeedProfile(actorID: profile.actorID ?? profile.id, handle: profile.handle, displayName: profile.displayName)
     }
 
     func resolveModule(_ featured: DiscoverFeaturedModule) async throws -> CatalogueProduct? {
