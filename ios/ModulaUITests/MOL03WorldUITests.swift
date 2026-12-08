@@ -175,7 +175,7 @@ final class MOL03WorldUITests: XCTestCase {
         shot("nav-collapsed")
         app.buttons["world.nav.toggle"].tap()
         app.buttons["world.quick.photo"].tap()
-        XCTAssertTrue(app.buttons["studio.photo.done"].waitForExistence(timeout: 20), "Take photo opens Studio photo mode")
+        XCTAssertTrue(app.buttons["studio.photo.close"].waitForExistence(timeout: 20), "Take photo opens Studio photo mode")
     }
 
     func testAnimationSettlesWhenIdleAndStaysOffUnderReducedMotion() {
