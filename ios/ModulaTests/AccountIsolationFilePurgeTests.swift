@@ -178,3 +178,80 @@ final class AccountIsolationFilePurgeTests: XCTestCase {
         defaults.removePersistentDomain(forName: name)
     }
 }
+
+// MARK: - H7 backup policy (per-domain exclusion, Nodus opt-out)
+
+final class PrivateFileStoreBackupPolicyTests: XCTestCase {
+
+    private func makeDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "tests.backup-policy.\(UUID().uuidString)")!
+    }
+
+    private func exclusionFlag(of store: PrivateFileStore) throws -> Bool? {
+        try store.directoryURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+    }
+
+    func testPolicyMappingIsPerDomain() {
+        for domain: PrivateFileStore.Domain in [.commands, .collections, .molibooOwnership, .share, .spotlight, .attachmentDownloads] {
+            XCTAssertEqual(domain.backupPolicy, .excludedFromBackup, "\(domain.rawValue) should stay excluded")
+        }
+        for domain: PrivateFileStore.Domain in [.drafts, .draftMedia] {
+            XCTAssertEqual(domain.backupPolicy, .includedInBackup, "\(domain.rawValue) has no other copy and must be backed up")
+        }
+        for domain in PrivateFileStore.nodusDomains {
+            XCTAssertEqual(domain.backupPolicy, .nodusUserChoice, "\(domain.rawValue) is user-controlled")
+        }
+    }
+
+    func testNodusPreferenceDefaultsToIncluded() {
+        let defaults = makeDefaults()
+        XCTAssertTrue(NodusBackupPreference.isIncluded(defaults: defaults))
+        XCTAssertFalse(PrivateFileStore.Domain.nodusMemory.isExcludedFromBackup(defaults: defaults))
+        XCTAssertFalse(PrivateFileStore.Domain.nodusConversations.isExcludedFromBackup(defaults: defaults))
+    }
+
+    func testNodusOptOutResolvesToExcluded() {
+        let defaults = makeDefaults()
+        defaults.set(false, forKey: NodusBackupPreference.defaultsKey)
+        XCTAssertFalse(NodusBackupPreference.isIncluded(defaults: defaults))
+        for domain in PrivateFileStore.nodusDomains {
+            XCTAssertTrue(domain.isExcludedFromBackup(defaults: defaults), "\(domain.rawValue) must be excluded after opt-out")
+        }
+        // Non-Nodus domains are unaffected by the toggle.
+        XCTAssertFalse(PrivateFileStore.Domain.drafts.isExcludedFromBackup(defaults: defaults))
+        XCTAssertTrue(PrivateFileStore.Domain.collections.isExcludedFromBackup(defaults: defaults))
+    }
+
+    func testEnsureDirectoryAppliesTheResolvedFlag() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = makeDefaults()
+
+        let memory = PrivateFileStore(domain: .nodusMemory, rootURL: root, defaults: defaults)
+        try memory.saveData(Data("m".utf8), filename: "memory.json")
+        XCTAssertEqual(try exclusionFlag(of: memory), false, "Nodus memory is backed up by default")
+
+        let collections = PrivateFileStore(domain: .collections, rootURL: root, defaults: defaults)
+        try collections.saveData(Data("c".utf8), filename: "collections.json")
+        XCTAssertEqual(try exclusionFlag(of: collections), true, "Server-synced collections stay excluded")
+
+        let drafts = PrivateFileStore(domain: .drafts, rootURL: root, defaults: defaults)
+        try drafts.saveData(Data("d".utf8), filename: "draft.json")
+        XCTAssertEqual(try exclusionFlag(of: drafts), false, "Unsynced draft work product is backed up")
+    }
+
+    func testApplyBackupPolicyFollowsAPreferenceChangeOnExistingDirectories() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = makeDefaults()
+        let memory = PrivateFileStore(domain: .nodusMemory, rootURL: root, defaults: defaults)
+        try memory.saveData(Data("m".utf8), filename: "memory.json")
+        XCTAssertEqual(try exclusionFlag(of: memory), false)
+
+        defaults.set(false, forKey: NodusBackupPreference.defaultsKey)
+        memory.applyBackupPolicy()
+        XCTAssertEqual(try exclusionFlag(of: memory), true, "Opt-out re-excludes directories that already exist")
+
+        defaults.set(true, forKey: NodusBackupPreference.defaultsKey)
+        memory.applyBackupPolicy()
+        XCTAssertEqual(try exclusionFlag(of: memory), false, "Opting back in re-includes them")
+    }
+}
