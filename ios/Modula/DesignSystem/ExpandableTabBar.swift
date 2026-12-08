@@ -688,7 +688,7 @@ struct ExpandableTabBar: View {
                 .foregroundStyle(.secondary)
             let identities = app.identities.identities
             if identities.isEmpty {
-                identityRow(name: headerName, detail: You, isCurrent: true) {
+                identityRow(name: headerName, detail: "You", isCurrent: true) {
                     store.collapse()
                     navigation.select(.profile)
                 }
