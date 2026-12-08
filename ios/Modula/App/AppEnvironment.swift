@@ -203,6 +203,7 @@ final class AppEnvironment {
                 if hadAccount {
                     self.resetAccountScopedStores()
                     self.clearAccountScopedCaches()
+                    self.purgeNodusStoresForAccountChange()
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
@@ -575,6 +576,30 @@ final class AppEnvironment {
         URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
         ModulaImageDiskCache.clear()
         ModulaRemoteImageCache.shared.purge(keepSmall: false)
+    }
+
+    /// The Nodus stores persist to global files with no account component, so
+    /// an account change purges them outright rather than re-keying them:
+    /// conversations + library + chat attachments, personal memory, user
+    /// knowledge collections, verification state + its approved-learning
+    /// export, and developer evaluations + their export, plus the chat
+    /// reactions defaults key. Model weights (nodusArtifactInstaller) and
+    /// the Brave search credential are device-level, not account data, and
+    /// are deliberately left alone.
+    private func purgeNodusStoresForAccountChange() {
+        UserDefaults.standard.removeObject(forKey: "nodus.chat.reactions.v1")
+        let conversationStore = nodusConversationStore
+        let memoryStore = nodusMemoryStore
+        let knowledgeStore = nodusKnowledgeStore
+        let verificationStore = nodusVerificationStore
+        let evaluationStore = nodusEvaluationStore
+        Task {
+            await conversationStore.purgeForAccountChange()
+            await memoryStore.purgeForAccountChange()
+            await knowledgeStore.purgeForAccountChange()
+            await verificationStore.purgeForAccountChange()
+            await evaluationStore.purgeForAccountChange()
+        }
     }
 
     func performSignOut(resetAppLock: Bool = true) async {

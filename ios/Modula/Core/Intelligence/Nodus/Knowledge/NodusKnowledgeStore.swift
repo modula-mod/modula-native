@@ -102,6 +102,19 @@ actor NodusKnowledgeStore {
         try persist()
     }
 
+    /// Account change: user collections and imported items belong to the
+    /// previous account. Reset to the first-launch state exactly as init
+    /// seeds it — the bundled Modula Core system collection (not account
+    /// data) plus an empty My Knowledge collection — deleting the old
+    /// file first and persisting the reseeded state the way init does.
+    func purgeForAccountChange() {
+        state = Self.bootstrapped(NodusKnowledgeSnapshot())
+        try? files.remove(filename: filename)
+        if let data = try? Self.encoder.encode(state) {
+            try? files.saveData(data, filename: filename)
+        }
+    }
+
     func search(_ query: String, collectionIDs: Set<UUID>? = nil, topK: Int = 6) -> [NodusKnowledgeMatch] {
         NodusKnowledgeRetriever().retrieve(
             query: query, snapshot: state, collectionIDs: collectionIDs, topK: topK
