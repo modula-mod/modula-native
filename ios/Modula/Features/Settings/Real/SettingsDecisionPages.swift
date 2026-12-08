@@ -33,39 +33,39 @@ struct PasskeysSettingsView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
-            Section {
-                if let passkeys {
-                    let active = passkeys.filter { $0.revokedAt == nil }
-                    if active.isEmpty {
-                        Text("No passkeys on this account.").foregroundStyle(.secondary)
-                    }
-                    ForEach(active) { passkey in
-                        HStack(spacing: ModulaSpacing.sm) {
-                            Image(systemName: "person.badge.key.fill").foregroundStyle(app.appearance.liveAccent).frame(width: 28)
-                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                Text(passkey.label ?? "Passkey").font(.body.weight(.medium))
-                                Text(Self.detail(passkey)).font(.caption).foregroundStyle(.secondary)
-                            }
+        SettingsScrollCanvas {
+            SettingsGroup(title: "On your account", subtitle: "Passkeys you added on the web sign you in at modula.digital.") {
+                SettingsToggleCard {
+                    if let passkeys {
+                        let active = passkeys.filter { $0.revokedAt == nil }
+                        if active.isEmpty {
+                            Text("No passkeys on this account.").foregroundStyle(.secondary)
                         }
-                        .accessibilityElement(children: .combine)
+                        ForEach(active) { passkey in
+                            HStack(spacing: ModulaSpacing.sm) {
+                                Image(systemName: "person.badge.key.fill").foregroundStyle(app.appearance.liveAccent).frame(width: 28)
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                    Text(passkey.label ?? "Passkey").font(.body.weight(.medium))
+                                    Text(Self.detail(passkey)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    } else if let error {
+                        Text(error).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView()
                     }
-                } else if let error {
-                    Text(error).foregroundStyle(.secondary)
-                } else {
-                    ProgressView()
+            
                 }
-            } header: {
-                Text("On your account")
-            } footer: {
-                Text("Passkeys you added on the web sign you in at modula.digital.")
             }
-            Section {
-                Label("Adding a passkey from this app isn’t set up yet", systemImage: "info.circle")
-                Text("iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. The site currently lists a different app ID, so the button stays hidden rather than failing.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } header: {
-                Text("This iPhone")
+            SettingsGroup(title: "This iPhone") {
+                SettingsToggleCard {
+                    Label("Adding a passkey from this app isn’t set up yet", systemImage: "info.circle")
+                    Text("iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. The site currently lists a different app ID, so the button stays hidden rather than failing.")
+                        .font(.footnote).foregroundStyle(.secondary)
+            
+                }
             }
         }
         .modulaSoftScrollEdge()

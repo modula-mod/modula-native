@@ -59,13 +59,13 @@ struct MolibooSettingsView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 28) {
+                VStack(spacing: 22) {
                     selectedRow
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, ModulaSpacing.xs)
 
                     segmentBar(proxy)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, ModulaLayout.contentInset)
 
                     Group {
                         switch segment {
@@ -77,18 +77,19 @@ struct MolibooSettingsView: View {
                             EmptyView()
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 40)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.bottom, SettingsInsets.bottom)
                 }
             }
             .scrollIndicators(.hidden)
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .modulaSoftScrollEdge()
+            .modulaCanvas()
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             hubTopBar
                 .padding(.horizontal, ModulaSpacing.md)
                 .padding(.vertical, 10)
-                .background(Color(uiColor: .systemGroupedBackground).opacity(0.94).ignoresSafeArea(edges: .top))
+                .modulaCanvas()
         }
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
@@ -295,7 +296,7 @@ struct MolibooSettingsView: View {
     }
 
     private var settingsSection: some View {
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 22) {
             if kind != nil {
                 settingsGroup("Show Moliboo on", footer: "Your Moliboo appears next to these inputs. On Home it walks along the bottom, peeks over posts and naps when idle.") {
                     toggleRow("bubble.left.and.text.bubble.right.fill", .purple, "Nodus", "Your AI companion", $nodus, "moliboo.hub.show.nodus")
@@ -342,49 +343,31 @@ struct MolibooSettingsView: View {
         }
     }
 
-    /// Inset-grouped section (Settings-app style): small caps header, one rounded surface, optional footer.
+    /// Canonical settings section: SettingsGroup header + one SettingsGlassCard,
+    /// rows framed by SettingsToggleCard. Footer copy becomes the group subtitle.
     private func settingsGroup<C: View>(_ title: String, footer: String?, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-                .padding(.leading, ModulaSpacing.md)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) { content() }
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
-            if let footer {
-                Text(footer)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, ModulaSpacing.md)
-            }
+        SettingsGroup(title: title, subtitle: footer) {
+            SettingsToggleCard { content() }
         }
     }
 
     private var rowDivider: some View {
-        Divider().padding(.leading, 60)
+        SettingsDivider()
     }
 
     private func toggleRow(_ icon: String, _ c: Color, _ title: String, _ sub: String, _ on: Binding<Bool>, _ id: String) -> some View {
         Toggle(isOn: on) {
-            HStack(spacing: 14) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(c.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .accessibilityHidden(true)
+            HStack(spacing: 12) {
+                SettingsIconTile(symbol: icon)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.body).foregroundStyle(.primary)
-                    Text(sub).font(.footnote).foregroundStyle(.secondary)
+                    Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Text(sub).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-        .tint(.accentColor)
-        .padding(.horizontal, ModulaSpacing.md)
-        .padding(.vertical, 10)
-        .frame(minHeight: 60)
+        .toggleStyle(SettingsHapticToggleStyle())
+        .tint(.primary)
+        .frame(minHeight: 52)
         .accessibilityIdentifier(id)
     }
 

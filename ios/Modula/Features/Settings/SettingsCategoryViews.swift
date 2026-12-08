@@ -297,59 +297,67 @@ struct AppLockSettingsView: View {
 
     var body: some View {
         let lock = app.appLock
-        Form {
-            Section {
-                Toggle("Enable App Lock", isOn: Binding(
-                    get: { lock.enabled },
-                    set: { value in
-                        if value, (try? lock.setEnabled(true)) == nil {
-                            showsSetup = true
-                        } else if !value {
-                            try? lock.setEnabled(false)
-                            app.refreshLaunchState()
-                        }
-                    }
-                ))
-                .accessibilityIdentifier("settings.applock.enable")
-            } footer: {
-                Text("App Lock protects the already signed-in Modula app on this device. It does not replace account login.")
-            }
-            Section("Require Lock") {
-                ForEach(AppLockInterval.allCases, id: \.self) { interval in
-                    Button {
-                        lock.setInterval(interval)
-                    } label: {
-                        HStack {
-                            Text(interval.title)
-                            Spacer()
-                            if lock.settings.interval == interval {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.primary)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "", subtitle: "App Lock protects the already signed-in Modula app on this device. It does not replace account login.") {
+                SettingsToggleCard {
+                    Toggle("Enable App Lock", isOn: Binding(
+                        get: { lock.enabled },
+                        set: { value in
+                            if value, (try? lock.setEnabled(true)) == nil {
+                                showsSetup = true
+                            } else if !value {
+                                try? lock.setEnabled(false)
+                                app.refreshLaunchState()
                             }
                         }
+                    ))
+                    .accessibilityIdentifier("settings.applock.enable")
+            
+                }
+            }
+            SettingsGroup(title: "Require Lock") {
+                SettingsToggleCard {
+                    ForEach(AppLockInterval.allCases, id: \.self) { interval in
+                        Button {
+                            lock.setInterval(interval)
+                        } label: {
+                            HStack {
+                                Text(interval.title)
+                                Spacer()
+                                if lock.settings.interval == interval {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+                        }
+                        .accessibilityAddTraits(lock.settings.interval == interval ? .isSelected : [])
                     }
-                    .accessibilityAddTraits(lock.settings.interval == interval ? .isSelected : [])
+            
                 }
             }
-            Section {
-                Button("Change Passcode") { showsChange = true }
-                Toggle("Use \(lock.biometricAvailability.kind.title)", isOn: Binding(
-                    get: { lock.settings.biometricsEnabled },
-                    set: { lock.setBiometricsEnabled($0) }
-                ))
-                .disabled(!lock.biometricAvailability.isUsable)
-                Toggle("Privacy screen in App Switcher", isOn: Binding(
-                    get: { lock.settings.hideInAppSwitcher },
-                    set: { lock.setHideInAppSwitcher($0) }
-                ))
-            }
-            Section {
-                Button("Forgot Passcode? Sign Out and Reset App Lock", role: .destructive) {
-                    confirmSignOutReset = true
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    Button("Change Passcode") { showsChange = true }
+                    Toggle("Use \(lock.biometricAvailability.kind.title)", isOn: Binding(
+                        get: { lock.settings.biometricsEnabled },
+                        set: { lock.setBiometricsEnabled($0) }
+                    ))
+                    .disabled(!lock.biometricAvailability.isUsable)
+                    Toggle("Privacy screen in App Switcher", isOn: Binding(
+                        get: { lock.settings.hideInAppSwitcher },
+                        set: { lock.setHideInAppSwitcher($0) }
+                    ))
+            
                 }
-                .foregroundStyle(Color(uiColor: .systemRed))
-            } footer: {
-                Text("Forgot your passcode? Sign out to remove App Lock from this device, then sign back in. Drafts on this device are kept unless you discard them.")
+            }
+            SettingsGroup(title: "", subtitle: "Forgot your passcode? Sign out to remove App Lock from this device, then sign back in. Drafts on this device are kept unless you discard them.") {
+                SettingsToggleCard {
+                    Button("Forgot Passcode? Sign Out and Reset App Lock", role: .destructive) {
+                        confirmSignOutReset = true
+                    }
+                    .foregroundStyle(Color(uiColor: .systemRed))
+            
+                }
             }
         }
         .modulaSoftScrollEdge()
@@ -378,7 +386,7 @@ struct AppLockSettingsView: View {
         }
         .confirmationDialog("Sign out and reset App Lock?", isPresented: $confirmSignOutReset, titleVisibility: .visible) {
             Button("Sign Out and Reset", role: .destructive) {
-                Task { await app.performSignOut(resetAppLock: true) }
+                Task { await app.performSignOut() }
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -391,15 +399,19 @@ struct BiometricsSettingsView: View {
 
     var body: some View {
         let availability = app.appLock.biometricAvailability
-        Form {
-            LabeledContent("Status", value: availability.explanation)
-            Toggle("Unlock with \(availability.kind.title)", isOn: Binding(
-                get: { app.appLock.settings.biometricsEnabled },
-                set: { app.appLock.setBiometricsEnabled($0) }
-            ))
-            .disabled(!availability.isUsable)
-            Text("Biometric unlock falls back to your Modula passcode. Failed biometric attempts never open Home.")
-                .foregroundStyle(.secondary)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    LabeledContent("Status", value: availability.explanation)
+                    Toggle("Unlock with \(availability.kind.title)", isOn: Binding(
+                                    get: { app.appLock.settings.biometricsEnabled },
+                                    set: { app.appLock.setBiometricsEnabled($0) }
+                                ))
+                                .disabled(!availability.isUsable)
+                                Text("Biometric unlock falls back to your Modula passcode. Failed biometric attempts never open Home.")
+                                    .foregroundStyle(.secondary)
+                }
+            }
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Face ID & Biometrics")

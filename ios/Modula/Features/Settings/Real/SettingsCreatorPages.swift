@@ -264,32 +264,36 @@ struct InvoicesListView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
-            if let invoices {
-                if invoices.items.isEmpty {
-                    ModulaEmptyState(title: "No invoices", message: "You haven’t been charged for anything on Modula. Invoices appear here if you ever are.", symbol: "doc.text")
-                        .listRowBackground(Color.clear)
-                } else {
-                    ForEach(invoices.items) { invoice in
-                        HStack {
-                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                Text(invoice.description).font(.subheadline.weight(.medium))
-                                Text("\(invoice.number) · \(SettingsISODate.parse(invoice.issuedAt)?.formatted(date: .abbreviated, time: .omitted) ?? "")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: ModulaSpacing.hairline) {
-                                Text(SettingsMoney.format(minor: invoice.totalMinor, currency: invoice.currency)).font(.subheadline.monospacedDigit())
-                                Text(invoice.state.capitalized).font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    if let invoices {
+                                    if invoices.items.isEmpty {
+                                        ModulaEmptyState(title: "No invoices", message: "You haven’t been charged for anything on Modula. Invoices appear here if you ever are.", symbol: "doc.text")
+                                            
+                                    } else {
+                                        ForEach(invoices.items) { invoice in
+                                            HStack {
+                                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                                    Text(invoice.description).font(.subheadline.weight(.medium))
+                                                    Text("\(invoice.number) · \(SettingsISODate.parse(invoice.issuedAt)?.formatted(date: .abbreviated, time: .omitted) ?? "")")
+                                                        .font(.caption).foregroundStyle(.secondary)
+                                                }
+                                                Spacer()
+                                                VStack(alignment: .trailing, spacing: ModulaSpacing.hairline) {
+                                                    Text(SettingsMoney.format(minor: invoice.totalMinor, currency: invoice.currency)).font(.subheadline.monospacedDigit())
+                                                    Text(invoice.state.capitalized).font(.caption2).foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            .accessibilityElement(children: .combine)
+                                        }
+                                    }
+                                } else if let error {
+                                    Text(error).foregroundStyle(.secondary)
+                                } else {
+                                    ProgressView().frame(maxWidth: .infinity)
+                                }
                 }
-            } else if let error {
-                Text(error).foregroundStyle(.secondary)
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
             }
         }
         .modulaSoftScrollEdge()

@@ -2,6 +2,7 @@ import Foundation
 
 protocol InMailRepository: Sendable {
     func cached() async -> InMailPage?
+    func clearMemory() async
     func threads(cursor: String?) async throws -> InMailPage
     func threads(cursor: String?, filter: InMailListFilter?) async throws -> InMailPage
     func thread(_ id: InMailThreadID) async throws -> (InMailThread, [InMailMessage])
@@ -23,6 +24,9 @@ extension InMailRepository {
     func threads(cursor: String?) async throws -> InMailPage {
         try await threads(cursor: cursor, filter: nil)
     }
+
+    /// Repositories with no in-memory page cache have nothing to clear.
+    func clearMemory() async {}
 }
 
 extension APIError {
@@ -54,6 +58,13 @@ actor GreenfieldInMailRepository: InMailRepository {
     }
 
     func cached() async -> InMailPage? { memory }
+
+    /// Account change: the cached first page belongs to the previous account
+    /// (twin of the reels repository slot); a failed first refresh for the
+    /// new account must not serve it.
+    func clearMemory() async {
+        memory = nil
+    }
 
     func threads(cursor: String?, filter: InMailListFilter?) async throws -> InMailPage {
         guard capabilities.list else { throw APIError.unavailable("Couldn't load messages.") }
