@@ -21,8 +21,8 @@ enum CameraEffectsLoadState: Equatable {
 @MainActor @Observable
 final class CameraEffectStore {
     private let repository: any EffectsRepository
-    private let favouritesKey = "modula.cameraEffects.favourites.v1"
-    private let recentKey = "modula.cameraEffects.recent.v1"
+    private static let favouritesKey = "modula.cameraEffects.favourites.v1"
+    private static let recentKey = "modula.cameraEffects.recent.v1"
     private static let maxRecent = 8
 
     private(set) var effects: [CameraEffect] = CameraEffect.builtInPack()
@@ -42,8 +42,8 @@ final class CameraEffectStore {
 
     init(repository: any EffectsRepository) {
         self.repository = repository
-        self.favourites = Set(UserDefaults.standard.stringArray(forKey: favouritesKey) ?? [])
-        self.recentIDs = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
+        self.favourites = Set(UserDefaults.standard.stringArray(forKey: Self.favouritesKey) ?? [])
+        self.recentIDs = UserDefaults.standard.stringArray(forKey: Self.recentKey) ?? []
     }
 
     convenience init(client: GreenfieldClient) {
@@ -198,10 +198,29 @@ final class CameraEffectStore {
     // MARK: - Persistence (local only; favourites are per device)
 
     private func persistFavourites() {
-        UserDefaults.standard.set(Array(favourites), forKey: favouritesKey)
+        UserDefaults.standard.set(Array(favourites), forKey: Self.favouritesKey)
     }
 
     private func persistRecent() {
-        UserDefaults.standard.set(recentIDs, forKey: recentKey)
+        UserDefaults.standard.set(recentIDs, forKey: Self.recentKey)
+    }
+
+    /// Account change: favourites and recents are the previous account's
+    /// saved selections, not device-level content. Store instances are
+    /// view-owned (StoryCamera's `@State`), so AppEnvironment cannot reach
+    /// a live instance — this static entry point removes the persisted
+    /// copies, which is what a future instance would load.
+    static func removeSavedSelectionsForAccountChange(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: favouritesKey)
+        defaults.removeObject(forKey: recentKey)
+    }
+
+    /// In-memory companion to `removeSavedSelectionsForAccountChange()` for
+    /// any live instance: drops the loaded selections so a later toggle
+    /// cannot re-save the previous account's set.
+    func resetForAccountChange() {
+        favourites = []
+        recentIDs = []
+        Self.removeSavedSelectionsForAccountChange()
     }
 }

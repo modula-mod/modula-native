@@ -350,7 +350,7 @@ struct AppLockSettingsView: View {
             
                 }
             }
-            SettingsGroup(title: "", subtitle: "Forgot your passcode? Sign out to remove App Lock from this device, then sign back in. Drafts on this device are kept unless you discard them.") {
+            SettingsGroup(title: "", subtitle: "Forgot your passcode? Sign out to remove App Lock from this device, then sign back in. Drafts and collections on this device are deleted when you sign out; synced ones download again when you sign back in.") {
                 SettingsToggleCard {
                     Button("Forgot Passcode? Sign Out and Reset App Lock", role: .destructive) {
                         confirmSignOutReset = true

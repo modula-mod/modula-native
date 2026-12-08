@@ -56,6 +56,15 @@ actor NodusDeveloperEvaluationStore {
 
     func snapshot() -> [NodusDeveloperEvaluation] { records }
 
+    /// Account change: evaluations copy the previous account's prompts and
+    /// responses. Clear the in-memory records and delete both the store
+    /// file and its JSONL export.
+    func purgeForAccountChange() {
+        records = []
+        try? FileManager.default.removeItem(at: fileURL)
+        try? FileManager.default.removeItem(at: exportURL)
+    }
+
     private static func writeExport(_ records: [NodusDeveloperEvaluation], to url: URL) throws {
         let encoder = JSONEncoder.modulaNodus
         encoder.outputFormatting = [.sortedKeys]

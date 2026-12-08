@@ -203,6 +203,9 @@ final class AppEnvironment {
                 if hadAccount {
                     self.resetAccountScopedStores()
                     self.clearAccountScopedCaches()
+                    self.purgeAccountScopedFiles()
+                    self.purgeAccountScopedDefaults()
+                    self.purgeNodusStoresForAccountChange()
                     // Route completeness (account-isolation findings 10, 20, 28):
                     // these used to run only from `performSignOut`, so session
                     // invalidation, module-bridge sign-out, the revalidation route
@@ -578,6 +581,25 @@ final class AppEnvironment {
         audioRooms.resetForAccountChange()
         familyCentre.resetForAccountChange()
         governedMissions.resetForAccountChange()
+        drafts.resetForAccountChange()
+        collections.resetForAccountChange()
+        molibooOwnership.resetForAccountChange()
+    }
+
+    /// UserDefaults + loose-disk purge (account-isolation PR 3): every
+    /// account-content key in `AccountScopedDefaultsPurge` (findings-persistence
+    /// §2a), the widget App-Group snapshot, and the BoardPhotos /
+    /// VoiceTranscripts / article-draft-image / ChatWallpapers directories.
+    /// Runs in the shared `hadAccount` branch, so every exit route gets it.
+    /// The owning in-memory stores are reset first: BoardStore's reset
+    /// schedules a save, so it is flushed (writing the default layout) before
+    /// the purge removes the keys, leaving nothing to rewrite them afterwards.
+    private func purgeAccountScopedDefaults() {
+        BoardStore.shared.reset()
+        BoardStore.shared.flush()
+        SpatialRecents.clear()
+        commandRecents.clear()
+        AccountScopedDefaultsPurge.purge()
     }
 
     /// Every account exit route (Settings sign-out, server-forced session end via
@@ -592,6 +614,62 @@ final class AppEnvironment {
         URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
         ModulaImageDiskCache.clear()
         ModulaRemoteImageCache.shared.purge(keepSmall: false)
+    }
+
+    /// File-level companion to `resetAccountScopedStores()`: the stores
+    /// above only held memory, but DraftStore, CollectionStore,
+    /// DraftMediaStore and MolibooOwnershipStore also persist per-account
+    /// files that no route ever deleted — and ModuleArtifactStore's
+    /// per-account bundle directories likewise (`purgeAccount` had zero
+    /// callers). One identity per device: on any account change, EVERY
+    /// account's files in these domains go, not just the departing one's.
+    /// Server-synced drafts/collections re-download on the next sign-in;
+    /// local-only In-Mail/Story drafts are destroyed (the approved
+    /// trade-off — `SignOutRetentionPolicy.retainLocalDrafts` is now
+    /// false). The in-memory resets run first so no store can resurrect
+    /// its files on a later persist. Also removes two UserDefaults
+    /// leftovers whose owners AppEnvironment cannot reach as instances:
+    /// the per-account Moliboo genesis completion-flag family (via its
+    /// owning store) and the camera-effects favourites/recents (the store
+    /// is view-owned; its static purge removes the persisted copies).
+    /// On landing with PR #511, these two removals fold into that PR's
+    /// central `AccountScopedDefaultsPurge` lists.
+    private func purgeAccountScopedFiles() {
+        for domain: PrivateFileStore.Domain in [.drafts, .draftMedia, .collections, .molibooOwnership] {
+            try? PrivateFileStore(domain: domain).removeAllFiles()
+        }
+        try? moduleActivation.store.purgeAllAccounts()
+        // AttachmentDownloadManager is an actor; its removeAllDownloads()
+        // (previously reachable only from the manual Settings screen) runs
+        // fire-and-forget, the same pattern as the sibling purges.
+        let downloads = attachmentDownloads
+        Task(priority: .utility) { _ = try? await downloads.removeAllDownloads() }
+        MolibooGenesisCompletionStore().removeAllCompletions()
+        CameraEffectStore.removeSavedSelectionsForAccountChange()
+    }
+
+    /// The Nodus stores persist to global files with no account component, so
+    /// an account change purges them outright rather than re-keying them:
+    /// conversations + library + chat attachments, personal memory, user
+    /// knowledge collections, verification state + its approved-learning
+    /// export, and developer evaluations + their export, plus the chat
+    /// reactions defaults key. Model weights (nodusArtifactInstaller) and
+    /// the Brave search credential are device-level, not account data, and
+    /// are deliberately left alone.
+    private func purgeNodusStoresForAccountChange() {
+        UserDefaults.standard.removeObject(forKey: "nodus.chat.reactions.v1")
+        let conversationStore = nodusConversationStore
+        let memoryStore = nodusMemoryStore
+        let knowledgeStore = nodusKnowledgeStore
+        let verificationStore = nodusVerificationStore
+        let evaluationStore = nodusEvaluationStore
+        Task {
+            await conversationStore.purgeForAccountChange()
+            await memoryStore.purgeForAccountChange()
+            await knowledgeStore.purgeForAccountChange()
+            await verificationStore.purgeForAccountChange()
+            await evaluationStore.purgeForAccountChange()
+        }
     }
 
     func performSignOut() async {

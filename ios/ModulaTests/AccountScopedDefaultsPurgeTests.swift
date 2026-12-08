@@ -1,0 +1,138 @@
+import XCTest
+@testable import Modula
+
+/// Pinning test for the account-isolation defaults purge (PR 3).
+///
+/// Seeds a throwaway UserDefaults suite with EVERY key in
+/// `AccountScopedDefaultsPurge.accountKeys`, one sample key per prefix in
+/// `accountKeyPrefixes`, every widget-suite key, and a representative set of
+/// §2b DEVICE keys. After `purge`, all account keys must be gone and all
+/// device keys must survive. Because the test iterates the purge's own
+/// inspectable constants, any account key added to the list is automatically
+/// seeded and asserted here — the list and the test cannot drift apart.
+final class AccountScopedDefaultsPurgeTests: XCTestCase {
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+    private var widgetSuiteName: String!
+    private var widgetDefaults: UserDefaults!
+    private var tempRoot: URL!
+
+    /// §2b DEVICE keys (findings-persistence.md): preferences and device
+    /// state that must NOT be purged. Includes the deliberate near-misses:
+    /// the video playback *preferences* (only positions are account data),
+    /// the keep-browsing-data toggle itself, and the Board migration flag.
+    private let deviceKeys: [String] = [
+        "settings.language",
+        "settings.time.use24h",
+        "settings.links.keepBrowsingData",
+        "settings.creator.defaultAudience",
+        "modula.native.onboarding.seen.v1",
+        "modula.native.applock.failures.v1",
+        "modula.native.applock.cooldown.v1",
+        "modula.native.appearance.v2",
+        "modula.perf.firstFrame",
+        "modula.tabBarCustomization.v1",
+        "modula.video.lastMuted",
+        "modula.video.rate",
+        "modula.video.captions",
+        "browser.reader.font",
+        "board.migratedWidgets.v1",
+        "composer.mascot.show.nodus",
+        "push.prePrompt.launches",
+    ]
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "AccountScopedDefaultsPurgeTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+        widgetSuiteName = "AccountScopedDefaultsPurgeTests.Widget.\(UUID().uuidString)"
+        widgetDefaults = UserDefaults(suiteName: widgetSuiteName)
+        tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AccountScopedDefaultsPurgeTests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        widgetDefaults.removePersistentDomain(forName: widgetSuiteName)
+        try? FileManager.default.removeItem(at: tempRoot)
+        defaults = nil
+        widgetDefaults = nil
+        super.tearDown()
+    }
+
+    func testPurgeRemovesEveryAccountKeyAndKeepsDeviceKeys() throws {
+        // Seed every exact account key from the real purge list.
+        for key in AccountScopedDefaultsPurge.accountKeys {
+            defaults.set("account-a", forKey: key)
+        }
+        // Seed one sample per prefix family (two samples for the
+        // per-identity families, as two accounts would have left behind).
+        var prefixSamples: [String] = []
+        for prefix in AccountScopedDefaultsPurge.accountKeyPrefixes {
+            prefixSamples.append(prefix + "sample-one")
+            prefixSamples.append(prefix + "sample-two")
+        }
+        for key in prefixSamples {
+            defaults.set("account-a", forKey: key)
+        }
+        // Seed every widget-suite key.
+        for key in AccountScopedDefaultsPurge.widgetKeys {
+            widgetDefaults.set("account-a", forKey: key)
+        }
+        // Seed the device keys that must survive.
+        for key in deviceKeys {
+            defaults.set("device", forKey: key)
+        }
+        // Seed loose-disk directories with files.
+        let diskDirectories = (0..<3).map { index in
+            tempRoot.appendingPathComponent("dir\(index)", isDirectory: true)
+        }
+        for directory in diskDirectories {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("account-a".utf8).write(to: directory.appendingPathComponent("file.txt"))
+        }
+
+        AccountScopedDefaultsPurge.purge(
+            defaults: defaults,
+            widgetDefaults: widgetDefaults,
+            diskDirectories: diskDirectories
+        )
+
+        // Every account key is gone — iterated from the purge list itself.
+        for key in AccountScopedDefaultsPurge.accountKeys {
+            XCTAssertNil(defaults.object(forKey: key), "account key survived purge: \(key)")
+        }
+        for key in prefixSamples {
+            XCTAssertNil(defaults.object(forKey: key), "prefix-family key survived purge: \(key)")
+        }
+        for key in AccountScopedDefaultsPurge.widgetKeys {
+            XCTAssertNil(widgetDefaults.object(forKey: key), "widget key survived purge: \(key)")
+        }
+        // Every device key survives untouched.
+        for key in deviceKeys {
+            XCTAssertEqual(defaults.string(forKey: key), "device", "device key was purged: \(key)")
+        }
+        // Disk directory contents are deleted.
+        for directory in diskDirectories {
+            let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            XCTAssertTrue(remaining.isEmpty, "disk directory not emptied: \(directory.lastPathComponent)")
+        }
+    }
+
+    /// The purge lists must stay non-empty and free of §2b settings
+    /// preferences (other than the explicitly excepted Quiet Hours mirror).
+    func testPurgeListsDoNotSwallowDevicePreferences() {
+        XCTAssertFalse(AccountScopedDefaultsPurge.accountKeys.isEmpty)
+        XCTAssertFalse(AccountScopedDefaultsPurge.accountKeyPrefixes.isEmpty)
+        let quietHoursMirror: Set<String> = [
+            "settings.quietHours.enabled", "settings.quietHours.start", "settings.quietHours.end",
+        ]
+        for key in AccountScopedDefaultsPurge.accountKeys where key.hasPrefix("settings.") {
+            XCTAssertTrue(
+                quietHoursMirror.contains(key) || key == "settings.search.recent" || key == "settings.recentRoutes",
+                "settings.* preference leaked into the purge list: \(key)"
+            )
+        }
+    }
+}
