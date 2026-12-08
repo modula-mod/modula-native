@@ -378,7 +378,7 @@ struct AppLockSettingsView: View {
         }
         .confirmationDialog("Sign out and reset App Lock?", isPresented: $confirmSignOutReset, titleVisibility: .visible) {
             Button("Sign Out and Reset", role: .destructive) {
-                Task { await app.performSignOut(resetAppLock: true) }
+                Task { await app.performSignOut() }
             }
             Button("Cancel", role: .cancel) {}
         }

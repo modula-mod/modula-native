@@ -381,7 +381,7 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.sign-out")
                             .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                                 Button("Sign Out", role: .destructive) {
-                                    Task { await app.performSignOut(resetAppLock: true) }
+                                    Task { await app.performSignOut() }
                                 }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
