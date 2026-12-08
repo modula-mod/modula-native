@@ -108,13 +108,29 @@ struct LiveCapabilities: Equatable, Sendable {
     var liveKitURL: String?
     var maxDurationSeconds: Int
     var maxCoHosts: Int
+    /// Server-stated follower threshold to broadcast, from the capability
+    /// probe (0 = the server states no threshold). Never a local constant.
+    var minFollowers: Int
+    /// Server-stated minimum age to broadcast, from the capability probe
+    /// (0 = not reported). Never a local constant.
+    var minAge: Int
 
-    static let disabled = LiveCapabilities(enabled: false, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0)
-    static let `default` = LiveCapabilities(enabled: true, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0)
+    static let disabled = LiveCapabilities(enabled: false, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0, minFollowers: 0, minAge: 0)
+    static let `default` = LiveCapabilities(enabled: true, liveKitURL: nil, maxDurationSeconds: 4 * 3600, maxCoHosts: 0, minFollowers: 0, minAge: 0)
 
     var maxDurationText: String {
         let hours = maxDurationSeconds / 3600
         return hours >= 1 ? "up to \(hours)h" : "up to \(maxDurationSeconds / 60) minutes"
+    }
+
+    /// The broadcast requirements exactly as the server stated them in the
+    /// capability probe, for surfacing in the broadcaster setup. Nil when
+    /// the server states no follower or age requirement.
+    var requirementsText: String? {
+        var parts: [String] = []
+        if minFollowers > 0 { parts.append("You need \(minFollowers.formatted()) followers to go live.") }
+        if minAge > 0 { parts.append("You must be \(minAge) or over to go live.") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
 
@@ -315,7 +331,12 @@ enum LivePayloadDecoder {
         let maxDuration = live?["maxDurationMinutes"]?.int.map { $0 * 60 }
             ?? live?["maxDurationSeconds"]?.int ?? live?["maxDuration"]?.int ?? 4 * 3600
         let maxCoHosts = live?["maxCoHosts"]?.int ?? 0
-        return LiveCapabilities(enabled: enabled, liveKitURL: url, maxDurationSeconds: maxDuration, maxCoHosts: maxCoHosts)
+        // Eligibility rules ride with the probe (LiveCapabilitiesDto
+        // minFollowers / minAge); the app surfaces these numbers instead
+        // of keeping its own.
+        let minFollowers = live?["minFollowers"]?.int ?? value?["minFollowers"]?.int ?? 0
+        let minAge = live?["minAge"]?.int ?? value?["minAge"]?.int ?? 0
+        return LiveCapabilities(enabled: enabled, liveKitURL: url, maxDurationSeconds: maxDuration, maxCoHosts: maxCoHosts, minFollowers: minFollowers, minAge: minAge)
     }
 
     static func token(from value: JSONValue?, fallbackURL: String?) -> LiveToken? {
