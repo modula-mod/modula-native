@@ -27,6 +27,10 @@ final class FeedsStore {
     private(set) var myFeedsState: FeedsLoadState = .idle
     private(set) var myFeedsError: String?
     private(set) var details: [String: FeedDetailState] = [:]
+    /// Bumped by every feed refresh. A page that was requested under an
+    /// older generation is dropped on write-back — the refresh that started
+    /// meanwhile owns the timeline now (same pattern as HomeStore).
+    private var generations: [String: Int] = [:]
     private(set) var actionError: String?
     /// Feed ids the user has explicitly unpinned. The server seeds no pins,
     /// so the launch segments (three Home modes + Video) are client
@@ -92,16 +96,22 @@ final class FeedsStore {
     }
 
     func refreshFeed(_ feedID: String) async {
+        generations[feedID, default: 0] += 1
+        let generation = generations[feedID, default: 0]
         var state = detailState(for: feedID)
         state.loadState = state.items.isEmpty ? .loading : .refreshing
         state.lastError = nil
         details[feedID] = state
         do {
             let page = try await repository.items(feedID: feedID, cursor: nil)
+            guard generation == generations[feedID, default: 0] else { return }
+            state = detailState(for: feedID)
             state.items = page.items
             state.nextCursor = page.nextCursor
             state.loadState = .loaded
         } catch {
+            guard generation == generations[feedID, default: 0] else { return }
+            state = detailState(for: feedID)
             state.loadState = .failed((error as? APIError)?.userFacingMessage ?? "Could not load this feed.")
             state.lastError = (error as? APIError)?.userFacingMessage ?? "Could not load this feed."
         }
@@ -113,13 +123,19 @@ final class FeedsStore {
         guard let cursor = state.nextCursor, state.loadState == .loaded else { return }
         state.loadState = .loadingMore
         details[feedID] = state
+        let generation = generations[feedID, default: 0]
         do {
             let page = try await repository.items(feedID: feedID, cursor: cursor)
+            // A refresh started meanwhile owns the timeline now; drop this stale page.
+            guard generation == generations[feedID, default: 0] else { return }
+            state = detailState(for: feedID)
             let existing = Set(state.items.map(\.stableID))
             state.items.append(contentsOf: page.items.filter { !existing.contains($0.stableID) })
             state.nextCursor = page.nextCursor
             state.loadState = .loaded
         } catch {
+            guard generation == generations[feedID, default: 0] else { return }
+            state = detailState(for: feedID)
             state.loadState = .loaded
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more."
         }
@@ -399,6 +415,9 @@ final class FeedsStore {
     // Sign-out / account switch: drop the list and every timeline so the
     // next account is never served the previous account pins or likes.
     func resetForAccountChange() {
+        // Invalidate in-flight pages so a stale write-back cannot resurrect
+        // the previous account's timelines after the reset.
+        for feedID in Array(generations.keys) { generations[feedID, default: 0] += 1 }
         myFeeds = []
         myFeedsState = .idle
         myFeedsError = nil
