@@ -424,6 +424,21 @@ final class AppEnvironment {
         }
     }
 
+    /// Opens the post composer as a sheet. When a restorable post draft exists
+    /// (and no specific draft resume was already requested), the draft-restore
+    /// prompt is presented first: Continue resumes that draft in the composer,
+    /// Start New discards it and opens a fresh composer (see RootView's
+    /// `.draftRestore` case). Other compose routes, and an explicit resume via
+    /// `drafts.pendingResumeID`, go straight to the composer.
+    func presentComposer(_ route: ComposeRoute) {
+        if route == .post, drafts.pendingResumeID == nil,
+           let latest = drafts.latestPostDraft(), latest.hasContent {
+            navigation.presented = .draftRestore
+        } else {
+            navigation.presented = .composer(route)
+        }
+    }
+
     /// Locks Modula now (Settings → App Lock → Lock Now, Command Center). Closes any sheet first so
     /// nothing presented over the shell stays above the lock screen.
     func lockNow() {

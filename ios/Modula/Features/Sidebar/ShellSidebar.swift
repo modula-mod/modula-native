@@ -1066,7 +1066,7 @@ struct ShellSidebarView: View {
         Button {
             onClose()
             if app.auth.isSignedIn {
-                app.navigation.presented = .composer(.post)
+                app.presentComposer(.post)
             } else {
                 app.navigation.requestAuthentication(returningTo: .compose(.post))
             }
@@ -1104,7 +1104,7 @@ struct ShellSidebarView: View {
     private func quickCreate(_ route: ComposeRoute) {
         onClose()
         if app.auth.isSignedIn {
-            app.navigation.presented = .composer(route)
+            app.presentComposer(route)
         } else {
             app.navigation.requestAuthentication(returningTo: .compose(route))
         }
