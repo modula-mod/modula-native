@@ -126,6 +126,14 @@ actor NodusMemoryStore {
         try persist()
     }
 
+    /// Account change: personal memory belongs to the previous account.
+    /// Clear the in-memory state and delete the persisted file outright
+    /// (unlike the manual clear(), which keeps an empty file on disk).
+    func purgeForAccountChange() {
+        state = NodusMemorySnapshot()
+        try? files.remove(filename: filename)
+    }
+
     func retrieve(query: String, conversationID: UUID?, topK: Int = 5) -> [NodusMemoryMatch] {
         NodusMemoryRetriever().retrieve(query: query, snapshot: state, conversationID: conversationID, topK: topK)
     }
