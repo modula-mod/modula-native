@@ -42,6 +42,7 @@ struct ProfileView: View {
     @State private var contentTab: ProfileContentTab = .posts
     @State private var shelf: ProfileShelfTab = .posts
     @State private var showsFrames = false
+    @State private var showsRecap = false
     @Namespace private var shelfNamespace
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -234,6 +235,14 @@ struct ProfileView: View {
                 }
             }
             .modulaSheetStyle()
+        }
+        .fullScreenCover(isPresented: $showsRecap) {
+            RecapViewerView()
+        }
+        .task {
+            // P20: probe once per session so the entry can appear outside
+            // December when a recap already exists.
+            await app.recap.checkAvailabilityIfNeeded()
         }
         .overlay(alignment: .top) {
             if copiedBanner {
@@ -684,6 +693,15 @@ struct ProfileView: View {
                         .modulaPageEntrance(delay: 0.13)
                     creatorStudioRow
                         .modulaPageEntrance(delay: 0.14)
+                }
+
+                // P20 Year in Review: own profile only; the store decides
+                // visibility (December, or once a recap exists).
+                if isOwnProfile, !app.profile.visitorPreviewActive, app.recap.showsEntry {
+                    RecapEntryCard(year: app.recap.currentYear) {
+                        showsRecap = true
+                    }
+                    .modulaPageEntrance(delay: 0.135)
                 }
 
                 if !session.modules.items.isEmpty {
