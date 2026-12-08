@@ -1010,39 +1010,22 @@ struct StoryMusicChipView: View {
 
     var body: some View {
         Group {
-            Button { togglePlayback() } label: {
-                HStack(spacing: 10) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(LinearGradient(colors: [Color(hex: "#7656D6"), Color(hex: "#FF2D55")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        Image(systemName: "music.note").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                    }
-                    .frame(width: 38, height: 38)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(music.title).font(.system(size: 15, weight: .bold)).lineLimit(1)
-                        Text(music.artist).font(.system(size: 12, weight: .medium)).opacity(0.75).lineLimit(1)
-                    }
-                    if track.audioURL != nil {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.9))
-                    } else {
-                        HStack(alignment: .bottom, spacing: 2) {
-                            ForEach([10.0, 16, 8, 14], id: \.self) { h in
-                                Capsule().frame(width: 3, height: h)
-                            }
-                        }
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10).padding(.vertical, 8)
-                .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
+            if track.audioURL != nil {
+                Button { togglePlayback() } label: { chipContent }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("story.music.chip")
+                    .accessibilityLabel("\(isPlaying ? "Pause" : "Play") \(music.title) by \(music.artist)")
+            } else {
+                // The viewer rebuilds the track via `.catalog(title:artist:)`,
+                // whose audioURL is always nil, so there is nothing to play:
+                // render the chip as a non-interactive label with the same
+                // visuals — no Button, no disabled state, no play/pause
+                // affordance (same pattern as PR #478's ImmersivePostCard
+                // audio chip).
+                chipContent
+                    .accessibilityIdentifier("story.music.chip")
+                    .accessibilityLabel("\(music.title) by \(music.artist)")
             }
-            .buttonStyle(.plain)
-            .disabled(track.audioURL == nil)
-            .accessibilityIdentifier("story.music.chip")
-            .accessibilityLabel(track.audioURL == nil ? "\(music.title) by \(music.artist)" : "\(isPlaying ? "Pause" : "Play") \(music.title) by \(music.artist)")
         }
         .onAppear {
             // Auto-play when the client has audio; house catalogue tracks
@@ -1058,6 +1041,36 @@ struct StoryMusicChipView: View {
             player = nil
             isPlaying = false
         }
+    }
+
+    private var chipContent: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(hex: "#7656D6"), Color(hex: "#FF2D55")], startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: "music.note").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            }
+            .frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(music.title).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                Text(music.artist).font(.system(size: 12, weight: .medium)).opacity(0.75).lineLimit(1)
+            }
+            if track.audioURL != nil {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.9))
+            } else {
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach([10.0, 16, 8, 14], id: \.self) { h in
+                        Capsule().frame(width: 3, height: h)
+                    }
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.8))
     }
 
     private func togglePlayback() {
