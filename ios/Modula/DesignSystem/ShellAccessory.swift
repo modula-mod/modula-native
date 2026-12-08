@@ -686,7 +686,7 @@ struct ShellAccessoryHost: View {
                 ContextItem(id: "installed", title: app.navigation.spatialEnabled ? "Modules Dock" : "Installed",
                             symbol: app.navigation.spatialEnabled ? "square.grid.3x3.square" : "checkmark.circle") {
                     if app.navigation.spatialEnabled {
-                        app.navigation.spatial.openDock(.half)
+                        app.navigation.spatial.openDock()
                     } else {
                         app.navigation.open(.productHub(.collection(.installed)))
                     }
@@ -1161,14 +1161,17 @@ struct AccessoryModulesLift: ViewModifier {
                         if spatial {
                             let tracked = app.navigation.spatial.liveDockDrag < 0
                             let container = UIScreen.main.bounds.height
-                            let next = SpatialNavigationCoordinator.settledDock(
-                                from: .collapsed, translation: dy,
-                                predicted: value.predictedEndTranslation.height, container: container)
+                            // Binary settle, the same velocity-aware rule as the
+                            // profile sheet: the drag opens the full-body dock or
+                            // falls back closed — no intermediate height exists.
+                            let opens = tracked && SpatialNavigationCoordinator.settlesOpen(
+                                progress: SpatialNavigationCoordinator.dockDragProgress(translation: dy, container: container),
+                                predicted: SpatialNavigationCoordinator.dockDragProgress(translation: value.predictedEndTranslation.height, container: container))
                             withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
                                 app.navigation.spatial.liveDockDrag = 0
-                                if tracked, next != .collapsed { app.navigation.spatial.setDock(next) }
+                                if opens { app.navigation.spatial.setDock(.open) }
                             }
-                            if tracked, next != .collapsed { HapticEngine.shared.play(.contextOpen) }
+                            if opens { HapticEngine.shared.play(.contextOpen) }
                             return
                         }
                         guard dy < -PostGestureThresholds.commentSheetThreshold else { return }
@@ -1185,7 +1188,7 @@ struct AccessoryModulesLift: ViewModifier {
         HapticEngine.shared.play(.contextOpen)
         if spatial {
             withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring) {
-                app.navigation.spatial.openDock(.half)
+                app.navigation.spatial.openDock()
             }
         } else {
             PresentationCoordinator.present(.installedModules, in: app.navigation)
@@ -1197,11 +1200,10 @@ struct AccessoryModulesLift: ViewModifier {
 /// Generic host: only catalogue metadata (name, publisher, kind, icon) — never a module's own UI.
 struct InstalledModulesPanel: View {
     /// Set when hosted by the spatial Modules Dock instead of a system sheet.
+    /// The dock is a full-body panel, so a dock-hosted panel always shows the
+    /// full launcher — there is no reduced peek mode.
     var dockState: SpatialDockState? = nil
     var onClose: (() -> Void)? = nil
-    /// Reports the half-mode content height (header + grid + banner + padding)
-    /// to the dock host, which sizes the half detent to it. Only called in half mode.
-    var onHalfContentHeight: ((CGFloat) -> Void)? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1216,14 +1218,13 @@ struct InstalledModulesPanel: View {
     private var folders: [ModulesDockFolder] { ModulesDockPrefs.decodeFolders(foldersRaw) }
     /// Drag-to-arrange only where the order on screen is the custom order.
     private var canArrange: Bool {
-        !isHalfDock && sort == .standard && query.isEmpty && {
+        sort == .standard && query.isEmpty && {
             if case .folder = filter { return true }
             return filter == .all
         }()
     }
     @FocusState private var searchFocused: Bool
 
-    private var isHalfDock: Bool { dockState == .half }
     private var pinned: [String] { ModulesDockPrefs.decode(pinnedRaw) }
     private var sort: ModulesDockSort { ModulesDockSort(rawValue: sortRaw) ?? .standard }
 
@@ -1256,7 +1257,7 @@ struct InstalledModulesPanel: View {
     private var shown: [CatalogueProduct] {
         var list = installed
         // Speed audit #18: recents were re-read from UserDefaults three times
-        // per pass (filter, sort, half-dock) — load once here.
+        // per pass (filter, sort, quick list) — load once here.
         let recentsOrder = ProductHubRecents.load()
         switch filter {
         case .all:
@@ -1292,12 +1293,6 @@ struct InstalledModulesPanel: View {
             list = ModulesDockPrefs.pinnedFirst(list, pins: pins, id: \.moduleId)
         }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isHalfDock {
-            // Half detent: favourites (pinned) + recently used only; drag up for everything.
-            let recents = Set(recentsOrder)
-            let quick = list.filter { pins.contains($0.moduleId) || recents.contains($0.moduleId) }
-            return Array((quick.isEmpty ? list : quick).prefix(8))
-        }
         guard !needle.isEmpty else { return list }
         return list.filter {
             $0.name.localizedCaseInsensitiveContains(needle) || $0.publisherName.localizedCaseInsensitiveContains(needle)
@@ -1367,56 +1362,44 @@ struct InstalledModulesPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: ModulaSpacing.md) {
                     header
-                    if !isHalfDock {
-                        searchField
-                        if app.auth.isSignedIn, installed.count > 0 { chipRow }
-                    }
+                    searchField
+                    if app.auth.isSignedIn, installed.count > 0 { chipRow }
                     content
-                    if !isHalfDock {
-                        QuickAccessRecentChats(closePanel: closePanel)
-                        QuickAccessMoreGrid(closePanel: closePanel)
-                    }
-                    if !isHalfDock, app.auth.isSignedIn {
+                    QuickAccessRecentChats(closePanel: closePanel)
+                    QuickAccessMoreGrid(closePanel: closePanel)
+                    if app.auth.isSignedIn {
                         ConnectDockTile {
                             closePanel()
                             app.navigation.open(.module(ConnectPreview.moduleID, localPath: nil))
                         }
                     }
                     // Shared-sheet step 2: the explore banner is the labelled add
-                    // path at EVERY detent — it was hidden at half, leaving the
-                    // unexplained white "+" as the only discovery path.
-                    if isHalfDock || exploreProducts.isEmpty {
+                    // path — without it the unexplained white "+" would be the
+                    // only discovery path. In the full launcher it appears when
+                    // the Explore zone is empty (no discoverable art to show).
+                    if exploreProducts.isEmpty {
                         exploreBanner
                     }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, ModulaSpacing.xxs)
                 .padding(.bottom, ModulaSpacing.lg)
-                // Half-mode content height, measured live: the dock host sizes
-                // the half detent to it, so a few modules leave no void. A
-                // ScrollView's content measures its own height here, not the
-                // frame the dock gives it.
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                    if isHalfDock { onHalfContentHeight?(height) }
-                }
             }
             .scrollDismissesKeyboard(.immediately)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModulaCloseButton(style: .toolbar) { closePanel() }
                 }
-                if !isHalfDock {
-                    ToolbarItem(placement: .primaryAction) {
-                        Menu {
-                            Picker("Sort", selection: $sortRaw) {
-                                ForEach(ModulesDockSort.allCases, id: \.rawValue) { option in
-                                    Text(option.title).tag(option.rawValue)
-                                }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Sort", selection: $sortRaw) {
+                            ForEach(ModulesDockSort.allCases, id: \.rawValue) { option in
+                                Text(option.title).tag(option.rawValue)
                             }
-                        } label: { Image(systemName: "arrow.up.arrow.down") }
-                        .accessibilityLabel("Sort modules")
-                        .accessibilityIdentifier("accessory.modules.sort")
-                    }
+                        }
+                    } label: { Image(systemName: "arrow.up.arrow.down") }
+                    .accessibilityLabel("Sort modules")
+                    .accessibilityIdentifier("accessory.modules.sort")
                 }
             }
             .toolbar(dockState == nil ? .visible : .hidden, for: .navigationBar)
@@ -1428,10 +1411,10 @@ struct InstalledModulesPanel: View {
                 if !chips.contains(filter) { filter = .all }
             }
         }
-        // No detents / sheet chrome here: the host owns them — the dock layer
-        // sizes the dock, the central path's ModulaSheet sizes the sheet.
-        // The toolbar below stays: it is the central path's close + sort
-        // (the dock hides the nav bar, so it never shows there).
+        // No sheet chrome here: the host owns presentation — the dock layer
+        // presents the panel full-body, the central path's ModulaSheet sizes
+        // the sheet. The toolbar above stays: it is the central path's close +
+        // sort (the dock hides the nav bar, so it never shows there).
         .alert("New Folder", isPresented: Binding(get: { newFolderFor != nil }, set: { if !$0 { newFolderFor = nil } })) {
             TextField("Name", text: $newFolderName)
             Button("Create", action: createFolder)
@@ -1441,12 +1424,10 @@ struct InstalledModulesPanel: View {
     }
 
     /// Shared-sheet step 2: one close button, no bare "+" circle — the explore
-    /// banner below is the labelled add path at every detent. Sort is restored
-    /// in the expanded dock header (the toolbar sort is hidden while dock-hosted).
+    /// banner below is the labelled add path. Sort lives in the dock header
+    /// (the toolbar sort is hidden while dock-hosted).
     /// Quick Access (U1): the header gains the Teal New chat pill in the
-    /// trailing, next to the close button, and the Moliboo row underneath —
-    /// both at every detent, so the peek already answers "who am I chatting
-    /// with, and how do I start".
+    /// trailing, next to the close button, and the Moliboo row underneath.
     private var header: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             ModulaPageTitle(title: "Modules", subtitle: subtitle, spacing: ModulaSpacing.hairline) {
@@ -1455,7 +1436,7 @@ struct InstalledModulesPanel: View {
                     ModulaCloseButton(title: "Close Modules Dock", style: .inline, foreground: .secondary,
                                       identifier: "spatial.dock.close") { closePanel() }
                 }
-                if dockState == .expanded {
+                if dockState == .open {
                     sortMenu
                 }
             }
@@ -1463,7 +1444,7 @@ struct InstalledModulesPanel: View {
         }
     }
 
-    /// Sort, restored in the expanded dock: the toolbar sort is hidden whenever
+    /// Sort, restored in the dock header: the toolbar sort is hidden whenever
     /// the panel is dock-hosted, so without this the full launcher had no sort.
     /// Same picker as the toolbar one (central path); only one renders at a time.
     private var sortMenu: some View {
@@ -1594,11 +1575,10 @@ struct InstalledModulesPanel: View {
         }
     }
 
-    /// Three zones, in order, for the expanded sheet only: Recently used, Installed,
-    /// Explore. The half detent keeps its peek (pinned + recents, max 8); search text
-    /// or a non-All filter chip keeps the flat filtered list.
+    /// Three zones, in order, for the full launcher: Recently used, Installed,
+    /// Explore. Search text or a non-All filter chip keeps the flat filtered list.
     private var isZoned: Bool {
-        !isHalfDock && filter == .all && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        filter == .all && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Last 2-3 opened installed modules, newest first (on-device recents).
@@ -1914,7 +1894,7 @@ struct ModulesDockFolder: Codable, Hashable, Identifiable {
     var moduleIDs: [String]
 }
 
-/// Modules Dock sort order (expanded detent).
+/// Modules Dock sort order.
 enum ModulesDockSort: String, CaseIterable {
     case standard, name, recent
     var title: String {
