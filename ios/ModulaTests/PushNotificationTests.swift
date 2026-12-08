@@ -105,5 +105,6 @@ final class PushNotificationTests: XCTestCase {
         XCTAssertTrue(prefs.categories["likes"] == false)
         XCTAssertTrue(prefs.quietHours.timezone == "Europe/London")
         XCTAssertTrue(prefs.version == 3)
+        XCTAssertEqual(prefs.updatedAt, "2026-11-01T00:00:00Z")
     }
 }

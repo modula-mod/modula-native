@@ -104,7 +104,11 @@ struct ReactionSummary: Hashable, Sendable {
             if case .object(let object) = breakdownValue {
                 for (key, count) in object {
                     if let amount = count.int {
-                        breakdown[ReactionKind(parsing: key)] = amount
+                        // Several server kinds lossily map onto one client kind
+                        // (fire/insightful/curious all parse as .wow), so counts
+                        // must accumulate into the bucket, not overwrite it --
+                        // otherwise the per-kind counts no longer sum to total.
+                        breakdown[ReactionKind(parsing: key), default: 0] += amount
                     }
                 }
             }

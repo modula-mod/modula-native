@@ -338,7 +338,7 @@ enum FeatureFlagRegistry {
         .init(id: "reactions.v2", title: "Multi-reactions", detail: "Capability-gated until Greenfield reaction types are verified.", exposedToProduction: false, enabled: false),
         .init(id: "app.lock", title: "App Lock", detail: "Local passcode and biometrics.", exposedToProduction: true, enabled: true),
         .init(id: "command.center", title: "Command Center", detail: "Native command palette.", exposedToProduction: true, enabled: true),
-        .init(id: "community.shell", title: "Community shell", detail: "Debug-only preview. Always off in Release. Greenfield has no communities routes.", exposedToProduction: false, enabled: false),
+        .init(id: "community.shell", title: "Community shell", detail: "Debug-only preview. Always off in Release. Greenfield does serve /v1/communities routes; staying off in Release is a launch decision, not a missing backend.", exposedToProduction: false, enabled: false),
         .init(id: "community.api", title: "GreenField community APIs", detail: "Live /v1/communities client. Off by default, including Debug. Always off in Release.", exposedToProduction: false, enabled: false),
         .init(id: "channels.shell", title: "Channels shell", detail: "Debug-only preview. Always off in Release.", exposedToProduction: false, enabled: false),
         .init(id: "channels.api", title: "GreenField channels APIs", detail: "Live /v1/channels client. Off by default, including Debug. Always off in Release.", exposedToProduction: false, enabled: false),
