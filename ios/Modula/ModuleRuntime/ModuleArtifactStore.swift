@@ -176,6 +176,36 @@ final class ModuleArtifactStore: @unchecked Sendable {
         )
     }
 
+    /// Resolves one declared frontend resource from the verified installed
+    /// package (B-D1). The whole package is re-validated first (archive
+    /// digest + every installed member digest, via verifiedModuleFrontend),
+    /// then the resource bytes must match the SHA-256 the frontend manifest
+    /// itself declared for them. Any mismatch fails closed.
+    func verifiedResourceData(for release: ModuleCachedRelease, resource: ProductUIResource) throws -> Data {
+        guard let packageSha256 = release.modulePackageSha256 else {
+            throw WebGamePackageError.invalid("module package metadata")
+        }
+        _ = try verifiedModuleFrontend(for: release)
+        let components = resource.path.split(separator: "/")
+        guard !resource.path.hasPrefix("/"), !resource.path.contains("\\"),
+              !components.isEmpty, components.allSatisfy({ $0 != ".." && $0 != "." }) else {
+            throw WebGamePackageError.invalid("frontend resource path")
+        }
+        let url = release.directory
+            .appendingPathComponent("ModulePackage", isDirectory: true)
+            .appendingPathComponent(packageSha256, isDirectory: true)
+            .appendingPathComponent(resource.path)
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw WebGamePackageError.invalid("frontend resource type")
+        }
+        let data = try Data(contentsOf: url)
+        guard WebGamePackage.digest(data) == resource.sha256 else {
+            throw ModuleActivationError.digestMismatch("frontend resource")
+        }
+        return data
+    }
+
     func verifiedModuleFrontend(for release: ModuleCachedRelease) throws -> Data {
         guard let digest = release.modulePackageSha256 else {
             throw WebGamePackageError.invalid("module package metadata")

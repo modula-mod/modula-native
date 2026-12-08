@@ -122,6 +122,28 @@ final class ProductUIRuntime {
     /// Route the settings drafts were seeded for, so a fresh visit re-seeds new fields.
     private var seededSettingsRoute: String?
     var recordSource: ((String, String) -> [ProductUIRecord])?
+    /// Host-supplied resolver for package resource bytes (B-D1). Nil when the
+    /// session has no verified installed package (e.g. Studio previews), in
+    /// which case resource-backed images render nothing.
+    var resourceResolver: ((ProductUIResource) -> Data?)?
+    private var resourceDataCache: [String: Data] = [:]
+
+    /// The verified bytes for the resource an image/media node references,
+    /// or nil when the node names no resource, the document declares no such
+    /// resource, or the host cannot serve it from a verified package.
+    func resourceImageData(for node: JSONValue) -> Data? {
+        guard let id = node["resource"]?.string, let resource = document.resource(id: id) else { return nil }
+        if let cached = resourceDataCache[id] { return cached }
+        guard let data = resourceResolver?(resource) else { return nil }
+        resourceDataCache[id] = data
+        return data
+    }
+
+    /// The declared alt text for the resource a node references, if any.
+    func resourceAlt(for node: JSONValue) -> String? {
+        guard let id = node["resource"]?.string else { return nil }
+        return document.resource(id: id)?.alt
+    }
     var mutationHandler: ((ProductUIMutation) throws -> ProductUIRecord)?
 
     init(document: ProductUIDocument, session: ModuleSession, initialPath: String?) {
@@ -802,7 +824,7 @@ final class ProductUIRuntime {
         if filter == "done" || filter == "complete" {
             items = items.filter { ["done", "complete", "completed"].contains($0.value("status")) }
         } else if filter == "open" {
-            items = items.filter { $0.value("status") != "done" && $0.value("status") != "complete" }
+            items = items.filter { $0.value("status") != "done" && $0.value("status") != "complete" && $0.value("status") != "completed" }
         }
         switch sort {
         case "title": items.sort { $0.value("title") < $1.value("title") }
