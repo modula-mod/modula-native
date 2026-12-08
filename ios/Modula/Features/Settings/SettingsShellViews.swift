@@ -47,41 +47,42 @@ struct PersonalisationSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
             .accessibilityIdentifier("settings.personalisation")
         case .recommendations:
-            Form {
-                Section {
-                    Toggle("Suggested people", isOn: $suggestedPeople)
-                    Toggle("Suggested modules", isOn: $moduleSuggestions)
-                } footer: {
-                    Text("Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.") {
+                    SettingsToggleCard {
+                        Toggle("Suggested people", isOn: $suggestedPeople)
+                        Toggle("Suggested modules", isOn: $moduleSuggestions)
+                
+                    }
                 }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Recommendations")
             .navigationBarTitleDisplayMode(.inline)
         case .stories:
-            Form {
-                Section {
-                    Toggle("Auto-advance stories", isOn: $storyAutoAdvance)
-                } footer: {
-                    Text("Saved on this device.")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "", subtitle: "Saved on this device.") {
+                    SettingsToggleCard {
+                        Toggle("Auto-advance stories", isOn: $storyAutoAdvance)
+                
+                    }
                 }
             }
             .modulaSoftScrollEdge()
             .navigationTitle("Stories")
             .navigationBarTitleDisplayMode(.inline)
         case .captions:
-            Form {
-                Section {
-                    Picker("Size", selection: $captionSize) {
-                        Text("Compact").tag("compact")
-                        Text("Standard").tag("standard")
-                        Text("Comfortable").tag("comfortable")
+            SettingsScrollCanvas {
+                SettingsGroup(title: "Caption density", subtitle: "Changes post text size, line spacing and how much shows before “Show more”.") {
+                    SettingsToggleCard {
+                        Picker("Size", selection: $captionSize) {
+                            Text("Compact").tag("compact")
+                            Text("Standard").tag("standard")
+                            Text("Comfortable").tag("comfortable")
+                        }
+                        .pickerStyle(.inline)
+                
                     }
-                    .pickerStyle(.inline)
-                } header: {
-                    Text("Caption density")
-                } footer: {
-                    Text("Changes post text size, line spacing and how much shows before “Show more”.")
                 }
             }
             .modulaSoftScrollEdge()
@@ -819,35 +820,42 @@ struct MutedWordsEditor: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        List {
-            Section {
-                HStack {
-                    TextField("Add a word, phrase or #tag", text: $draft)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focused)
-                        .submitLabel(.done)
-                        .onSubmit(add)
-                    Button("Add", action: add)
-                        .disabled(draft.trimmingCharacters(in: .whitespaces).count < 2)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "", subtitle: "Posts containing these are hidden from Home. Saved on this device only.") {
+                SettingsToggleCard {
+                    HStack {
+                        TextField("Add a word, phrase or #tag", text: $draft)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focused)
+                            .submitLabel(.done)
+                            .onSubmit(add)
+                        Button("Add", action: add)
+                            .disabled(draft.trimmingCharacters(in: .whitespaces).count < 2)
+                    }
                 }
-            } footer: {
-                Text("Posts containing these are hidden from Home. Saved on this device only.")
             }
             if !app.home.mutedWords.isEmpty {
-                Section("\(app.home.mutedWords.count) muted") {
-                    ForEach(app.home.mutedWords, id: \.self) { word in
-                        Label(word, systemImage: "speaker.slash")
-                    }
-                    .onDelete { offsets in
-                        var words = app.home.mutedWords
-                        words.remove(atOffsets: offsets)
-                        app.home.setMutedWords(words)
+                SettingsGroup(title: "\(app.home.mutedWords.count) muted") {
+                    SettingsToggleCard {
+                        ForEach(app.home.mutedWords, id: \.self) { word in
+                            HStack {
+                                Label(word, systemImage: "speaker.slash")
+                                Spacer(minLength: 8)
+                                Button {
+                                    app.home.setMutedWords(app.home.mutedWords.filter { $0 != word })
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Remove \(word)")
+                            }
+                        }
                     }
                 }
             }
         }
-        .scrollContentBackground(.hidden)
     }
 
     private func add() {

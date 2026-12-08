@@ -107,28 +107,33 @@ struct NotificationCategoriesView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                ForEach(rows, id: \.key) { row in
-                    Toggle(isOn: Binding(
-                        get: { model.bool(row.key, default: row.fallback) },
-                        set: { value in
-                            HapticEngine.shared.play(.selection)
-                            Task { await model.set([row.key: .bool(value)], client: app.client) }
-                        }
-                    )) {
-                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                            Text(row.title)
-                            Text(row.detail).font(.caption).foregroundStyle(.secondary)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "", subtitle: "Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.") {
+                SettingsToggleCard {
+                    ForEach(rows, id: \.key) { row in
+                        Toggle(isOn: Binding(
+                            get: { model.bool(row.key, default: row.fallback) },
+                            set: { value in
+                                HapticEngine.shared.play(.selection)
+                                Task { await model.set([row.key: .bool(value)], client: app.client) }
+                            }
+                        )) {
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                Text(row.title)
+                                Text(row.detail).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
+            
                 }
-            } footer: {
-                Text("Saved to your account and applied on every device. A type that’s off is never created, so it won’t appear in Activity either.")
             }
-            .disabled(!model.loaded || !app.auth.isSignedIn)
-            if let error = model.error {
-                Text(error).font(.footnote).foregroundStyle(.red)
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    .disabled(!model.loaded || !app.auth.isSignedIn)
+                                if let error = model.error {
+                                    Text(error).font(.footnote).foregroundStyle(.red)
+                                }
+                }
             }
         }
         .tint(.primary)
@@ -266,39 +271,45 @@ struct MyReportsView: View {
     @State private var error: String?
 
     var body: some View {
-        List {
-            Section {
-                Label("Report a post or profile from its ••• menu. Choose what happened and add context; reports are private.", systemImage: "exclamationmark.bubble")
-                    .font(.subheadline)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    Label("Report a post or profile from its ••• menu. Choose what happened and add context; reports are private.", systemImage: "exclamationmark.bubble")
+                        .font(.subheadline)
+            
+                }
             }
-            Section("Your reports") {
-                if let reports {
-                    if reports.isEmpty {
-                        Text("You haven’t reported anything.").foregroundStyle(.secondary)
-                    }
-                    ForEach(reports) { report in
-                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                            HStack {
-                                Text("\(Self.targetLabel(report.targetType)) · \(report.category.replacingOccurrences(of: "_", with: " ").capitalized)")
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
-                                Text(Self.statusLabel(report.status))
-                                    .font(.caption.weight(.semibold))
-                                    .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, 3)
-                                    .modulaGlass(in: Capsule(), interactive: false)
-                            }
-                            if let details = report.details, !details.isEmpty {
-                                Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Text(SettingsISODate.parse(report.createdAt)?.formatted(date: .abbreviated, time: .shortened) ?? "")
-                                .font(.caption2).foregroundStyle(.tertiary)
+            SettingsGroup(title: "Your reports") {
+                SettingsToggleCard {
+                    if let reports {
+                        if reports.isEmpty {
+                            Text("You haven’t reported anything.").foregroundStyle(.secondary)
                         }
-                        .accessibilityElement(children: .combine)
+                        ForEach(reports) { report in
+                            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                                HStack {
+                                    Text("\(Self.targetLabel(report.targetType)) · \(report.category.replacingOccurrences(of: "_", with: " ").capitalized)")
+                                        .font(.subheadline.weight(.medium))
+                                    Spacer()
+                                    Text(Self.statusLabel(report.status))
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, ModulaSpacing.xs).padding(.vertical, 3)
+                                        .modulaGlass(in: Capsule(), interactive: false)
+                                }
+                                if let details = report.details, !details.isEmpty {
+                                    Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                Text(SettingsISODate.parse(report.createdAt)?.formatted(date: .abbreviated, time: .shortened) ?? "")
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    } else if let error {
+                        Text(error).foregroundStyle(.secondary)
+                    } else {
+                        ProgressView()
                     }
-                } else if let error {
-                    Text(error).foregroundStyle(.secondary)
-                } else {
-                    ProgressView()
+            
                 }
             }
         }
