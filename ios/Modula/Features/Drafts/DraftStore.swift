@@ -440,7 +440,9 @@ final class DraftStore {
         for id in posts.filter({ $0.syncState == .pending }).map(\.id) { _ = await syncPost(id: id) }
         do {
             let serverDrafts = try await repository.allDrafts()
-            let byID = Dictionary(uniqueKeysWithValues: serverDrafts.map { ($0.id, $0) })
+            // Duplicate-tolerant (first wins): uniqueKeysWithValues traps if
+            // the server ever repeats a draft id in one payload.
+            let byID = Dictionary(serverDrafts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let suppressed = Set(pendingDeletes.map(\.serverID))
             var merged: [PostDraft] = []
             var seen: Set<String> = []
@@ -650,7 +652,7 @@ final class DraftStore {
         return PostDraft(
             id: localID, accountID: accountID, creationKind: kind.rawValue, text: server.text,
             mediaReferences: media.map(\.id), media: media,
-            audience: server.audience, altTextByMediaID: Dictionary(uniqueKeysWithValues: media.map { ($0.id, $0.altText) }),
+            audience: server.audience, altTextByMediaID: Dictionary(media.map { ($0.id, $0.altText) }, uniquingKeysWith: { first, _ in first }),
             lastEdited: server.updatedAt, state: server.state,
             idempotencyKey: server.idempotencyKey ?? existing?.idempotencyKey ?? UUID().uuidString,
             originPath: existing?.originPath, feed: server.feed, replyPermission: server.replyPermission,

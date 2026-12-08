@@ -496,6 +496,10 @@ final class AppEnvironment {
         switch phase {
         case .background:
             drafts.flush()
+            // The Board view's own flush only runs while that view is in the
+            // hierarchy; flush here too so a pending coalesced Board save is
+            // never lost to a kill inside its 350 ms window.
+            BoardStore.shared.flush()
             appLock.recordBackground()
             refreshLaunchState()
             Task { [intelligence] in await intelligence.unloadNodus() }

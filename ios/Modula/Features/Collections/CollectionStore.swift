@@ -196,7 +196,9 @@ final class CollectionStore {
             }
             for (index, items) in fetched {
                 server[index].itemIDs = items.map(\.postID)
-                server[index].serverItemIDsByPostID = Dictionary(uniqueKeysWithValues: items.map { ($0.postID, $0.id) })
+                // Duplicate-tolerant (first wins): uniqueKeysWithValues traps
+                // if the same post ever appears twice in one collection.
+                server[index].serverItemIDsByPostID = Dictionary(items.map { ($0.postID, $0.id) }, uniquingKeysWith: { first, _ in first })
             }
             let pendingIDs = Set(pendingMutations.map(\.collectionID))
             let localPending = collections.filter { !$0.isDefault && pendingIDs.contains($0.id) }
@@ -312,7 +314,7 @@ final class CollectionStore {
             var server = try await repository.collection(id: id)
             let items = try await repository.allItems(collectionID: id)
             server.itemIDs = items.map(\.postID)
-            server.serverItemIDsByPostID = Dictionary(uniqueKeysWithValues: items.map { ($0.postID, $0.id) })
+            server.serverItemIDsByPostID = Dictionary(items.map { ($0.postID, $0.id) }, uniquingKeysWith: { first, _ in first })
             collections.removeAll { $0.id == id }
             collections.append(server)
             pendingMutations.removeAll { $0.collectionID == id }
