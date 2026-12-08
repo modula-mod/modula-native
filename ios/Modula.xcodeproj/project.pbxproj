@@ -676,6 +676,14 @@
 		4F07404BD0C7B7CE0C654FE8 /* SettingsChangedDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB2BE6D4F07404BD0C7B7CE /* SettingsChangedDefaults.swift */; };
 		8C30B31F8337CE11B32EFDF4 /* BoardRound16Widgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E87255B8C30B31F8337CE11 /* BoardRound16Widgets.swift */; };
 		N50100000000000000000004 /* MessagingRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000004 /* MessagingRepository.swift */; };
+		E2EE000000000000000011 /* E2EEKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000001 /* E2EEKeyStore.swift */; };
+		E2EE000000000000000012 /* E2EECrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000002 /* E2EECrypto.swift */; };
+		E2EE000000000000000013 /* E2EEService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000003 /* E2EEService.swift */; };
+		E2EE000000000000000014 /* E2EEViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000004 /* E2EEViews.swift */; };
+		E2EE000000000000000001 /* E2EEKeyStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEKeyStore.swift; path = Features/Messages/E2EEKeyStore.swift; sourceTree = "<group>"; };
+		E2EE000000000000000002 /* E2EECrypto.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EECrypto.swift; path = Features/Messages/E2EECrypto.swift; sourceTree = "<group>"; };
+		E2EE000000000000000003 /* E2EEService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEService.swift; path = Features/Messages/E2EEService.swift; sourceTree = "<group>"; };
+		E2EE000000000000000004 /* E2EEViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEViews.swift; path = Features/Messages/E2EEViews.swift; sourceTree = "<group>"; };
 		N50100000000000000000005 /* MessagingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000005 /* MessagingStore.swift */; };
 		N50100000000000000000006 /* MessageContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000006 /* MessageContextActions.swift */; };
 		N50100000000000000000007 /* MessagesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000007 /* MessagesViews.swift */; };
@@ -2052,6 +2060,10 @@
 				1E87255B8C30B31F8337CE11 /* BoardRound16Widgets.swift */,
 				N40100000000000000000004 /* MessagingRepository.swift */,
 				N40100000000000000000005 /* MessagingStore.swift */,
+				E2EE000000000000000001 /* E2EEKeyStore.swift */,
+				E2EE000000000000000002 /* E2EECrypto.swift */,
+				E2EE000000000000000003 /* E2EEService.swift */,
+				E2EE000000000000000004 /* E2EEViews.swift */,
 				N40100000000000000000006 /* MessageContextActions.swift */,
 				N40100000000000000000007 /* MessagesViews.swift */,
 				C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */,
@@ -3206,6 +3218,10 @@
 				8C30B31F8337CE11B32EFDF4 /* BoardRound16Widgets.swift in Sources */,
 				N50100000000000000000004 /* MessagingRepository.swift in Sources */,
 				N50100000000000000000005 /* MessagingStore.swift in Sources */,
+				E2EE000000000000000011 /* E2EEKeyStore.swift in Sources */,
+				E2EE000000000000000012 /* E2EECrypto.swift in Sources */,
+				E2EE000000000000000013 /* E2EEService.swift in Sources */,
+				E2EE000000000000000014 /* E2EEViews.swift in Sources */,
 				N50100000000000000000006 /* MessageContextActions.swift in Sources */,
 				N50100000000000000000007 /* MessagesViews.swift in Sources */,
 				89690A9149D0B10B7F464F3C /* ChatComposerStickers.swift in Sources */,

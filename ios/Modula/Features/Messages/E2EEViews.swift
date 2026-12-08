@@ -1,0 +1,183 @@
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+import UIKit
+
+/// P14 E2E DMs — encryption info and verification (design section 5.4).
+///
+/// Shows the safety number as 60 digits and a QR code, the verified state,
+/// the contact's devices, a session reset, and the honest limits: no
+/// server-side key backup exists, so a lost phone means a new identity
+/// key and unreadable old encrypted history (section 5.5). Copy is en-GB
+/// and never over-promises: it says what E2E does and does not protect.
+struct E2EEEncryptionInfoView: View {
+    let conversationID: ConversationID
+    let remoteActorID: String
+    let remoteName: String
+
+    @Environment(AppEnvironment.self) private var app
+    @State private var trustState: E2EETrustState = .unverified
+    @State private var safetyDigits = ""
+    @State private var devices: [E2EEService.RemoteDevice] = []
+    @State private var statusMessage: String?
+    @State private var confirmReset = false
+
+    private var service: E2EEService { E2EEService(client: app.client) }
+
+    var body: some View {
+        List {
+            Section {
+                Label("Messages in this chat are end-to-end encrypted.", systemImage: "lock.fill")
+                Text("Only you and \(remoteName) can read them. Modula can't. Screenshots and the other person's phone are still possible.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if trustState == .changed {
+                Section {
+                    Label("Security code changed", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("\(remoteName)'s security code changed. This can happen when they reinstall the app or get a new phone. Verify before sending anything sensitive.")
+                        .font(.footnote)
+                }
+            }
+
+            Section("Safety number") {
+                if let qr = Self.qrImage(from: safetyDigits) {
+                    HStack {
+                        Spacer()
+                        Image(uiImage: qr).interpolation(.none).resizable().scaledToFit().frame(width: 180, height: 180)
+                        Spacer()
+                    }
+                }
+                Text(safetyDigits)
+                    .font(.system(.body, design: .monospaced))
+                Text("Compare this number with \(remoteName) in person, or read it to each other over a call you trust. If it matches on both phones, nobody is reading your messages in the middle.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if trustState == .verified {
+                    Label("Verified", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
+                } else {
+                    Button("Mark as verified") {
+                        E2EETrustStore.markVerified(actorID: remoteActorID)
+                        trustState = .verified
+                    }
+                }
+            }
+
+            Section("Devices") {
+                if devices.isEmpty {
+                    Text("No devices found yet.").foregroundStyle(.secondary)
+                }
+                ForEach(devices) { device in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(device.deviceID).font(.footnote).lineLimit(1)
+                        Text("First seen \(device.firstSeenAt ?? "unknown")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section("Disappearing messages") {
+                Text("Use the timer in this chat to make messages disappear after they are read. They disappear from this chat — a screenshot or another phone pointed at the screen can still keep a copy.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Screenshots") {
+                Text("If \(remoteName) takes a screenshot or records the screen while this chat is open, you will see a note in the chat. This cannot spot a photo taken with another phone.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("If something feels wrong") {
+                Button("Reset this session", role: .destructive) { confirmReset = true }
+                Text("Resetting starts a fresh encryption session with \(remoteName). Use it if a device was lost or the safety number changed unexpectedly.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Losing your phone") {
+                Text("Your encryption keys live only on this phone and are never backed up to Modula's servers. If you lose this phone, old encrypted messages cannot be recovered and your contacts will see a new security code. That is deliberate: a backup we could restore would be a backup we could be forced to hand over.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let statusMessage {
+                Section { Text(statusMessage).font(.footnote).foregroundStyle(.secondary) }
+            }
+        }
+        .navigationTitle("Encryption")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await load() }
+        .confirmationDialog("Reset this session?", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("Reset session", role: .destructive) {
+                Task {
+                    try? await service.resetSession(conversationID: conversationID, remoteActorID: remoteActorID)
+                    statusMessage = "Session reset. The next message starts a fresh encrypted session."
+                    await load()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func load() async {
+        try? await service.enrol()
+        let state = try? await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
+        if let state { trustState = state }
+        if let record = E2EETrustStore.record(for: remoteActorID) {
+            let mine = E2EEKeyStore.loadOrGenerate()
+            safetyDigits = E2EESafetyNumber.digits(localIdentity: mine.agreementPublicKey, remoteIdentity: record.identityKey)
+        }
+        devices = await service.devices(for: remoteActorID)
+    }
+
+    static func qrImage(from string: String) -> UIImage? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(string.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)) else { return nil }
+        let context = CIContext()
+        guard let cg = context.createCGImage(output, from: output.extent) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+/// Screenshot and screen-recording detection for E2E conversations
+/// (section 9). Foreground only, E2E chats only: it sends a
+/// screenshot-alert envelope and shows nothing else — the alert renders
+/// in the chat as a system event from the relay. Detection is a social
+/// deterrent, not prevention, and the copy in the info screen says so.
+struct E2EEScreenshotDetectionModifier: ViewModifier {
+    let conversationID: ConversationID
+    let remoteActorID: String
+    @Environment(AppEnvironment.self) private var app
+
+    /// Alerts only fire for conversations with a live E2E session on this
+    /// device — plaintext chats get no alerts (section 9: alerting there
+    /// would be theatre).
+    private var hasSession: Bool {
+        E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) != nil
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.userDidTakeScreenshotNotification)) { _ in
+                if hasSession {
+                    Task { await E2EEService(client: app.client).sendScreenshotAlert(conversationID: conversationID, remoteActorID: remoteActorID) }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+                if UIScreen.main.isCaptured, hasSession {
+                    Task { await E2EEService(client: app.client).sendScreenshotAlert(conversationID: conversationID, remoteActorID: remoteActorID) }
+                }
+            }
+    }
+}
+
+extension View {
+    func e2eeScreenshotDetection(conversationID: ConversationID, remoteActorID: String) -> some View {
+        modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: remoteActorID))
+    }
+}
