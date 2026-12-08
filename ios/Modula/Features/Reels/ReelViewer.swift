@@ -90,11 +90,19 @@ struct ReelFeedView: View {
                     }
                 }
             case _ where app.reels.items.isEmpty:
-                ModulaEmptyState(
-                    title: "No Reels yet",
-                    message: "When short videos land in your feed, they’ll show up here. Pull to refresh anytime.",
-                    symbol: "play.rectangle.on.rectangle"
-                )
+                if feedTab == .following {
+                    ModulaEmptyState(
+                        title: "No Reels yet",
+                        message: "Reels from people you follow will show up here.",
+                        symbol: "play.rectangle.on.rectangle"
+                    )
+                } else {
+                    ModulaEmptyState(
+                        title: "No Reels yet",
+                        message: "When short videos land in your feed, they’ll show up here. Pull to refresh anytime.",
+                        symbol: "play.rectangle.on.rectangle"
+                    )
+                }
             default:
                 paging
             }
@@ -246,6 +254,11 @@ struct ReelFeedView: View {
         }
         .fullScreenCover(item: $expandedVideo) { attachment in
             AttachmentViewerRouter(attachment: attachment, onDismiss: { expandedVideo = nil })
+        }
+        // The segmented control used to write `feedTab` and nothing read
+        // it; the store now reloads the feed with the selected scope.
+        .onChange(of: feedTab) { _, newTab in
+            Task { await app.reels.refresh(scope: newTab) }
         }
         .onChange(of: app.reels.activeID) { _, id in prefetchNeighbours(of: id) }
         // Hardware keyboard: ↑/↓ previous/next reel; space and M go to the active page.

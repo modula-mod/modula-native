@@ -347,7 +347,7 @@ struct ProfileEditView: View {
             Text("Who can see your profile")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            ModulaSegmentedControl("Visibility", selection: visibilityBinding, options: [ProfileVisibility.public, .followers, .teams, .private]) { $0.displayTitle }
+            ModulaSegmentedControl("Visibility", selection: visibilityBinding, options: [ProfileVisibility.public, .followers, .private]) { $0.displayTitle }
             .accessibilityIdentifier("profile.edit.visibility")
         }
         .padding(.vertical, 10)

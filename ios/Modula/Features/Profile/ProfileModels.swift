@@ -32,12 +32,15 @@ enum ProfileIdentity: Hashable, Sendable, CustomStringConvertible {
 }
 
 enum ProfileVisibility: String, Hashable, Sendable {
-    case `public`, followers, teams, `private`
+    case `public`, followers, `private`
 
     init(parsing raw: String?) {
         switch (raw ?? "").lowercased() {
         case "followers": self = .followers
-        case "teams": self = .teams
+        // The server contract still carries a legacy "teams" scope, but no
+        // Teams feature exists (E-D1): a teams-scoped item is visible to no
+        // team, so the truthful client reading is private.
+        case "teams": self = .private
         case "private": self = .private
         default: self = .public
         }
@@ -47,7 +50,6 @@ enum ProfileVisibility: String, Hashable, Sendable {
         switch self {
         case .public: "Public"
         case .followers: "Followers"
-        case .teams: "Teams"
         case .private: "Private"
         }
     }

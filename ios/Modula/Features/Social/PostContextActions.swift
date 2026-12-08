@@ -64,7 +64,7 @@ enum PostContextActions {
         menu(isOwn: isOwn, saved: saved, capabilities: capabilities)
     }
 
-    /// X-style author section (@handle: Follow, Add to lists, Mute, Block).
+    /// X-style author section (@handle: Follow, Mute, Block).
     static func authorActions(capabilities: PostBackendCapabilities = .production) -> [ModulaContextAction] {
         var items: [ModulaContextAction] = [
             .init(id: "follow-author", title: "Follow", systemImage: "person.badge.plus")
@@ -888,13 +888,9 @@ enum PostMenuExecutor {
             let caps = app.postActions.capabilities
             if caps.reactionsList || caps.reactionsSummary {
                 app.navigation.push(.post(post.id, .reactions))
-            } else if caps.likesList {
-                app.navigation.push(.post(post.id, .likes))
             } else {
                 app.navigation.flash("Post interactions are coming soon", symbol: "chart.bar")
             }
-        case "notify":
-            app.navigation.flash("Post notifications are coming soon", symbol: "bell.badge")
         case "community-note":
             // P15: open the composer when the server supports it; otherwise the
             // honest placeholder until Greenfield ships notes (migration 152).
@@ -903,8 +899,6 @@ enum PostMenuExecutor {
             } else {
                 app.navigation.flash("Community Notes are coming soon", symbol: "megaphone")
             }
-        case "lists-author":
-            app.navigation.flash("Lists are coming soon", symbol: "list.bullet.rectangle")
         case "not-interested":
             hide(post, app: app)
             flashUndo("You’ll see fewer posts like this", post: post, app: app)

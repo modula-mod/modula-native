@@ -107,4 +107,69 @@ final class ChatOpenBugsTests: XCTestCase {
         XCTAssertGreaterThan(ChatComposerFocusDelay.milliseconds(overlayUp: true, reduceMotion: false), 140)
         XCTAssertGreaterThan(ChatComposerFocusDelay.milliseconds(overlayUp: true, reduceMotion: true), 0)
     }
+
+    // MARK: - Voice note retry
+
+    private func failedVoiceMessage(fileURL: URL?, clientMessageId: String? = "voice-retry-key-0001") -> Message {
+        let viewer = ConversationParticipant(id: "me", handle: "me", displayName: "You", avatarURL: nil)
+        return Message(
+            id: "local-voice-1", conversationID: "c1-voice-retry", sender: viewer, body: .text(""),
+            sentAt: Date(), delivery: .failed, isOwn: true, localDraft: nil, kind: .voice,
+            attachments: [MessageAttachment(id: "local-voice-1", kind: .audio, mimeType: "audio/mp4", byteSize: 0, durationMs: 4200, waveform: [0.0, 0.5, 1.0], width: nil, height: nil, url: fileURL)],
+            clientMessageId: clientMessageId)
+    }
+
+    /// The retry rebuilds the note from the failed bubble's stored attachment:
+    /// same local file, same duration, waveform back in 0...100 samples.
+    func testVoiceNoteForRetryRebuildsNoteFromStoredAttachment() {
+        let url = URL(fileURLWithPath: "/tmp/voice-retry-test.m4a")
+        let note = MessagingStore.voiceNote(forRetryOf: failedVoiceMessage(fileURL: url))
+        XCTAssertEqual(note?.fileURL, url)
+        XCTAssertEqual(note?.durationMs, 4200)
+        XCTAssertEqual(note?.waveform, [0, 50, 100])
+    }
+
+    /// No local recording on the bubble (or not a voice message): no retry note.
+    func testVoiceNoteForRetryIsNilWithoutLocalRecording() {
+        XCTAssertNil(MessagingStore.voiceNote(forRetryOf: failedVoiceMessage(fileURL: nil)))
+        let viewer = ConversationParticipant(id: "me", handle: "me", displayName: "You", avatarURL: nil)
+        let text = Message(id: "m-text", conversationID: "c1-voice-retry", sender: viewer, body: .text("hi"),
+                           sentAt: Date(), delivery: .failed, isOwn: true, localDraft: "hi")
+        XCTAssertNil(MessagingStore.voiceNote(forRetryOf: text))
+    }
+
+    /// The recording file is gone: retry must fail visibly and leave the
+    /// bubble failed — never silently drop it or send an empty note.
+    func testVoiceRetryWithMissingRecordingFailsVisiblyAndKeepsBubble() async {
+        #if DEBUG
+        let store = MessagingStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        let missing = URL(fileURLWithPath: "/tmp/voice-retry-definitely-missing-\(UUID().uuidString).m4a")
+        let message = failedVoiceMessage(fileURL: missing)
+        store.installDebugThread("c1-voice-retry", messages: [message])
+        let viewer = ConversationParticipant(id: "me", handle: "me", displayName: "You", avatarURL: nil)
+        await store.retry(message: message, viewer: viewer)
+        XCTAssertEqual(store.actionError, "Couldn't retry this voice note — the recording is no longer on this device.")
+        let remaining = store.messages(for: "c1-voice-retry")
+        XCTAssertEqual(remaining.map(\.id), ["local-voice-1"])
+        XCTAssertEqual(remaining.first?.delivery, .failed)
+        XCTAssertEqual(remaining.first?.clientMessageId, "voice-retry-key-0001")
+        #endif
+    }
+
+    /// Without the stored idempotency key a retry would have to mint a fresh
+    /// one (the duplicate-send bug), so it refuses visibly instead.
+    func testVoiceRetryWithoutStoredKeyFailsVisibly() async {
+        #if DEBUG
+        let store = MessagingStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("voice-retry-keyless-\(UUID().uuidString).m4a")
+        try? Data([0x01]).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let message = failedVoiceMessage(fileURL: url, clientMessageId: nil)
+        store.installDebugThread("c1-voice-retry", messages: [message])
+        let viewer = ConversationParticipant(id: "me", handle: "me", displayName: "You", avatarURL: nil)
+        await store.retry(message: message, viewer: viewer)
+        XCTAssertEqual(store.actionError, "Couldn't retry this voice note.")
+        XCTAssertEqual(store.messages(for: "c1-voice-retry").first?.delivery, .failed)
+        #endif
+    }
 }

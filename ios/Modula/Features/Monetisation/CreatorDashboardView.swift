@@ -284,10 +284,15 @@ struct CreatorDashboardView: View {
 
     private func supportingSubtitle(for subscription: CreatorSubscription, status: MonetisationStatus) -> String {
         let name = tierName(for: subscription.tierId) ?? subscription.tierId
+        var parts = [name]
         if let price = status.tiers.first(where: { $0.id == subscription.tierId })?.formattedPrice {
-            return "\(name) · \(price) a month"
+            parts.append("\(price) a month")
         }
-        return name
+        if let periodEnd = subscription.renewsDate {
+            let date = periodEnd.formatted(date: .abbreviated, time: .omitted)
+            parts.append(subscription.cancelAtPeriodEnd ? "Ends \(date)" : "Renews \(date)")
+        }
+        return parts.joined(separator: " · ")
     }
 
     private func load() async {

@@ -209,6 +209,33 @@ final class AudioRoomStore {
         clearLocalRoomState()
     }
 
+    /// Sign-out / account switch: tear down the previous account's in-room
+    /// state so the next account never finds itself inside the previous
+    /// account's room (stores outlive the session). Unlike `leave()`, local
+    /// state is cleared FIRST and unconditionally — keeping it when the
+    /// leave fails is exactly the leak — while the server leave itself
+    /// (the same `repository.leave` call `leave()` makes) runs best-effort
+    /// in the background: on routes where the old session is already gone
+    /// it cannot succeed, but the local teardown must not wait on it.
+    /// `clearLocalRoomState()` also cancels the poll task, closes the
+    /// signalling connection and deactivates the audio session. The room
+    /// lists and preview are dropped too, and capabilities return to
+    /// `.disabled` until the next account's first `load()` re-probes them.
+    func resetForAccountChange() {
+        if let id = currentRoom?.id {
+            Task { try? await repository.leave(id) }
+        }
+        clearLocalRoomState()
+        previewRoom = nil
+        liveRooms = []
+        scheduledRooms = []
+        capabilities = .disabled
+        isLoading = false
+        isJoining = false
+        isWorking = false
+        errorMessage = nil
+    }
+
     // MARK: - Hand raise / invites
 
     func raiseHand() async {

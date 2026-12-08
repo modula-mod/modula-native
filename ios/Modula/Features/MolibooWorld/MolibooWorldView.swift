@@ -139,6 +139,13 @@ struct MolibooWorldView: View {
                         stageArea.padding(.top, ModulaSpacing.sm)
                     }
                     if shows("identity") || shows("stage") { heroDashboardCard }
+                    if let genesisAccountID = app.auth.account?.accountId {
+                        // Re-offer for accounts that never saw the Genesis
+                        // reveal in FirstRun (e.g. created before it shipped,
+                        // or "Meet them later"). Hides itself once the
+                        // server says the reveal is done — no local invention.
+                        MolibooGenesisBanner(client: app.client, accountID: genesisAccountID)
+                    }
                     if shows("activities") { careSections }
                     if shows("collection") { collection.padding(.top, ModulaSpacing.sm).padding(.horizontal, -24) }
                 }

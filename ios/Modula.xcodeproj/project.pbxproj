@@ -29,6 +29,14 @@
 		C10D00000000000000000001 /* ModulaPremium.storekit in Resources */ = {isa = PBXBuildFile; fileRef = C10D00000000000000000002 /* ModulaPremium.storekit */; };
 		F5003DD59FBC27DF486453CF /* MolibooGameViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE96EEAB00C7A774D48A9B7D /* MolibooGameViews.swift */; };
 		D75CD231946A0F1252949B43 /* MolibooGameAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A54942E84AED2B93F05F2B8 /* MolibooGameAPI.swift */; };
+		946475957FDF728F9B903306 /* MolibooGenesisStudioSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB7FC00B2BB196BE149F395A /* MolibooGenesisStudioSections.swift */; };
+		E7009C54523869DE316069A5 /* MolibooGenesisCertificateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF089C1B3DDE583C5C5BBD81 /* MolibooGenesisCertificateView.swift */; };
+		073D60DCADD37B5A7463BD0B /* MolibooGenesisBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C31F56901722724EE20CAC /* MolibooGenesisBanner.swift */; };
+		01496EF3AD456891C11C310A /* MolibooGenesisRevealView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 370DA61DCB0A1098E869BE76 /* MolibooGenesisRevealView.swift */; };
+		4F6965E2AF570BA812995DA1 /* MolibooGenesisStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D5067658A6499C76076D032 /* MolibooGenesisStore.swift */; };
+		F9DCD21374639BE41A14E7E4 /* MolibooGenesisPersona.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28A564382D62D9FF2EC5CED3 /* MolibooGenesisPersona.swift */; };
+		164C4315D3B80D68D0996917 /* MolibooGenesisAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6E271E3DD9D8FBFA7D3E01B /* MolibooGenesisAPI.swift */; };
+		55CA864A85F8725CDD9B393A /* MolibooGenesisModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E175151A2C81BE8A35723FE1 /* MolibooGenesisModels.swift */; };
 		8D063F2E17A0A5B96C97FC7B /* MolibooGameModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00800010D11651D7DAE87F5E /* MolibooGameModels.swift */; };
 		7E2057FB3D96701A3D58CF77 /* MolibooGameFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B93F3400D4A9CE5594AA802 /* MolibooGameFlags.swift */; };
 		BA0200000000000000000011 /* GameFixtures in Resources */ = {isa = PBXBuildFile; fileRef = BA0200000000000000000012 /* GameFixtures */; };
@@ -609,6 +617,7 @@
 		876A4A792369DBEA180D421D /* PremiumTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92DB1BA049C34A721DBEAFB7 /* PremiumTests.swift */; };
 		6ECC96543D004968824E4D21 /* VerificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C21129D0F87411096F0EF8A /* VerificationTests.swift */; };
 		468D390B47E928EFA0E7AFA5 /* RecapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E012391C1A761209D2AA0AEE /* RecapTests.swift */; };
+		125C654D42EAE82AB09536F0 /* MolibooGenesisTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC78C4111493BED37DE23D0B /* MolibooGenesisTests.swift */; };
 		A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */; };
 		F10100000000000000000007 /* ProfileContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000007 /* ProfileContextActions.swift */; };
 		F10100000000000000000008 /* ProfileShareViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000008 /* ProfileShareViews.swift */; };
@@ -850,6 +859,14 @@
 		871415A14FBB877B8C0CA458 /* MolibooItems.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = MolibooItems.xcassets; path = Resources/MolibooGame/MolibooItems.xcassets; sourceTree = "<group>"; };
 		EE96EEAB00C7A774D48A9B7D /* MolibooGameViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGameViews.swift; path = Features/MolibooGame/MolibooGameViews.swift; sourceTree = "<group>"; };
 		2A54942E84AED2B93F05F2B8 /* MolibooGameAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGameAPI.swift; path = Features/MolibooGame/MolibooGameAPI.swift; sourceTree = "<group>"; };
+		BB7FC00B2BB196BE149F395A /* MolibooGenesisStudioSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisStudioSections.swift; path = Features/MolibooGenesis/MolibooGenesisStudioSections.swift; sourceTree = "<group>"; };
+		AF089C1B3DDE583C5C5BBD81 /* MolibooGenesisCertificateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisCertificateView.swift; path = Features/MolibooGenesis/MolibooGenesisCertificateView.swift; sourceTree = "<group>"; };
+		37C31F56901722724EE20CAC /* MolibooGenesisBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisBanner.swift; path = Features/MolibooGenesis/MolibooGenesisBanner.swift; sourceTree = "<group>"; };
+		370DA61DCB0A1098E869BE76 /* MolibooGenesisRevealView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisRevealView.swift; path = Features/MolibooGenesis/MolibooGenesisRevealView.swift; sourceTree = "<group>"; };
+		1D5067658A6499C76076D032 /* MolibooGenesisStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisStore.swift; path = Features/MolibooGenesis/MolibooGenesisStore.swift; sourceTree = "<group>"; };
+		28A564382D62D9FF2EC5CED3 /* MolibooGenesisPersona.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisPersona.swift; path = Features/MolibooGenesis/MolibooGenesisPersona.swift; sourceTree = "<group>"; };
+		F6E271E3DD9D8FBFA7D3E01B /* MolibooGenesisAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisAPI.swift; path = Features/MolibooGenesis/MolibooGenesisAPI.swift; sourceTree = "<group>"; };
+		E175151A2C81BE8A35723FE1 /* MolibooGenesisModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGenesisModels.swift; path = Features/MolibooGenesis/MolibooGenesisModels.swift; sourceTree = "<group>"; };
 		00800010D11651D7DAE87F5E /* MolibooGameModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGameModels.swift; path = Features/MolibooGame/MolibooGameModels.swift; sourceTree = "<group>"; };
 		2B93F3400D4A9CE5594AA802 /* MolibooGameFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGameFlags.swift; path = Features/MolibooGame/MolibooGameFlags.swift; sourceTree = "<group>"; };
 		BA0200000000000000000012 /* GameFixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = GameFixtures; sourceTree = "<group>"; };
@@ -1450,6 +1467,7 @@
 		92DB1BA049C34A721DBEAFB7 /* PremiumTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PremiumTests.swift; sourceTree = "<group>"; };
 		8C21129D0F87411096F0EF8A /* VerificationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VerificationTests.swift; sourceTree = "<group>"; };
 		E012391C1A761209D2AA0AEE /* RecapTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RecapTests.swift; sourceTree = "<group>"; };
+		BC78C4111493BED37DE23D0B /* MolibooGenesisTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooGenesisTests.swift; sourceTree = "<group>"; };
 		A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MOL06MarketplaceTests.swift; sourceTree = "<group>"; };
 		F00100000000000000000007 /* ProfileContextActions.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileContextActions.swift; path = Features/Profile/ProfileContextActions.swift; sourceTree = "<group>"; };
 		F00100000000000000000008 /* ProfileShareViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileShareViews.swift; path = Features/Profile/ProfileShareViews.swift; sourceTree = "<group>"; };
@@ -1845,6 +1863,7 @@
 				92DB1BA049C34A721DBEAFB7 /* PremiumTests.swift */,
 				8C21129D0F87411096F0EF8A /* VerificationTests.swift */,
 				E012391C1A761209D2AA0AEE /* RecapTests.swift */,
+				BC78C4111493BED37DE23D0B /* MolibooGenesisTests.swift */,
 				A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */,
 				834A240ED776595650758ACA /* LI02IntelligenceTests.swift */,
 				A40300000000000000000002 /* LI03AppleProviderTests.swift */,
@@ -2209,6 +2228,14 @@
 				871415A14FBB877B8C0CA458 /* MolibooItems.xcassets */,
 				EE96EEAB00C7A774D48A9B7D /* MolibooGameViews.swift */,
 				2A54942E84AED2B93F05F2B8 /* MolibooGameAPI.swift */,
+				BB7FC00B2BB196BE149F395A /* MolibooGenesisStudioSections.swift */,
+				AF089C1B3DDE583C5C5BBD81 /* MolibooGenesisCertificateView.swift */,
+				37C31F56901722724EE20CAC /* MolibooGenesisBanner.swift */,
+				370DA61DCB0A1098E869BE76 /* MolibooGenesisRevealView.swift */,
+				1D5067658A6499C76076D032 /* MolibooGenesisStore.swift */,
+				28A564382D62D9FF2EC5CED3 /* MolibooGenesisPersona.swift */,
+				F6E271E3DD9D8FBFA7D3E01B /* MolibooGenesisAPI.swift */,
+				E175151A2C81BE8A35723FE1 /* MolibooGenesisModels.swift */,
 				00800010D11651D7DAE87F5E /* MolibooGameModels.swift */,
 				2B93F3400D4A9CE5594AA802 /* MolibooGameFlags.swift */,
 				EA033189BDB5AB2FC7D7EDD5 /* MOL03DebugHarness.swift */,
@@ -3012,6 +3039,7 @@
 				876A4A792369DBEA180D421D /* PremiumTests.swift in Sources */,
 				6ECC96543D004968824E4D21 /* VerificationTests.swift in Sources */,
 				468D390B47E928EFA0E7AFA5 /* RecapTests.swift in Sources */,
+				125C654D42EAE82AB09536F0 /* MolibooGenesisTests.swift in Sources */,
 				A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */,
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
@@ -3269,6 +3297,14 @@
 				1B4920D7D792FF504F5D09D2 /* MolibooCollection.swift in Sources */,
 				F5003DD59FBC27DF486453CF /* MolibooGameViews.swift in Sources */,
 				D75CD231946A0F1252949B43 /* MolibooGameAPI.swift in Sources */,
+				946475957FDF728F9B903306 /* MolibooGenesisStudioSections.swift in Sources */,
+				E7009C54523869DE316069A5 /* MolibooGenesisCertificateView.swift in Sources */,
+				073D60DCADD37B5A7463BD0B /* MolibooGenesisBanner.swift in Sources */,
+				01496EF3AD456891C11C310A /* MolibooGenesisRevealView.swift in Sources */,
+				4F6965E2AF570BA812995DA1 /* MolibooGenesisStore.swift in Sources */,
+				F9DCD21374639BE41A14E7E4 /* MolibooGenesisPersona.swift in Sources */,
+				164C4315D3B80D68D0996917 /* MolibooGenesisAPI.swift in Sources */,
+				55CA864A85F8725CDD9B393A /* MolibooGenesisModels.swift in Sources */,
 				8D063F2E17A0A5B96C97FC7B /* MolibooGameModels.swift in Sources */,
 				7E2057FB3D96701A3D58CF77 /* MolibooGameFlags.swift in Sources */,
 				7184C8F2BFE567A89081CA56 /* MOL03DebugHarness.swift in Sources */,

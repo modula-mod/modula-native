@@ -35,11 +35,9 @@ final class Round18Tests: XCTestCase {
         XCTAssertEqual(OnboardingFinaleCopy.greeting(name: "  Andy "), "Welcome, Andy!")
         XCTAssertEqual(OnboardingFinaleCopy.greeting(name: nil), "Welcome to Modula!")
         XCTAssertEqual(OnboardingFinaleCopy.greeting(name: " "), "Welcome to Modula!")
-        var answers = OnboardingAnswers()
+        let answers = OnboardingAnswers()
         XCTAssertEqual(OnboardingFinaleCopy.recap(answers: answers, molibooName: nil).count, 0)
-        answers.ageRange = "25–34"
-        answers.source = "From a friend"
         let rows = OnboardingFinaleCopy.recap(answers: answers, molibooName: "Pip")
-        XCTAssertEqual(rows.map(\.text), ["Pip is your Moliboo", "Age 25–34", "Found us on From a friend"])
+        XCTAssertEqual(rows.map(\.text), ["Pip is your Moliboo"])
     }
 }

@@ -85,11 +85,21 @@ final class AppGateTests: XCTestCase {
 
 final class OnboardingTests: XCTestCase {
     func testFiveStepsAndSkipSemantics() {
-        XCTAssertEqual(OnboardingStep.count, 6)
-        XCTAssertEqual(OnboardingStep.intro.progressLabel, "1 / 6")
-        XCTAssertEqual(OnboardingStep.intro.accessibilityProgress, "Step 1 of 6")
+        XCTAssertEqual(OnboardingStep.count, 5)
+        XCTAssertEqual(OnboardingStep.intro.progressLabel, "1 / 5")
+        XCTAssertEqual(OnboardingStep.intro.accessibilityProgress, "Step 1 of 5")
         XCTAssertEqual(OnboardingStep.finale.next, nil)
         XCTAssertEqual(OnboardingStep.intro.next, .you)
+    }
+
+    func testLegacyStoredAnswersStillDecode() {
+        let suite = "n4e.onboarding.legacy.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let legacy = "{\"name\":\"Andy\",\"ageRange\":\"25-34\",\"source\":\"From a friend\"}"
+        defaults.set(Data(legacy.utf8), forKey: "onboarding.answers.v1")
+        let loaded = OnboardingAnswers.load(defaults)
+        XCTAssertEqual(loaded.name, "Andy")
     }
 
     func testOnboardingIsNotAuthentication() {
