@@ -181,6 +181,8 @@ struct ImmersivePostCard: View {
     @State private var linkBox = ModulaFrameBox()
     @State private var barSize: CGSize = .zero
     @State private var bursts: [ReactionBurst] = []
+    /// P12: the article reader for this card's post, when it carries one.
+    @State private var articleReader: SocialPost? = nil
 
     private var radius: CGFloat { isDetail ? 0 : 24 }
     private var space: String { "immersive.\(post.id)" }
@@ -205,6 +207,11 @@ struct ImmersivePostCard: View {
             AttachmentViewerRouter(attachment: item.attachment, imageGallery: item.gallery, caption: post.text.map(ModulaRichText.plainText)) { viewer = nil }
                 .environment(app)
                 .modulaZoomDestination(id: "viewer", namespace: viewerZoom, reduceMotion: calm)
+        }
+        .fullScreenCover(item: $articleReader) { post in
+            if let article = post.article {
+                ArticleReaderView(post: post, article: article)
+            }
         }
         .environment(\.modulaLinkSource, linkSource)
         .environment(\.openURL, OpenURLAction { url in
@@ -1235,7 +1242,12 @@ struct ImmersivePostCard: View {
                 .padding(.top, 12)
                 .padding(.bottom, 8)
 
-                if post.text?.isEmpty == false {
+                if post.article != nil {
+                    // P12: long-form posts render as an article card that opens the reader.
+                    ArticleCard(post: post) { articleReader = post }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 10)
+                } else if post.text?.isEmpty == false {
                     PostBody(post: post)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)

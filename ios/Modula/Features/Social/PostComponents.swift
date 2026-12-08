@@ -27,6 +27,8 @@ struct PostCard: View {
     /// Reference box: updated on scroll without invalidating the card's body.
     @State private var frameBox = ModulaFrameBox()
     @State private var heartBurst = 0
+    /// P12: the article reader for this card's post, when it carries one.
+    @State private var articleReader: SocialPost? = nil
 
     private var resolved: SocialPost {
         app.posts.resolved(post)
@@ -178,6 +180,11 @@ struct PostCard: View {
             }
             return ModulaLinkRouter.handle(url, source: linkSource(for: post))
         })
+        .fullScreenCover(item: $articleReader) { post in
+            if let article = post.article {
+                ArticleReaderView(post: post, article: article)
+            }
+        }
     }
 
     private func linkSource(for post: SocialPost) -> ModulaBrowserSource {
@@ -211,7 +218,12 @@ struct PostCard: View {
     /// Button so inline links and "Show more" keep their own hit testing.
     @ViewBuilder
     private func postBody(_ post: SocialPost) -> some View {
-        if post.text?.isEmpty == false {
+        if post.article != nil {
+            // P12: long-form posts render as an article card that opens the reader.
+            ArticleCard(post: post) { articleReader = post }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAction(named: "Open Article") { articleReader = post }
+        } else if post.text?.isEmpty == false {
             PostBody(post: post)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())

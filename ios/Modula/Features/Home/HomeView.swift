@@ -2200,6 +2200,7 @@ struct HomeGlanceChips: View {
 /// "What's on your mind?" entry: one tap to the composer, or straight to photo / video.
 private struct HomeComposerPrompt: View {
     @Environment(AppEnvironment.self) private var app
+    @State private var showsArticleEditor = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -2218,6 +2219,22 @@ private struct HomeComposerPrompt: View {
             .accessibilityIdentifier("home.composer.prompt")
             icon("photo.on.rectangle", "Photo", .photo)
             icon("video", "Video", .video)
+            Button {
+                showsArticleEditor = true
+            } label: {
+                Image(systemName: "doc.richtext")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 36, height: 36)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
+            .accessibilityLabel("Write an article")
+            .accessibilityIdentifier("home.composer.article")
+            .fullScreenCover(isPresented: $showsArticleEditor) {
+                ArticleEditorView(client: app.client, capabilities: app.postActions.capabilities)
+            }
             createPickerIcon
         }
         .padding(.leading, 10)

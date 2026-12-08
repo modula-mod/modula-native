@@ -37,6 +37,14 @@ struct PostBackendCapabilities: Sendable, Equatable {
     /// Round 11: creating quote posts (`quotedPostId` on POST /v1/posts). Quotes the API sends
     /// always render; only the composer entry point waits on this.
     var quotePostCreate = false
+    /// P12: POST /v1/posts with an article payload (kind is derived
+    /// server-side). The backend shipped in server PR 363 (migration 156);
+    /// the flag stays off until the production deploy carrying it lands —
+    /// the editor stays usable and saves drafts locally meanwhile.
+    var articlePublish = false
+    /// P12: POST /v1/posts with kind "long" (10,000 chars). Same deploy
+    /// gate as articlePublish.
+    var longPostPublish = false
     /// P15: Community Notes. Display decodes tolerantly and lights up the moment Greenfield
     /// sends a shown note; rating + creation wait on the server
     /// (docs/server-needs/p15-community-notes.md, migration 152).

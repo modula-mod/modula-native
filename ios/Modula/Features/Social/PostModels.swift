@@ -7,6 +7,7 @@ typealias SocialCommentID = String
 enum SocialPostKind: String, Hashable, Sendable {
     case text, media, link, module
     case video, carousel, poll, audio, movie
+    case article, longPost
     case unknown
 
     init(parsing raw: String?) {
@@ -20,6 +21,8 @@ enum SocialPostKind: String, Hashable, Sendable {
         case "poll": self = .poll
         case "audio", "music": self = .audio
         case "movie": self = .movie
+        case "article": self = .article
+        case "long", "long-post", "long_post", "longform", "longform-post", "snippet": self = .longPost
         default: self = .unknown
         }
     }
@@ -27,7 +30,7 @@ enum SocialPostKind: String, Hashable, Sendable {
     /// Kinds Greenfield currently emits with truthful payloads.
     var isFullyRenderable: Bool {
         switch self {
-        case .text, .media, .link, .module, .carousel: true
+        case .text, .media, .link, .module, .carousel, .article, .longPost: true
         case .video, .poll, .audio, .movie, .unknown: false
         }
     }
@@ -225,6 +228,8 @@ struct SocialPost: Identifiable, Hashable, Sendable {
     var poll: SocialPostPoll? = nil
     /// Round 11: the post this one quotes, only when the API sends it (`quotedPost` / `quote`).
     var quoted: SocialQuotedPost? = nil
+    /// P12: long-form payload — only when the API sends one (`article`).
+    var article: SocialArticle? = nil
     /// P15: the shown community note on the post, only when the API sends one
     /// (`communityNote`). Rendered only when the server marks it shown — the
     /// bridging decision is server-side.
@@ -550,6 +555,19 @@ enum SocialPayloadDecoder {
             if kind == .media, media.count > 1 { return .carousel }
             return kind
         }()
+        // P12: article payload ("article" / "articleContent") — on feed and
+        // profile payloads this is the SUMMARY only; the reader fetches the
+        // full body. Long posts (kind "long") deliberately get NO article:
+        // they render as long text with the existing collapse + reading-time
+        // label. Only an article kind missing its object falls back to a
+        // single-paragraph article so the reader still works.
+        let article: SocialArticle? = {
+            if let value = value["article"] ?? value["articleContent"],
+               let decoded = SocialArticle(json: value) { return decoded }
+            guard resolvedKind == .article else { return nil }
+            guard let text = emptyToNil(value["text"]?.string ?? value["caption"]?.string) else { return nil }
+            return SocialArticle(longPostText: text)
+        }()
         return SocialPost(
             id: id,
             author: author,
@@ -581,6 +599,7 @@ enum SocialPayloadDecoder {
             isPinned: value["pinned"]?.bool ?? value["isPinned"]?.bool ?? (value["pinnedAt"]?.string != nil),
             poll: value["poll"].flatMap(SocialPostPoll.init(json:)),
             quoted: (value["quotedPost"] ?? value["quoted_post"] ?? value["quote"]).flatMap(SocialQuotedPost.init(json:)),
+            article: article,
             communityNote: (value["communityNote"] ?? value["community_note"]).flatMap(CommunityNote.init(json:))
         )
     }
