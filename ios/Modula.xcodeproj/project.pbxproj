@@ -20,6 +20,7 @@
 		CA1700000000000000000041 /* LiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA1700000000000000000031 /* LiveTests.swift */; };
 		21609441AC37AC7B36E25219 /* Round24Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4BA321B21609441AC37AC7B /* Round24Tests.swift */; };
 		9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */; };
+		AC2000000000000000000002 /* AccountScopedDefaultsPurgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2000000000000000000001 /* AccountScopedDefaultsPurgeTests.swift */; };
 		DBD045E4E1E499E45944C18B /* Round26Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */; };
 		CA1400000000000000000001 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = CA1500000000000000000001 /* WebRTC */; };
 		D10100000000000000000001 /* StripePaymentSheet in Frameworks */ = {isa = PBXBuildFile; productRef = D10200000000000000000001 /* StripePaymentSheet */; };
@@ -468,6 +469,7 @@
 		CB83EAE823CBFCC164212148 /* IntelligenceToolRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 451A1E26A996A06EF909DBE4 /* IntelligenceToolRegistry.swift */; };
 		D278576A2004E2A30C65EFF5 /* IntelligencePrivacy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803B42B4BF6BF7A874EF51D3 /* IntelligencePrivacy.swift */; };
 		D50100000000000000000001 /* PrivateFileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000001 /* PrivateFileStore.swift */; };
+		AC1000000000000000000002 /* AccountScopedDefaultsPurge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC1000000000000000000001 /* AccountScopedDefaultsPurge.swift */; };
 		D50100000000000000000002 /* CommandModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000002 /* CommandModels.swift */; };
 		D50100000000000000000003 /* CommandMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000003 /* CommandMatcher.swift */; };
 		D50100000000000000000004 /* CommandRecentsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40100000000000000000004 /* CommandRecentsStore.swift */; };
@@ -855,6 +857,7 @@
 		CA1700000000000000000031 /* LiveTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LiveTests.swift; sourceTree = "<group>"; };
 		E4BA321B21609441AC37AC7B /* Round24Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round24Tests.swift; path = Round24Tests.swift; sourceTree = "<group>"; };
 		F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MessagingExtrasTests.swift; sourceTree = "<group>"; };
+		AC2000000000000000000001 /* AccountScopedDefaultsPurgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AccountScopedDefaultsPurgeTests.swift; sourceTree = "<group>"; };
 		A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round26Tests.swift; path = Round26Tests.swift; sourceTree = "<group>"; };
 		871415A14FBB877B8C0CA458 /* MolibooItems.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = MolibooItems.xcassets; path = Resources/MolibooGame/MolibooItems.xcassets; sourceTree = "<group>"; };
 		EE96EEAB00C7A774D48A9B7D /* MolibooGameViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGameViews.swift; path = Features/MolibooGame/MolibooGameViews.swift; sourceTree = "<group>"; };
@@ -1270,6 +1273,7 @@
 		CE413545A422ACB4BACBB3DF /* RootView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RootView.swift; path = App/RootView.swift; sourceTree = "<group>"; };
 		CF7E2A43B8AEB5467D475D1F /* Nodus02ATests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Nodus02ATests.swift; sourceTree = "<group>"; };
 		D40100000000000000000001 /* PrivateFileStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = PrivateFileStore.swift; path = Core/Persistence/PrivateFileStore.swift; sourceTree = "<group>"; };
+		AC1000000000000000000001 /* AccountScopedDefaultsPurge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AccountScopedDefaultsPurge.swift; path = Core/Persistence/AccountScopedDefaultsPurge.swift; sourceTree = "<group>"; };
 		D40100000000000000000002 /* CommandModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommandModels.swift; path = Core/Commands/CommandModels.swift; sourceTree = "<group>"; };
 		D40100000000000000000003 /* CommandMatcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommandMatcher.swift; path = Core/Commands/CommandMatcher.swift; sourceTree = "<group>"; };
 		D40100000000000000000004 /* CommandRecentsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CommandRecentsStore.swift; path = Core/Commands/CommandRecentsStore.swift; sourceTree = "<group>"; };
@@ -1811,6 +1815,7 @@
 				CA1700000000000000000031 /* LiveTests.swift */,
 				E4BA321B21609441AC37AC7B /* Round24Tests.swift */,
 				F20E1931541112AEACE8E5BD /* MessagingExtrasTests.swift */,
+				AC2000000000000000000001 /* AccountScopedDefaultsPurgeTests.swift */,
 				A559D7A9DBD045E4E1E499E4 /* Round26Tests.swift */,
 				V40100000000000000000003 /* ModuleVersionSwitchTests.swift */,
 				D40100000000000000000018 /* N4DTests.swift */,
@@ -2096,6 +2101,7 @@
 				N40100000000000000000010 /* ProfilePresentation.swift */,
 				N40100000000000000000011 /* ProfileCustomizationViews.swift */,
 				D40100000000000000000001 /* PrivateFileStore.swift */,
+				AC1000000000000000000001 /* AccountScopedDefaultsPurge.swift */,
 				D40100000000000000000002 /* CommandModels.swift */,
 				D40100000000000000000003 /* CommandMatcher.swift */,
 				D40100000000000000000004 /* CommandRecentsStore.swift */,
@@ -3030,6 +3036,7 @@
 				CA1700000000000000000041 /* LiveTests.swift in Sources */,
 				21609441AC37AC7B36E25219 /* Round24Tests.swift in Sources */,
 				9DFB48370A3A6936732A8E3C /* MessagingExtrasTests.swift in Sources */,
+				AC2000000000000000000002 /* AccountScopedDefaultsPurgeTests.swift in Sources */,
 				DBD045E4E1E499E45944C18B /* Round26Tests.swift in Sources */,
 				V50100000000000000000003 /* ModuleVersionSwitchTests.swift in Sources */,
 				F10100000000000000000006 /* ProfileTests.swift in Sources */,
@@ -3560,6 +3567,7 @@
 				E20100000000000000000009 /* SearchScreen.swift in Sources */,
 				ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */,
 				D50100000000000000000001 /* PrivateFileStore.swift in Sources */,
+				AC1000000000000000000002 /* AccountScopedDefaultsPurge.swift in Sources */,
 				D50100000000000000000002 /* CommandModels.swift in Sources */,
 				D50100000000000000000003 /* CommandMatcher.swift in Sources */,
 				D50100000000000000000004 /* CommandRecentsStore.swift in Sources */,

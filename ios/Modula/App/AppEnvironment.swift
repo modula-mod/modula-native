@@ -203,6 +203,7 @@ final class AppEnvironment {
                 if hadAccount {
                     self.resetAccountScopedStores()
                     self.clearAccountScopedCaches()
+                    self.purgeAccountScopedDefaults()
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
@@ -562,6 +563,22 @@ final class AppEnvironment {
         audioRooms.resetForAccountChange()
         familyCentre.resetForAccountChange()
         governedMissions.resetForAccountChange()
+    }
+
+    /// UserDefaults + loose-disk purge (account-isolation PR 3): every
+    /// account-content key in `AccountScopedDefaultsPurge` (findings-persistence
+    /// §2a), the widget App-Group snapshot, and the BoardPhotos /
+    /// VoiceTranscripts / article-draft-image / ChatWallpapers directories.
+    /// Runs in the shared `hadAccount` branch, so every exit route gets it.
+    /// The owning in-memory stores are reset first: BoardStore's reset
+    /// schedules a save, so it is flushed (writing the default layout) before
+    /// the purge removes the keys, leaving nothing to rewrite them afterwards.
+    private func purgeAccountScopedDefaults() {
+        BoardStore.shared.reset()
+        BoardStore.shared.flush()
+        SpatialRecents.clear()
+        commandRecents.clear()
+        AccountScopedDefaultsPurge.purge()
     }
 
     /// Every account exit route (Settings sign-out, server-forced session end via
