@@ -2386,6 +2386,39 @@ final class InMailDomainTests: XCTestCase {
 
     // MARK: - A14 list density
 
+    /// Account switch: reset drops the previous account's threads and re-arms
+    /// `loadIfNeeded()` (its guard refuses to load over a non-idle state with
+    /// threads present), so the next account's first In-Mail visit fetches
+    /// its own inbox instead of showing the previous account's mail.
+    func testInMailResetForAccountChangeClearsAndRearms() async {
+        let fake = FakeInMailRepository()
+        let threadA = InMailThread(
+            id: "t-a", subject: "Account A mail", participants: [], preview: "Private.",
+            unread: true, updatedAt: InMailFixtures.now
+        )
+        fake.page = InMailPage(items: [threadA], nextCursor: "c2", hasMore: true)
+        let store = InMailStore(repository: fake)
+        await store.refresh()
+        XCTAssertEqual(store.threads.map(\.id), ["t-a"])
+        XCTAssertEqual(store.loadState, .loaded)
+        XCTAssertEqual(store.nextCursor, "c2")
+
+        store.resetForAccountChange()
+        XCTAssertTrue(store.threads.isEmpty)
+        XCTAssertEqual(store.loadState, .idle)
+        XCTAssertNil(store.nextCursor)
+        XCTAssertFalse(store.hasMore)
+
+        // The next account's inbox loads through the re-armed guard.
+        let threadB = InMailThread(
+            id: "t-b", subject: "Account B mail", participants: [], preview: "Yours.",
+            unread: false, updatedAt: InMailFixtures.now
+        )
+        fake.page = InMailPage(items: [threadB], nextCursor: nil, hasMore: false)
+        await store.loadIfNeeded()
+        XCTAssertEqual(store.threads.map(\.id), ["t-b"])
+    }
+
     /// A14: the raw values are what `@AppStorage("inmail.listDensity")`
     /// stores — they must round-trip, and a stored unknown value must read
     /// as nil (so the view's default applies) rather than crash or coerce.
@@ -3469,6 +3502,22 @@ final class ReelDomainTests: XCTestCase {
         XCTAssertTrue(ReelBackendCapabilities.production.seedList)
         XCTAssertTrue(ReelBackendCapabilities.production.videoPlayback)
         XCTAssertFalse(ReelBackendCapabilities.production.audioAttribution)
+    }
+
+    /// Account switch: reset drops the previous account's reel feed and
+    /// playback position, returning the store to its initial state.
+    func testReelResetForAccountChangeClearsFeed() {
+        let store = ReelStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        #if DEBUG
+        store.installDebugReels([ReelFixtures.preview])
+        XCTAssertFalse(store.items.isEmpty)
+        XCTAssertNotNil(store.activeID)
+        store.resetForAccountChange()
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(store.loadState, .idle)
+        XCTAssertNil(store.activeID)
+        XCTAssertNil(store.restoredID)
+        #endif
     }
 
     func testDiscoverDashboardDecodesReelsWithoutFabricatingFeed() {

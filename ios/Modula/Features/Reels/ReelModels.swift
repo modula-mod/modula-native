@@ -305,6 +305,18 @@ final class ReelStore {
         await refresh()
     }
 
+    /// Sign-out / account switch: drop the previous account's in-memory data so the next
+    /// account never sees it while its own first page loads (stores outlive the session).
+    /// `pendingOwn` must go too: it holds the previous account's own just-posted reels,
+    /// and `loadIfNeeded()` counts it when deciding the feed still needs fetching.
+    func resetForAccountChange() {
+        items = []
+        loadState = .idle
+        activeID = nil
+        restoredID = nil
+        pendingOwn = []
+    }
+
     /// Reels the viewer just posted. GET /v1/reels only lists a post once its video attachment
     /// is `ready`, so these stay pinned at the top until the server returns the same id (or 30 min).
     private var pendingOwn: [Reel] = []

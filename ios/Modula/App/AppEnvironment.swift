@@ -200,6 +200,7 @@ final class AppEnvironment {
                 self.communities.resetForAccountChange()
                 if hadAccount {
                     self.resetAccountScopedStores()
+                    self.clearAccountScopedCaches()
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
@@ -534,6 +535,23 @@ final class AppEnvironment {
         stories.resetForAccountChange()
         posts.resetForAccountChange()
         postActions.resetForAccountChange()
+        inMail.resetForAccountChange()
+        reels.resetForAccountChange()
+        familyCentre.resetForAccountChange()
+        governedMissions.resetForAccountChange()
+    }
+
+    /// Every account exit route (Settings sign-out, server-forced session end via
+    /// `sessionInvalidated()`, module-bridge sign-out, direct account switch) funnels
+    /// through `auth.onAccountChange`, so the caches are cleared here — the shared
+    /// account-change path — rather than only in `performSignOut`, which the other
+    /// routes bypassed. Includes the decoded-image tiers, which no sign-out path
+    /// purged before.
+    private func clearAccountScopedCaches() {
+        ModulaWarmCache.clearAll()
+        URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
+        ModulaImageDiskCache.clear()
+        ModulaRemoteImageCache.shared.purge(keepSmall: false)
     }
 
     func performSignOut(resetAppLock: Bool = true) async {
@@ -542,9 +560,8 @@ final class AppEnvironment {
         await auth.signOut()
         drafts.setAccountID(nil)
         catalogue.dropAccountScope()
-        ModulaWarmCache.clearAll()
-        URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
-        ModulaImageDiskCache.clear()
+        // Caches are cleared by the shared account-change path (`clearAccountScopedCaches`),
+        // which `auth.signOut()` triggers via `onAccountChange` — every exit route gets them.
         if resetAppLock {
             appLock.resetAfterSignOut()
         }
