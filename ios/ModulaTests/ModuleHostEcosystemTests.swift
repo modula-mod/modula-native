@@ -596,6 +596,45 @@ final class ModuleHostEcosystemTests: XCTestCase {
         XCTAssertEqual(runtime.pendingMediaDetachment?.bindingId, "bind-1")
     }
 
+    func testProductUIFilterProgressAndImageUseRealBoundData() throws {
+        let document = try ProductUIDocument.parse(data: Self.frontend(title: "Tasks", productId: "digital.modula.tasks"), productId: "digital.modula.tasks", version: "0.1.0")
+        let session = ModuleSession(manifest: Self.manifest("digital.modula.tasks", "0.1.0"), environment: environment)
+        let runtime = ProductUIRuntime(document: document, session: session, initialPath: "/")
+        runtime.recordSource = { _, _ in
+            [
+                ProductUIRecord(id: "1", revision: 1, data: ["title": .string("Write report"), "status": .string("open"), "progress": .number(0.25)], deleted: false),
+                ProductUIRecord(id: "2", revision: 1, data: ["title": .string("Buy milk"), "status": .string("done"), "progress": .number(75)], deleted: false),
+            ]
+        }
+        runtime.refresh()
+        // The filter control writes runtime.filter; bindingRecords honours it.
+        runtime.filter = "done"
+        XCTAssertEqual(runtime.bindingRecords("items").map(\.id), ["2"])
+        runtime.filter = "open"
+        XCTAssertEqual(runtime.bindingRecords("items").map(\.id), ["1"])
+        runtime.filter = ""
+        XCTAssertEqual(runtime.bindingRecords("items").count, 2)
+
+        // Progress reads the bound number, never a constant.
+        let progressNode: JSONValue = .object(["type": .string("progress"), "binding": .string("items"), "valuePath": .string("progress")])
+        XCTAssertEqual(ProductUILayout.progressValue(node: progressNode, record: nil, runtime: runtime), 0.25)
+        let second = runtime.bindingRecords("items").first { $0.id == "2" }
+        XCTAssertEqual(ProductUILayout.progressValue(node: progressNode, record: second, runtime: runtime), 0.75)
+        XCTAssertEqual(ProductUILayout.progressValue(node: .object(["type": .string("progress"), "value": .number(0.5)]), record: nil, runtime: runtime), 0.5)
+        XCTAssertNil(ProductUILayout.progressValue(node: .object(["type": .string("progress"), "binding": .string("items"), "valuePath": .string("missing")]), record: nil, runtime: runtime))
+
+        // Filter options default to the runtime's status values; a node may declare its own.
+        XCTAssertEqual(ProductUILayout.filterOptions(.object(["type": .string("filter")])).map(\.value), ["", "open", "done"])
+        let declared = ProductUILayout.filterOptions(.object(["options": .array([.object(["value": .string("open"), "label": .string("Open only")])])]))
+        XCTAssertEqual(declared.map(\.value), ["open"])
+        XCTAssertEqual(declared.map(\.label), ["Open only"])
+
+        // Images resolve only from real http(s) URLs in the bound data.
+        let cover = ProductUIRecord(id: "3", revision: 1, data: ["coverUrl": .string("https://example.com/cover.png")], deleted: false)
+        XCTAssertEqual(ProductUILayout.imageURL(node: .object(["type": .string("image")]), record: cover, runtime: runtime)?.absoluteString, "https://example.com/cover.png")
+        XCTAssertNil(ProductUILayout.imageURL(node: .object(["type": .string("image")]), record: second, runtime: runtime))
+    }
+
     func testGenericBooleanTogglePatchesOnlyOneFieldWithRevision() throws {
         let mutation = ProductUIMutation(
             id: "toggle-1", actionId: "toggleDone", family: "record.toggle", recordType: "task",

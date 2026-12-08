@@ -779,8 +779,7 @@ struct ProductUINode: View {
         case "icon":
             Image(systemName: node["icon"]?.string ?? "square.stack.3d.up").foregroundStyle(app.appearance.liveAccent)
         case "image", "media":
-            RoundedRectangle(cornerRadius: ModulaRadius.control).fill(.quaternary).frame(height: 120)
-                .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+            imageControl
         case "button":
             actionButton
         case "search":
@@ -804,7 +803,7 @@ struct ProductUINode: View {
             }
             .onChange(of: runtime.query) { _, _ in runtime.refresh() }
         case "filter":
-            EmptyView()
+            filterControl
         case "sort":
             Picker("Sort", selection: $runtime.sort) {
                 Text("Updated").tag("updatedAt")
@@ -850,10 +849,15 @@ struct ProductUINode: View {
             } label: {
                 Label(node["label"]?.string ?? "More", systemImage: "ellipsis.circle")
             }
-        case "tabs", "picker", "sheet":
+        case "tabs", "sheet":
             children
+        case "picker":
+            // A picker node carrying a field definition is the field's
+            // real control (e.g. a single-select); a bare picker node is
+            // a container for its children, as before.
+            if node["field"] != nil { field } else { children }
         case "progress":
-            ProgressView(value: 0.4)
+            progressControl
         case "richText", "richDocumentEditor":
             StructuredDocumentEditor(
                 text: bindingDraft(node["fieldId"]?.string ?? node["binding"]?.string ?? node["field"]?["id"]?.string ?? "document"),
@@ -926,6 +930,81 @@ struct ProductUINode: View {
             button.buttonStyle(.bordered).frame(minHeight: 44)
         } else {
             button.buttonStyle(.modulaPrimary)
+        }
+    }
+
+    /// A `filter` node is a working status filter over the bound record
+    /// lists: it drives `runtime.filter`, the exact values
+    /// `ProductUIRuntime.bindingRecords` honours ("open" / "done").
+    /// A node may declare its own `options` ([{value, label}] or plain
+    /// strings); without them the control offers All / Open / Done.
+    @ViewBuilder private var filterControl: some View {
+        let options = ProductUILayout.filterOptions(node)
+        let label = node["text"]?.string ?? node["label"]?.string ?? "Filter"
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            if let text = node["text"]?.string ?? node["label"]?.string, !text.isEmpty {
+                Text(text).font(.subheadline.weight(.semibold))
+            }
+            if options.count <= 4 {
+                Picker(label, selection: $runtime.filter) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        Text(option.label).tag(option.value)
+                    }
+                }
+                .pickerStyle(.segmented)
+            } else {
+                Picker(label, selection: $runtime.filter) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        Text(option.label).tag(option.value)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+        }
+        .accessibilityIdentifier("product-ui.filter")
+        .onChange(of: runtime.filter) { _, _ in runtime.refresh() }
+    }
+
+    /// A `progress` node shows the value its data actually holds (see
+    /// `ProductUILayout.progressValue`). With nothing real bound it is
+    /// indeterminate — the host never invents a number.
+    @ViewBuilder private var progressControl: some View {
+        if let value = ProductUILayout.progressValue(node: node, record: record, runtime: runtime) {
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                if let text = node["text"]?.string ?? node["label"]?.string, !text.isEmpty {
+                    Text(text).font(.subheadline.weight(.semibold))
+                }
+                ProgressView(value: value)
+            }
+            .accessibilityIdentifier("product-ui.progress")
+        } else {
+            ProgressView()
+                .accessibilityIdentifier("product-ui.progress.indeterminate")
+        }
+    }
+
+    /// An `image`/`media` node shows the image its bound data actually
+    /// points at (a record field holding an http(s) URL, or the node's
+    /// own `url`). With nothing real to show it renders nothing: the
+    /// host does not serve package `resource` files yet, and a stock
+    /// photo placeholder would pretend otherwise.
+    @ViewBuilder private var imageControl: some View {
+        if let url = ProductUILayout.imageURL(node: node, record: record, runtime: runtime) {
+            AsyncImage(url: url) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFill()
+                case .failure:
+                    Color.clear
+                default:
+                    RoundedRectangle(cornerRadius: ModulaRadius.control).fill(.quaternary)
+                        .overlay(ProgressView())
+                }
+            }
+            .frame(height: 120)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .accessibilityLabel(node["accessibility"]?["label"]?.string ?? node["text"]?.string ?? "Image")
         }
     }
 
@@ -1291,6 +1370,54 @@ enum ProductUILayout {
         }
         walk(view)
         return Array(Set(types))
+    }
+
+    /// Options for a `filter` node: the node's declared `options` when
+    /// present, otherwise the status values `bindingRecords` honours.
+    static func filterOptions(_ node: JSONValue) -> [(value: String, label: String)] {
+        let declared = (node["options"]?.array ?? []).compactMap { option -> (value: String, label: String)? in
+            if let value = option.string { return (value, value) }
+            guard let value = option["value"]?.string else { return nil }
+            return (value, option["label"]?.string ?? value)
+        }
+        if !declared.isEmpty { return declared }
+        return [("", "All"), ("open", "Open"), ("done", "Done")]
+    }
+
+    /// The real fraction for a `progress` node: a literal `value`, or the
+    /// number at `valuePath` (default "progress") on the row record, the
+    /// selected record, or the first bound record. Values above 1 are
+    /// read as percentages. Nil when nothing real is bound.
+    static func progressValue(node: JSONValue, record: ProductUIRecord?, runtime: ProductUIRuntime) -> Double? {
+        if let literal = node["value"]?.number { return fraction(literal) }
+        let path = node["valuePath"]?.string ?? "progress"
+        let binding = node["binding"]?.string
+        let source = record ?? binding.flatMap { runtime.selected[$0] } ?? binding.flatMap { runtime.bindingRecords($0).first }
+        guard let raw = source?.fieldValue(path)?.number else { return nil }
+        return fraction(raw)
+    }
+
+    static func fraction(_ raw: Double) -> Double {
+        let scaled = raw > 1 ? raw / 100 : raw
+        return min(max(scaled, 0), 1)
+    }
+
+    /// The http(s) URL an `image`/`media` node should load, from the
+    /// node's own `url` or from URL-shaped fields on its bound record.
+    /// Nil when the data holds no real image URL.
+    static func imageURL(node: JSONValue, record: ProductUIRecord?, runtime: ProductUIRuntime) -> URL? {
+        func httpURL(_ string: String?) -> URL? {
+            guard let string, let url = URL(string: string),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            return url
+        }
+        if let direct = httpURL(node["url"]?.string) { return direct }
+        let binding = node["binding"]?.string
+        let source = record ?? binding.flatMap { runtime.selected[$0] } ?? binding.flatMap { runtime.bindingRecords($0).first }
+        guard let source else { return nil }
+        let paths = [node["valuePath"]?.string, "url", "imageUrl", "coverUrl", "thumbnailUrl", "previewUrl"].compactMap { $0 }
+        for path in paths { if let url = httpURL(source.value(path)) { return url } }
+        return nil
     }
 
     static func present(_ value: String, path: String) -> String {
