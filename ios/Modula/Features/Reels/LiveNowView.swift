@@ -88,7 +88,10 @@ struct LiveNowView: View {
                 }
             }
             .fullScreenCover(item: $viewing) { stream in
-                LiveViewerView(stream: stream, client: app.client) { viewing = nil }
+                LiveViewerView(stream: stream, client: app.client, onOpenReplay: { reelID in
+                    viewing = nil
+                    app.navigation.push(.reels(.reel(reelID)))
+                }) { viewing = nil }
             }
         }
     }

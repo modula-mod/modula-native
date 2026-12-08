@@ -14,6 +14,9 @@ import SwiftUI
 struct LiveViewerView: View {
     let stream: LiveStream
     let client: GreenfieldClient
+    /// Opens the replay Reel from the ended state (nil hides the button).
+    /// Wired by the presenting view, which owns navigation.
+    var onOpenReplay: ((String) -> Void)? = nil
     var onClose: () -> Void
 
     @State private var engine = LiveRoomEngine()
@@ -32,9 +35,10 @@ struct LiveViewerView: View {
 
     private static let reactionEmojis = ["❤️", "👏", "🔥", "😂", "🎉"]
 
-    init(stream: LiveStream, client: GreenfieldClient, onClose: @escaping () -> Void) {
+    init(stream: LiveStream, client: GreenfieldClient, onOpenReplay: ((String) -> Void)? = nil, onClose: @escaping () -> Void) {
         self.stream = stream
         self.client = client
+        self.onOpenReplay = onOpenReplay
         self.onClose = onClose
         _repository = State(initialValue: LiveRepository(client: client))
         _currentStream = State(initialValue: stream)
@@ -261,6 +265,18 @@ struct LiveViewerView: View {
             if currentStream.hasReplay {
                 Text("A replay was saved as a Reel.")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.7))
+                if let replayID = currentStream.replayReelId, let onOpenReplay {
+                    Button {
+                        onOpenReplay(replayID)
+                    } label: {
+                        Label("Watch replay", systemImage: "play.rectangle.fill")
+                            .font(.headline).foregroundStyle(.white)
+                            .padding(.horizontal, 24).frame(height: 50)
+                            .modulaGlass(in: Capsule(), tint: .white.opacity(0.2), specular: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("live.viewer.ended.replay")
+                }
             }
             Spacer()
             Button(action: onClose) {
