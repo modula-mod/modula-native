@@ -128,13 +128,6 @@ struct DraftsView: View {
                     Button("Retry Sync") { Task { await app.drafts.refresh() } }
                 }
             }
-            if app.drafts.capabilities.serverPostDrafts, let error = app.drafts.syncError {
-                Section {
-                    Label(error, systemImage: "arrow.triangle.2.circlepath.icloud")
-                        .foregroundStyle(.secondary)
-                    Button("Retry Sync") { Task { await app.drafts.refresh() } }
-                }
-            }
             if filter == .reels {
                 Section {
                     Text("Reel drafts aren’t stored on this device.")
