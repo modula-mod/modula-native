@@ -342,7 +342,7 @@ enum FeatureFlagRegistry {
         .init(id: "community.api", title: "GreenField community APIs", detail: "Live /v1/communities client. Off by default, including Debug. Always off in Release.", exposedToProduction: false, enabled: false),
         .init(id: "channels.shell", title: "Channels shell", detail: "Debug-only preview. Always off in Release.", exposedToProduction: false, enabled: false),
         .init(id: "channels.api", title: "GreenField channels APIs", detail: "Live /v1/channels client. Off by default, including Debug. Always off in Release.", exposedToProduction: false, enabled: false),
-        .init(id: "collections.drafts.sync", title: "Collection and draft server sync", detail: "GreenField /v1/me/collections and /v1/me/drafts. Off by default, including Debug. Always off in Release. Flag-off keeps collections and drafts local-first.", exposedToProduction: false, enabled: false),
+        .init(id: "collections.drafts.sync", title: "Collection and draft server sync", detail: "GreenField /v1/me/collections and /v1/me/drafts. On in Release. In Debug it follows the dev key (off by default) so the local-first path can still be exercised.", exposedToProduction: true, enabled: true),
         .init(id: "profile.progression", title: "Profile levels & badges", detail: "Level ring and achievement badges. Off until Greenfield serves profile progression.", exposedToProduction: false, enabled: false),
         .init(id: "profile.pinnedPosts", title: "Pinned posts", detail: "Pinned posts shelf. Off until Greenfield exposes post pinning on profiles.", exposedToProduction: false, enabled: false)
     ]
