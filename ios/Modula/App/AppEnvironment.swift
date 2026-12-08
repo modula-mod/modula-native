@@ -601,6 +601,9 @@ final class AppEnvironment {
         profileAssemblies.resetForAccountChange()
         profileTabs.resetForAccountChange()
         molibooOwnership.resetForAccountChange()
+        // P14 E2E: an account switch destroys E2E keys, sessions and trust
+        // records, so nothing encrypted for the previous account survives.
+        E2EEKeyStore.purgeAll()
     }
 
     /// UserDefaults + loose-disk purge (account-isolation PR 3): every

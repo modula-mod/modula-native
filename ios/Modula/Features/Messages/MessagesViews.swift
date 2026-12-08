@@ -1891,6 +1891,8 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
             .chatMessageEffects(conversationID)
+            .modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? ""))
+            .modifier(E2EEKeyChangeBannerModifier(remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? "", remoteName: app.messaging.conversation(id: conversationID)?.participants.first?.displayName ?? "This contact"))
             .environment(\.chatThemeAccent, app.messaging.bubbleAccent(for: conversationID))
             .background {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
@@ -5704,6 +5706,16 @@ struct ChatInfoSheet: View {
                             infoRow("Starred messages", symbol: "star", value: starred.isEmpty ? "None" : "\(starred.count)")
                         }
                         .buttonStyle(.plain)
+                    }
+                    if conversation?.kind == .direct, let remote = conversation?.participants.first {
+                        infoGroup("Encryption", footer: "End-to-end encryption is available for one-to-one chats. Group chats are not end-to-end encrypted yet.") {
+                            NavigationLink {
+                                E2EEEncryptionInfoView(conversationID: conversationID, remoteActorID: remote.id, remoteName: remote.displayName)
+                            } label: {
+                                infoRow("Encryption and safety number", symbol: "lock.fill", value: "End-to-end")
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                     if conversation?.kind == .group, app.messaging.capabilities.groups {
                         infoGroup("Group") {
