@@ -236,6 +236,96 @@ final class P14E2EETests: XCTestCase {
 
     // MARK: - Safety numbers (section 5.4)
 
+    // MARK: - Composer swap: routing, off-path invariance, key-change block
+
+    func testComposerRoutesThroughEncryptedSendWhenEnabled() async throws {
+        var encrypted: [(text: String, conversationID: String, remoteActorID: String)] = []
+        var plaintextCalls = 0
+        let router = E2EEComposerRouter(
+            isEnabled: { $0 == "conv-1" },
+            sendEncrypted: { text, conversationID, remoteActorID, _ in
+                encrypted.append((text, conversationID, remoteActorID))
+            }
+        )
+        let route = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: "bob", disappearingSeconds: nil) {
+            plaintextCalls += 1
+        }
+        XCTAssertEqual(route, .encrypted)
+        XCTAssertEqual(encrypted.count, 1)
+        XCTAssertEqual(encrypted.first?.text, "Hello")
+        XCTAssertEqual(encrypted.first?.conversationID, "conv-1")
+        XCTAssertEqual(encrypted.first?.remoteActorID, "bob")
+        XCTAssertEqual(plaintextCalls, 0)
+    }
+
+    func testComposerUsesPlaintextSendWhenEncryptionOff() async throws {
+        var encryptedCalls = 0
+        var plaintextCalls = 0
+        let router = E2EEComposerRouter(
+            isEnabled: { _ in false },
+            sendEncrypted: { _, _, _, _ in encryptedCalls += 1 }
+        )
+        let route = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: "bob", disappearingSeconds: nil) {
+            plaintextCalls += 1
+        }
+        XCTAssertEqual(route, .plaintext)
+        XCTAssertEqual(plaintextCalls, 1)
+        XCTAssertEqual(encryptedCalls, 0)
+    }
+
+    func testComposerNeverRoutesEncryptedWithoutARemote() async throws {
+        // Groups and participant-less chats can never route encrypted:
+        // enablement is a direct-chat-only signal, and callers pass a
+        // nil remote for anything that is not a direct chat.
+        var encryptedCalls = 0
+        var plaintextCalls = 0
+        let router = E2EEComposerRouter(
+            isEnabled: { _ in true },
+            sendEncrypted: { _, _, _, _ in encryptedCalls += 1 }
+        )
+        let route = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: nil, disappearingSeconds: nil) {
+            plaintextCalls += 1
+        }
+        XCTAssertEqual(route, .plaintext)
+        XCTAssertEqual(plaintextCalls, 1)
+        XCTAssertEqual(encryptedCalls, 0)
+    }
+
+    func testBlockedKeyChangeBlocksComposerSendWithoutPlaintextFallback() async {
+        var plaintextCalls = 0
+        let router = E2EEComposerRouter(
+            isEnabled: { _ in true },
+            sendEncrypted: { _, _, _, _ in
+                // Exactly what E2EEService.sendText throws when the
+                // section 5.4 gate blocks (trust state .changed).
+                throw E2EECryptoError.identityKeyChanged
+            }
+        )
+        do {
+            _ = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: "bob", disappearingSeconds: nil) {
+                plaintextCalls += 1
+            }
+            XCTFail("A blocked key change must block the composer send")
+        } catch {
+            XCTAssertEqual(error as? E2EECryptoError, .identityKeyChanged)
+        }
+        // The blocked send must never silently fall back to plaintext.
+        XCTAssertEqual(plaintextCalls, 0)
+    }
+
+    func testEnabledStoreRoundTripsAndPurges() {
+        E2EEEnabledStore.purgeAll()
+        XCTAssertFalse(E2EEEnabledStore.isEnabled(conversationID: "conv-1"))
+        E2EEEnabledStore.setEnabled(true, conversationID: "conv-1")
+        XCTAssertTrue(E2EEEnabledStore.isEnabled(conversationID: "conv-1"))
+        XCTAssertFalse(E2EEEnabledStore.isEnabled(conversationID: "conv-2"))
+        E2EEEnabledStore.setEnabled(false, conversationID: "conv-1")
+        XCTAssertFalse(E2EEEnabledStore.isEnabled(conversationID: "conv-1"))
+        E2EEEnabledStore.setEnabled(true, conversationID: "conv-1")
+        E2EEEnabledStore.purgeAll()
+        XCTAssertFalse(E2EEEnabledStore.isEnabled(conversationID: "conv-1"))
+    }
+
     func testSafetyNumberIsSymmetricAndSixtyDigits() {
         let aliceIdentity = makeIdentity(deviceID: "alice-device")
         let bobIdentity = makeIdentity(deviceID: "bob-device")

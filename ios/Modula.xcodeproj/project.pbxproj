@@ -680,10 +680,12 @@
 		E2EE000000000000000012 /* E2EECrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000002 /* E2EECrypto.swift */; };
 		E2EE000000000000000013 /* E2EEService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000003 /* E2EEService.swift */; };
 		E2EE000000000000000014 /* E2EEViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000004 /* E2EEViews.swift */; };
+		E2EE000000000000000015 /* E2EEComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000005 /* E2EEComposer.swift */; };
 		E2EE000000000000000001 /* E2EEKeyStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEKeyStore.swift; path = Features/Messages/E2EEKeyStore.swift; sourceTree = "<group>"; };
 		E2EE000000000000000002 /* E2EECrypto.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EECrypto.swift; path = Features/Messages/E2EECrypto.swift; sourceTree = "<group>"; };
 		E2EE000000000000000003 /* E2EEService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEService.swift; path = Features/Messages/E2EEService.swift; sourceTree = "<group>"; };
 		E2EE000000000000000004 /* E2EEViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEViews.swift; path = Features/Messages/E2EEViews.swift; sourceTree = "<group>"; };
+		E2EE000000000000000005 /* E2EEComposer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEComposer.swift; path = Features/Messages/E2EEComposer.swift; sourceTree = "<group>"; };
 		N50100000000000000000005 /* MessagingStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000005 /* MessagingStore.swift */; };
 		N50100000000000000000006 /* MessageContextActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000006 /* MessageContextActions.swift */; };
 		N50100000000000000000007 /* MessagesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000007 /* MessagesViews.swift */; };
@@ -2067,6 +2069,7 @@
 				E2EE000000000000000002 /* E2EECrypto.swift */,
 				E2EE000000000000000003 /* E2EEService.swift */,
 				E2EE000000000000000004 /* E2EEViews.swift */,
+				E2EE000000000000000005 /* E2EEComposer.swift */,
 				N40100000000000000000006 /* MessageContextActions.swift */,
 				N40100000000000000000007 /* MessagesViews.swift */,
 				C8B586613CD3936AD9FD1F12 /* ChatComposerStickers.swift */,
@@ -3226,6 +3229,7 @@
 				E2EE000000000000000012 /* E2EECrypto.swift in Sources */,
 				E2EE000000000000000013 /* E2EEService.swift in Sources */,
 				E2EE000000000000000014 /* E2EEViews.swift in Sources */,
+				E2EE000000000000000015 /* E2EEComposer.swift in Sources */,
 				N50100000000000000000006 /* MessageContextActions.swift in Sources */,
 				N50100000000000000000007 /* MessagesViews.swift in Sources */,
 				89690A9149D0B10B7F464F3C /* ChatComposerStickers.swift in Sources */,

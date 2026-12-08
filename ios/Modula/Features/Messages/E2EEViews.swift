@@ -20,17 +20,38 @@ struct E2EEEncryptionInfoView: View {
     @State private var devices: [E2EEService.RemoteDevice] = []
     @State private var statusMessage: String?
     @State private var confirmReset = false
+    @State private var encryptionEnabled = false
+    @State private var enabling = false
+    @State private var enableError: String?
 
     private var service: E2EEService { E2EEService(client: app.client) }
 
     var body: some View {
         List {
-            Section {
-                Label("Messages in this chat are end-to-end encrypted.", systemImage: "lock.fill")
-                Text("Only you and \(remoteName) can read them. Modula can't. Screenshots and the other person's phone are still possible.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            if encryptionEnabled {
+                Section {
+                    Label("Messages in this chat are end-to-end encrypted.", systemImage: "lock.fill")
+                    Text("Only you and \(remoteName) can read them. Modula can't. Screenshots and the other person's phone are still possible.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    Label("Messages in this chat are not end-to-end encrypted yet.", systemImage: "lock.open")
+                    Text("Earlier messages in this chat were not encrypted. Turning encryption on protects new messages from this point; it cannot change the ones already sent.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button(enabling ? "Turning on..." : "Turn on end-to-end encryption") {
+                        Task { await enable() }
+                    }
+                    .disabled(enabling)
+                    if let enableError {
+                        Text(enableError).font(.footnote).foregroundStyle(.red)
+                    }
+                }
             }
+
+            if encryptionEnabled {
 
             if trustState == .changed {
                 Section {
@@ -120,6 +141,8 @@ struct E2EEEncryptionInfoView: View {
                     .foregroundStyle(.secondary)
             }
 
+            }
+
             if let statusMessage {
                 Section { Text(statusMessage).font(.footnote).foregroundStyle(.secondary) }
             }
@@ -140,6 +163,8 @@ struct E2EEEncryptionInfoView: View {
     }
 
     private func load() async {
+        encryptionEnabled = E2EEEnabledStore.isEnabled(conversationID: conversationID)
+        guard encryptionEnabled else { return }
         try? await service.enrol()
         let state = try? await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
         if let state { trustState = state }
@@ -148,6 +173,27 @@ struct E2EEEncryptionInfoView: View {
             safetyDigits = E2EESafetyNumber.digits(localIdentity: mine.agreementPublicKey, remoteIdentity: record.identityKey)
         }
         devices = await service.devices(for: remoteActorID)
+    }
+
+    /// The enablement point for the composer swap: enrol this device,
+    /// flip the conversation's server-side encryption flag via the
+    /// existing endpoint, and only then record enablement on this
+    /// device (E2EEEnabledStore) — a failed enable records nothing, so
+    /// the composer never routes encrypted for a chat the server has
+    /// not marked.
+    private func enable() async {
+        enabling = true
+        enableError = nil
+        do {
+            try await service.enrol()
+            try await service.enableEncryption(conversationID: conversationID)
+            E2EEEnabledStore.setEnabled(true, conversationID: conversationID)
+            encryptionEnabled = true
+            await load()
+        } catch {
+            enableError = "Couldn't turn on encryption. Check your connection and try again."
+        }
+        enabling = false
     }
 
     static func qrImage(from string: String) -> UIImage? {
