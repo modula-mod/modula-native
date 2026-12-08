@@ -9,11 +9,18 @@ import SwiftUI
 // write this"). There is no AI tab and no floating bot button.
 //
 // Every surface is capability-gated (§5.3): the shared centre loads
-// GET /v1/ai/in-feed/capability and entry points render only when the
-// server says the assistant can really answer. When it cannot, the
-// surfaces show the honest reason — cloud opt-in (§6.3, default off),
-// no Moliboo born yet, quota used up, or the gateway unavailable —
-// never a canned or sample answer.
+// GET /v1/ai/in-feed/capability and executions are offered only when
+// the server says the assistant can really answer. When it cannot,
+// the surfaces show the honest reason — cloud opt-in (§6.3, default
+// off), no Moliboo born yet, quota used up, or the gateway
+// unavailable — never a canned or sample answer. In the
+// cloud-opt-in-required state (the default) and the not-born state
+// the entry points still render, leading to the explanation (and the
+// one-tap opt-in) instead of disappearing; genuinely unavailable
+// states (gateway disabled, no model) explain without offering an
+// action that cannot work. The opt-in is reversible from these same
+// surfaces: turning cloud AI off refreshes the capability at once,
+// and the entry points stop offering executions.
 
 struct InFeedAskRequest: Identifiable, Sendable {
     let id: String
@@ -43,6 +50,31 @@ final class InFeedAssistantCenter {
 
     var molibooName: String { capability?.molibooName ?? "Moliboo" }
     var isAvailable: Bool { capability?.available == true }
+
+    /// The cloud opt-in state (§5.3 point 3, §6.3): the default state,
+    /// because allowRemoteCloud defaults to false server-side. Entry
+    /// points must render in this state — leading to the opt-in
+    /// surface — or the user could never reach and complete opt-in.
+    var needsCloudOptIn: Bool { capabilityLoaded && capability?.state == .cloudOptInRequired }
+
+    /// No companion born yet (§4.5.7): entry points render as the
+    /// honest Genesis indication instead of an Ask that cannot work.
+    var needsMolibooBirth: Bool { capabilityLoaded && capability?.state == .notBorn }
+
+    /// Whether an entry point should render at all: executions when
+    /// ready, the opt-in / not-born explanation routes in those two
+    /// states, and nothing in the genuinely unavailable states
+    /// (gateway-disabled, no-model-available, unknown, not loaded) —
+    /// those explain inside the surfaces that are already open, and
+    /// offer no action that cannot work.
+    var showsEntryPoint: Bool { isAvailable || needsCloudOptIn || needsMolibooBirth }
+
+    /// The entry-point label for the current state: the Moliboo is
+    /// asked by name when it can answer or could after opt-in; in the
+    /// not-born state the honest label is the Genesis entry.
+    var entryPointLabel: String {
+        needsMolibooBirth ? "Meet your Moliboo" : "Ask \(molibooName)"
+    }
 
     func loadCapability(client: GreenfieldClient) async {
         guard !loadingCapability else { return }
@@ -101,13 +133,43 @@ struct InFeedAssistantHost: View {
     }
 }
 
-/// The honest not-ready states (§5.3, §6.3): explains why the assistant
-/// cannot answer and, for the cloud opt-in, offers the one-tap enable
-/// naming what will be sent. Turning the opt-in off again is in the
-/// same words — the entry points simply disappear.
+/// The honest capability states (§5.3, §6.3): explains why the
+/// assistant can or cannot answer and, for the cloud opt-in, offers
+/// the one-tap enable naming what will be sent for THIS surface —
+/// a question and the post on the Ask and Summarise surfaces, the
+/// user's draft on the caption surface. The opt-in is reversible
+/// here too (§6.3): when cloud AI is on, the ready state offers the
+/// opt-out, which calls setAllowRemoteCloud with false; the hosts
+/// refresh the capability straight away, so the entry points stop
+/// offering executions. Genuinely unavailable states (gateway
+/// disabled, no model available) explain only — no action that
+/// cannot work is offered.
 struct InFeedCapabilityStateView: View {
+    /// Which surface is asking, so the opt-in copy names what that
+    /// surface actually sends (§3.2 vs §3.3).
+    enum Context {
+        case ask
+        case caption
+    }
+
     let capability: InFeedCapability?
+    var context: Context = .ask
     var onOptIn: (() -> Void)?
+    var onOptOut: (() -> Void)?
+
+    /// What this surface sends to the cloud provider, in plain words.
+    private var sentDescription: String {
+        switch context {
+        case .ask:
+            return "Your question and the post you are asking about are sent"
+        case .caption:
+            return "Your draft — the words you have written so far — and the kind of post you are making are sent"
+        }
+    }
+
+    private var providerSuffix: String {
+        capability?.providerId.map { " (\($0))" } ?? ""
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
@@ -121,7 +183,7 @@ struct InFeedCapabilityStateView: View {
             case .cloudOptInRequired:
                 Label("Your Moliboo needs cloud AI for now", systemImage: "cloud")
                     .font(.headline)
-                Text("Until your Moliboo can run on your device, it answers using Modula's cloud AI. Your question and the post you are asking about are sent to the cloud provider\(capability?.providerId.map { " (\($0))" } ?? "") to generate the answer. Nothing else is sent, and you can turn this off at any time.")
+                Text("Until your Moliboo can run on your device, it answers using Modula's cloud AI. \(sentDescription) to the cloud provider\(providerSuffix) to generate the answer. Nothing else is sent, and you can turn this off at any time.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 if let onOptIn {
@@ -136,7 +198,16 @@ struct InFeedCapabilityStateView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             case .ready:
-                EmptyView()
+                if capability?.allowRemoteCloud == true, let onOptOut {
+                    Label("Cloud AI is on for your Moliboo", systemImage: "cloud")
+                        .font(.headline)
+                    Text("\(sentDescription) to the cloud provider\(providerSuffix) when you ask. You can turn cloud AI off at any time — your Moliboo will then stop answering until it can run on your device.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Turn off cloud AI", action: onOptOut)
+                        .font(.body.weight(.semibold))
+                        .accessibilityIdentifier("infeed.optin.disable")
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,7 +229,24 @@ struct InFeedAssistantSection: View {
 
     var body: some View {
         Group {
-            if center.isAvailable {
+            if center.needsCloudOptIn || center.needsMolibooBirth {
+                // §5.3 point 3 / §6.3: in the default opt-in state (and
+                // the not-born state) the section explains the state
+                // inline and offers the opt-in, instead of rendering
+                // nothing and leaving opt-in unreachable.
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    InFeedCapabilityStateView(capability: center.capability, onOptIn: {
+                        Task { await optIn() }
+                    }, onOptOut: {
+                        Task { await optOut() }
+                    })
+                    if let failure {
+                        Text(failure.message)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } else if center.isAvailable {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     HStack(spacing: ModulaSpacing.sm) {
                         if post.replyCount >= 5, summary == nil {
@@ -193,6 +281,12 @@ struct InFeedAssistantSection: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    if center.capability?.allowRemoteCloud == true {
+                        Button("Turn off cloud AI") { Task { await optOut() } }
+                            .font(.footnote.weight(.semibold))
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("infeed.optin.disable")
+                    }
                 }
                 .onAppear {
                     summary = center.cachedSummary(postID: post.id, replyCount: post.replyCount)
@@ -208,6 +302,9 @@ struct InFeedAssistantSection: View {
                 .foregroundStyle(.secondary)
             if summary.isEmpty {
                 Text("There is nothing to summarise yet.")
+                    .font(.subheadline)
+            } else if summary.text == nil || summary.text?.isEmpty == true {
+                Text("Your Moliboo did not return a summary this time. Nothing was generated — try again.")
                     .font(.subheadline)
             } else if let text = summary.text {
                 Text(text)
@@ -242,6 +339,27 @@ struct InFeedAssistantSection: View {
             failure = InFeedFailure(error: error)
         }
     }
+
+    private func optIn() async {
+        do {
+            try await InFeedAssistantAPI(client: app.client).setAllowRemoteCloud(true)
+            await center.refreshCapability(client: app.client)
+        } catch {
+            failure = InFeedFailure(error: error)
+        }
+    }
+
+    /// The reversible opt-out (§6.3): sends false, then refreshes the
+    /// shared capability at once, so every entry point stops offering
+    /// executions and shows the opt-in explanation again.
+    private func optOut() async {
+        do {
+            try await InFeedAssistantAPI(client: app.client).setAllowRemoteCloud(false)
+            await center.refreshCapability(client: app.client)
+        } catch {
+            failure = InFeedFailure(error: error)
+        }
+    }
 }
 
 /// The Ask conversation (§5.2): opens over the feed as a sheet, shows
@@ -268,9 +386,11 @@ struct InFeedAskView: View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             header
             if !center.isAvailable {
-                InFeedCapabilityStateView(capability: center.capability) {
+                InFeedCapabilityStateView(capability: center.capability, onOptIn: {
                     Task { await optIn() }
-                }
+                }, onOptOut: {
+                    Task { await optOut() }
+                })
             } else {
                 conversation
             }
@@ -349,6 +469,16 @@ struct InFeedAskView: View {
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending)
                     .accessibilityIdentifier("infeed.ask.send")
             }
+            if center.capability?.allowRemoteCloud == true {
+                // §6.3: the opt-in is reversible from the surface
+                // itself. Opting out refreshes the capability at
+                // once, so this sheet stops offering executions and
+                // shows the opt-in explanation again.
+                Button("Turn off cloud AI") { Task { await optOut() } }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("infeed.optin.disable")
+            }
         }
     }
 
@@ -367,7 +497,13 @@ struct InFeedAskView: View {
                 history: messages.dropLast().map { (role: $0.role, content: $0.text) },
                 conversationId: conversationId
             )
-            messages.append((role: "assistant", text: answer.text))
+            // An empty answer is an honest empty state, never a
+            // blank assistant message in the conversation.
+            if answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                failure = .emptyAnswer
+            } else {
+                messages.append((role: "assistant", text: answer.text))
+            }
         } catch {
             failure = InFeedFailure(error: error)
         }
@@ -376,6 +512,15 @@ struct InFeedAskView: View {
     private func optIn() async {
         do {
             try await api.setAllowRemoteCloud(true)
+            await center.refreshCapability(client: app.client)
+        } catch {
+            failure = InFeedFailure(error: error)
+        }
+    }
+
+    private func optOut() async {
+        do {
+            try await api.setAllowRemoteCloud(false)
             await center.refreshCapability(client: app.client)
         } catch {
             failure = InFeedFailure(error: error)
@@ -412,9 +557,13 @@ struct InFeedCaptionView: View {
                     .buttonStyle(.plain)
             }
             if !center.isAvailable {
-                InFeedCapabilityStateView(capability: center.capability) {
+                // Caption context: the opt-in copy names the draft as
+                // what is sent — not a question or a post (§3.3).
+                InFeedCapabilityStateView(capability: center.capability, context: .caption, onOptIn: {
                     Task { await optIn() }
-                }
+                }, onOptOut: {
+                    Task { await optOut() }
+                })
             } else if isLoading {
                 HStack(spacing: ModulaSpacing.xs) {
                     ProgressView()
@@ -423,9 +572,15 @@ struct InFeedCaptionView: View {
                         .foregroundStyle(.secondary)
                 }
             } else if let captions {
-                Text("Drafts from \(center.molibooName) — tap one to use it, then edit it as yours.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                if captions.options.isEmpty {
+                    Text("Your Moliboo did not return any caption drafts this time. Nothing was generated — try again.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Drafts from \(center.molibooName) — tap one to use it, then edit it as yours.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 ForEach(captions.options) { option in
                     Button {
                         onPick(option.text)
@@ -461,6 +616,15 @@ struct InFeedCaptionView: View {
                     .font(.footnote.weight(.semibold))
                     .buttonStyle(.plain)
             }
+            if center.isAvailable, center.capability?.allowRemoteCloud == true {
+                // §6.3: reversible here too — opting out refreshes the
+                // capability at once and this sheet stops offering
+                // caption help until cloud AI is turned on again.
+                Button("Turn off cloud AI") { Task { await optOut() } }
+                    .font(.footnote.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("infeed.optin.disable")
+            }
             Spacer(minLength: 0)
         }
         .padding(ModulaLayout.contentInset)
@@ -489,6 +653,15 @@ struct InFeedCaptionView: View {
             try await InFeedAssistantAPI(client: app.client).setAllowRemoteCloud(true)
             await center.refreshCapability(client: app.client)
             await load()
+        } catch {
+            failure = InFeedFailure(error: error)
+        }
+    }
+
+    private func optOut() async {
+        do {
+            try await InFeedAssistantAPI(client: app.client).setAllowRemoteCloud(false)
+            await center.refreshCapability(client: app.client)
         } catch {
             failure = InFeedFailure(error: error)
         }

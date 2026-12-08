@@ -809,7 +809,13 @@ struct CreationStudioView: View {
                             }
                         }
                         // P16: caption help from the user's Moliboo.
-                        if assistantCenter.isAvailable, !store.draft.text.isEmpty || !store.draft.media.isEmpty {
+                        // Renders when ready (with a draft or media),
+                        // and also in the cloud-opt-in-required and
+                        // not-born states (§5.3 point 3, §6.3): the
+                        // sheet then explains the state and offers the
+                        // opt-in, instead of the button disappearing
+                        // and opt-in being unreachable.
+                        if assistantCenter.showsEntryPoint, !store.draft.text.isEmpty || !store.draft.media.isEmpty || !assistantCenter.isAvailable {
                             barIcon("sparkles", "Help me write this", id: "compose.tool.captionHelp", accent: accent) {
                                 editorFocused = false
                                 showsCaptionHelp = true

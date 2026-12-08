@@ -9,9 +9,13 @@ import Foundation
 //        → data: { available, state, molibooName, allowRemoteCloud,
 //                  providerId, modelId, capabilities }
 //        state is one of ready / gateway-disabled / not-born /
-//        cloud-opt-in-required / no-model-available. The client renders
-//        entry points only when the server says the assistant can
-//        actually answer — never on a guess (design §5.3).
+//        cloud-opt-in-required / no-model-available. The client offers
+//        executions only when the server says the assistant can
+//        actually answer — never on a guess (design §5.3). In the
+//        cloud-opt-in-required and not-born states the entry points
+//        still render, in a form that leads to the honest explanation
+//        (and, for opt-in, the one-tap enable) instead of disappearing
+//        (design §5.3 point 3, §6.3).
 //   POST /v1/ai/in-feed/posts/:postId/summarise
 //        → data: { status: answered|empty, summary, replyCount,
 //                  includedReplyCount, truncated, executionId, modelId }
@@ -145,9 +149,11 @@ struct InFeedAssistantAPI: Sendable {
         return InFeedCaptions(json: value)
     }
 
-    /// The cloud opt-in (design §6.3): reversible at any time; turning it
-    /// off makes the capability endpoint report the assistant as
-    /// unavailable again, and the entry points disappear.
+    /// The cloud opt-in (design §6.3): reversible at any time from the
+    /// assistant surfaces themselves. Turning it off makes the
+    /// capability endpoint report cloud-opt-in-required again, so the
+    /// entry points stop offering executions and show the opt-in
+    /// explanation instead.
     func setAllowRemoteCloud(_ allowed: Bool) async throws {
         _ = try await client.authenticatedJSON("POST", path: Path.preferences, body: .object([
             "allowRemoteCloud": .bool(allowed),
@@ -157,10 +163,33 @@ struct InFeedAssistantAPI: Sendable {
 
 /// Maps a gateway failure to the honest user-facing state for the
 /// assistant surfaces (design §4.6). No message here pretends an answer
-/// exists when the gateway could not produce one.
+/// exists when the gateway could not produce one, and every state is
+/// reachable only from its true cause:
+///
+/// - quotaExceeded: only the server's quota / concurrency codes.
+/// - capabilityDisabled: only CAPABILITY_DISABLED. The server uses
+///   that one code for several distinct refusals (gateway disabled, no
+///   model resolving under the account's preferences, and its
+///   companion check), so the message stays at what the code actually
+///   proves — the capability is disabled — and never claims a cause
+///   the code cannot distinguish. In particular it is NOT evidence
+///   that no Moliboo was born: not-born is known only from the
+///   capability endpoint's state, never inferred from an execution
+///   failure, so no error maps to a not-born message here.
+/// - cloudOptInRequired / noModelAvailable: likewise known only from
+///   the capability endpoint's state (rendered by
+///   InFeedCapabilityStateView); no execution error is mapped onto
+///   them, because no distinct server code carries them.
+/// - emptyAnswer: the execution completed but returned no text; the
+///   UI shows this instead of appending a blank assistant message.
+/// - notFound / forbidden: only their own server codes.
+/// - unavailable: everything else, with the client's generic wording.
 enum InFeedFailure: Equatable, Sendable {
     case quotaExceeded
-    case notBorn
+    case capabilityDisabled
+    case cloudOptInRequired
+    case noModelAvailable
+    case emptyAnswer
     case forbidden(String)
     case notFound
     case unavailable(String)
@@ -174,7 +203,7 @@ enum InFeedFailure: Equatable, Sendable {
         case "AI_QUOTA_EXCEEDED", "AI_CONCURRENCY_LIMIT":
             self = .quotaExceeded
         case "CAPABILITY_DISABLED":
-            self = .notBorn
+            self = .capabilityDisabled
         case "NOT_FOUND":
             self = .notFound
         case "FORBIDDEN":
@@ -184,12 +213,35 @@ enum InFeedFailure: Equatable, Sendable {
         }
     }
 
+    /// The failure that matches a non-ready capability state, for the
+    /// rare path where an execution is attempted after the capability
+    /// changed elsewhere. Only the capability endpoint's own state
+    /// produces these — each state maps to itself and nothing else.
+    init?(capabilityState: InFeedCapability.State) {
+        switch capabilityState {
+        case .cloudOptInRequired:
+            self = .cloudOptInRequired
+        case .noModelAvailable:
+            self = .noModelAvailable
+        case .gatewayDisabled:
+            self = .capabilityDisabled
+        case .ready, .notBorn, .unknown:
+            return nil
+        }
+    }
+
     var message: String {
         switch self {
         case .quotaExceeded:
             return "You have used your Moliboo answers for now. Try again later — the limit resets on its own."
-        case .notBorn:
-            return "Your Moliboo has not been born yet, so there is no one to ask. Meet your Moliboo first, then come back."
+        case .capabilityDisabled:
+            return "Your Moliboo cannot answer right now — the assistant capability is not enabled at the moment. Nothing has been generated. Try again later."
+        case .cloudOptInRequired:
+            return "Your Moliboo needs cloud AI to answer. Turn on cloud AI above, then try again."
+        case .noModelAvailable:
+            return "No AI model is available for your Moliboo right now. Nothing has been generated — try again later."
+        case .emptyAnswer:
+            return "Your Moliboo did not return an answer this time. Nothing was generated — try asking again."
         case .forbidden(let text):
             return text
         case .notFound:

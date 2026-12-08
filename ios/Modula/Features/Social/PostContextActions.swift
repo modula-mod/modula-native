@@ -485,7 +485,14 @@ private struct PostMenuOverlay: View {
             // Soft top fade under the tile row (X progressive-blur feel).
             ZStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if InFeedAssistantCenter.shared.isAvailable { row("ask-moliboo", "Ask \(InFeedAssistantCenter.shared.molibooName)", "sparkles") }
+                    // P16 (§5.3 point 3, §6.3): render in the ready,
+                    // cloud-opt-in-required and not-born states alike.
+                    // Tapping opens the Ask sheet, which shows the
+                    // conversation when ready and otherwise the honest
+                    // state — the opt-in explanation with its one-tap
+                    // enable, or the Genesis entry. Genuinely
+                    // unavailable states render no row.
+                    if InFeedAssistantCenter.shared.showsEntryPoint { row("ask-moliboo", InFeedAssistantCenter.shared.entryPointLabel, "sparkles") }
                     if let text = request.post.text, !text.isEmpty { row("copy-text", "Copy text", "doc.on.doc") }
                     if PostFirstLink.find(in: request.post.text) != nil { row("open-link", "Open link", "safari") }
                     if request.isOwn {
