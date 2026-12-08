@@ -168,6 +168,7 @@ struct SettingsView: View {
     @State private var showsQR = false
     @State private var intelligenceStatus = "Checking local providers"
     @State private var showsPrivacyDashboard = false
+    @State private var showsProfiles = false
     /// Pack 3.5.2: sign out asks first — the root sign-out row only arms this.
     @State private var confirmSignOut = false
     /// Round 47: "Changed by you": how many device settings differ from their defaults.
@@ -249,6 +250,7 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Account & Membership") {
                         SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
+                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
                         SettingsDivider()
                         SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
                             app.navigation.open(.settings(.creator(.insights)))
@@ -466,6 +468,16 @@ struct SettingsView: View {
             .modulaSheetStyle()
         }
         .onAppear(perform: refreshChangedCount)
+        .sheet(isPresented: $showsProfiles) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        ProfileProfilesView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $showsPrivacyDashboard) {
             Group {
                 // Shared-sheet step 5.

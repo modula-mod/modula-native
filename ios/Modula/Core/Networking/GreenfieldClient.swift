@@ -1351,6 +1351,123 @@ actor GreenfieldClient {
 
     func lastFailureDetails(path: String) -> GreenfieldFailureDetails? { authFailureDetails[path] }
 
+    /// Raw export fetch (profile packages, DESIGN §7): returns the exact
+    /// bytes of the envelope's `data` member, sliced out of the raw
+    /// response — the exported document is never re-serialised. Envelope
+    /// validation and the 401 refresh/retry mirror `authenticated`.
+    func authenticatedExportData(path: String) async throws -> Data {
+        let generation = epoch
+        let bearer = try await accessToken()
+        do {
+            let data = try await exportData(path: path, bearer: bearer)
+            guard generation == epoch else { throw APIError.accountChanged }
+            return data
+        } catch APIError.rejected(401, _) where generation == epoch && tokens != nil {
+            let renewed = try await accessToken(forceRefresh: true, rejected: bearer)
+            let data = try await exportData(path: path, bearer: renewed)
+            guard generation == epoch else { throw APIError.accountChanged }
+            return data
+        }
+    }
+
+    private func exportData(path: String, bearer: String) async throws -> Data {
+        guard let baseURL, baseURL.scheme == "https", baseURL.user == nil, baseURL.password == nil,
+              path.hasPrefix("/v1/"), !path.contains(".."),
+              let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
+              url.host == baseURL.host else { throw APIError.unconfigured }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 20
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("ModulaNative/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.httpShouldHandleCookies = false
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await transfer(request, method: "GET", path: path, bearer: bearer)
+        // Validate status + envelope through the shared decoder first.
+        let _: JSONValue = try Self.decodeEnvelope(data, response: response, method: "GET", path: path)
+        guard let slice = Self.envelopeDataSlice(data) else { throw APIError.invalidResponse }
+        return slice
+    }
+
+    /// Slices the raw byte range of the top-level `data` member's value out
+    /// of an envelope body. A byte scanner (string/escape aware, depth
+    /// tracked) — no parsing, no re-encoding, so the slice is byte-exact.
+    nonisolated static func envelopeDataSlice(_ data: Data) -> Data? {
+        let bytes = [UInt8](data)
+        func scanString(_ start: Int) -> (end: Int, value: String?)? {
+            guard start < bytes.count, bytes[start] == 0x22 else { return nil }
+            var i = start + 1
+            var scalars: [UInt8] = []
+            while i < bytes.count {
+                let b = bytes[i]
+                if b == 0x5C { // backslash: skip the escaped byte (unicode escapes stay raw; keys compared are ASCII)
+                    i += 2
+                    continue
+                }
+                if b == 0x22 { return (i + 1, String(bytes: scalars, encoding: .utf8)) }
+                scalars.append(b)
+                i += 1
+            }
+            return nil
+        }
+        func scanValue(_ start: Int) -> Int? {
+            var i = start
+            while i < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[i]) { i += 1 }
+            guard i < bytes.count else { return nil }
+            switch bytes[i] {
+            case 0x22:
+                return scanString(i)?.end
+            case 0x7B, 0x5B: // { or [
+                let open = bytes[i]
+                let close: UInt8 = open == 0x7B ? 0x7D : 0x5D
+                var depth = 0
+                var j = i
+                while j < bytes.count {
+                    let b = bytes[j]
+                    if b == 0x22 {
+                        guard let s = scanString(j) else { return nil }
+                        j = s.end
+                        continue
+                    }
+                    if b == open { depth += 1 }
+                    if b == close {
+                        depth -= 1
+                        if depth == 0 { return j + 1 }
+                    }
+                    j += 1
+                }
+                return nil
+            default:
+                var j = i
+                while j < bytes.count, ![0x2C, 0x7D, 0x5D, 0x20, 0x09, 0x0A, 0x0D].contains(bytes[j]) { j += 1 }
+                return j
+            }
+        }
+        var i = 0
+        while i < bytes.count, bytes[i] != 0x7B { i += 1 }
+        guard i < bytes.count else { return nil }
+        i += 1
+        // Walk top-level members until the `data` key.
+        while i < bytes.count {
+            while i < bytes.count, [0x20, 0x09, 0x0A, 0x0D, 0x2C].contains(bytes[i]) { i += 1 }
+            guard i < bytes.count, bytes[i] == 0x22, let key = scanString(i) else { return nil }
+            i = key.end
+            while i < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[i]) { i += 1 }
+            guard i < bytes.count, bytes[i] == 0x3A else { return nil }
+            i += 1
+            var valueStart = i
+            while valueStart < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[valueStart]) { valueStart += 1 }
+            guard let valueEnd = scanValue(i) else { return nil }
+            if key.value == "data" {
+                guard valueStart < valueEnd, valueEnd <= bytes.count else { return nil }
+                return Data(bytes[valueStart..<valueEnd])
+            }
+            i = valueEnd
+        }
+        return nil
+    }
+
     /// Decodes a Greenfield envelope. Responses that are not envelopes (for example the
     /// nginx HTML 413 page in front of both hosts, or an HTML 502/503 from the edge) are
     /// mapped by status to safe `APIError` codes instead of surfacing a decoding error,

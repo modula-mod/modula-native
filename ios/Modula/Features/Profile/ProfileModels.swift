@@ -130,6 +130,9 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
     let identityClaims: [ProfileIdentityClaim]
     let links: [ProfileLink]
     let featuredModuleIds: [String]
+    /// Custom profile tabs (DESIGN §10): additive — nil when the server is
+    /// too old to send them; the strip falls back to the canonical five.
+    let tabs: [ProfileTabDto]?
     var isFollowing: Bool
     var followsViewer: Bool
     let version: Int?
@@ -162,6 +165,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         identityClaims: [ProfileIdentityClaim],
         links: [ProfileLink],
         featuredModuleIds: [String],
+        tabs: [ProfileTabDto]? = nil,
         isFollowing: Bool,
         followsViewer: Bool,
         version: Int?,
@@ -193,6 +197,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         self.identityClaims = identityClaims
         self.links = links
         self.featuredModuleIds = featuredModuleIds
+        self.tabs = tabs
         self.isFollowing = isFollowing
         self.followsViewer = followsViewer
         self.version = version
@@ -256,6 +261,7 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
             identityClaims: identityClaims,
             links: publicLinks,
             featuredModuleIds: featuredModuleIds,
+            tabs: tabs,
             isFollowing: isFollowing,
             followsViewer: followsViewer,
             version: version,
@@ -394,6 +400,7 @@ enum ProfilePayloadDecoder {
             links: links,
             featuredModuleIds: (payload["featuredModuleIds"]?.array ?? payload["featured_module_ids"]?.array ?? [])
                 .compactMap(\.string),
+            tabs: payload["tabs"].map { ProfileTabDto.decodeList($0) },
             isFollowing: payload["isFollowing"]?.bool ?? payload["is_following"]?.bool ?? false,
             followsViewer: payload["followsViewer"]?.bool ?? payload["follows_viewer"]?.bool ?? false,
             version: payload["version"]?.int,

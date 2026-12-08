@@ -29,6 +29,11 @@ struct ProfileView: View {
     @State private var mediaAction: ProfileMediaWorkspaceAction?
     @State private var showsShareSheet = false
     @State private var showsModulaCode = false
+    @State private var showsProfiles = false
+    @State private var showsTabEditor = false
+    /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
+    /// built-in shelf is showing.
+    @State private var selectedCustomTab: ProfileTabDto?
     @State private var monetisationStatus: MonetisationStatus?
     @State private var myMonetisationSubscription: CreatorSubscription?
     @State private var monetisationSheet: ProfileMonetisationSheet?
@@ -226,6 +231,19 @@ struct ProfileView: View {
                 }
             }
             .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsProfiles) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        ProfileProfilesView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsTabEditor) {
+            ProfileTabsEditorView()
         }
         .sheet(isPresented: $showsFrames) {
             Group {
@@ -1072,7 +1090,31 @@ struct ProfileView: View {
     // MARK: - Sticky shelf (Posts / Media / Modules / Saved·Liked)
 
     private var shelfTabs: [ProfileShelfTab] {
-        ProfileShelfTab.visible(isOwnProfile: isOwnProfile)
+        // DESIGN §10.4: when the server sends the profile's tab set, the
+        // built-in shelves follow it (order + hidden); the canonical
+        // fallback applies only when the field is absent (older server).
+        guard let dtoTabs = profile?.tabs, !dtoTabs.isEmpty else {
+            return ProfileShelfTab.visible(isOwnProfile: isOwnProfile)
+        }
+        var derived: [ProfileShelfTab] = []
+        for tab in profile?.resolvedTabs ?? [] where tab.isBuiltin && !tab.hidden {
+            switch tab.builtinKey {
+            case "posts": derived.append(.posts)
+            case "media": derived.append(.media)
+            case "video": derived.append(.reels)
+            case "modules": derived.append(.modules)
+            case "saved": if isOwnProfile { derived.append(.saved) }
+            default: break
+            }
+        }
+        return derived.isEmpty ? [.posts] : derived
+    }
+
+    /// Custom (non-built-in) tabs from the DTO, in strip order. Empty when
+    /// the server sent no tab set — the strip is then exactly the shelves.
+    private func customTabs(_ profile: ModulaProfile) -> [ProfileTabDto] {
+        profile.tabs?.filter { !$0.isBuiltin && !$0.hidden }
+            .sorted { $0.position != $1.position ? $0.position < $1.position : $0.id < $1.id } ?? []
     }
 
     @State private var shelfPinned = false
@@ -1091,6 +1133,7 @@ struct ProfileView: View {
         return HStack(spacing: 10) {
             // Shared segmented control: 6–7 shelves scroll and the selection auto-centres.
             ModulaSegmentedControl("Profile shelves", selection: Binding(get: { selected }, set: { tab in
+                selectedCustomTab = nil
                 withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
             }), options: tabs, compact: shelfControlWidth < 388, symbol: { $0.symbol }, identifier: { "profile.tab.\($0.rawValue)" }) { $0.title }
                 .spatialGesturePriority()
@@ -1126,12 +1169,65 @@ struct ProfileView: View {
         .zIndex(1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.tabs")
+        // Custom tabs (DESIGN §10.4): a chip row under the shelves, rendered
+        // from the server DTO. Visitors get exactly what the server sent.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            let customs = customTabs(profile)
+            if !customs.isEmpty || isOwnProfile {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(customs) { tab in
+                            Button {
+                                selectedCustomTab = tab
+                                HapticEngine.shared.play(.selection)
+                            } label: {
+                                Label(tab.title, systemImage: tab.icon ?? "rectangle.stack")
+                                    .font(.caption.weight(.semibold))
+                                    .labelStyle(.titleAndIcon)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(selectedCustomTab?.id == tab.id ? Color.primary : Color.primary.opacity(0.08), in: Capsule())
+                                    .foregroundStyle(selectedCustomTab?.id == tab.id ? Color(uiColor: .systemBackground) : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("profile.tab.custom.\(tab.id)")
+                            if tab.kind == "link" {
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        if isOwnProfile {
+                            Button {
+                                showsTabEditor = true
+                            } label: {
+                                Label("Edit Tabs", systemImage: "slider.horizontal.3")
+                                    .font(.caption.weight(.semibold))
+                                    .labelStyle(.titleAndIcon)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(Color.primary.opacity(0.08), in: Capsule())
+                                    .foregroundStyle(.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("profile.tabs.edit")
+                        }
+                    }
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.vertical, 4)
+                }
+            }
+        }
     }
 
     @ViewBuilder
     private func shelfContent(_ profile: ModulaProfile) -> some View {
+        if let custom = selectedCustomTab, customTabs(profile).contains(where: { $0.id == custom.id }) {
+            return AnyView(ProfileCustomTabContent(tab: custom).id(custom.id))
+        }
         let selected = shelfTabs.contains(shelf) ? shelf : .posts
-        Group {
+        return AnyView(Group {
             switch selected {
             case .posts: postsShelf(profile, mediaOnly: false)
             case .media: postsShelf(profile, mediaOnly: true)
@@ -1171,7 +1267,7 @@ struct ProfileView: View {
             case .replies, .saved, .liked:
                 break
             }
-        }
+        })
     }
 
     /// Grid ↔ list swap: crossfade + rise (opacity only under Reduce Motion).
@@ -2240,6 +2336,9 @@ struct ProfileView: View {
             HapticEngine.shared.play(.navigation)
         case "settings":
             app.navigation.open(.settings(.account(.root)))
+            HapticEngine.shared.play(.navigation)
+        case "profiles":
+            showsProfiles = true
             HapticEngine.shared.play(.navigation)
         case "edit":
             openSection(.edit)
