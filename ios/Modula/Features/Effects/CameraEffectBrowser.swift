@@ -82,7 +82,9 @@ struct CameraEffectBrowser: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else if !store.hasServerEffects {
-            Label("Forge effects will appear here once the effect registry ships.", systemImage: "wand.and.stars")
+            Label(store.registryAvailable
+                ? "No Forge effects yet — effects published through Forge will appear here."
+                : "Forge effects will appear here once the effect registry ships.", systemImage: "wand.and.stars")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

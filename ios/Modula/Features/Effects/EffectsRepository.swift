@@ -30,7 +30,8 @@ import Foundation
 // by CameraEffectSDK. An item whose spec fails validation is skipped,
 // never rendered.
 //
-// Until the registry ships, GET /v1/effects answers 404 and the store
+// The registry is live in production. Where it is not deployed,
+// GET /v1/effects answers 404 and the store
 // falls back to the built-in pack — the camera never waits on it.
 
 struct EffectListPage: Sendable {

@@ -27,6 +27,10 @@ final class CameraEffectStore {
 
     private(set) var effects: [CameraEffect] = CameraEffect.builtInPack()
     private(set) var state: CameraEffectsLoadState = .idle
+    /// True once the server effect registry has answered a list request.
+    /// The registry is live; it is Forge-sourced effects that may still
+    /// be absent, and the browser's copy must not confuse the two.
+    private(set) var registryAvailable = false
     private(set) var lastError: String?
     private(set) var thumbnails: [String: UIImage] = [:]
     var searchText = ""
@@ -98,6 +102,7 @@ final class CameraEffectStore {
         lastError = nil
         do {
             let page = try await repository.listEffects(cursor: nil)
+            registryAvailable = true
             merge(serverEffects: page.items)
             state = .loaded
             // Signed-in users get their server favourites merged in, so
@@ -110,6 +115,7 @@ final class CameraEffectStore {
             }
         } catch {
             if GreenfieldEffectsRepository.isRegistryUnavailable(error) {
+                registryAvailable = false
                 // The registry is not deployed yet — built-ins are the
                 // whole browser, and that is not an error state.
                 state = .loaded
