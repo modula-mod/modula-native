@@ -208,13 +208,19 @@ struct PostDetailView: View {
     @ViewBuilder
     private func engagementSummary(_ post: SocialPost) -> some View {
         let reactions = max(post.reactionCount, post.likeCount)
-        if reactions > 0 || post.repostCount > 0 {
+        // Only the reactions breakdown is a real destination: the server returns
+        // reaction counts by type (`reactionsSummary`), but no likes or shares
+        // people list (`likesList` / `sharesList` are false), so a "See who liked
+        // this" / "See who reposted this" link landed on the placeholder
+        // PostPeopleListView. Mirrors the gating in PostMenuExecutor /
+        // ImmersivePostCard.openReactors.
+        if reactions > 0 {
             Button {
-                app.navigation.open(.post(postID, reactions > 0 ? .likes : .shares))
+                app.navigation.open(.post(postID, .reactions))
                 HapticEngine.shared.play(.navigation)
             } label: {
                 HStack(spacing: ModulaSpacing.xxs) {
-                    Text(reactions > 0 ? "See who liked this" : "See who reposted this")
+                    Text("See reactions")
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold))
                 }
                 .font(.footnote.weight(.semibold))
