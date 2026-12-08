@@ -50,6 +50,16 @@ actor NodusVerificationStore {
 
     func snapshot() -> NodusPersistentState { state }
 
+    /// Account change: missions, results, reconciliations and learning
+    /// candidates are the previous account's questions, answers and
+    /// corrections. Clear the in-memory state and delete both the state
+    /// file and the approved-learning-candidates export.
+    func purgeForAccountChange() {
+        state = NodusPersistentState()
+        try? FileManager.default.removeItem(at: fileURL)
+        try? FileManager.default.removeItem(at: approvedExportURL)
+    }
+
     func mission(id: UUID) -> VerificationMissionDraft? { state.missions.first { $0.id == id } }
 
     func record(

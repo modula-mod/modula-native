@@ -92,7 +92,13 @@ struct PrivateFileStore: Sendable {
         try fileManager.removeItem(at: file)
     }
 
-    /// Removes every file and subdirectory inside this domain, leaving the
-    /// (empty) domain directory itself in place.
-    func removeAllFiles() throws { guard fileManager.fileExists(atPath: directoryURL.path) else { return }; for item in try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) { try fileManager.removeItem(at: item) } }
+    /// Deletes every file inside the domain directory (the directory itself
+    /// is recreated on the next save). Used by account-change purges for
+    /// domains whose entire contents belong to one account.
+    func removeAllFiles() throws {
+        guard fileManager.fileExists(atPath: directoryURL.path) else { return }
+        for item in try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
+            try fileManager.removeItem(at: item)
+        }
+    }
 }

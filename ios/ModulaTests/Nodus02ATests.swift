@@ -376,3 +376,145 @@ final class Nodus02ALearningTests: XCTestCase {
         XCTAssertTrue((try? Data(contentsOf: store.approvedExportURL))?.isEmpty == true)
     }
 }
+
+
+final class NodusAccountPurgeTests: XCTestCase {
+    private func tempRoot() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+
+    func testConversationStorePurgeClearsStateAndDeletesFiles() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = PrivateFileStore(domain: .nodusConversations, rootURL: root)
+        let store = NodusConversationStore(files: files)
+        let conversation = try await store.create()
+        _ = try await store.append(NodusMessage(role: .user, text: "Private to account A"), to: conversation.id)
+        _ = try await store.createProject(name: "A Project", symbol: "folder")
+        try files.saveData(Data([1, 2, 3]), filename: "attachment-\(conversation.id.uuidString).jpg")
+        let seeded = await store.all()
+        XCTAssertEqual(seeded.count, 1)
+        XCTAssertTrue(files.fileExists(filename: "conversations.json"))
+        XCTAssertTrue(files.fileExists(filename: "library.json"))
+        XCTAssertTrue(files.fileExists(filename: "attachment-\(conversation.id.uuidString).jpg"))
+
+        await store.purgeForAccountChange()
+
+        let purged = await store.all()
+        let purgedLibrary = await store.librarySnapshot()
+        XCTAssertTrue(purged.isEmpty)
+        XCTAssertTrue(purgedLibrary.projects.isEmpty)
+        XCTAssertFalse(files.fileExists(filename: "conversations.json"))
+        XCTAssertFalse(files.fileExists(filename: "library.json"))
+        XCTAssertFalse(files.fileExists(filename: "attachment-\(conversation.id.uuidString).jpg"))
+        let relaunched = NodusConversationStore(files: files)
+        let relaunchedAll = await relaunched.all()
+        XCTAssertTrue(relaunchedAll.isEmpty)
+    }
+
+    func testMemoryStorePurgeClearsStateAndDeletesFile() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = PrivateFileStore(domain: .nodusMemory, rootURL: root)
+        let store = NodusMemoryStore(files: files)
+        _ = try await store.add(text: "My favourite colour is teal", kind: .preference, scope: .global)
+        _ = try await store.suggest(text: "I like quiet mornings", kind: .preference, scope: .global)
+        let seeded = await store.snapshot()
+        XCTAssertEqual(seeded.items.count, 1)
+        XCTAssertEqual(seeded.suggestions.count, 1)
+        XCTAssertTrue(files.fileExists(filename: "memory.json"))
+
+        await store.purgeForAccountChange()
+
+        let purged = await store.snapshot()
+        XCTAssertEqual(purged, NodusMemorySnapshot())
+        XCTAssertFalse(files.fileExists(filename: "memory.json"))
+        let relaunched = NodusMemoryStore(files: files)
+        let relaunchedSnapshot = await relaunched.snapshot()
+        XCTAssertEqual(relaunchedSnapshot, NodusMemorySnapshot())
+    }
+
+    func testKnowledgeStorePurgeKeepsOnlyFirstLaunchSeed() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = PrivateFileStore(domain: .nodusKnowledge, rootURL: root)
+        let store = NodusKnowledgeStore(files: files)
+        let userCollection = try await store.createCollection(name: "A Imports")
+        _ = try await store.add(
+            title: "A note", sourceType: .pastedText, sourceName: "test",
+            text: "The secret orchard code is UNIQUE-PURGE-101",
+            collectionID: NodusKnowledgeStore.myKnowledgeCollectionID
+        )
+        let seeded = await store.snapshot()
+        XCTAssertTrue(seeded.collections.contains { $0.id == userCollection.id })
+        XCTAssertTrue(seeded.items.contains { $0.text.contains("UNIQUE-PURGE-101") })
+
+        await store.purgeForAccountChange()
+
+        let purged = await store.snapshot()
+        XCTAssertFalse(purged.collections.contains { $0.id == userCollection.id })
+        XCTAssertEqual(Set(purged.collections.map(\.id)), [NodusKnowledgeStore.modulaCoreCollectionID, NodusKnowledgeStore.myKnowledgeCollectionID])
+        XCTAssertTrue(purged.items.allSatisfy { $0.collectionID == NodusKnowledgeStore.modulaCoreCollectionID })
+        XCTAssertTrue(purged.chunks.allSatisfy { $0.collectionID == NodusKnowledgeStore.modulaCoreCollectionID })
+        let matches = await store.search("UNIQUE PURGE 101", topK: 3)
+        XCTAssertTrue(matches.isEmpty)
+        let relaunched = NodusKnowledgeStore(files: files)
+        let relaunchedSnapshot = await relaunched.snapshot()
+        XCTAssertEqual(relaunchedSnapshot, purged)
+    }
+
+    func testVerificationStorePurgeClearsStateAndDeletesFiles() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fileURL = root.appending(path: "verification-state.json")
+        let exportURL = root.appending(path: "approved-learning-candidates.jsonl")
+        let store = NodusVerificationStore(fileURL: fileURL, approvedExportURL: exportURL)
+        let answer = NodusAnswer(
+            answer: "The current value is probably 100.",
+            confidence: NodusConfidence(answer: 0.2, evidence: 0.1, freshness: 0.04, band: .needsVerification),
+            freshness: .currentDataRequired, evidenceState: .noReliableEvidence,
+            verificationRecommended: true, abstained: false, reasons: ["Current evidence is required"],
+            modelVersion: "Nodus test", latencySeconds: 0.1, tokensPerSecond: 20
+        )
+        _ = try await store.createMission(
+            question: "What is the current value?", answer: answer,
+            reason: .freshnessRequired, connectivityAvailable: false
+        )
+        let seeded = await store.snapshot()
+        XCTAssertEqual(seeded.missions.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportURL.path))
+
+        await store.purgeForAccountChange()
+
+        let purged = await store.snapshot()
+        XCTAssertEqual(purged, NodusPersistentState())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: exportURL.path))
+    }
+
+    func testEvaluationStorePurgeClearsRecordsAndDeletesFiles() async throws {
+        let root = tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fileURL = root.appending(path: "developer-evaluations.json")
+        let exportURL = root.appending(path: "developer-evaluations.jsonl")
+        let store = NodusDeveloperEvaluationStore(fileURL: fileURL, exportURL: exportURL)
+        try await store.upsert(NodusDeveloperEvaluation(
+            id: UUID(), modelID: "nodus-r7-experimental", modelStage: .experimentalCandidate,
+            prompt: "Can GAIA bypass AKI?", response: "No.", rating: .good,
+            confidence: .medium, freshness: .stable, note: nil,
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000)
+        ))
+        let seeded = await store.snapshot()
+        XCTAssertEqual(seeded.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportURL.path))
+
+        await store.purgeForAccountChange()
+
+        let purged = await store.snapshot()
+        XCTAssertTrue(purged.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: exportURL.path))
+    }
+}
