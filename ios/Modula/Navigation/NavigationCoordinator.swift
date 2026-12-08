@@ -210,6 +210,11 @@ final class NavigationCoordinator {
     }
     /// Push onto the selected tab without stealing another tab’s root. Discover/Search use this for profile, post, and module detail so Back restores the current scope.
     func push(_ route: AppRoute) {
+        // The search layer is transient: nothing pushes underneath it. A push
+        // while it is open closes it first, so the destination lands on the
+        // origin stack (the panel's own result taps already do this via the
+        // overlay context; this is the guard for every other caller).
+        if spatialEnabled, spatial.isSearchOpen { spatial.closeSearch() }
         // Pushes stay pushes (Discover / Search / modules keep their Back); only while the
         // profile sheet is open do they land inside the sheet's own stack.
         if spatialEnabled, spatial.isProfileOpen {
@@ -222,6 +227,9 @@ final class NavigationCoordinator {
         appendDeduplicatingSearch(route)
     }
     func close() {
+        // The search layer is the topmost thing: closing navigation while it is
+        // open closes the layer, never a stack underneath it.
+        if spatial.isSearchOpen { spatial.closeSearch(); return }
         if spatial.isProfileOpen, !spatial.sheetPath.isEmpty {
             spatial.sheetPath.removeLast()
             return
@@ -233,7 +241,9 @@ final class NavigationCoordinator {
     /// - profile routes open the right-hand sheet (nothing else up);
     /// - while the profile sheet is open, detail routes push inside it (own back stack) and
     ///   full-screen / root destinations close it first and continue normally;
-    /// - any other open layer (sidebar, dock) closes before navigating.
+    /// - search routes open the top-anchored overlay over the current route (never a
+    ///   push, never a tab switch — closing it reveals exactly the screen underneath);
+    /// - any other open layer (sidebar, dock, search) closes before navigating.
     private func routeSpatially(_ route: AppRoute) -> Bool {
         guard spatialEnabled else { return false }
         if spatial.isProfileOpen {
@@ -242,13 +252,25 @@ final class NavigationCoordinator {
                 return true
             }
             spatial.close()
-            return false
+            // Fall through: the destination opens after the sheet closes.
         }
         if let target = SpatialProfileTarget.from(route) {
             spatial.openProfile(target)
             return true
         }
+        if case .search = route {
+            // Nothing opens over a system sheet (the search icon is inert while one
+            // is up — intended, same as the dock, not a bug).
+            guard presented == nil else { return true }
+            // The layer is not a pushed RouteView, so a hero morph armed by
+            // Discover's field has no destination to morph into — disarm it; the
+            // island morph is the entrance now.
+            ModulaHeroMorph.disarm()
+            spatial.openSearch()
+            return true
+        }
         if spatial.isDockOpen { spatial.close() }
+        if spatial.isSearchOpen { spatial.closeSearch() }
         return false
     }
 

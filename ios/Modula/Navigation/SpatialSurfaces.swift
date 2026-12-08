@@ -116,6 +116,12 @@ struct SpatialSurfaceContainer<Content: View>: View {
                 SpatialDockLayer(containerHeight: geometry.size.height + insets.top + insets.bottom,
                                  containerWidth: fullWidth, topInset: insets.top,
                                  bottomInset: insets.bottom, reduceTransparency: reduceTransparency)
+
+                // Search overlay: down from the Dynamic Island, same coordinator.
+                SpatialSearchLayer(containerHeight: geometry.size.height + insets.top + insets.bottom,
+                                   containerWidth: fullWidth, topInset: insets.top,
+                                   bottomInset: insets.bottom,
+                                   reduceTransparency: reduceTransparency)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
@@ -427,6 +433,168 @@ private struct SpatialDockLayer: View {
         }
         HapticEngine.shared.play(.navigation)
     }
+}
+
+// MARK: - Search overlay
+
+/// Search as a fourth spatial layer: a FULL-BODY panel that slides down from
+/// the Dynamic Island and covers the whole screen — not a detented sheet, not
+/// a push. Closing it reveals exactly the screen it was opened from — there
+/// is no stack to pop and no tab to land on, which is the fix for
+/// back-from-Search landing on Discover. The island morph is the entrance
+/// (and the dismiss melts back into the island); the panel itself has no
+/// handle, no detents and no scrim — a full-screen surface dismisses with its
+/// own Back control or Escape, like any full-screen panel.
+private struct SpatialSearchLayer: View {
+    let containerHeight: CGFloat
+    let containerWidth: CGFloat
+    let topInset: CGFloat
+    let bottomInset: CGFloat
+    let reduceTransparency: Bool
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    /// Entrance morph progress: 0 = the island capsule, 1 = the settled panel.
+    @State private var morph: CGFloat = 0
+    /// Kept true while the panel animates closed, so the dismiss morph plays.
+    @State private var shown = false
+
+    private var spatial: SpatialNavigationCoordinator { app.navigation.spatial }
+
+    /// The island seed for this device (the panel's anchor).
+    private var metrics: IslandBannerMetrics {
+        IslandBannerMetrics.resolve(safeAreaTop: topInset, containerWidth: containerWidth)
+    }
+    /// Full body: the whole width and the whole height, covering the screen.
+    private var panelWidth: CGFloat { containerWidth }
+    private var panelHeight: CGFloat { containerHeight }
+    /// The panel's content starts 8 pt below the island, so the header clears
+    /// the hardware cutout (the panel background itself covers the status bar).
+    private var contentTopInset: CGFloat {
+        SearchIslandMorphGeometry.islandRect(metrics: metrics, containerWidth: containerWidth).maxY + 8
+    }
+    /// The morph actually rendered (the entrance/dismiss progress).
+    private var m: CGFloat { morph }
+    private var bodyRect: CGRect {
+        SearchIslandMorphGeometry.bodyRect(metrics: metrics, containerWidth: containerWidth,
+                                           panelWidth: panelWidth, panelHeight: panelHeight, morph: m)
+    }
+    private var canvasColor: Color {
+        ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
+    }
+    /// Full body: square corners everywhere — the panel meets the screen edges.
+    private var shape: Rectangle { Rectangle() }
+    /// Content fades/scales in with the morph, like the toast's content.
+    private var contentOpacity: Double { Double(searchMorphSmoothstep(0.6, 0.92, m)) }
+    private var contentBlur: CGFloat { (1 - searchMorphSmoothstep(0.6, 0.95, m)) * 6 }
+    private var contentScale: CGFloat { 0.88 + 0.12 * searchMorphSmoothstep(0.5, 1, m) }
+    /// The real panel background hands over from the entrance silhouette.
+    private var backgroundOpacity: Double { Double(searchMorphSmoothstep(0.8, 1, m)) }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if shown {
+                // Entrance silhouette: the panel growing out of the island.
+                // Hands over to the real background as it settles (same rect,
+                // same colour family). Fade only under Reduce Motion.
+                if !reduceMotion {
+                    SearchIslandMorph(metrics: metrics, containerWidth: containerWidth,
+                                      panelWidth: panelWidth, panelHeight: panelHeight,
+                                      fill: canvasColor, morph: m)
+                        .opacity(1 - backgroundOpacity)
+                        .allowsHitTesting(false)
+                }
+
+                // The panel itself: full body, covering the whole screen.
+                VStack(spacing: 0) {
+                    SearchScreen(route: .root(nil), presentation: .overlay,
+                                 overlay: SearchOverlayContext(
+                                    close: { close() },
+                                    openDestination: { route in
+                                        close()
+                                        app.navigation.open(route)
+                                    }
+                                ))
+                    .opacity(contentOpacity)
+                    .blur(radius: contentBlur)
+                    .scaleEffect(contentScale, anchor: .top)
+                }
+                .padding(.top, contentTopInset)
+                .padding(.bottom, bottomInset)
+                .frame(width: bodyRect.width, height: max(bodyRect.height, 1))
+                .background { SpatialSheetBackground(shape: shape, opaque: reduceTransparency).opacity(backgroundOpacity) }
+                .clipShape(shape)
+                .shadow(color: .black.opacity(reduceTransparency ? 0 : 0.18), radius: 20, x: 0, y: 6)
+                .offset(y: bodyRect.minY)
+                .transition(reduceMotion ? .opacity : .identity)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityIdentifier("spatial.search")
+                .accessibilityAction(.escape) { close() }
+                .onKeyPress(.escape) {
+                    close()
+                    return .handled
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: spatial.isSearchOpen) { _, open in
+            if open {
+                morph = 0
+                if reduceMotion {
+                    withAnimation(SpatialSheetMetrics.reduceMotionFade) {
+                        shown = true
+                        morph = 1
+                    }
+                } else {
+                    shown = true
+                    withAnimation(morphAnimation) { morph = 1 }
+                }
+                HapticEngine.shared.play(.contextOpen)
+            } else {
+                if reduceMotion {
+                    withAnimation(SpatialSheetMetrics.reduceMotionFade) {
+                        shown = false
+                        morph = 0
+                    }
+                } else {
+                    withAnimation(dismissAnimation) { morph = 0 }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(460))
+                        if !spatial.isSearchOpen { shown = false }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if spatial.isSearchOpen { shown = true; morph = 1 }
+        }
+    }
+
+    private var settle: Animation {
+        reduceMotion ? SpatialSheetMetrics.reduceMotionFade : SpatialSheetMetrics.settleSpring
+    }
+
+    private var morphAnimation: Animation? {
+        ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: reduceMotion)
+    }
+
+    /// The toast's dismiss curve: the panel melts back into the island.
+    private var dismissAnimation: Animation {
+        .spring(response: 0.42, dampingFraction: 0.92)
+    }
+
+    private func close() {
+        withAnimation(settle) { spatial.closeSearch() }
+        HapticEngine.shared.play(.navigation)
+    }
+}
+
+/// Smoothstep for the search layer's morph-driven opacities (the toast file's
+/// helper is private to that file).
+private func searchMorphSmoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
+    let t = min(max((x - edge0) / (edge1 - edge0), 0), 1)
+    return t * t * (3 - 2 * t)
 }
 
 // MARK: - Gesture priority regions

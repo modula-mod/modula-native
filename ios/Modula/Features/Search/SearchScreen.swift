@@ -1,7 +1,20 @@
 import SwiftUI
 
+/// How the screen is presented. Pushed = the classic screen on the Discover
+/// stack (and the custom Search tab's root, unchanged). Overlay = the content
+/// inside the top-anchored search panel: no nav-bar chrome (the panel header
+/// owns the field), scope chips pinned under the field, result taps close the
+/// panel first and then open on the origin stack.
+enum SearchPresentation {
+    case pushed, overlay
+}
+
 struct SearchScreen: View {
     let route: SearchRoute
+    var presentation: SearchPresentation = .pushed
+    /// Overlay mode only: the panel's close/open-destination context, handed in
+    /// by the layer that constructs this screen (nil in the pushed screen).
+    var overlay: SearchOverlayContext? = nil
     @Environment(AppEnvironment.self) private var app
     @State private var query: String
     @State private var chromeScope: ChromeScope
@@ -13,6 +26,8 @@ struct SearchScreen: View {
     @State private var recentPeople: [SearchRecentPerson] = SearchRecentPeople.load()
     @Namespace private var scopeNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Overlay mode: the panel header's field. Focused on open.
+    @FocusState private var fieldFocused: Bool
 
     private enum ChromeScope: Hashable, CaseIterable {
         case all, people, posts, modules, moliboos, topics
@@ -46,8 +61,11 @@ struct SearchScreen: View {
         }
     }
 
-    init(route: SearchRoute) {
+    init(route: SearchRoute, presentation: SearchPresentation = .pushed,
+         overlay: SearchOverlayContext? = nil) {
         self.route = route
+        self.presentation = presentation
+        self.overlay = overlay
         switch route {
         case .root(let query):
             _query = State(initialValue: query ?? "")
@@ -58,10 +76,77 @@ struct SearchScreen: View {
         }
     }
 
+    private var isOverlay: Bool { presentation == .overlay }
+
     var body: some View {
-        ScrollView {
+        if isOverlay {
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    SearchOverlayHeader(
+                        query: $query,
+                        focused: $fieldFocused,
+                        isSaved: hasQuery ? isSaved(query) : false,
+                        onBack: { overlay?.close() },
+                        onToggleSave: { toggleSaved(query) },
+                        onSubmit: {
+                            DiscoverSearchRecents.record(query)
+                            HapticEngine.shared.play(.selection)
+                        }
+                    )
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.top, 4)
+                    scopeChips(idPrefix: "spatial.search")
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .padding(.top, 10)
+                        .padding(.bottom, 8)
+                }
+                scrollContent(includeScopeChips: false)
+            }
+            .onAppear { fieldFocused = true }
+            .onChange(of: app.navigation.spatial.searchFocusToken) { _, _ in
+                // A second entry while open refocuses the field (Search over
+                // Search replaces, never stacks).
+                fieldFocused = true
+            }
+        } else {
+            scrollContent(includeScopeChips: true)
+                .navigationTitle("Search")
+                .navigationBarTitleDisplayMode(.inline)
+                .searchable(text: $query, prompt: "Search people, posts, modules, Moliboos")
+                .onSubmit(of: .search) {
+                    DiscoverSearchRecents.record(query)
+                    HapticEngine.shared.play(.selection)
+                }
+                .modulaMinimizedSearchToolbar()
+                .toolbar {
+                    if hasQuery {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            let saved = isSaved(query)
+                            Button {
+                                toggleSaved(query)
+                            } label: {
+                                Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                                    // Round 13: no bounce / symbol morph with Reduce Motion.
+                                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? ContentTransition.identity : ContentTransition.symbolEffect(.replace))
+                                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : saved)
+                            }
+                            .tint(.primary)
+                            .accessibilityLabel(saved ? "Remove saved search" : "Save search")
+                            .accessibilityIdentifier("search.save")
+                        }
+                    }
+                }
+        }
+    }
+
+    /// The scrollable content, shared by both presentations. In overlay mode the
+    /// scope chips live pinned above it (not scrolling away); the panel layer
+    /// owns the background, so no canvas is painted here.
+    @ViewBuilder
+    private func scrollContent(includeScopeChips: Bool) -> some View {
+        let content = ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                scopeChips
+                if includeScopeChips { scopeChips() }
                 if let hint = SearchQuerySyntax.hint(query) {
                     syntaxCaption(hint)
                 }
@@ -75,7 +160,8 @@ struct SearchScreen: View {
                 } else if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chromeScope != .topics {
                     if !savedSearches.isEmpty { savedRow }
                     if !recentPeople.isEmpty { recentPeopleRow }
-                    DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 })
+                    DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 },
+                                       identifierPrefix: isOverlay ? "spatial.search" : nil)
                 } else {
                     // One local Moliboo match pass per render (was two: the check, then the list).
                     if chromeScope == .all {
@@ -91,33 +177,6 @@ struct SearchScreen: View {
         // Enhancements-50: dragging results tucks the keyboard away; a tick confirms a submitted search.
         .scrollDismissesKeyboard(.immediately)
         .modulaSoftScrollEdge()
-        .modulaCanvas()
-        .navigationTitle("Search")
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search people, posts, modules, Moliboos")
-        .onSubmit(of: .search) {
-            DiscoverSearchRecents.record(query)
-            HapticEngine.shared.play(.selection)
-        }
-        .modulaMinimizedSearchToolbar()
-        .toolbar {
-            if hasQuery {
-                ToolbarItem(placement: .topBarTrailing) {
-                    let saved = isSaved(query)
-                    Button {
-                        toggleSaved(query)
-                    } label: {
-                        Image(systemName: saved ? "bookmark.fill" : "bookmark")
-                            // Round 13: no bounce / symbol morph with Reduce Motion.
-                            .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? ContentTransition.identity : ContentTransition.symbolEffect(.replace))
-                            .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : saved)
-                    }
-                    .tint(.primary)
-                    .accessibilityLabel(saved ? "Remove saved search" : "Save search")
-                    .accessibilityIdentifier("search.save")
-                }
-            }
-        }
         .onChange(of: query) { _, _ in
             // Bug fix: per-scope chip counts belonged to the previous query until an All search
             // happened to return a different number of hits.
@@ -159,6 +218,13 @@ struct SearchScreen: View {
                 }
             }
         }
+        // The panel layer owns the background in overlay mode (the morph
+        // silhouette + panel glass); the pushed screen paints its own canvas.
+        if isOverlay {
+            content.scrollContentBackground(.hidden)
+        } else {
+            content.modulaCanvas()
+        }
     }
 
     @ViewBuilder private var results: some View {
@@ -182,7 +248,8 @@ struct SearchScreen: View {
                     }
                     .font(.subheadline.weight(.semibold))
                 }
-                DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 })
+                DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 },
+                                   identifierPrefix: isOverlay ? "spatial.search" : nil)
             }
         default:
             // Round 35 speed: result IDs are mapped once per render (every row's onAppear re-mapped the list).
@@ -312,7 +379,7 @@ struct SearchScreen: View {
                 ForEach(matches) { kind in
                     SearchMolibooRow(kind: kind) {
                         HapticEngine.shared.play(.navigation)
-                        app.navigation.open(.settings(.moliboo))
+                        openDestination(.settings(.moliboo))
                     }
                 }
             }
@@ -361,7 +428,13 @@ struct SearchScreen: View {
             // Full width like the post / module results around it (was a lone 168 pt card).
             DiscoverTopicCard(topic: topic, fillsWidth: true) {
                 // Open a search for the topic instead of a haptic-only tap.
-                app.navigation.push(.search(.root(topic.query)))
+                // In the overlay the panel IS Search, so the topic just becomes
+                // the query; the pushed screen opens a new Search screen.
+                if isOverlay {
+                    query = topic.query
+                } else {
+                    app.navigation.push(.search(.root(topic.query)))
+                }
                 HapticEngine.shared.play(.navigation)
             }
         } else if (hit.entityType == "module" || hit.entityType == "module-release"),
@@ -385,13 +458,26 @@ struct SearchScreen: View {
         }
     }
 
+    /// Overlay mode: a destination closes the panel first, then opens on the
+    /// origin stack — the dock's close-then-open pattern. Back from the
+    /// destination returns to the origin, never to Search. Pushed mode
+    /// navigates directly. (Direct `push` calls from shared cards are covered
+    /// by the same guard in `NavigationCoordinator.push`.)
+    private func openDestination(_ route: AppRoute) {
+        if let overlay { overlay.openDestination(route) } else { app.navigation.open(route) }
+    }
+
+    private func pushDestination(_ route: AppRoute) {
+        if let overlay { overlay.openDestination(route) } else { app.navigation.push(route) }
+    }
+
     private func open(_ hit: SearchHit) {
         DiscoverSearchRecents.record(query)
         if hit.entityType == "profile", let person = hit.person {
             recentPeople = SearchRecentPeople.record(SearchRecentPerson(person))
         }
         if let destination = hit.destination {
-            app.navigation.push(destination)
+            pushDestination(destination)
             HapticEngine.shared.play(.navigation)
         }
     }
@@ -437,7 +523,9 @@ struct SearchScreen: View {
 
     /// Scope chips live in the content (not system search scopes), so they never vanish or
     /// jump when the search field gains focus. Counts come from the last All-scope results.
-    private var scopeChips: some View {
+    /// In overlay mode the chips pin under the field (they must stay visible while
+    /// results scroll) and carry the spatial identifiers.
+    private func scopeChips(idPrefix: String = "search") -> some View {
         ModulaSegmentedControl(
             segments: ChromeScope.allCases.map { scope in
                 let n = hasQuery ? (allCounts[scope] ?? 0) : 0
@@ -445,7 +533,7 @@ struct SearchScreen: View {
             },
             selection: $chromeScope,
             accessibilityLabel: "Search scope",
-            identifier: { "search.scope.\($0.title.lowercased())" }
+            identifier: { "\(idPrefix).scope.\($0.title.lowercased())" }
         )
     }
 
@@ -516,6 +604,7 @@ struct SearchScreen: View {
                                 .modulaGlass(in: Capsule(), interactive: true)
                         }
                         .buttonStyle(.plain)
+                        .overlayAccessibilityIdentifier(isOverlay ? "spatial.search.saved.\(term)" : nil)
                         .contextMenu {
                             Button("Remove", systemImage: "bookmark.slash", role: .destructive) { toggleSaved(term) }
                         }
@@ -549,7 +638,7 @@ struct SearchScreen: View {
                     ForEach(recentPeople) { person in
                         Button {
                             recentPeople = SearchRecentPeople.record(person)
-                            app.navigation.push(.profile(person.routeID, .overview))
+                            pushDestination(.profile(person.routeID, .overview))
                             HapticEngine.shared.play(.navigation)
                         } label: {
                             VStack(spacing: 6) {
@@ -574,7 +663,7 @@ struct SearchScreen: View {
                         }
                         .accessibilityLabel("\(person.displayName), @\(person.handle)")
                         .accessibilityHint("Opens their profile")
-                        .accessibilityIdentifier("search.recent-person.\(person.id)")
+                        .accessibilityIdentifier(isOverlay ? "spatial.search.recent.\(person.id)" : "search.recent-person.\(person.id)")
                     }
                 }
             }
