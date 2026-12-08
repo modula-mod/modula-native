@@ -335,7 +335,7 @@ enum FeatureFlagRegistry {
     static let all: [FeatureFlag] = [
         .init(id: "shell.native", title: "Native shell", detail: "SwiftUI shell is the product surface.", exposedToProduction: true, enabled: true),
         .init(id: "post.like", title: "Post likes", detail: "Like toggle against Greenfield.", exposedToProduction: true, enabled: true),
-        .init(id: "reactions.v2", title: "Multi-reactions", detail: "Capability-gated until Greenfield reaction types are verified.", exposedToProduction: false, enabled: false),
+        .init(id: "reactions.v2", title: "Multi-reactions", detail: "On in Release. Greenfield reaction types verified against the client vocabulary and PUT /v1/posts/:id/reaction is live in production (flaw-hunt H9, enabled 2026-12-08).", exposedToProduction: true, enabled: true),
         .init(id: "app.lock", title: "App Lock", detail: "Local passcode and biometrics.", exposedToProduction: true, enabled: true),
         .init(id: "command.center", title: "Command Center", detail: "Native command palette.", exposedToProduction: true, enabled: true),
         .init(id: "community.shell", title: "Community shell", detail: "Debug-only preview. Always off in Release. Greenfield does serve /v1/communities routes; staying off in Release is a launch decision, not a missing backend.", exposedToProduction: false, enabled: false),

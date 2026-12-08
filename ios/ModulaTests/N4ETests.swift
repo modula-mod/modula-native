@@ -285,7 +285,7 @@ final class ReactionV2Tests: XCTestCase {
             "like", "love", "laugh", "wow", "support", "sad", "angry"
         ])
         XCTAssertEqual(ReactionKind(parsing: "fire"), .wow)
-        XCTAssertFalse(ReactionBackendCapabilities.multiReactionHTTP)
+        XCTAssertTrue(ReactionBackendCapabilities.multiReactionHTTP)
     }
 
     func testSummaryDoesNotFabricate() {
@@ -303,7 +303,7 @@ final class ReactionV2Tests: XCTestCase {
 
     func testLiveGreenfieldByTypeSummary() {
         XCTAssertTrue(ReactionBackendCapabilities.breakdownHTTP)
-        XCTAssertFalse(ReactionBackendCapabilities.multiReactionHTTP)
+        XCTAssertTrue(ReactionBackendCapabilities.multiReactionHTTP)
         let summary = ReactionSummary.decode(from: .object([
             "viewerReaction": .null,
             "total": .number(0),
