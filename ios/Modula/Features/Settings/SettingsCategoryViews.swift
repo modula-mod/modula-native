@@ -349,7 +349,7 @@ struct AppLockSettingsView: View {
                 }
                 .foregroundStyle(Color(uiColor: .systemRed))
             } footer: {
-                Text("Forgot your passcode? Sign out to remove App Lock from this device, then sign back in. Drafts on this device are kept unless you discard them.")
+                Text("Forgot your passcode? Sign out to remove App Lock from this device, then sign back in. Drafts and collections on this device are deleted when you sign out; synced ones download again when you sign back in.")
             }
         }
         .modulaSoftScrollEdge()

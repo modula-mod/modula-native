@@ -80,10 +80,15 @@ enum SignOutRetentionPolicy {
     static let retainAppearance = true
     /// Marketing onboarding is not re-shown after a later sign-out.
     static let retainOnboardingSeen = true
-    /// Local drafts remain until the user discards them. Sign-out warns.
-    static let retainLocalDrafts = true
-    /// On-device collections remain. They are not Greenfield account data.
-    static let retainLocalCollections = true
+    /// Local drafts are destroyed at sign-out / account change: the shared
+    /// account-change purge deletes every account's draft files (one
+    /// identity per device). Server-synced drafts re-download on the next
+    /// sign-in; local-only In-Mail/Story drafts do not come back — the
+    /// approved trade-off.
+    static let retainLocalDrafts = false
+    /// On-device collections are destroyed at sign-out / account change the
+    /// same way; server-synced collections re-download on the next sign-in.
+    static let retainLocalCollections = false
     /// App Lock PIN is account-session protection and is reset on sign-out.
     static let resetAppLock = true
 }

@@ -1461,6 +1461,19 @@ final class MessagingStore {
         receiptsByMessage = [:]
         hiddenUnlockedThisSession = false
         actionError = nil
+        // Per-conversation local organisation is the previous account's data
+        // too: folder assignments, per-chat nicknames, mute state and
+        // per-chat wallpapers. Clear memory AND the persisted copies (the
+        // save helpers remove the key when handed an empty value) —
+        // otherwise the next mutation would re-save the old values.
+        folderAssignments = [:]
+        MessagingLocalStore.save([:], "messages.folders.v1")
+        nicknames = [:]
+        MessagingLocalStore.save([:], "messages.nicknames.v1")
+        muteUntil = [:]
+        MessagingDateStore.save([:], "messages.muteUntil.v1")
+        wallpapers = [:]
+        MessagingLocalStore.save([:], "messages.wallpapers.v1")
     }
 
     func clearActionError() { actionError = nil }

@@ -1,0 +1,180 @@
+import Foundation
+import XCTest
+@testable import Modula
+
+/// Account-isolation file purge (findings 7, 31–35 + the UserDefaults keys
+/// PR #511 left unclassified): after ANY account change, nothing from the
+/// previous account remains on the device — files deleted for every
+/// account in the domain, and the owning stores' in-memory state cleared
+/// so a later persist cannot resurrect what the purge deleted.
+final class AccountIsolationFilePurgeTests: XCTestCase {
+
+    // MARK: - PrivateFileStore.removeAllFiles
+
+    func testRemoveAllFilesEmptiesEveryAccountSubfolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = PrivateFileStore(domain: .drafts, rootURL: root)
+        try store.saveData(Data("a".utf8), filename: "accounts/account-a/draft-index.json")
+        try store.saveData(Data("b".utf8), filename: "accounts/account-b/draft-index.json")
+        try store.saveData(Data("legacy".utf8), filename: "draft-index.json")
+        XCTAssertTrue(store.fileExists(filename: "accounts/account-a/draft-index.json"))
+        XCTAssertTrue(store.fileExists(filename: "accounts/account-b/draft-index.json"))
+
+        try store.removeAllFiles()
+
+        XCTAssertFalse(store.fileExists(filename: "accounts/account-a/draft-index.json"))
+        XCTAssertFalse(store.fileExists(filename: "accounts/account-b/draft-index.json"))
+        XCTAssertFalse(store.fileExists(filename: "draft-index.json"))
+        let remaining = try FileManager.default.contentsOfDirectory(at: store.directoryURL, includingPropertiesForKeys: nil)
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testRemoveAllFilesIsNoOpWhenDomainDirectoryDoesNotExist() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = PrivateFileStore(domain: .collections, rootURL: root)
+        XCTAssertNoThrow(try store.removeAllFiles())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.directoryURL.path))
+    }
+
+    // MARK: - ModuleArtifactStore.purgeAllAccounts
+
+    func testPurgeAllAccountsRemovesEveryAccountDirectoryButKeepsSharedRuntimes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ModuleArtifactStore(root: root)
+        let fm = FileManager.default
+        for account in ["account-a", "account-b"] {
+            let dir = store.moduleRoot(accountID: account, moduleId: "digital.modula.sample")
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data("bytes".utf8).write(to: dir.appendingPathComponent("index.json"))
+        }
+        let shared = root.appendingPathComponent("SharedWebRuntimes", isDirectory: true)
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("runtime".utf8).write(to: shared.appendingPathComponent("runtime.bin"))
+
+        try store.purgeAllAccounts()
+
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("account-a").path))
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("account-b").path))
+        XCTAssertTrue(fm.fileExists(atPath: shared.appendingPathComponent("runtime.bin").path))
+    }
+
+    func testPurgeAllAccountsIsNoOpWhenRootDoesNotExist() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = ModuleArtifactStore(root: root)
+        XCTAssertNoThrow(try store.purgeAllAccounts())
+    }
+
+    // MARK: - MessagingStore reset clears the four per-conversation keys
+
+    @MainActor
+    func testMessagingResetClearsFoldersNicknamesMutesAndWallpapers() {
+        let defaults = UserDefaults.standard
+        let keys = ["messages.folders.v1", "messages.nicknames.v1", "messages.muteUntil.v1", "messages.wallpapers.v1"]
+        for key in keys { defaults.removeObject(forKey: key) }
+        // Seed a timed mute before the store loads its in-memory copy.
+        defaults.set(["convo-1": Date().timeIntervalSince1970 + 3_600], forKey: "messages.muteUntil.v1")
+
+        let store = MessagingStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        store.setNickname("Old Nick", for: "convo-1")
+        store.setFolder("Old Folder", for: "convo-1")
+        store.setWallpaper(.graphite, for: "convo-1")
+        XCTAssertEqual(store.folder(for: "convo-1"), "Old Folder")
+        XCTAssertNotNil(store.muteUntilDate(for: "convo-1"))
+        XCTAssertEqual(store.wallpaperOverride(for: "convo-1"), .graphite)
+        for key in keys { XCTAssertNotNil(defaults.object(forKey: key), "seeded \(key)") }
+
+        store.resetForAccountChange()
+
+        XCTAssertNil(store.folder(for: "convo-1"))
+        XCTAssertTrue(store.nicknames.isEmpty)
+        XCTAssertTrue(store.wallpapers.isEmpty)
+        XCTAssertNil(store.muteUntilDate(for: "convo-1"))
+        XCTAssertNil(store.wallpaperOverride(for: "convo-1"))
+        for key in keys {
+            XCTAssertNil(defaults.object(forKey: key), "\(key) must be removed, not just emptied in memory")
+        }
+    }
+
+    // MARK: - Draft / Collection in-memory resets
+
+    @MainActor
+    func testDraftStoreResetDropsInMemoryDrafts() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = DraftStore(
+            capabilities: DraftBackendCapabilities(),
+            fileStore: PrivateFileStore(domain: .drafts, rootURL: root),
+            autosaveMilliseconds: 1
+        )
+        store.setAccountID("account-a")
+        store.upsertPost(PostDraft(
+            id: "post-1", accountID: "account-a", text: "Previous account draft",
+            mediaReferences: [], lastEdited: Date()
+        ), debounce: false)
+        _ = store.flush()
+        XCTAssertFalse(store.posts.isEmpty)
+
+        store.resetForAccountChange()
+
+        XCTAssertTrue(store.posts.isEmpty)
+        XCTAssertTrue(store.inMails.isEmpty)
+        XCTAssertTrue(store.stories.isEmpty)
+        XCTAssertNil(store.postDraft(id: "post-1"))
+    }
+
+    @MainActor
+    func testCollectionStoreResetDropsInMemoryCollectionsAndMutations() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var flagOff = CollectionBackendCapabilities()
+        flagOff.serverCollections = false
+        let store = CollectionStore(
+            capabilities: flagOff,
+            fileStore: PrivateFileStore(domain: .collections, rootURL: root)
+        )
+        store.setAccountID("account-a")
+        XCTAssertNotNil(store.create(name: "Previous account collection"))
+        XCTAssertFalse(store.userCollections.isEmpty)
+
+        store.resetForAccountChange()
+
+        XCTAssertTrue(store.userCollections.isEmpty)
+        XCTAssertTrue(store.pendingMutations.isEmpty)
+        // The store's normal empty state: only the local "Saved" default.
+        XCTAssertEqual(store.collections.count, 1)
+        XCTAssertEqual(store.collections.first?.isDefault, true)
+    }
+
+    // MARK: - Genesis completion-flag family + camera-effects selections
+
+    func testGenesisCompletionPurgeRemovesWholePrefixFamily() {
+        let name = "genesis.purge.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        let store = MolibooGenesisCompletionStore(defaults: defaults)
+        store.markComplete(accountID: "account-a")
+        store.markComplete(accountID: "account-b")
+        defaults.set(true, forKey: "unrelated.key")
+        XCTAssertTrue(store.isComplete(accountID: "account-a"))
+        XCTAssertTrue(store.isComplete(accountID: "account-b"))
+
+        store.removeAllCompletions()
+
+        XCTAssertFalse(store.isComplete(accountID: "account-a"))
+        XCTAssertFalse(store.isComplete(accountID: "account-b"))
+        XCTAssertTrue(defaults.bool(forKey: "unrelated.key"))
+        defaults.removePersistentDomain(forName: name)
+    }
+
+    func testCameraEffectSelectionsPurgeRemovesBothKeys() {
+        let name = "camera.effects.purge.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        defaults.set(["effect-1"], forKey: "modula.cameraEffects.favourites.v1")
+        defaults.set(["effect-2"], forKey: "modula.cameraEffects.recent.v1")
+
+        CameraEffectStore.removeSavedSelectionsForAccountChange(defaults: defaults)
+
+        XCTAssertNil(defaults.object(forKey: "modula.cameraEffects.favourites.v1"))
+        XCTAssertNil(defaults.object(forKey: "modula.cameraEffects.recent.v1"))
+        defaults.removePersistentDomain(forName: name)
+    }
+}

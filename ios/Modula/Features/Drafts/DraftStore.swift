@@ -291,6 +291,30 @@ final class DraftStore {
         Task { [weak self] in await self?.refresh() }
     }
 
+    /// Account change: the shared purge deletes every account's draft files,
+    /// so the in-memory copies must go too — otherwise the next persist
+    /// would resurrect them. Pending debounced writes are cancelled, NOT
+    /// flushed. Server-synced drafts re-download on the next refresh;
+    /// local-only In-Mail/Story drafts are destroyed (the approved
+    /// trade-off recorded in `SignOutRetentionPolicy`).
+    func resetForAccountChange() {
+        for task in autosaveTasks.values { task.cancel() }
+        autosaveTasks.removeAll()
+        pendingWrites.removeAll()
+        pendingPosts.removeAll()
+        pendingDeletes.removeAll()
+        syncingIDs.removeAll()
+        posts = []
+        inMails = []
+        stories = []
+        lastSavedAt = nil
+        showSavedIndicator = false
+        saveError = nil
+        syncError = nil
+        isRefreshing = false
+        pendingResumeID = nil
+    }
+
     func lastAudience() -> AudienceSelection {
         if UserDefaults.standard.object(forKey: ModulaPreferences.Key.creatorDefaultAudience) != nil {
             return ModulaPreferences.creatorDefaultAudience

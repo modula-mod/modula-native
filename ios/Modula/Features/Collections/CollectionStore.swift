@@ -171,6 +171,25 @@ final class CollectionStore {
         Task { [weak self] in await self?.refresh() }
     }
 
+    /// Account change: the shared purge deletes every account's collection
+    /// files, so the in-memory copies and the queued mutation replay must
+    /// go too — otherwise the next persist would resurrect them, and the
+    /// replay queue would push the previous account's mutations under the
+    /// new account. Any already-queued background persist is cancelled;
+    /// `ensureDefaultSaved()` restores the store's normal empty state (the
+    /// local "Saved" default, exactly as at first launch). Server-synced
+    /// collections re-download on the next refresh.
+    func resetForAccountChange() {
+        pendingPersistTask?.cancel()
+        pendingPersistTask = nil
+        collections = []
+        pendingMutations = []
+        error = nil
+        isRefreshing = false
+        isReplaying = false
+        ensureDefaultSaved()
+    }
+
     func refresh() async {
         guard syncEnabled, let repository, accountID != nil, !isRefreshing else { return }
         isRefreshing = true

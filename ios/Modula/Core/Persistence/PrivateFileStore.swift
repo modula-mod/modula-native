@@ -91,4 +91,8 @@ struct PrivateFileStore: Sendable {
         guard fileManager.fileExists(atPath: file.path) else { return }
         try fileManager.removeItem(at: file)
     }
+
+    /// Removes every file and subdirectory inside this domain, leaving the
+    /// (empty) domain directory itself in place.
+    func removeAllFiles() throws { guard fileManager.fileExists(atPath: directoryURL.path) else { return }; for item in try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) { try fileManager.removeItem(at: item) } }
 }
