@@ -204,6 +204,20 @@ final class AppEnvironment {
                     self.resetAccountScopedStores()
                     self.clearAccountScopedCaches()
                     self.purgeAccountScopedDefaults()
+                    // Route completeness (account-isolation findings 10, 20, 28):
+                    // these used to run only from `performSignOut`, so session
+                    // invalidation, module-bridge sign-out, the revalidation route
+                    // and a direct switch kept the previous account's AppLock
+                    // verifiers as the next account's gate, kept its navigation
+                    // stacks/sheets mounted, and never purged WKWebView data.
+                    // Every exit route funnels through here, so the guarantees
+                    // live here. `resetAfterSignOut()` is idempotent (clearing an
+                    // already-cleared credential store and re-applying the default
+                    // settings is a no-op), so the Settings route running it via
+                    // this path exactly once is the only application.
+                    self.appLock.resetAfterSignOut()
+                    self.navigation.resetAllForSignOut()
+                    Task { await ModulaBrowserWarmup.clearBrowsingData() }
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
@@ -404,7 +418,7 @@ final class AppEnvironment {
         refreshLaunchState()
         resumePendingSignupIfNeeded()
         auth.onRevalidationFailed = { [weak self] in
-            await self?.performSignOut(resetAppLock: false)
+            await self?.performSignOut()
         }
         await push.attach(environment: self)
         // Not needed for the first frame: quick actions, call wiring and cache trims
@@ -560,6 +574,8 @@ final class AppEnvironment {
         postActions.resetForAccountChange()
         inMail.resetForAccountChange()
         reels.resetForAccountChange()
+        catalogue.resetForAccountChange()
+        scheduledPosts.resetForAccountChange()
         audioRooms.resetForAccountChange()
         familyCentre.resetForAccountChange()
         governedMissions.resetForAccountChange()
@@ -588,24 +604,26 @@ final class AppEnvironment {
     /// routes bypassed. Includes the decoded-image tiers, which no sign-out path
     /// purged before.
     private func clearAccountScopedCaches() {
+        ModulaViewerPositions.reset()
         ModulaWarmCache.clearAll()
         URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
         ModulaImageDiskCache.clear()
         ModulaRemoteImageCache.shared.purge(keepSmall: false)
     }
 
-    func performSignOut(resetAppLock: Bool = true) async {
+    func performSignOut() async {
         drafts.flush()
         runtime.revokeAll()
         await auth.signOut()
         drafts.setAccountID(nil)
         catalogue.dropAccountScope()
-        // Caches are cleared by the shared account-change path (`clearAccountScopedCaches`),
-        // which `auth.signOut()` triggers via `onAccountChange` — every exit route gets them.
-        if resetAppLock {
-            appLock.resetAfterSignOut()
-        }
-        navigation.resetAllForSignOut()
+        // Caches, the AppLock reset, the navigation reset and the browser-data
+        // purge are all handled by the shared account-change path
+        // (`clearAccountScopedCaches` / the `hadAccount` branch of
+        // `auth.onAccountChange`), which `auth.signOut()` triggers — every exit
+        // route gets them, so there is deliberately no `resetAppLock` parameter
+        // here any more: the revalidation route used to pass `false` and thereby
+        // kept the previous account's passcode as the next account's gate.
         refreshLaunchState()
         refreshQuickActions()
     }

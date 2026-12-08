@@ -2284,7 +2284,10 @@ enum ModulaBrowserWarmup {
 
     /// The private store: in-memory only, nothing written to disk.
     /// Today's behaviour, and the default while the switch is off.
-    static let privateStore: WKWebsiteDataStore = .nonPersistent()
+    /// Replaceable (not a `let`): `clearBrowsingData()` swaps in a fresh
+    /// instance, so a same-process account switch never keeps sharing the
+    /// previous account's in-memory store at all.
+    private(set) static var privateStore: WKWebsiteDataStore = .nonPersistent()
 
     /// The persistent store: cookies and cached pages written to disk, shared
     /// across launches. Used only while the switch is on. Created once and
@@ -2340,6 +2343,11 @@ enum ModulaBrowserWarmup {
         UserDefaults.standard.removeObject(forKey: "browser.siteZoom.v1")
         await privateStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         await persistentStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        // Drop the in-memory store itself: emptying it is not enough for an
+        // account change, because every browser view in this process shares
+        // this one instance. The next `makeConfiguration()` (browser views and
+        // the speculative preload alike) gets a fresh store with no cookies.
+        privateStore = .nonPersistent()
     }
 
     static func warm() {

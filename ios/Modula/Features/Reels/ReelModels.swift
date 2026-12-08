@@ -167,6 +167,14 @@ actor GreenfieldReelRepository {
 
     func cached(scope: ReelFeedTab) -> ReelPage? { memoryScope == scope ? memory : nil }
 
+    /// Account change: the cached page belongs to the previous account. It is
+    /// scope-keyed but not account-keyed, so without this a failed first
+    /// refresh in the same scope after a switch would serve the previous
+    /// account's page as the new account's feed.
+    func clearMemory() {
+        memory = nil
+    }
+
     /// `scope=following` returns only reels from accounts the viewer
     /// follows (empty when the viewer is signed out). `client.json` sends
     /// the bearer when a session exists and falls back to a public fetch
@@ -332,6 +340,10 @@ final class ReelStore {
         pendingOwn = []
         pendingRemixDraftID = nil
         pendingRemixHandoffAt = nil
+        // The repository's cached page is the previous account's too: clear it
+        // or a failed first refresh for the new account serves it (seed a).
+        let repository = self.repository
+        Task { await repository.clearMemory() }
     }
 
     /// Reels the viewer just posted. GET /v1/reels only lists a post once its video attachment

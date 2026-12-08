@@ -41,6 +41,10 @@ struct ProductUIDocument: Equatable, Sendable {
 
     let productId: String
     let releaseVersion: String
+    /// Package resources declared by the frontend (MPS contract: top-level
+    /// `resources` with id / path / sha256, hash-verified at publish). An
+    /// image/media node references one by id in its `resource` field.
+    let resources: [ProductUIResource]
     let entry: String
     let hostRuntimeRange: String
     let sha256: String
@@ -51,6 +55,10 @@ struct ProductUIDocument: Equatable, Sendable {
     var routes: [JSONValue] { raw["routes"]?.array ?? [] }
     var views: [JSONValue] { raw["views"]?.array ?? [] }
     var actions: [JSONValue] { raw["actions"]?.array ?? [] }
+
+    func resource(id: String) -> ProductUIResource? {
+        resources.first { $0.id == id }
+    }
 
     func view(id: String) -> JSONValue? {
         views.first { $0["id"]?.string == id }
@@ -144,9 +152,16 @@ struct ProductUIDocument: Equatable, Sendable {
               a11y?["reduceMotion"]?.bool == true else { throw ParseError.missingAccessibility }
         let required = (raw["capabilities"]?["required"]?.array ?? []).compactMap(\.string)
         let optional = (raw["capabilities"]?["optional"]?.array ?? []).compactMap(\.string)
+        let resources = (raw["resources"]?.array ?? []).compactMap { item -> ProductUIResource? in
+            guard let id = item["id"]?.string, !id.isEmpty,
+                  let path = item["path"]?.string, !path.isEmpty,
+                  let sha256 = item["sha256"]?.string, sha256.count == 64 else { return nil }
+            return ProductUIResource(id: id, path: path, sha256: sha256, alt: item["alt"]?.string)
+        }
         return ProductUIDocument(
             productId: productId,
             releaseVersion: version,
+            resources: resources,
             entry: entry,
             hostRuntimeRange: raw["hostRuntime"]?["versionRange"]?.string ?? ">=1.0.0",
             sha256: sha256,
@@ -175,6 +190,16 @@ struct ProductUIDocument: Equatable, Sendable {
         }
         return nil
     }
+}
+
+/// One package resource declared by a Product UI frontend. The bytes live in
+/// the verified installed package on device; the host serves them only after
+/// re-verifying the package and the resource's own SHA-256 (B-D1).
+struct ProductUIResource: Equatable, Sendable {
+    let id: String
+    let path: String
+    let sha256: String
+    let alt: String?
 }
 
 enum ModuleRuntimeKind: String, Sendable {

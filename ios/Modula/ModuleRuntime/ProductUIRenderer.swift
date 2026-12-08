@@ -24,9 +24,16 @@ struct ProductUIHostView: View {
         self.session = session
         self.document = document
         self.hidesTabBar = hidesTabBar
-        _runtime = State(initialValue: ProductUIRuntime(
+        let runtime = ProductUIRuntime(
             document: document, session: session, initialPath: session.initialLocalPath
-        ))
+        )
+        if let release = session.cachedRelease, release.modulePackageSha256 != nil {
+            let store = ModuleArtifactStore()
+            runtime.resourceResolver = { resource in
+                try? store.verifiedResourceData(for: release, resource: resource)
+            }
+        }
+        _runtime = State(initialValue: runtime)
     }
 
     var body: some View {
@@ -779,7 +786,19 @@ struct ProductUINode: View {
         case "icon":
             Image(systemName: node["icon"]?.string ?? "square.stack.3d.up").foregroundStyle(app.appearance.liveAccent)
         case "image", "media":
-            imageControl
+            if let data = runtime.resourceImageData(for: node), let uiImage = UIImage(data: data) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control))
+                    .accessibilityLabel(runtime.resourceAlt(for: node) ?? "")
+            } else if ProductUILayout.imageURL(node: node, record: record, runtime: runtime) != nil {
+                imageControl
+            } else {
+                RoundedRectangle(cornerRadius: ModulaRadius.control).fill(.quaternary).frame(height: 120)
+                    .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+            }
         case "button":
             actionButton
         case "search":
