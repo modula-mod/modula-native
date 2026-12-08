@@ -142,7 +142,14 @@ struct NotificationCategoriesView: View {
 
 // MARK: - Quiet hours
 
-/// Quiet-hours window stored on the account and mirrored locally so the app can apply it offline.
+/// The canonical Quiet Hours window. It lives on the account in the
+/// push-preferences store (`/v1/push/preferences`) — the one store the
+/// server enforces for push delivery, digest holding and the badge
+/// (modula-latest migration 161). The values kept in UserDefaults are a
+/// read-only mirror of that store, written only by
+/// `PushPreferencesModel` after a server-confirmed load or save, so the
+/// app can apply the window offline (Activity badge) without a second,
+/// divergent copy ever being edited locally.
 struct QuietHoursWindow: Equatable, Sendable {
     var enabled: Bool
     var startMinutes: Int
@@ -151,6 +158,15 @@ struct QuietHoursWindow: Equatable, Sendable {
     static let enabledKey = "settings.quietHours.enabled"
     static let startKey = "settings.quietHours.start"
     static let endKey = "settings.quietHours.end"
+
+    /// Refreshes the local mirror from the canonical server store. Called
+    /// only by `PushPreferencesModel`; no settings surface writes these
+    /// keys directly any more.
+    nonisolated static func mirror(_ quiet: PushPreferences.QuietHours, defaults: UserDefaults = .standard) {
+        defaults.set(quiet.enabled, forKey: enabledKey)
+        defaults.set(minutes(quiet.start) ?? 22 * 60, forKey: startKey)
+        defaults.set(minutes(quiet.end) ?? 7 * 60, forKey: endKey)
+    }
 
     nonisolated static func stored(_ defaults: UserDefaults = .standard) -> QuietHoursWindow {
         QuietHoursWindow(
@@ -179,23 +195,39 @@ struct QuietHoursWindow: Equatable, Sendable {
     }
 }
 
+/// The dedicated Quiet Hours page. It edits the same canonical
+/// push-preferences store as Settings → Notifications → Push
+/// (`PushPreferencesModel`), so the two surfaces can never disagree:
+/// there is one window, and push delivery, digest holding and the
+/// Activity badge all follow it. (This page talks to the preferences API
+/// directly and is not gated on the client push flag — quiet hours also
+/// govern digests and the badge, which work in Release today.)
 struct QuietHoursSettingsView: View {
     @Environment(AppEnvironment.self) private var app
-    @AppStorage(QuietHoursWindow.enabledKey) private var enabled = false
-    @AppStorage(QuietHoursWindow.startKey) private var start = 22 * 60
-    @AppStorage(QuietHoursWindow.endKey) private var end = 7 * 60
-    @State private var model = NotificationPreferencesModel()
+    @State private var model = PushPreferencesModel()
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Quiet hours", isOn: $enabled.onChange { save() })
-                if enabled {
-                    DatePicker("From", selection: timeBinding($start), displayedComponents: .hourAndMinute)
-                    DatePicker("Until", selection: timeBinding($end), displayedComponents: .hourAndMinute)
+            if let prefs = model.preferences {
+                Section {
+                    Toggle("Quiet hours", isOn: Binding(
+                        get: { prefs.quietHours.enabled },
+                        set: { value in save(prefs) { $0.enabled = value } }
+                    ))
+                    if prefs.quietHours.enabled {
+                        DatePicker("From", selection: timeBinding(prefs.quietHours.start) { clock in save(prefs) { $0.start = clock } }, displayedComponents: .hourAndMinute)
+                        DatePicker("Until", selection: timeBinding(prefs.quietHours.end) { clock in save(prefs) { $0.end = clock } }, displayedComponents: .hourAndMinute)
+                    }
+                } footer: {
+                    Text("While quiet hours are on, push is held and delivered when the window ends, no digest is emailed, and the Activity badge stays hidden — one window for everything, the same one as Settings → Notifications → Push. Saved to your account; times use \(prefs.quietHours.timezone).")
                 }
-            } footer: {
-                Text("While quiet hours are on, the Activity badge stays hidden and no digest is emailed. Modula doesn’t send push notifications yet; when it does, they’ll be held during this window too. Saved to your account in your current time zone (\(TimeZone.current.identifier)).")
+            } else if model.loading {
+                Section { ProgressView() }
+            } else if !app.auth.isSignedIn {
+                Section {
+                    Text("Sign in to change quiet hours — the window is saved to your account.")
+                        .foregroundStyle(.secondary)
+                }
             }
             if let error = model.error {
                 Text(error).font(.footnote).foregroundStyle(.red)
@@ -205,45 +237,35 @@ struct QuietHoursSettingsView: View {
         .modulaSoftScrollEdge()
         .navigationTitle("Quiet Hours")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .disabled(model.preferences == nil)
+        .task { if app.auth.isSignedIn { await model.load(client: app.client) } }
+        .refreshable { if app.auth.isSignedIn { await model.load(client: app.client) } }
     }
 
-    private func timeBinding(_ minutes: Binding<Int>) -> Binding<Date> {
+    private func save(_ prefs: PushPreferences, _ change: @escaping (inout PushPreferences.QuietHours) -> Void) {
+        var quiet = prefs.quietHours
+        change(&quiet)
+        quiet.timezone = TimeZone.current.identifier
+        let body: [String: JSONValue] = ["quietHours": .object([
+            "enabled": .bool(quiet.enabled),
+            "start": .string(quiet.start),
+            "end": .string(quiet.end),
+            "timezone": .string(quiet.timezone),
+        ])]
+        Task { await model.patch(body, apply: { $0.quietHours = quiet }, client: app.client) }
+    }
+
+    private func timeBinding(_ clock: String, set: @escaping (String) -> Void) -> Binding<Date> {
         Binding(
-            get: { Calendar.current.date(bySettingHour: minutes.wrappedValue / 60, minute: minutes.wrappedValue % 60, second: 0, of: Date()) ?? Date() },
+            get: {
+                let minutes = QuietHoursWindow.minutes(clock) ?? 0
+                return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: Date()) ?? Date()
+            },
             set: { date in
                 let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
-                minutes.wrappedValue = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-                save()
+                set(QuietHoursWindow.clock((parts.hour ?? 0) * 60 + (parts.minute ?? 0)))
             }
         )
-    }
-
-    private func load() async {
-        guard app.auth.isSignedIn else { return }
-        await model.load(client: app.client)
-        if case .object(let quiet)? = model.values["quietHours"] {
-            if case .bool(let value)? = quiet["enabled"] { enabled = value }
-            if case .string(let value)? = quiet["start"], let minutes = QuietHoursWindow.minutes(value) { start = minutes }
-            if case .string(let value)? = quiet["end"], let minutes = QuietHoursWindow.minutes(value) { end = minutes }
-        }
-    }
-
-    private func save() {
-        guard app.auth.isSignedIn else { return }
-        let patch: [String: JSONValue] = ["quietHours": .object([
-            "enabled": .bool(enabled),
-            "start": .string(QuietHoursWindow.clock(start)),
-            "end": .string(QuietHoursWindow.clock(end)),
-            "timezone": .string(TimeZone.current.identifier),
-        ])]
-        Task { await model.set(patch, client: app.client) }
-    }
-}
-
-private extension Binding where Value == Bool {
-    func onChange(_ action: @escaping () -> Void) -> Binding<Bool> {
-        Binding(get: { wrappedValue }, set: { wrappedValue = $0; action() })
     }
 }
 
