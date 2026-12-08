@@ -35,9 +35,10 @@ struct LiveViewerView: View {
 
     private static let reactionEmojis = ["❤️", "👏", "🔥", "😂", "🎉"]
 
-    init(stream: LiveStream, client: GreenfieldClient, onClose: @escaping () -> Void) {
+    init(stream: LiveStream, client: GreenfieldClient, onOpenReplay: ((String) -> Void)? = nil, onClose: @escaping () -> Void) {
         self.stream = stream
         self.client = client
+        self.onOpenReplay = onOpenReplay
         self.onClose = onClose
         _repository = State(initialValue: LiveRepository(client: client))
         _currentStream = State(initialValue: stream)
