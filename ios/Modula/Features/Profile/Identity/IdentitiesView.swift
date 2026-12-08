@@ -14,6 +14,7 @@ struct IdentitiesView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var detailIdentity: OwnedIdentity?
     @State private var incomingDetail: IdentityTransfer?
+    @State private var outgoingDetail: IdentityTransfer?
     @State private var showsCreate = false
 
     private var store: IdentityStore { app.identities }
@@ -127,6 +128,16 @@ struct IdentitiesView: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(item: $outgoingDetail) { transfer in
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        OutgoingTransferDetailView(transfer: transfer)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $showsCreate) {
             Group {
                 ModulaSheet(sizing: .full) {
@@ -172,8 +183,20 @@ struct IdentitiesView: View {
             ) {
                 incomingDetail = transfer
             }
+        } else if transfer.isPending {
+            // A pending outgoing transfer is still actionable: the
+            // initiator can cancel it for the whole pending window, so
+            // its history row opens the outgoing detail with Cancel.
+            SettingsTileRow(
+                title: transfer.identityDisplayName,
+                subtitle: "@\(transfer.fromHandle) → @\(transfer.toHandle) · \(transfer.state.capitalized)",
+                value: "Action needed",
+                symbol: "arrow.left.arrow.right"
+            ) {
+                outgoingDetail = transfer
+            }
         } else {
-            // Outgoing / closed deeds are records, not actions: a plain row,
+            // Closed outgoing deeds are records, not actions: a plain row,
             // never a tappable tile that goes nowhere.
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: transfer.state == "accepted" ? "doc.text.fill" : "arrow.left.arrow.right")
@@ -254,7 +277,7 @@ struct IdentityDetailView: View {
                 }
             }
 
-            if identity.transferable {
+            if identity.transferable && !identity.isPrimary {
                 SettingsGroup(title: "Ownership") {
                     SettingsTileRow(title: "Transfer Ownership", subtitle: "Give this identity to another account", symbol: "arrow.left.arrow.right") {
                         showsTransfer = true
@@ -617,6 +640,122 @@ struct TransferFlowView: View {
                 self.error = store.actionError ?? IdentityStore.message(error, fallback: "Unable to start that transfer.")
                 HapticEngine.shared.play(.failure)
             }
+        }
+    }
+}
+
+// MARK: - Outgoing transfer detail
+
+/// The initiator's side of a transfer, reached from Transfer history:
+/// the summary, the state and the expiry, and — while the transfer is
+/// still pending — the Cancel action the design (§4) gives the initiator
+/// for the whole pending window. This is the path the transfer flow's
+/// pending screen promises ("cancel it here or from Transfer history").
+struct OutgoingTransferDetailView: View {
+    let transfer: IdentityTransfer
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var working = false
+    @State private var error: String?
+    @State private var confirmsCancel = false
+
+    private var store: IdentityStore { app.identities }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: transfer.identityDisplayName,
+                subtitle: "You offered ownership of @\(transfer.identityHandle) to @\(transfer.toHandle).",
+                symbol: "tray.and.arrow.up"
+            )
+
+            SettingsGroup(title: "Transfer") {
+                VStack(alignment: .leading, spacing: 0) {
+                    detailRow("From", value: "@\(transfer.fromHandle)", symbol: "person")
+                    detailRow("To", value: "@\(transfer.toHandle)", symbol: "tray.and.arrow.up")
+                    detailRow("State", value: transfer.state.capitalized, symbol: "arrow.left.arrow.right")
+                    if let initiated = IdentitiesView.dayLabel(transfer.initiatedAt) {
+                        detailRow("Offered", value: initiated, symbol: "calendar")
+                    }
+                    if transfer.isPending, let expiry = IdentitiesView.dayLabel(transfer.expiresAt) ?? transfer.expiresAt {
+                        detailRow("Expires", value: expiry, symbol: "clock")
+                    }
+                }
+            }
+
+            SettingsGroup(title: "What will move") {
+                IdentityMoveCountsRows(moves: transfer.summary.moves)
+            }
+            IdentityDoesNotMoveGroup(serverList: transfer.summary.doesNotMove)
+
+            if transfer.isPending {
+                SettingsGroup(title: "Before it completes") {
+                    Text("Nothing has moved yet. The transfer completes only if @\(transfer.toHandle) accepts it; until then you can cancel it here.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red).padding(.horizontal, 14)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button(role: .destructive) { confirmsCancel = true } label: {
+                            Label(working ? "Cancelling…" : "Cancel Transfer", systemImage: "xmark.circle")
+                        }
+                        .disabled(working)
+                    }
+                }
+            } else {
+                SettingsGroup(title: "State") {
+                    Text("This transfer is \(transfer.state). Nothing further can happen with it.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+            }
+        }
+        .navigationTitle("Outgoing Transfer")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+        }
+        .onAppear { store.clearActionError() }
+        .confirmationDialog("Cancel this transfer?", isPresented: $confirmsCancel, titleVisibility: .visible) {
+            Button("Cancel Transfer", role: .destructive) {
+                Task { await cancel() }
+            }
+        } message: {
+            Text("The offer to @\(transfer.toHandle) is withdrawn and the identity stays with this account.")
+        }
+    }
+
+    private func detailRow(_ title: String, value: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .frame(width: 24)
+                .foregroundStyle(.secondary)
+            Text(title).font(.body)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func cancel() async {
+        working = true
+        defer { working = false }
+        error = nil
+        await store.cancelTransfer(transferId: transfer.transferId)
+        // cancelTransfer reloads the store on success (so Transfer
+        // history and the pending state refresh) and sets actionError
+        // on failure; only dismiss when the cancel actually went through.
+        if let actionError = store.actionError {
+            error = actionError
+            HapticEngine.shared.play(.failure)
+        } else {
+            HapticEngine.shared.play(.success)
+            dismiss()
         }
     }
 }
