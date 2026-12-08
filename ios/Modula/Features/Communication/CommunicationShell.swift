@@ -30,6 +30,8 @@ final class CommunicationDockState {
     var keyboardVisible = false
     /// "Search conversations" was picked: the inbox should focus its search field.
     var focusInboxSearch = false
+    /// "Search correspondence" was picked: the mail inbox should focus its search field.
+    var focusMailSearch = false
     /// Round 61: the inbox is selecting chats; its action bar replaces the dock.
     var selectingChats = false
     /// Round 61: bumps when Chats is tapped again while already showing; the inbox scrolls.
@@ -187,6 +189,18 @@ struct CommunicationShell<Content: View>: View {
             && app.calls.session == nil
     }
 
+    /// The header create button is part of the shared header group (people,
+    /// +, overflow, black +), not of the dock: it rides on every hub page —
+    /// Chats included — and stays while the keyboard is up, so the pill is
+    /// identical on every hub screen (the Contacts search lost it before,
+    /// because it was gated on `dockVisible`, which the keyboard hides).
+    /// It still hides on pushed screens, during chat selection, and in a call.
+    private var createButtonVisible: Bool {
+        CommunicationDockState.isListRoute(app.navigation.currentRoute)
+            && !dockState.selectingChats
+            && app.calls.session == nil
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             if isHub {
@@ -222,8 +236,7 @@ struct CommunicationShell<Content: View>: View {
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockVisible)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockState.switcherOpen)
         .toolbar {
-            // Round 61: on the Chats page the inbox draws + inside its own header glass group.
-            if dockVisible, dockState.page != .chats {
+            if createButtonVisible {
                 ToolbarItem(placement: .primaryAction) {
                     CommunicationCreateButton(dockState: dockState)
                 }
@@ -380,7 +393,11 @@ struct CommunicationCreateButton: View {
             } label: {
                 Label("Mail preferences", systemImage: "gearshape")
             }
-            Button { HapticEngine.shared.play(.navigation); dockState.showHome(.inMail) } label: {
+            Button {
+                HapticEngine.shared.play(.navigation)
+                dockState.focusMailSearch = true
+                dockState.showHome(.inMail)
+            } label: {
                 Label("Search correspondence", systemImage: "magnifyingglass")
             }
         }
@@ -391,14 +408,21 @@ struct CommunicationCreateButton: View {
     @ViewBuilder
     private var voiceActions: some View {
         Section {
-            Button {
-                HapticEngine.shared.play(.navigation)
-                dockState.show(.keypad, in: .voice)
-            } label: {
-                Label("New call", systemImage: "phone")
+            // Items that would only re-select the page already showing are
+            // omitted on that page: "New call" on the Keypad, "Video call"
+            // and "Search contacts" on Contacts — a tap there did nothing.
+            if dockState.page != .keypad {
+                Button {
+                    HapticEngine.shared.play(.navigation)
+                    dockState.show(.keypad, in: .voice)
+                } label: {
+                    Label("New call", systemImage: "phone")
+                }
             }
-            Button { HapticEngine.shared.play(.navigation); dockState.show(.contacts, in: .voice) } label: {
-                Label("Video call", systemImage: "video")
+            if dockState.page != .contacts {
+                Button { HapticEngine.shared.play(.navigation); dockState.show(.contacts, in: .voice) } label: {
+                    Label("Video call", systemImage: "video")
+                }
             }
             Button { HapticEngine.shared.play(.navigation); dockState.showAddContact = true } label: {
                 Label("Add contact", systemImage: "person.crop.circle.badge.plus")
@@ -408,9 +432,219 @@ struct CommunicationCreateButton: View {
             Button { HapticEngine.shared.play(.navigation); dockState.showCallPreferences = true } label: {
                 Label("Call preferences", systemImage: "gearshape")
             }
+            if dockState.page != .contacts {
+                Button { HapticEngine.shared.play(.navigation); dockState.show(.contacts, in: .voice) } label: {
+                    Label("Search contacts", systemImage: "magnifyingglass")
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Shared header action group
+//
+// The people · + · overflow half of the shared top-right header pill. The
+// shell's black create button (above) is the other half. Every hub page
+// renders this one group in its trailing toolbar — Chats draws its own
+// (the reference, in `ConversationListView`); the other pages use this —
+// so the pill is identical on every hub screen: exactly one people, one
+// +, one overflow, one black +. Before, only Chats had the group; the
+// other pages showed the black + alone, the Keypad added a second
+// overflow of its own, and the black + vanished whenever the keyboard
+// was up because it was gated on the dock's visibility.
+//
+// Contents follow the current mode and page, and every item is wired to
+// a destination or sheet the shell already owns — no placeholder items.
+// An item that would only re-select the page already showing is omitted
+// on that page (a tap there did nothing). A page with options of its own
+// (the Keypad) passes them as `extras`; they land in the same single
+// overflow menu instead of a second one.
+
+struct CommunicationHeaderActions<Extras: View>: View {
+    @Bindable var dockState: CommunicationDockState
+    @Environment(AppEnvironment.self) private var app
+    private let extras: Extras
+
+    init(dockState: CommunicationDockState, @ViewBuilder extras: () -> Extras) {
+        self.dockState = dockState
+        self.extras = extras()
+    }
+
+    var body: some View {
+        ModulaHeaderActionGroup {
+            peopleButton
+            createMenu
+            overflowMenu
+        }
+    }
+
+    // MARK: People
+
+    /// Contacts is one shared destination for Chat and Voice (see
+    /// `CommunicationDockItem.contacts`); from In-Mail it opens through
+    /// Chat, whose contacts are the same directory. On the Contacts page
+    /// itself the button adds a contact instead (the device-contacts
+    /// sheet the page's own "Find friends" row opens).
+    @ViewBuilder
+    private var peopleButton: some View {
+        if dockState.page == .contacts {
+            Button {
+                HapticEngine.shared.play(.navigation)
+                dockState.showAddContact = true
+            } label: {
+                Image(systemName: "person.2")
+            }
+            .accessibilityLabel("Add Contact")
+            .accessibilityIdentifier("communication.header.people")
+        } else {
+            Button {
+                HapticEngine.shared.play(.navigation)
+                switch dockState.mode {
+                case .chat: dockState.show(.contacts, in: .chat)
+                case .voice: dockState.show(.contacts, in: .voice)
+                case .inMail: dockState.show(.contacts, in: .chat)
+                }
+            } label: {
+                Image(systemName: "person.2")
+            }
+            .accessibilityLabel("Contacts")
+            .accessibilityIdentifier("communication.header.people")
+        }
+    }
+
+    // MARK: Create (+)
+
+    /// The mode's quick-create actions — the first section of the black
+    /// create button's menu, on the plain + the other hub pages lacked.
+    private var createMenu: some View {
+        Menu {
+            switch dockState.mode {
+            case .chat: chatCreateItems
+            case .inMail: mailCreateItems
+            case .voice: voiceCreateItems
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.bold))
+        }
+        .accessibilityLabel("Create, \(dockState.mode.title)")
+        .accessibilityIdentifier("communication.header.create")
+    }
+
+    @ViewBuilder
+    private var chatCreateItems: some View {
+        Button { HapticEngine.shared.play(.navigation); dockState.showNewChat = true } label: {
+            Label("New chat", systemImage: "message.badge.plus")
+        }
+        Button { HapticEngine.shared.play(.navigation); dockState.showNewGroup = true } label: {
+            Label("New group", systemImage: "person.2.badge.plus")
+        }
+        Button { HapticEngine.shared.play(.navigation); dockState.showManageFolders = true } label: {
+            Label("Create folder", systemImage: "folder.badge.plus")
+        }
+    }
+
+    @ViewBuilder
+    private var mailCreateItems: some View {
+        Button { HapticEngine.shared.play(.navigation); app.navigation.push(.messages(.inMail(.compose))) } label: {
+            Label("Compose mail", systemImage: "square.and.pencil")
+        }
+        Button { HapticEngine.shared.play(.navigation); app.navigation.push(.drafts(.inMail)) } label: {
+            Label("New draft", systemImage: "doc.badge.plus")
+        }
+        Button { HapticEngine.shared.play(.navigation); app.navigation.push(.messages(.inMail(.folders))) } label: {
+            Label("Create mailbox folder", systemImage: "folder.badge.plus")
+        }
+    }
+
+    @ViewBuilder
+    private var voiceCreateItems: some View {
+        if dockState.page != .keypad {
+            Button { HapticEngine.shared.play(.navigation); dockState.show(.keypad, in: .voice) } label: {
+                Label("New call", systemImage: "phone")
+            }
+        }
+        if dockState.page != .contacts {
+            Button { HapticEngine.shared.play(.navigation); dockState.show(.contacts, in: .voice) } label: {
+                Label("Video call", systemImage: "video")
+            }
+        }
+        Button { HapticEngine.shared.play(.navigation); dockState.showAddContact = true } label: {
+            Label("Add contact", systemImage: "person.crop.circle.badge.plus")
+        }
+    }
+
+    // MARK: Overflow
+
+    /// The mode's options, plus the page's own extras in the same menu.
+    private var overflowMenu: some View {
+        Menu {
+            switch dockState.mode {
+            case .chat: chatOverflowItems
+            case .inMail: mailOverflowItems
+            case .voice: voiceOverflowItems
+            }
+            extras
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More options")
+        .accessibilityIdentifier("communication.header.more")
+    }
+
+    @ViewBuilder
+    private var chatOverflowItems: some View {
+        Button {
+            HapticEngine.shared.play(.navigation)
+            dockState.focusInboxSearch = true
+            dockState.showHome(.chat)
+        } label: {
+            Label("Search conversations", systemImage: "magnifyingglass")
+        }
+        Button { HapticEngine.shared.play(.navigation); app.navigation.push(.settings(.chats(.root))) } label: {
+            Label("Messaging settings", systemImage: "gearshape")
+        }
+        Button { HapticEngine.shared.play(.navigation); dockState.showHome(.voice) } label: {
+            Label("Calls", systemImage: "phone")
+        }
+    }
+
+    @ViewBuilder
+    private var mailOverflowItems: some View {
+        Button {
+            HapticEngine.shared.play(.navigation)
+            dockState.focusMailSearch = true
+            dockState.showHome(.inMail)
+        } label: {
+            Label("Search correspondence", systemImage: "magnifyingglass")
+        }
+        Button { HapticEngine.shared.play(.navigation); app.navigation.push(.messages(.inMail(.preferences))) } label: {
+            Label("Mail preferences", systemImage: "gearshape")
+        }
+        Button { HapticEngine.shared.play(.navigation); app.navigation.push(.messages(.inMail(.folders))) } label: {
+            Label("Folders", systemImage: "folder")
+        }
+    }
+
+    @ViewBuilder
+    private var voiceOverflowItems: some View {
+        if dockState.page != .contacts {
             Button { HapticEngine.shared.play(.navigation); dockState.show(.contacts, in: .voice) } label: {
                 Label("Search contacts", systemImage: "magnifyingglass")
             }
         }
+        // The Keypad's own options carry this as "Speed Dial & Call
+        // Settings" (same sheet), so it is not repeated there.
+        if dockState.page != .keypad {
+            Button { HapticEngine.shared.play(.navigation); dockState.showCallPreferences = true } label: {
+                Label("Call preferences", systemImage: "gearshape")
+            }
+        }
+    }
+}
+
+extension CommunicationHeaderActions where Extras == EmptyView {
+    init(dockState: CommunicationDockState) {
+        self.init(dockState: dockState) { EmptyView() }
     }
 }
