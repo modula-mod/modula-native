@@ -16,6 +16,10 @@ struct FirstRunView: View {
     /// True once the notification prompt has resolved so the result stays on
     /// screen and the user finishes with an explicit tap.
     @State private var notificationsResolved = false
+    /// Genesis reveal (last step of FirstRun): set by finish() when this
+    /// account has not been through the reveal on this device yet.
+    @State private var showGenesis = false
+    @State private var genesisAccountID: String?
 
     var body: some View {
         NavigationStack {
@@ -50,6 +54,17 @@ struct FirstRunView: View {
             .modulaCanvas()
             .navigationTitle("Set up Modula")
             .navigationBarTitleDisplayMode(.inline)
+        }
+        .fullScreenCover(isPresented: $showGenesis, onDismiss: {
+            // The gate flips to .ready only here, never in finish():
+            // flipping it earlier unmounts FirstRunView and the reveal
+            // cover with it, so the reveal would never appear.
+            app.refreshLaunchState()
+            app.navigation.home()
+        }) {
+            if let genesisAccountID {
+                MolibooGenesisRevealView(client: app.client, accountID: genesisAccountID)
+            }
         }
         .accessibilityIdentifier("firstrun.root")
         .onAppear {
@@ -252,8 +267,17 @@ struct FirstRunView: View {
             return
         }
         app.gate.completeFirstRun(accountID: accountID)
-        app.refreshLaunchState()
-        app.navigation.home()
+        // Last step of FirstRun: meet the Moliboo that was born when this
+        // account was created (Genesis, server-side). Skipped only when
+        // this device already completed the reveal for this account; the
+        // gate flip + Home navigation happen in the cover's onDismiss.
+        if MolibooGenesisCompletionStore().isComplete(accountID: accountID) {
+            app.refreshLaunchState()
+            app.navigation.home()
+        } else {
+            genesisAccountID = accountID
+            showGenesis = true
+        }
         HapticEngine.shared.play(.success)
     }
 }

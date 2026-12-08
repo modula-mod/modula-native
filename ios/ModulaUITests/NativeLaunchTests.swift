@@ -1549,8 +1549,21 @@ private func completeFirstRunIfNeeded(_ app: XCUIApplication) {
 
     // Dismiss the iOS notification permission sheet if it appears.
     let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-    for _ in 0..<4 {
+    for _ in 0..<6 {
         if app.descendants(matching: .any)["native.home"].exists { return }
+        // Genesis reveal is the last step of FirstRun: dismiss it via
+        // "Meet them later" (or finish it) so the gate can flip to .ready.
+        if app.descendants(matching: .any)["genesis.root"].exists {
+            for identifier in ["genesis.skip", "genesis.failed.later", "genesis.notborn.later", "genesis.certificate.done"] {
+                let later = app.descendants(matching: .any)[identifier]
+                if later.exists, later.isHittable {
+                    later.tap()
+                    break
+                }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            continue
+        }
         let continueButton = app.descendants(matching: .any)["firstrun.continue"]
         if continueButton.waitForExistence(timeout: 3) {
             continueButton.tap()
