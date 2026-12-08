@@ -502,76 +502,92 @@ struct NodusChatSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section("This chat") {
-                    Toggle("Important", isOn: importantBinding)
-                    Toggle("Pinned", isOn: pinnedBinding)
-                    TextField("Instructions for this chat", text: $instructions, axis: .vertical)
-                        .lineLimit(3 ... 8)
-                    Button("Save instructions") {
-                        guard let conversation else { return }
-                        Task { await model.setInstructions(conversation, instructions: instructions) }
-                    }
-                    .disabled(conversation == nil)
-                    Text("Instructions are sent with the question. Colour, spacing, and timestamps are in Customise.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                if let project {
-                    Section("Project instructions") {
-                        TextField(project.name, text: $projectInstructions, axis: .vertical)
+            SettingsScrollCanvas {
+                SettingsGroup(title: "This chat") {
+                    SettingsToggleCard {
+                        Toggle("Important", isOn: importantBinding)
+                        Toggle("Pinned", isOn: pinnedBinding)
+                        TextField("Instructions for this chat", text: $instructions, axis: .vertical)
                             .lineLimit(3 ... 8)
-                        Button("Save project instructions") {
-                            Task { await model.updateProject(project, name: project.name, symbol: project.symbol, brief: projectInstructions) }
+                        Button("Save instructions") {
+                            guard let conversation else { return }
+                            Task { await model.setInstructions(conversation, instructions: instructions) }
                         }
-                    }
-                }
-                Section("Reply budget") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                            Text(model.thinkStep.title).font(.body.weight(.semibold))
-                            Text(model.thinkStep.detail).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        NodusStudioGlyph(symbol: "brain", size: 32)
-                    }
-                    Slider(
-                        value: Binding(
-                            get: { Double(model.thinkStep.rawValue) },
-                            set: { value in Task { await model.setThinkSteps(Int(value.rounded())) } }
-                        ),
-                        in: 1...5,
-                        step: 1
-                    )
-                    .tint(.primary)
-                    Text("Short, Standard, and Fuller are one draft. Review adds a revision. Deep adds a review and a final pass.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Section("Modes") {
-                    Toggle("Search", isOn: searchBinding)
-                    Toggle("Memory", isOn: memoryBinding)
-                    Text("The Think button on the composer turns Review and Deep on or off. The slider above sets the reply budget. Search sends only the query.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Section("Saved prompts") {
-                    let prompts = model.library.prompts(for: project?.id)
-                    if prompts.isEmpty {
-                        Text("Nothing saved yet. Add prompts from the Marketplace.")
+                        .disabled(conversation == nil)
+                        Text("Instructions are sent with the question. Colour, spacing, and timestamps are in Customise.")
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
+                
                     }
-                    ForEach(prompts) { prompt in
-                        Button {
-                            let current = model.input.trimmingCharacters(in: .whitespacesAndNewlines)
-                            model.input = current.isEmpty ? prompt.body : current + "\n" + prompt.body
-                            dismiss()
-                        } label: {
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        if let project {
+                                            Section("Project instructions") {
+                                                TextField(project.name, text: $projectInstructions, axis: .vertical)
+                                                    .lineLimit(3 ... 8)
+                                                Button("Save project instructions") {
+                                                    Task { await model.updateProject(project, name: project.name, symbol: project.symbol, brief: projectInstructions) }
+                                                }
+                                            }
+                                        }
+                    }
+                }
+                SettingsGroup(title: "Reply budget") {
+                    SettingsToggleCard {
+                        HStack {
                             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                                Text(prompt.title)
-                                Text(prompt.body).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                Text(model.thinkStep.title).font(.body.weight(.semibold))
+                                Text(model.thinkStep.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            NodusStudioGlyph(symbol: "brain", size: 32)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { Double(model.thinkStep.rawValue) },
+                                set: { value in Task { await model.setThinkSteps(Int(value.rounded())) } }
+                            ),
+                            in: 1...5,
+                            step: 1
+                        )
+                        .tint(.primary)
+                        Text("Short, Standard, and Fuller are one draft. Review adds a revision. Deep adds a review and a final pass.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                
+                    }
+                }
+                SettingsGroup(title: "Modes") {
+                    SettingsToggleCard {
+                        Toggle("Search", isOn: searchBinding)
+                        Toggle("Memory", isOn: memoryBinding)
+                        Text("The Think button on the composer turns Review and Deep on or off. The slider above sets the reply budget. Search sends only the query.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                
+                    }
+                }
+                SettingsGroup(title: "Saved prompts") {
+                    SettingsToggleCard {
+                        let prompts = model.library.prompts(for: project?.id)
+                        if prompts.isEmpty {
+                            Text("Nothing saved yet. Add prompts from the Marketplace.")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(prompts) { prompt in
+                            Button {
+                                let current = model.input.trimmingCharacters(in: .whitespacesAndNewlines)
+                                model.input = current.isEmpty ? prompt.body : current + "\n" + prompt.body
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                    Text(prompt.title)
+                                    Text(prompt.body).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
                             }
                         }
+                
                     }
                 }
             }

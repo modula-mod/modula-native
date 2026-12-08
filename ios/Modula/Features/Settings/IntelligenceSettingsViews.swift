@@ -174,8 +174,7 @@ struct IntelligenceModelsSettingsView: View {
     @State private var loaded = false
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: ModulaSpacing.lg) {
+        SettingsScrollCanvas {
                 SettingsGroup(
                     title: "Providers",
                     subtitle: "Product list excludes the deterministic test fixture. Diagnostics stay under Developer."
@@ -195,9 +194,7 @@ struct IntelligenceModelsSettingsView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                                 HStack(spacing: 13) {
-                                    Image(systemName: row.executionKind == .local ? "iphone" : "cloud")
-                                        .frame(width: 28)
-                                        .foregroundStyle(.primary)
+                                    SettingsIconTile(symbol: row.executionKind == .local ? "iphone" : "cloud")
                                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                         Text(displayName(for: row.id))
                                             .font(.body.weight(.medium))
@@ -215,13 +212,7 @@ struct IntelligenceModelsSettingsView: View {
                         }
                     }
                 }
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
         }
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
         .navigationTitle("Models")
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }
@@ -316,28 +307,37 @@ struct IntelligencePrivacySettingsView: View {
     @State private var remotePermitted = false
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Default policy", value: "Local only")
-                Text("Requests stay on this device. If on-device processing isn’t available, Modula won’t quietly send them elsewhere.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+        SettingsScrollCanvas {
+            SettingsGroup(title: "") {
+                SettingsToggleCard {
+                    LabeledContent("Default policy", value: "Local only")
+                    Text("Requests stay on this device. If on-device processing isn’t available, Modula won’t quietly send them elsewhere.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+            
+                }
             }
-            Section("Off-device processing") {
-                LabeledContent("Allowed", value: remotePermitted ? "Yes" : "No")
-                Text("This is set by Modula’s intelligence service. There’s no option here to choose a remote model.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            SettingsGroup(title: "Off-device processing") {
+                SettingsToggleCard {
+                    LabeledContent("Allowed", value: remotePermitted ? "Yes" : "No")
+                    Text("This is set by Modula’s intelligence service. There’s no option here to choose a remote model.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+            
+                }
             }
-            Section("Privacy levels") {
-                ForEach(IntelligencePrivacy.allCases, id: \.self) { policy in
-                    VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                        Text(policyTitle(policy))
-                        Text(policyDetail(policy))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+            SettingsGroup(title: "Privacy levels") {
+                SettingsToggleCard {
+                    ForEach(IntelligencePrivacy.allCases, id: \.self) { policy in
+                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                            Text(policyTitle(policy))
+                            Text(policyDetail(policy))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
-                    .accessibilityElement(children: .combine)
+            
                 }
             }
         }
@@ -385,8 +385,7 @@ struct IntelligenceToolsSettingsView: View {
     @State private var loaded = false
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: ModulaSpacing.lg) {
+        SettingsScrollCanvas {
                 SettingsGroup(title: "Registered tools", subtitle: "Descriptors only — tools are not executed from Settings.") {
                     if !loaded {
                         ProgressView()
@@ -403,9 +402,7 @@ struct IntelligenceToolsSettingsView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                                 HStack(spacing: 13) {
-                                    Image(systemName: "wrench.and.screwdriver")
-                                        .frame(width: 28)
-                                        .foregroundStyle(.primary)
+                                    SettingsIconTile(symbol: "wrench.and.screwdriver")
                                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                                         Text(row.title)
                                             .font(.body.weight(.medium))
@@ -421,13 +418,7 @@ struct IntelligenceToolsSettingsView: View {
                         }
                     }
                 }
-            }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
         }
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
         .navigationTitle("Tools")
         .navigationBarTitleDisplayMode(.inline)
         .task {
