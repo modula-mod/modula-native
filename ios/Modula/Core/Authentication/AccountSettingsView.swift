@@ -67,7 +67,7 @@ private struct AccountRootView: View {
                     }
                 }
                 Button("Sign Out", role: .destructive) {
-                    Task { await app.performSignOut(resetAppLock: true) }
+                    Task { await app.performSignOut() }
                 }
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .disabled(app.auth.busy)
