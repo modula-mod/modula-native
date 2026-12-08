@@ -56,10 +56,10 @@ final class NavigationCoordinator {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
     }
     /// Swipe up on the bottom bar / accessory, the Home banner, or the VoiceOver action.
-    /// Spatial on: the Modules Dock (half detent; closes any other layer). Off: the classic sheet.
+    /// Spatial on: the Modules Dock, full-body (closes any other layer). Off: the classic sheet.
     func openModulesDock() {
         if spatialEnabled {
-            if spatial.isDockOpen { spatial.raiseDock() } else { spatial.openDock(.half) }
+            spatial.openDock()
         } else {
             PresentationCoordinator.present(.installedModules, in: self)
         }
