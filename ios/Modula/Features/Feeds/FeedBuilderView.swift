@@ -35,7 +35,7 @@ struct FeedBuilderView: View {
                     rankingSection
                     filtersSection
                     if let saveError {
-                        ModulaErrorState(message: saveError) {}
+                        ModulaErrorState(message: saveError)
                             .accessibilityIdentifier("feeds.builder.error")
                     }
                     if !draft.validationErrors.isEmpty {

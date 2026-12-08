@@ -2646,6 +2646,7 @@ struct BoardView: View {
                             BoardWidgetTile(widget: widget, editing: editing, lifted: isDragged, showsLabel: store.layout.showsLabels,
                                             labelRoom: labelRoom,
                                             onTap: { tapped(widget) },
+                                            onEdit: { configuringID = BoardConfigTarget(id: widget.id) },
                                             onRemove: { remove(widget.id) },
                                             onLongPress: { startEditing() },
                                             onDuplicate: { duplicate(widget, page: boardPage.id) },
@@ -2813,6 +2814,8 @@ struct BoardWidgetTile: View {
     var showsLabel = true
     var labelRoom: CGFloat = 22
     var onTap: () -> Void
+    /// Long-press menu's Edit Widget action (opens this widget's settings). Defaults to onTap when unset.
+    var onEdit: (() -> Void)? = nil
     var onRemove: () -> Void
     var onLongPress: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2893,7 +2896,7 @@ struct BoardWidgetTile: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { onTap() }
-        .modifier(BoardTileMenu(enabled: !editing, onEdit: onTap, onEditBoard: onEditBoard ?? onLongPress,
+        .modifier(BoardTileMenu(enabled: !editing, onEdit: onEdit ?? onTap, onEditBoard: onEditBoard ?? onLongPress,
                                 onDuplicate: onDuplicate, onRemove: onRemove,
                                 moveTargets: moveTargets, onMoveToPage: onMoveToPage))
         .modifier(BoardJiggle(active: editing && !lifted && !reduceMotion, seed: widget.id, size: widget.size))
