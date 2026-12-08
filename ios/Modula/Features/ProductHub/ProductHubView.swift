@@ -743,9 +743,38 @@ final class ProductHubStore {
               PackageMediaCompatibility.dispatch(
                 schemaVersion: PackageMediaCompatibility.packageSchemaVersion,
                 category: root.category, mediaType: root.mediaType
-              ) == .moduleContent,
-              plan.packages.count == 1, root.dependencies.isEmpty,
-              root.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else {
+              ) == .moduleContent else {
+            throw ModuleActivationError.incompatible
+        }
+        // Module-to-module dependency closures: a module plan may carry more
+        // than one package only when every package is itself module content,
+        // the requested module is the root (the first package and the plan's
+        // requested id), every package's dependencies stay inside the lock,
+        // the package graph is acyclic, and every package's required
+        // capabilities are host-supported. Anything else stays fail-closed,
+        // exactly as the single-package rule was.
+        let packageIDs = Set(plan.packages.map(\.id))
+        guard !plan.packages.isEmpty,
+              plan.packages.first?.id == moduleID, plan.requested == moduleID,
+              plan.packages.allSatisfy({ $0.category == "module" }),
+              plan.packages.allSatisfy({ Set($0.dependencies).isSubset(of: packageIDs) }),
+              plan.packages.allSatisfy({ $0.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) }) else {
+            throw ModuleActivationError.incompatible
+        }
+        // Depth-first cycle check over the package graph (the same visiting-set
+        // pattern as the Moliboo package resolver in MolibooPackages.swift).
+        var visiting = Set<String>()
+        var visited = Set<String>()
+        func isAcyclic(_ id: String) -> Bool {
+            if visited.contains(id) { return true }
+            if !visiting.insert(id).inserted { return false }
+            guard let package = plan.package(id) else { return false }
+            for dependency in package.dependencies where !isAcyclic(dependency) { return false }
+            visiting.remove(id)
+            visited.insert(id)
+            return true
+        }
+        guard plan.packages.allSatisfy({ isAcyclic($0.id) }) else {
             throw ModuleActivationError.incompatible
         }
     }
@@ -1714,10 +1743,34 @@ final class ProductHubStore {
         switch error {
         case APIError.unauthenticated, APIError.rejected(401, "UNAUTHENTICATED"), APIError.rejected(401, "SESSION_EXPIRED"): "Sign in to Modula to \(verb) modules."
         case APIError.rejected(_, "CAPABILITY_DISABLED"): "Installing modules is turned off on this server."
+        case APIError.dependencyRejected(_, "DEPENDENCY_UNSATISFIED", let details):
+            dependencyMessage(details, blocked: false)
+        case APIError.dependencyRejected(_, "DEPENDENCY_BLOCKED", let details):
+            dependencyMessage(details, blocked: true)
+        case APIError.rejected(_, "DEPENDENCY_UNSATISFIED"):
+            "This module needs other modules to be installed and enabled first. See its Dependencies section."
+        case APIError.rejected(_, "DEPENDENCY_BLOCKED"):
+            "Another enabled module needs this module, so it cannot be disabled yet."
         case APIError.rejected(_, "CONFLICT"), APIError.rejected(409, _): "Another change to this module is in progress. Try again shortly."
         case let api as APIError: "Couldn’t \(verb) the module. \(api.userFacingMessage)"
         default: "Couldn’t \(verb) the module. Check your connection and try again."
         }
+    }
+
+    /// Lifecycle copy for a dependency guard refusal, naming every module the
+    /// server listed in the error details: for `DEPENDENCY_UNSATISFIED` the
+    /// modules that must be installed and enabled first, for
+    /// `DEPENDENCY_BLOCKED` the enabled dependants that must be disabled first.
+    private static func dependencyMessage(_ details: [APIDependencyDetail], blocked: Bool) -> String {
+        let named = details.map { detail -> String in
+            guard let range = detail.versionRange, !range.isEmpty else { return detail.moduleId }
+            return "\(detail.moduleId) (version \(range))"
+        }
+        if blocked {
+            return named.map { "\($0) needs this module and is enabled, so this module cannot be disabled yet. Disable \($0) first." }
+                .joined(separator: " ")
+        }
+        return named.map { "\($0) needs to be installed and enabled first." }.joined(separator: " ")
     }
 }
 
