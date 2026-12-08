@@ -124,15 +124,12 @@ struct NotificationCategoriesView: View {
                             }
                         }
                     }
-            
                 }
+                .disabled(!model.loaded || !app.auth.isSignedIn)
             }
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    .disabled(!model.loaded || !app.auth.isSignedIn)
-                                if let error = model.error {
-                                    Text(error).font(.footnote).foregroundStyle(.red)
-                                }
+            if let error = model.error {
+                SettingsGroup(title: "") {
+                    Text(error).font(.footnote).foregroundStyle(.red)
                 }
             }
         }

@@ -515,19 +515,15 @@ struct SupportCaseComposer: View {
             
                 }
             }
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
+            if error != nil || sending {
+                SettingsGroup(title: "") {
                     if let error {
-                                    Section {
-                                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                                            .foregroundStyle(.orange)
-                                    }
-                                }
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
                     if sending {
-                                    Section {
-                                        HStack { ProgressView(); Text("Sending…") }
-                                    }
-                                }
+                        HStack { ProgressView(); Text("Sending…") }
+                    }
                 }
             }
         }
