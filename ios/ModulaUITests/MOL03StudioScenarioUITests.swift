@@ -110,7 +110,7 @@ final class MOL03StudioScenarioUITests: XCTestCase {
         tapEventually(app.buttons["studio.rail.photo"])
         wait(app) { $0["photo"] == "1" }
         XCTAssertFalse(app.buttons["studio.rail.style"].isHittable)
-        tapEventually(app.buttons["studio.photo.done"])
+        tapEventually(app.buttons["studio.photo.close"])
         wait(app) { $0["photo"] == "0" }
         // Drag to turn.
         stage.swipeLeft()

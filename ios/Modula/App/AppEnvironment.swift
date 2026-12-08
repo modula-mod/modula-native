@@ -17,7 +17,11 @@ final class AppEnvironment {
     let activity: ActivityStore
     let discover: DiscoverStore
     let feeds: FeedsStore
+    let starterPacks: StarterPackStore
+    /// P17 — Teen Accounts + Family Centre state (teen settings, links, parent dashboard).
+    let familyCentre: FamilyCentreStore
     let communities: CommunityStore
+    let channels: ChannelsStore
     let governedMissions: IntelligenceMissionsStore
     let posts: PostStateStore
     let postActions: PostActionController
@@ -30,11 +34,14 @@ final class AppEnvironment {
     let inMail: InMailStore
     let stories: StoryStore
     let reels: ReelStore
+    let audioRooms: AudioRoomStore
     let commandRecents: CommandRecentsStore
     let saved: SavedStore
     let collections: CollectionStore
     let drafts: DraftStore
     let draftMedia: DraftMediaStore
+    /// P13: pending scheduled posts (Drafts → Scheduled).
+    let scheduledPosts: ScheduledPostsStore
     let publishing: GreenfieldPublishingRepository
     let mediaUploader: any MediaUploading
     let attachmentDownloads: AttachmentDownloadManager
@@ -116,7 +123,10 @@ final class AppEnvironment {
         activity = ActivityStore(client: client)
         discover = DiscoverStore(client: client)
         feeds = FeedsStore(client: client)
+        starterPacks = StarterPackStore(client: client)
+        familyCentre = FamilyCentreStore(client: client)
         communities = CommunityStore(client: client)
+        channels = ChannelsStore(client: client)
         governedMissions = IntelligenceMissionsStore(client: client)
         posts = PostStateStore()
         postActions = PostActionController(client: client, state: posts)
@@ -126,11 +136,13 @@ final class AppEnvironment {
         inMail = InMailStore(client: client)
         stories = StoryStore(client: client)
         reels = ReelStore(client: client)
+        audioRooms = AudioRoomStore(client: client)
         commandRecents = CommandRecentsStore()
         saved = SavedStore(client: client, state: posts)
         collections = CollectionStore(client: client)
         draftMedia = DraftMediaStore()
         drafts = DraftStore(client: client, mediaStore: draftMedia)
+        scheduledPosts = ScheduledPostsStore(repository: GreenfieldScheduledPostRepository(client: client))
         publishing = GreenfieldPublishingRepository(client: client, capabilities: .production)
         mediaUploader = GreenfieldMediaUploader(client: client)
         attachmentDownloads = AttachmentDownloadManager(downloader: GreenfieldAttachmentDownloader(client: client))
@@ -188,6 +200,7 @@ final class AppEnvironment {
                 self.communities.resetForAccountChange()
                 if hadAccount {
                     self.resetAccountScopedStores()
+                    self.clearAccountScopedCaches()
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
@@ -439,7 +452,7 @@ final class AppEnvironment {
             navigation.home()
         }
         if gate.state == .ready, let pending = gate.takePendingDestination() {
-            navigation.open(pending == .boot ? .home(.following) : pending)
+            navigation.open(pending == .boot ? .home("following") : pending)
         }
         refreshQuickActions()
     }
@@ -464,7 +477,7 @@ final class AppEnvironment {
     }
 
     func openRouted(_ route: AppRoute) {
-        let resolved = route == .boot ? AppRoute.home(.following) : route
+        let resolved = route == .boot ? AppRoute.home("following") : route
         if gate.state != .ready {
             if resolved.isPreAuthSurface {
                 navigation.open(resolved)
@@ -484,6 +497,10 @@ final class AppEnvironment {
         switch phase {
         case .background:
             drafts.flush()
+            // The Board view's own flush only runs while that view is in the
+            // hierarchy; flush here too so a pending coalesced Board save is
+            // never lost to a kill inside its 350 ms window.
+            BoardStore.shared.flush()
             appLock.recordBackground()
             refreshLaunchState()
             Task { [intelligence] in await intelligence.unloadNodus() }
@@ -514,12 +531,31 @@ final class AppEnvironment {
         activity.resetForAccountChange()
         discover.resetForAccountChange()
         feeds.resetForAccountChange()
+        starterPacks.resetForAccountChange()
+        channels.resetForAccountChange()
         profile.resetForAccountChange()
         saved.resetForAccountChange()
         messaging.resetForAccountChange()
         stories.resetForAccountChange()
         posts.resetForAccountChange()
         postActions.resetForAccountChange()
+        inMail.resetForAccountChange()
+        reels.resetForAccountChange()
+        familyCentre.resetForAccountChange()
+        governedMissions.resetForAccountChange()
+    }
+
+    /// Every account exit route (Settings sign-out, server-forced session end via
+    /// `sessionInvalidated()`, module-bridge sign-out, direct account switch) funnels
+    /// through `auth.onAccountChange`, so the caches are cleared here — the shared
+    /// account-change path — rather than only in `performSignOut`, which the other
+    /// routes bypassed. Includes the decoded-image tiers, which no sign-out path
+    /// purged before.
+    private func clearAccountScopedCaches() {
+        ModulaWarmCache.clearAll()
+        URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
+        ModulaImageDiskCache.clear()
+        ModulaRemoteImageCache.shared.purge(keepSmall: false)
     }
 
     func performSignOut(resetAppLock: Bool = true) async {
@@ -528,9 +564,8 @@ final class AppEnvironment {
         await auth.signOut()
         drafts.setAccountID(nil)
         catalogue.dropAccountScope()
-        ModulaWarmCache.clearAll()
-        URLCache.shared.removeAllCachedResponses()  // HTTP cache (ETag/Cache-Control) is account-scoped too
-        ModulaImageDiskCache.clear()
+        // Caches are cleared by the shared account-change path (`clearAccountScopedCaches`),
+        // which `auth.signOut()` triggers via `onAccountChange` — every exit route gets them.
         if resetAppLock {
             appLock.resetAfterSignOut()
         }

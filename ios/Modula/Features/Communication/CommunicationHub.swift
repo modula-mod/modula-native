@@ -63,15 +63,15 @@ struct CommunicationHubPages: View {
     private func pageView(_ page: CommunicationHubPage) -> some View {
         switch page {
         case .chats: ConversationListView()
-        case .requests: MessageRequestsView()
-        case .contacts: CallsContactsList()
-        case .mailInbox: InMailInboxView()
+        case .requests: MessageRequestsView(showsHeaderActions: true)
+        case .contacts: CallsContactsList(showsHeaderActions: true)
+        case .mailInbox: InMailInboxView(showsHeaderActions: true)
         case .mailImportant: CommunicationMailImportantView(dockState: dockState)
         case .mailSent: CommunicationMailSentView(dockState: dockState)
         case .mailMore: CommunicationMailMoreView(dockState: dockState)
-        case .recents: CallsHomeView(forcedTab: .recents)
-        case .favourites: CallsHomeView(forcedTab: .favourites)
-        case .keypad: CallsHomeView(forcedTab: .keypad)
+        case .recents: CallsHomeView(forcedTab: .recents, showsHeaderActions: true)
+        case .favourites: CallsHomeView(forcedTab: .favourites, showsHeaderActions: true)
+        case .keypad: CallsHomeView(forcedTab: .keypad, showsHeaderActions: true)
         }
     }
 }

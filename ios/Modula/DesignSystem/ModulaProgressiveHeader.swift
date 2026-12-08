@@ -309,13 +309,33 @@ private struct HorizontalRailEdgeEffect: ViewModifier {
 
 private struct ModulaReactionScrollLock: ViewModifier {
     @State private var pickerPresented = false
+    /// Watchdog for a latched lock: a picker that never reports closed (a row
+    /// that stays mounted with stale state) would otherwise disable feed
+    /// scrolling forever. The legitimate lock only needs to hold for a scrub
+    /// (long-press 0.28s + drag), so a generous 10s bound is safe; worst case
+    /// the feed becomes scrollable while a picker is still open, which
+    /// self-heals when the row unmounts.
+    @State private var lockWatchdog: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         content
             .scrollDisabled(pickerPresented)
             .onPreferenceChange(PostReactionPickerPresentedKey.self) { presented in
-                if pickerPresented != presented { pickerPresented = presented }
+                if pickerPresented != presented {
+                    pickerPresented = presented
+                    lockWatchdog?.cancel()
+                    if presented {
+                        lockWatchdog = Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(10))
+                            guard !Task.isCancelled else { return }
+                            pickerPresented = false
+                        }
+                    } else {
+                        lockWatchdog = nil
+                    }
+                }
             }
+            .onDisappear { lockWatchdog?.cancel(); lockWatchdog = nil }
     }
 }
 

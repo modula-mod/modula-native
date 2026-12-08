@@ -233,7 +233,6 @@ struct DiscoverScreen: View {
                     onPost: openPost,
                     onModule: openModule,
                     onSeeModules: { app.navigation.replaceContext(with: .discover(.modules)) },
-                    onFeeds: { app.navigation.open(.feeds(.list)) },
                     onReel: { reel in
                         guard reel.attachment != nil else {
                             // Module-backed / non-video item: open its post instead of a blank player.

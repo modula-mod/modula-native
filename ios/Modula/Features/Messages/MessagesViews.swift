@@ -248,6 +248,22 @@ struct ConversationListView: View {
                             }
                             .accessibilityLabel(circleOpen ? "Hide your circle" : "Show your circle")
                             .accessibilityIdentifier("messages.circle.toggle")
+                        } else {
+                            // No circle yet: the people slot still carries a
+                            // people action (Contacts), so the shared pill
+                            // keeps its shape instead of losing the button.
+                            Button {
+                                HapticEngine.shared.play(.navigation)
+                                if let hub {
+                                    hub.show(.contacts, in: .chat)
+                                } else {
+                                    app.navigation.push(.messages(.calls))
+                                }
+                            } label: {
+                                Image(systemName: "person.2")
+                            }
+                            .accessibilityLabel("Contacts")
+                            .accessibilityIdentifier("messages.contacts.shortcut")
                         }
                         if !selecting { inboxCreateMenu }
                         if selecting {
@@ -424,10 +440,10 @@ struct ConversationListView: View {
 
     private func inboxPresentations<Content: View>(_ content: Content) -> some View {
         content
-            .refreshable {
-                await app.messaging.refreshInbox()
-                await app.messaging.refreshRequests()
-            }
+            // No .refreshable here: the pull-to-search gesture (150 pt) also
+            // passes the refresh threshold, so one pull focused search AND
+            // showed the refresh spinner in the overscroll gap. The inbox
+            // re-polls every 20-30 s and has an inline retry banner instead.
             .sheet(isPresented: $showCompose) {
                 Group {
                     // Shared-sheet step 5.
@@ -874,6 +890,7 @@ struct ConversationListView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .modulaSoftScrollEdge()
+            .scrollDismissesKeyboard(.interactively)
             .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
             // Bool output: only flips state when the title crosses the bar, not per frame.
             .onScrollGeometryChange(for: Bool.self) { geo in
@@ -4488,12 +4505,24 @@ struct MessageComposer: View {
 
 struct MessageRequestsView: View {
     @Environment(AppEnvironment.self) private var app
+    /// The Communications hub this view lives in (nil outside the hub).
+    @Environment(CommunicationDockState.self) private var hub: CommunicationDockState?
+    /// Hub page only: draw the shared header action group (people, +,
+    /// overflow) in the trailing toolbar, like every other hub page.
+    var showsHeaderActions: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
             content
         }
         .modulaSoftScrollEdge()
+        .toolbar {
+            if showsHeaderActions, let hub {
+                ToolbarItem(placement: .topBarTrailing) {
+                    CommunicationHeaderActions(dockState: hub)
+                }
+            }
+        }
         .navigationTitle("Requests")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -4976,6 +5005,8 @@ struct MessagesFriendlyEmpty: View {
     }
 
     /// Round 21: the copy stays per scope, the layout is the shared `ModulaEmptyState`.
+    /// A retry banner replaces the empty state: showing both at once claims
+    /// the load both failed and succeeded with nothing found.
     var body: some View {
         VStack(spacing: 14) {
             if let retryMessage, let retry {
@@ -4983,7 +5014,8 @@ struct MessagesFriendlyEmpty: View {
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 8)
             }
-            ModulaEmptyState(
+            if retryMessage == nil {
+                ModulaEmptyState(
                 title: copy.title,
                 message: copy.message,
                 symbol: copy.symbol,
@@ -4991,8 +5023,9 @@ struct MessagesFriendlyEmpty: View {
                 primarySymbol: "square.and.pencil",
                 primaryAction: startAction,
                 mood: scope == .inbox ? .wave : nil,
-                primaryIdentifier: primaryButtonIdentifier
-            )
+                    primaryIdentifier: primaryButtonIdentifier
+                )
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("messages.empty.\(String(describing: scope))")

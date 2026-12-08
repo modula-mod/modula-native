@@ -29,6 +29,10 @@ final class ActivityStore {
         .requests: ActivityModeState()
     ]
     private(set) var actionError: String?
+    /// Bumped by every refresh. A page that was requested under an older
+    /// generation is dropped on write-back — the refresh that started
+    /// meanwhile owns the list now (same pattern as HomeStore).
+    private var generations: [ActivityMode: Int] = [:]
     var isOfflineHint = false
     private(set) var dismissedIDs: Set<ActivityEventID> = Set(UserDefaults.standard.stringArray(forKey: "activity.dismissed.v1") ?? [])
 
@@ -59,6 +63,8 @@ final class ActivityStore {
             modes[mode] = ActivityModeState(loadState: .idle)
             return
         }
+        generations[mode, default: 0] += 1
+        let generation = generations[mode, default: 0]
         var state = self.state(for: mode)
         #if DEBUG
         if ActivityDebugFixture.isEnabled {
@@ -78,6 +84,8 @@ final class ActivityStore {
         modes[mode] = state
         do {
             let page = try await repository.page(mode: mode, cursor: nil, filter: state.filter)
+            guard generation == generations[mode, default: 0] else { return }
+            state = self.state(for: mode)
             state.events = page.events
             state.nextCursor = page.nextCursor
             state.unreadCount = page.unreadCount
@@ -88,6 +96,8 @@ final class ActivityStore {
             actionError = nil
             isOfflineHint = false
         } catch let api as APIError {
+            guard generation == generations[mode, default: 0] else { return }
+            state = self.state(for: mode)
             if hasContent {
                 state.loadState = .loaded
                 state.lastError = api.userFacingMessage
@@ -100,6 +110,8 @@ final class ActivityStore {
             }
             if api == .unauthenticated { isOfflineHint = false }
         } catch {
+            guard generation == generations[mode, default: 0] else { return }
+            state = self.state(for: mode)
             let message = "Unable to load activity."
             if hasContent {
                 state.loadState = .loaded
@@ -117,14 +129,20 @@ final class ActivityStore {
         guard let cursor = state.nextCursor, state.loadState == .loaded else { return }
         state.loadState = .loadingMore
         modes[mode] = state
+        let generation = generations[mode, default: 0]
         do {
             let page = try await repository.page(mode: mode, cursor: cursor, filter: state.filter)
+            // A refresh started meanwhile owns the list now; drop this stale page.
+            guard generation == generations[mode, default: 0] else { return }
+            state = self.state(for: mode)
             let existing = Set(state.events.map(\.id))
             state.events.append(contentsOf: page.events.filter { !existing.contains($0.id) })
             state.nextCursor = page.nextCursor
             state.loadState = .loaded
             modes[mode] = state
         } catch {
+            guard generation == generations[mode, default: 0] else { return }
+            state = self.state(for: mode)
             state.loadState = .loaded
             modes[mode] = state
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more."
@@ -195,6 +213,9 @@ final class ActivityStore {
     /// Sign-out / account switch: drop the previous account's in-memory data so the next
     /// account never sees it while its own first page loads (stores outlive the session).
     func resetForAccountChange() {
+        // Invalidate in-flight pages so a stale write-back cannot resurrect
+        // the previous account's events after the reset.
+        for mode in Array(generations.keys) { generations[mode, default: 0] += 1 }
         modes = modes.mapValues { _ in ActivityModeState() }
         actionError = nil
         isOfflineHint = false

@@ -2506,13 +2506,10 @@ private func launchAndNormalizeToHome() throws -> XCUIApplication {
 final class MotionGridMorphUITests: XCTestCase {
     func testGridSizePanelAndLayoutMorph() throws {
         let app = try launchAndNormalizeToHome()
-        // Fresh installs show a first-run celebration and the "What's new in
-        // Modula" sheet (Lab30WhatsNewSheet, no identifier — tap by label) over
-        // Home; dismiss either so the edge swipe lands on Home.
+        // Fresh installs show a first-run celebration over Home;
+        // dismiss it so the edge swipe lands on Home.
         let celebration = app.buttons["celebration.dismiss"].firstMatch
         if celebration.waitForExistence(timeout: 3) { celebration.tap() }
-        let whatsNew = app.buttons["Not now"].firstMatch
-        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
         // Open the own profile sheet from the sidebar chip (Profile left the tab bar),
         // via the left-edge swipe — the hamburger is gone.
         let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
@@ -2674,13 +2671,10 @@ final class MotionGridMorphUITests: XCTestCase {
 final class MotionShelfWidthUITests: XCTestCase {
     func testShelfTabsStayIconOnlyAndReachableOnNarrowPhones() throws {
         let app = try launchAndNormalizeToHome()
-        // Fresh installs show a first-run celebration and the "What's new in
-        // Modula" sheet (Lab30WhatsNewSheet, no identifier — tap by label) over
-        // Home; dismiss either so the edge swipe lands on Home.
+        // Fresh installs show a first-run celebration over Home;
+        // dismiss it so the edge swipe lands on Home.
         let celebration = app.buttons["celebration.dismiss"].firstMatch
         if celebration.waitForExistence(timeout: 3) { celebration.tap() }
-        let whatsNew = app.buttons["Not now"].firstMatch
-        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
         // Open the own profile sheet from the sidebar chip (Profile left the tab bar),
         // via the left-edge swipe — the hamburger is gone.
         let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
@@ -2890,8 +2884,6 @@ final class NoSidebarButtonUITests: XCTestCase {
     private func dismissOverlays(_ app: XCUIApplication) {
         let celebration = app.buttons["celebration.dismiss"].firstMatch
         if celebration.waitForExistence(timeout: 3) { celebration.tap() }
-        let whatsNew = app.buttons["Not now"].firstMatch
-        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
         // Push soft pre-prompt ("Turn On Notifications" / "Not Now"): a sheet,
         // so while it is up the edge strip is hidden and the swipe is a no-op.
         let pushNotNow = app.buttons["Not Now"].firstMatch
@@ -2934,13 +2926,11 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         app.buttons["home.feed.\(id)"].firstMatch
     }
 
-    /// Home, with the celebration / What's-new sheets out of the way, on Following.
+    /// Home, with the celebration sheet out of the way, on Following.
     private func launchOnFollowing() throws -> XCUIApplication {
         let app = try launchAndNormalizeToHome()
         let celebration = app.buttons["celebration.dismiss"].firstMatch
         if celebration.waitForExistence(timeout: 3) { celebration.tap() }
-        let whatsNew = app.buttons["Not now"].firstMatch
-        if whatsNew.waitForExistence(timeout: 5) { whatsNew.tap() }
         XCTAssertTrue(homeElement(app).waitForExistence(timeout: 25), "Home loads")
         XCTAssertTrue(app.descendants(matching: .any)["home.feed.switcher"].waitForExistence(timeout: 10),
                       "Feed switcher is pinned on Home")
@@ -2955,10 +2945,10 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         let app = try launchOnFollowing()
         XCTAssertTrue(segment(app, "following").isSelected, "Switcher starts on Following")
         segment(app, "modules").tap()
-        XCTAssertTrue(waitForRoute(app, "/home/modules"), "Tapping Modules navigates to .home(.modules)")
+        XCTAssertTrue(waitForRoute(app, "/home/modules"), "Tapping Modules navigates to .home(\"modules\")")
         XCTAssertTrue(segment(app, "modules").isSelected, "Control follows the tap to Modules")
         segment(app, "for-you").tap()
-        XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Tapping For You navigates to .home(.forYou)")
+        XCTAssertTrue(waitForRoute(app, "/home/for-you"), "Tapping For You navigates to .home(\"for-you\")")
         XCTAssertTrue(segment(app, "for-you").isSelected, "Control follows the tap to For You")
         segment(app, "following").tap()
         XCTAssertTrue(waitForRoute(app, "/home/following"), "Tapping Following navigates back")

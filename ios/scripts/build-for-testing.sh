@@ -30,6 +30,7 @@ xcodebuild build-for-testing \
   -configuration Debug \
   -destination "generic/platform=iOS Simulator" \
   -derivedDataPath "$DERIVED_DATA" \
+  COMPILER_INDEX_STORE_ENABLE=NO \
   > "$LOG_FILE" 2>&1
 
 echo "TEST BUILD SUCCEEDED (log: $LOG_FILE)"

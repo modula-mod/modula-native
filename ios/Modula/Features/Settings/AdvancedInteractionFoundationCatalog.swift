@@ -231,6 +231,20 @@ struct SheetsCatalogPage: View {
                     Text("Use the floating source button to exercise the connected morph path — morph lives in ModulaMorphSheetHost, not in a system sheet.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Sizing rules") {
+                    Text("Content — plain non-greedy VStacks only; the sheet measures the content and clamps it to maxHeight. Greedy containers (NavigationStack, List, Form, ScrollView, Spacer) cannot be measured.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Card — short cards (pickers, confirmations); measured like content but capped at medium.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Form — NavigationStack, List, Form and ScrollView sheets; always [.medium, .large]. A short form still opens at medium — that is the rule, not a bug.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Full — editors, galleries and media; always [.large].")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Custom — escape hatch only, and the call site must carry a comment saying why the standard sizings do not fit.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Small phones & accessibility sizes — the .compact detent drops below 750 pt height and at accessibility Dynamic Type sizes; the component owns this, call sites must not re-implement it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         } source: {
             Label("Morph", systemImage: "sparkles")

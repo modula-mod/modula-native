@@ -507,6 +507,7 @@ struct ModulaAvatar: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaSuppressOwnFrame) private var suppressOwnFrame
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     /// The signed-in user's own photo carries their "open to" arc frame everywhere.
     /// Reads only the small overlay store (not ProfileStore sessions), so avatars don't
@@ -549,17 +550,19 @@ struct ModulaAvatar: View {
     }
 
     /// No-photo fallback, shared by every avatar (profile hero, header, comments, chats, people
-    /// cards): a neutral tinted-glass monogram. Same look everywhere and never the accent, so it
-    /// can't turn coral and the big and small avatars of one person always match.
+    /// cards, Stories): a Teal-tinted monogram on a designed tile — never grey initials, so a
+    /// person without a photo still reads as a designed presence, not a placeholder. Same look
+    /// everywhere, and Teal (the brand colour #369CAA) rather than the live accent, so it can't
+    /// turn coral and the big and small avatars of one person always match.
     private var initialsView: some View {
         Circle()
-            .fill(Color(uiColor: .tertiarySystemFill))
+            .fill(Color(hex: "#369CAA").opacity(colorScheme == .dark ? 0.30 : 0.16))
             .background(.ultraThinMaterial, in: Circle())
-            .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            .overlay(Circle().strokeBorder(Color(hex: "#369CAA").opacity(colorScheme == .dark ? 0.45 : 0.30), lineWidth: 0.5))
             .overlay(
                 Text(initials)
                     .font(.system(size: max(9, size * 0.38), weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary.opacity(0.85))
+                    .foregroundStyle(Color(hex: colorScheme == .dark ? "#8ED4DE" : "#1E6B76"))
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                     .padding(size * 0.12)

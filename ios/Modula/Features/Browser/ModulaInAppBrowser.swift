@@ -1505,8 +1505,6 @@ struct ModulaInAppBrowserView: View {
                     Button { toggleSavePost() } label: {
                         Label(post?.saved == true ? "Remove from saved" : "Save post", systemImage: post?.saved == true ? "bookmark.slash" : "bookmark")
                     }
-                } else {
-                    Button { showModulaShare = true } label: { Label("Save to Collection…", systemImage: "bookmark") }
                 }
                 Button { showHistory = true } label: { Label("History", systemImage: "clock.arrow.circlepath") }
                 Button(role: .destructive) { showReport = true } label: { Label("Report link", systemImage: "exclamationmark.bubble") }

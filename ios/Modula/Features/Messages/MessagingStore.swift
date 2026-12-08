@@ -1039,7 +1039,7 @@ final class MessagingStore {
     }
 
     @discardableResult
-    func send(conversation id: ConversationID, viewer: ConversationParticipant, replyTo: Message? = nil) async -> Message? {
+    func send(conversation id: ConversationID, viewer: ConversationParticipant, replyTo: Message? = nil, clientMessageId: String? = nil) async -> Message? {
         let text = (drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         guard capabilities.send else {
@@ -1048,6 +1048,11 @@ final class MessagingStore {
         }
         HapticEngine.shared.play(.lightImpact)
         let localID = "local-\(UUID().uuidString)"
+        // Idempotency: the key is minted once per message and stored on the
+        // optimistic bubble, so `retry` reuses the original key — a send that
+        // committed server-side but lost its response is recognised by the
+        // server instead of being duplicated by its own retry.
+        let clientMessageId = clientMessageId ?? freshClientMessageId()
         let optimistic = Message(
             id: localID,
             conversationID: id,
@@ -1057,7 +1062,8 @@ final class MessagingStore {
             delivery: .sending,
             isOwn: true,
             localDraft: text,
-            replyTo: replyTo.map { MessageReplyPreview(id: $0.id, senderName: $0.sender.displayName, body: $0.body.text, deleted: $0.isDeleted) }
+            replyTo: replyTo.map { MessageReplyPreview(id: $0.id, senderName: $0.sender.displayName, body: $0.body.text, deleted: $0.isDeleted) },
+            clientMessageId: clientMessageId
         )
         var items = threads[id] ?? []
         items.append(optimistic)
@@ -1067,7 +1073,7 @@ final class MessagingStore {
         do {
             let confirmed = try await repository.send(
                 conversation: id,
-                message: MessageDraft(conversationID: id, text: text, replyToID: capabilities.reply ? replyTo?.id : nil, clientMessageId: freshClientMessageId())
+                message: MessageDraft(conversationID: id, text: text, replyToID: capabilities.reply ? replyTo?.id : nil, clientMessageId: clientMessageId)
             )
             replace(localID: localID, in: id, with: confirmedWithDelivery(confirmed, fallbackReply: optimistic.replyTo))
             sendingIDs.remove(localID)
@@ -1204,7 +1210,10 @@ final class MessagingStore {
         guard message.delivery == .failed, let draft = message.localDraft, !draft.isEmpty else { return }
         remove(messageID: message.id, in: message.conversationID)
         drafts[message.conversationID] = draft
-        await send(conversation: message.conversationID, viewer: viewer)
+        // Reuse the failed attempt's idempotency key (stored on the message
+        // at send time); minting a fresh one here would duplicate a send
+        // that actually committed server-side.
+        await send(conversation: message.conversationID, viewer: viewer, clientMessageId: message.clientMessageId)
     }
 
     func loadRequestsIfNeeded() async {
@@ -2281,11 +2290,15 @@ extension MessagingStore {
         }
         let localID = "local-\(UUID().uuidString)"
         let waveform = note.waveform.map { min(1, max(0, Double($0) / 100)) }
+        // Same idempotency rule as text sends: mint the key once and store
+        // it on the optimistic bubble instead of generating it at post time.
+        let clientMessageId = freshClientMessageId()
         let optimistic = Message(
             id: localID, conversationID: id, sender: viewer, body: .text(""),
             sentAt: Date(), delivery: .sending, isOwn: true, localDraft: nil,
             kind: .voice,
-            attachments: [MessageAttachment(id: localID, kind: .audio, mimeType: mime, byteSize: 0, durationMs: note.durationMs, waveform: waveform, width: nil, height: nil, url: note.fileURL)]
+            attachments: [MessageAttachment(id: localID, kind: .audio, mimeType: mime, byteSize: 0, durationMs: note.durationMs, waveform: waveform, width: nil, height: nil, url: note.fileURL)],
+            clientMessageId: clientMessageId
         )
         var items = threads[id] ?? []
         items.append(optimistic)
@@ -2301,7 +2314,7 @@ extension MessagingStore {
                     conversationID: id,
                     text: "",
                     kind: .voice,
-                    clientMessageId: freshClientMessageId(),
+                    clientMessageId: clientMessageId,
                     attachments: [MessageDraftAttachment(attachmentId: uploaded.remoteID, durationMs: note.durationMs, waveform: waveform)]
                 )
             )

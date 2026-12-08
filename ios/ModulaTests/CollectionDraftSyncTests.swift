@@ -3,22 +3,24 @@ import XCTest
 @testable import Modula
 
 final class CollectionDraftSyncTests: XCTestCase {
-    func testSyncFlagIsOffByDefaultAndAlwaysOffInRelease() {
+    func testSyncFlagIsOffByDefaultInDebugAndAlwaysOnInRelease() {
         let defaults = suite()
         XCTAssertFalse(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: false))
-        XCTAssertFalse(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: true))
         defaults.set(true, forKey: CollectionDraftSyncFeatureFlags.storageKey)
         XCTAssertTrue(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: false))
-        XCTAssertFalse(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: true))
+        XCTAssertTrue(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: true))
         defaults.set(false, forKey: CollectionDraftSyncFeatureFlags.storageKey)
         XCTAssertFalse(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: false))
+        // Release ignores the dev key entirely: sync stays on.
+        XCTAssertTrue(CollectionDraftSyncFeatureFlags.isEnabled(defaults: defaults, release: true))
     }
 
-    func testRegistryEntryIsOffAndHiddenFromProduction() {
-        XCTAssertFalse(FeatureFlagRegistry.isEnabled("collections.drafts.sync"))
+    func testRegistryEntryIsOnAndExposedToProduction() {
+        XCTAssertTrue(FeatureFlagRegistry.isEnabled("collections.drafts.sync"))
         let flag = FeatureFlagRegistry.all.first { $0.id == "collections.drafts.sync" }
-        XCTAssertEqual(flag?.enabled, false)
-        XCTAssertEqual(flag?.exposedToProduction, false)
+        XCTAssertEqual(flag?.enabled, true)
+        XCTAssertEqual(flag?.exposedToProduction, true)
     }
 
     func testProductionCapabilitiesStayLocalFirstWhenFlagIsOff() {
