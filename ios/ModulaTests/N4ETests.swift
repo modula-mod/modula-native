@@ -320,6 +320,18 @@ final class ReactionV2Tests: XCTestCase {
         XCTAssertEqual(populated?.count(for: .like), 3)
         XCTAssertEqual(populated?.count(for: .love), 2)
     }
+
+    func testSummaryAccumulatesKindsThatCollapseOntoOneCase() {
+        // fire, insightful and curious all parse as .wow; their counts must add
+        // up in that bucket instead of overwriting each other.
+        let summary = ReactionSummary.decode(from: .object([
+            "viewerReaction": .null,
+            "total": .number(6),
+            "byType": .object(["fire": .number(2), "insightful": .number(3), "curious": .number(1)])
+        ]))
+        XCTAssertEqual(summary?.count(for: .wow), 6)
+        XCTAssertEqual(summary?.breakdown.values.reduce(0, +), summary?.total)
+    }
 }
 
 final class ModuleDetailV2Tests: XCTestCase {

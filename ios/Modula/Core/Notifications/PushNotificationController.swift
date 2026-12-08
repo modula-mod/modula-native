@@ -54,6 +54,7 @@ struct PushPreferences: Codable, Equatable, Sendable {
     var categories: [String: Bool]
     var quietHours: QuietHours
     var version: Int
+    var updatedAt: String
 }
 
 enum PushCategoryKey: String, CaseIterable, Identifiable, Sendable {

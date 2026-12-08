@@ -373,7 +373,7 @@ enum CommunityCopy {
     static let title = "Community"
     static let subtitle = "Creators, builders and explorers. Together on Modula."
     static let comingSoon = "Coming soon"
-    static let noRoutes = "Greenfield has no communities routes, so this is not a live member list, post, or event."
+    static let noRoutes = "Communities are not enabled in this build, so this is not a live member list, post, or event."
     static let searchPrompt = "Search communities"
     static let buildersTitle = "Modula Builders"
     static let postsEmpty = "No community posts yet."
@@ -425,7 +425,7 @@ enum CommunityLocalCopy {
     static let subtitle = "Creators, builders and explorers. Together on Modula."
     static let comingSoon = "Coming soon"
     static let preview = "Preview · off in Release"
-    static let noRoutes = "Greenfield has no communities routes, so this is not a live member list, post, or event."
+    static let noRoutes = "Communities are not enabled in this build, so this is not a live member list, post, or event."
     static let searchPrompt = "Search people, posts, topics"
     static let searchFootnote = "Communities aren’t searchable yet. Search still covers people, posts and topics."
     static let buildersTitle = "Modula Builders"
@@ -436,7 +436,7 @@ enum CommunityLocalCopy {
     static let eventShareText = "Community events aren’t available on Modula yet."
     static let analyticsUnavailable = "Analytics aren’t available yet."
     static let postsEmpty = "No community posts to show."
-    static let membersEmpty = "No member list. Communities aren’t on the server."
+    static let membersEmpty = "No member list. Communities aren’t enabled in this build."
     static let savedOnDevice = "Saved on this device"
 
     static var catalogued: [String] {
