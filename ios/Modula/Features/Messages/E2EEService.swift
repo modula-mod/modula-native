@@ -31,6 +31,7 @@ final class E2EEService {
         // generates the device KEM keypair (design section 5.1). This
         // only PUBLISHES a key — no session uses PQ until S3/S4; all
         // sessions established by this service remain v1.
+        _ = E2EEKeyStore.loadOrGenerate()
         E2EEKeyStore.enrolKEMIfNeeded()
         let identity = E2EEKeyStore.loadOrGenerate()
         var oneTime: [[String: JSONValue]] = []
