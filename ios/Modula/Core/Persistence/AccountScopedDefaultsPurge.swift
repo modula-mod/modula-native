@@ -148,6 +148,9 @@ enum AccountScopedDefaultsPurge {
         "modula.creation.lastAudience.",
         // Profile edit autosaves, one slot per profile ID
         "profile.edit.draft.",
+        // Comment composer drafts, one slot per acting actor + post
+        // (company-pages §3.3 per-actor keying)
+        "comments.draft.",
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",
