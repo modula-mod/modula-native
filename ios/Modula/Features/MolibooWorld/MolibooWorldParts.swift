@@ -107,6 +107,12 @@ struct MolibooStageCharacter: View {
     let stage: MolibooStageState
     let animating: Bool
     let gaze: Double
+    /// Presence S2 care reflection (§1.3): the bounce height in points
+    /// (30 at full care energy, scaled down as care recedes) and the
+    /// breathing-period multiplier (1.0 at full energy, slower when
+    /// quieter). Defaults reproduce S1 exactly.
+    var bounceHeight: CGFloat = 30
+    var breathPeriodScale: Double = 1
 
     var body: some View {
         let live = animating && (stage.awake || stage.dozing)
@@ -114,8 +120,9 @@ struct MolibooStageCharacter: View {
             softContactShadow.offset(y: 96)
             TimelineView(.animation(minimumInterval: 1.0 / 12, paused: !live)) { tl in
                 let t = tl.date.timeIntervalSinceReferenceDate
-                let breath = live ? sin(t * 2 * .pi / emotion.breathPeriod) : 0
-                let bob = live ? sin(t * 2 * .pi / (emotion.breathPeriod * 1.6)) * 4 : 0   // gentle idle float
+                let breathPeriod = emotion.breathPeriod * breathPeriodScale
+                let breath = live ? sin(t * 2 * .pi / breathPeriod) : 0
+                let bob = live ? sin(t * 2 * .pi / (breathPeriod * 1.6)) * 4 : 0   // gentle idle float
                 figure
                     .scaleEffect(x: 1 - breath * 0.012, y: 1 + breath * 0.022, anchor: .bottom)
                     .rotationEffect(.degrees(gaze * 6 + (emotion == .curious ? 4 : 0)), anchor: .bottom)
@@ -125,7 +132,7 @@ struct MolibooStageCharacter: View {
                 CubicKeyframe(0.95, duration: 0.07); CubicKeyframe(1.0, duration: 0.09)
             }
             .keyframeAnimator(initialValue: 0.0, trigger: stage.bounceToken) { v, y in v.offset(y: y) } keyframes: { _ in
-                SpringKeyframe(-30, duration: 0.18, spring: .snappy); SpringKeyframe(0, duration: 0.45, spring: .bouncy)
+                SpringKeyframe(-bounceHeight, duration: 0.18, spring: .snappy); SpringKeyframe(0, duration: 0.45, spring: .bouncy)
             }
             // Squash before take-off, stretch in the air, squash on landing (cartoon squash-and-stretch).
             .keyframeAnimator(initialValue: CGSize(width: 1, height: 1), trigger: stage.bounceToken) { v, k in

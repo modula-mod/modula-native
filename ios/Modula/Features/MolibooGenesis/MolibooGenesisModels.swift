@@ -34,6 +34,11 @@ import Foundation
 struct MolibooGenesisCompanion: Codable, Equatable, Sendable, Identifiable {
     /// Permanent registry identity, e.g. "MLB-GEN-000001" (§4.1, §5).
     var registryID: String
+    /// Genesis instance UUID, as sent by the server on every Genesis
+    /// response. This is the id the bonding routes are keyed by
+    /// (/v1/me/moliboos/:instanceId/...) — Presence S2's care reflection
+    /// reads it; nothing else changes.
+    var instanceId: String?
     /// Server character id for the canonical character this companion is
     /// based on, when the server sends one (e.g. "moliboo.072").
     var characterID: String?
@@ -260,6 +265,7 @@ extension MolibooGenesisCompanion {
         guard let registryID = json["registryId"]?.string ?? json["registryID"]?.string,
               !registryID.isEmpty else { return nil }
         self.registryID = registryID
+        self.instanceId = json["instanceId"]?.string ?? json["instanceID"]?.string
         self.characterID = json["characterId"]?.string ?? json["characterID"]?.string
         self.characterNumber = json["characterNumber"]?.int ?? json["number"]?.int
         self.characterKey = json["characterKey"]?.string ?? json["key"]?.string

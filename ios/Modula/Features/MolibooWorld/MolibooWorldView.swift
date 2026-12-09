@@ -44,6 +44,14 @@ struct MolibooWorldView: View {
     @State private var chat: MolibooChatModel?
     @State private var stage = MolibooStageState()
     @State private var genesisStore: MolibooGenesisStore?
+    /// Presence S2 (§1.3): the server bonding state for the revealed
+    /// companion — the care reflection's only input. No state yet means
+    /// the neutral profile (exact S1 behaviour), never an invented one.
+    @State private var bondingStore: MolibooBondingStore?
+    /// Presence S2: this view's own read of the server-confirmed Focus
+    /// state. Same `FocusSession` type the tab bar uses; the bar's own
+    /// instance is private to it, so World loads its own read-back.
+    @State private var focusSession = FocusSession()
     @State private var gazeFollow: Double?
     @State private var gazeFollowAt: Date = .distantPast
     @State private var gazeDrift: Double = 0
@@ -104,6 +112,22 @@ struct MolibooWorldView: View {
     /// has returned one — the stage sky derives from it (§1.2). Nil keeps
     /// today's stage; no DNA is ever invented locally.
     private var presenceDNA: MolibooGenesisDNA? { genesisStore?.genesis?.dna }
+    /// The figure's care energy (Presence S2, §1.3), derived only from the
+    /// server bonding state. Quietens the figure; never saddens it.
+    private var careProfile: MolibooCareEnergyProfile { bondingStore?.profile ?? .neutral }
+    /// The day's mood: the existing PR #319 derivation (local care state,
+    /// mascot streak, clock) — the same one Home resolves. Worn lightly by
+    /// the figure as its resting expression (§1.3).
+    private var dayMood: MolibooDayMood {
+        MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
+    }
+    /// The Focus kind the companion mirrors: the server-confirmed
+    /// read-back when one has loaded, else the local truth — which can
+    /// only ever say Online Focus or Do Not Disturb, never a guessed
+    /// Idle or Invisible.
+    private var focusKind: ModulaFocusKind {
+        focusSession.focus != nil ? focusSession.reachability : ModulaFocus.effective()
+    }
     private var dnaSky: MolibooStageSky? { MolibooStageSky(dna: presenceDNA, period: period) }
     /// Gaze (§1.3): the composer wins (looking down at the work), then a
     /// recent finger or tap on the stage, then the idle machine's slow drift.
@@ -124,7 +148,11 @@ struct MolibooWorldView: View {
         if stage.dozing { return .sleepy }
         if let e = stage.transient { return e }
         if chat?.isTyping == true { return .curious }
-        return careState.emotion
+        // Day-mood wearing (§1.3): the day mood's emotion — derived from
+        // the same local care state, plus the streak and the clock — is
+        // the figure's resting expression. Characters with no mascot kind
+        // keep the plain care emotion, exactly as before.
+        return kind != nil ? dayMood.emotion : careState.emotion
     }
 
     var body: some View {
@@ -273,6 +301,22 @@ struct MolibooWorldView: View {
                 genesisStore = created
                 await created.load()
             }
+            // Presence S2: the bonding read-back for the revealed
+            // companion (keyed by the Genesis instance id the server
+            // sends), and this view's Focus read-back. Both are
+            // best-effort ambience inputs: a failure leaves the neutral
+            // profile / local Focus truth standing, never a fake state.
+            if bondingStore == nil { bondingStore = MolibooBondingStore(client: app.client) }
+            if let instanceId = genesisStore?.genesis?.instanceId {
+                await bondingStore?.load(instanceId: instanceId)
+            }
+            if app.auth.isSignedIn {
+                let client = app.client
+                focusSession.transport = { @MainActor (method, path, body) in
+                    try await client.authenticatedJSON(method, path: path, body: body)
+                }
+                await focusSession.load()
+            }
             if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
             care.refresh(characterID)
             stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
@@ -288,7 +332,8 @@ struct MolibooWorldView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled else { break }
-                stage.evaluateIdle(now: Date(), period: period, quietActive: ModulaFocus.quietActive())
+                stage.careProfile = careProfile
+                stage.evaluateIdle(now: Date(), period: period, focus: focusKind, quietActive: focusSession.quietActive(now: Date()))
                 gazeDrift = MolibooIdleStateMachine.gazeDrift(at: Date(), phase: stage.idlePhase, reduceMotion: reduceMotion)
             }
         }
@@ -381,7 +426,9 @@ struct MolibooWorldView: View {
                         .offset(y: 108)
                         .allowsHitTesting(false)
                     MolibooStageCharacter(characterID: characterID, emotion: emotion, stage: stage, animating: idleMotionAllowed && scrollY < 90,
-                                          gaze: stageGaze)
+                                          gaze: stageGaze,
+                                          bounceHeight: 30 * careProfile.bounceScale,
+                                          breathPeriodScale: careProfile.breathPeriodScale)
                         .frame(width: 248, height: 248)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
@@ -465,6 +512,14 @@ struct MolibooWorldView: View {
                 RadialGradient(colors: [Color.white.opacity(0.42), .clear], center: UnitPoint(x: 0.5, y: 0.42), startRadius: 8, endRadius: 170)
                     .clipShape(shape)
                     .opacity(0.35)
+            }
+            .overlay {
+                // Care reflection (§1.2/§1.3): a companion whose care has
+                // lapsed sits in a little dimmer light — at most ~8
+                // points of black, never a grey punishment world.
+                if careProfile.stageDimAmount > 0 {
+                    shape.fill(Color.black.opacity(careProfile.stageDimAmount))
+                }
             }
             .overlay { shape.strokeBorder(stageAccent.opacity(0.18), lineWidth: 0.75) }
             .padding(.horizontal, -8)
@@ -668,8 +723,24 @@ struct MolibooWorldView: View {
     }
 
     private func send() {
-        chat?.send(as: displayName) { stage.react(.excited, allowed: motionAllowed) }
+        // The onSent hook fires only when a message actually sends, so
+        // the server "chat" care action is recorded for real chats only.
+        chat?.send(as: displayName) {
+            stage.react(.excited, allowed: motionAllowed)
+            recordServerCare(.chat)
+        }
         composerFocused = false
+    }
+
+    /// Presence S2: records a care action in the server bonding domain
+    /// and adopts the bonding state the server returns, so the figure
+    /// reflects the care in the same visit. Fire-and-forget: the local
+    /// action already happened truthfully in the local store, and a
+    /// failed record changes nothing on stage.
+    private func recordServerCare(_ action: MolibooServerCareAction) {
+        guard let instanceId = genesisStore?.genesis?.instanceId,
+              let bondingStore else { return }
+        Task { await bondingStore.recordCare(instanceId: instanceId, action: action) }
     }
 
     // MARK: Care (status · activities · moments)
@@ -734,6 +805,11 @@ struct MolibooWorldView: View {
     private func performAction(_ a: MolibooCareAction) {
         switch care.perform(a, for: characterID, name: displayName) {
         case .done(let line):
+            // Only a completed local action is recorded server-side, and
+            // only where an honest counterpart exists (feed/play/bath).
+            if let serverAction = MolibooServerCareAction.forLocalCareAction(a) {
+                recordServerCare(serverAction)
+            }
             UIImpactFeedbackGenerator(style: a == .dance || a == .play ? .medium : .soft).impactOccurred()
             joyPulseTick += 1
             if a == .play || a == .dance || a == .feed { stage.bounce(allowed: motionAllowed) }
@@ -1021,13 +1097,25 @@ final class MolibooStageState {
     private(set) var idleMachine = MolibooIdleStateMachine(style: MolibooPresenceStyleStore().currentStyle(), start: Date())
     var idlePhase: MolibooIdleStateMachine.Phase { idleMachine.phase }
     var dozing: Bool { idleMachine.phase == .dozing }
-    var mayInitiateAmbient: Bool { idleMachine.mayInitiateAmbient }
+    /// Ambient initiation needs both the idle machine awake (S1) and the
+    /// care energy to initiate a Play beat (S2): a quieter companion
+    /// still breathes and blinks, it just does not start games.
+    var mayInitiateAmbient: Bool { idleMachine.mayInitiateAmbient && careProfile.mayInitiatePlay }
+    /// Presence S2 care energy, pushed in by the World view's tick
+    /// whenever the bonding state (or the day) changes.
+    var careProfile: MolibooCareEnergyProfile = .neutral
 
     /// Advances sleep/calm from the tick. Entering doze keeps the blink
     /// loop alive — a sleeping companion still breathes and blinks, slowly.
     func evaluateIdle(now: Date, period: MolibooTimeOfDay, quietActive: Bool) {
+        evaluateIdle(now: now, period: period, focus: quietActive ? .doNotDisturb : .online, quietActive: quietActive)
+    }
+
+    /// S2: the Focus-kind-aware advance (Do Not Disturb / Idle /
+    /// Invisible all settle the companion; see the machine's tick).
+    func evaluateIdle(now: Date, period: MolibooTimeOfDay, focus: ModulaFocusKind, quietActive: Bool) {
         let was = idleMachine.phase
-        idleMachine.tick(now: now, period: period, quietActive: quietActive)
+        idleMachine.tick(now: now, period: period, focus: focus, quietActive: quietActive)
         if idleMachine.phase == .dozing, was != .dozing { scheduleBlinks() }
     }
 
@@ -1099,14 +1187,21 @@ final class MolibooStageState {
     }
     func stopAmbient() { ambientTask?.cancel(); ambientTask = nil }
 
-    /// Irregular blinks (2.5–6 s apart) while awake. One-shot animations, not a frame loop.
+    /// Irregular blinks (2.5–6 s apart at full care energy) while awake.
+    /// One-shot animations, not a frame loop. The Presence S2 care energy
+    /// stretches the interval (a quieter companion blinks more slowly);
+    /// the range is re-read on every blink so a care action or a day
+    /// rollover takes effect without restarting the loop.
     private func scheduleBlinks() {
         guard blinkTask == nil else { return }
-        let interval = blinkInterval
         blinkTask = Task { [weak self] in
             while !Task.isCancelled {
+                guard let self else { break }
+                let base = self.blinkInterval
+                let scale = self.careProfile.blinkIntervalScale
+                let interval = (base.lowerBound * scale)...(base.upperBound * scale)
                 try? await Task.sleep(for: .seconds(Double.random(in: interval)))
-                guard let self, self.awake || self.dozing, !Task.isCancelled else { break }
+                guard self.awake || self.dozing, !Task.isCancelled else { break }
                 self.blinkToken += 1
             }
             self?.blinkTask = nil
