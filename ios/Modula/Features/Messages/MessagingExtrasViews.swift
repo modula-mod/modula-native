@@ -219,7 +219,12 @@ struct ChatScheduleSheet: View {
                             .contextMenu {
                                 Button("Send now", systemImage: "paperplane") {
                                     Task {
-                                        if await app.messaging.sendPrepared(text: item.text, conversation: conversationID) {
+                                        // Audit R1 (fix round, blocker B2): a locally
+                                        // scheduled item predating encryption must not
+                                        // be sent as a plaintext message.
+                                        if app.messaging.isTreatedAsEncrypted(conversationID) {
+                                            error = MessagingStore.schedulingUnavailableInEncryptedChat
+                                        } else if await app.messaging.sendPrepared(text: item.text, conversation: conversationID) {
                                             extras.cancelScheduled(item.id)
                                         }
                                     }
@@ -242,6 +247,13 @@ struct ChatScheduleSheet: View {
     }
 
     private func schedule() {
+        // Audit R1 (fix round, blocker B2): the on-device schedule path
+        // is refused in a conversation treated as encrypted, with the
+        // same honest copy as the server schedule path.
+        guard !app.messaging.isTreatedAsEncrypted(conversationID) else {
+            error = MessagingStore.schedulingUnavailableInEncryptedChat
+            return
+        }
         let result = extras.schedule(text: text, at: sendAt, in: conversationID)
         if result == .ok {
             HapticEngine.shared.play(.confirmation)

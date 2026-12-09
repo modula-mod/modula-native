@@ -253,6 +253,16 @@ final class MessagingStore {
 
     // MARK: Scheduled messages
 
+    /// Audit R1 (fix round, blocker B2): the honest refusal used by every
+    /// scheduled-send entry point in a conversation treated as encrypted.
+    /// Scheduling is impossible there by construction: a scheduled message
+    /// has to be held until its send time, and for the server-scheduled
+    /// path the holder is the server, which would have to hold the text
+    /// unencrypted. The local on-device schedule path is refused with the
+    /// same copy for consistency, and its dispatcher flags pre-existing
+    /// items instead of sending them (see MessagingExtras.dispatchDue).
+    static let schedulingUnavailableInEncryptedChat = "Scheduling isn't available in encrypted chats. A scheduled message would have to be kept unencrypted until it's sent, so messages in this chat can only be sent straight away."
+
     func scheduled(for conversation: ConversationID) -> [ScheduledMessage] {
         (scheduledByConversation[conversation] ?? []).filter(\.isOpen).sorted { $0.sendAt < $1.sendAt }
     }
@@ -266,6 +276,14 @@ final class MessagingStore {
     func schedule(_ text: String, in conversation: ConversationID, at date: Date) async -> Bool {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard capabilities.features4.scheduled, !body.isEmpty else { return false }
+        // Audit R1 (fix round, blocker B2): the schedule endpoint stores
+        // the message text on the server until send time, so scheduling
+        // in a conversation treated as encrypted would put plaintext on
+        // the server. Refuse under the same routing rule as every send.
+        guard !isTreatedAsEncrypted(conversation) else {
+            actionError = Self.schedulingUnavailableInEncryptedChat
+            return false
+        }
         do {
             if let item = try await repository.schedule(conversation: conversation, text: body, sendAt: date) {
                 scheduledByConversation[conversation, default: []].append(item)
@@ -279,6 +297,14 @@ final class MessagingStore {
     }
 
     func updateScheduled(_ item: ScheduledMessage, text: String?, sendAt: Date?) async {
+        // Audit R1 (fix round, blocker B2): editing or retiming a server
+        // scheduled message in a now-encrypted conversation would keep
+        // (or newly put) plaintext on the server. Refuse; cancelling the
+        // item stays allowed, since that removes the stored text.
+        guard !isTreatedAsEncrypted(item.conversationID) else {
+            actionError = Self.schedulingUnavailableInEncryptedChat
+            return
+        }
         do {
             let updated = try await repository.updateScheduled(conversation: item.conversationID, id: item.id, text: text, sendAt: sendAt)
             replaceScheduled(updated ?? item)
@@ -296,6 +322,15 @@ final class MessagingStore {
     }
 
     func sendScheduledNow(_ item: ScheduledMessage) async {
+        // Audit R1 (fix round, blocker B2): an item scheduled before its
+        // conversation became treated as encrypted must not now be
+        // delivered as a plaintext server message. Refuse honestly; the
+        // user can cancel it (which deletes the stored text) or send the
+        // message again straight away through the encrypted path.
+        guard !isTreatedAsEncrypted(item.conversationID) else {
+            actionError = Self.schedulingUnavailableInEncryptedChat
+            return
+        }
         do {
             if let updated = try await repository.sendScheduledNow(conversation: item.conversationID, id: item.id) { replaceScheduled(updated) }
             await refreshThread(item.conversationID)
@@ -579,13 +614,42 @@ final class MessagingStore {
 
     private(set) var olderLoadingIDs: Set<ConversationID> = []
 
+    /// The audit R1 routing rule for this store: a conversation is
+    /// treated as encrypted if EITHER the server-surfaced encryption
+    /// state (the live Conversation value first, then the persisted
+    /// E2EEServerEncryptionStore record) OR the local enablement
+    /// record says so. Plaintext is allowed only when both say off.
+    func isTreatedAsEncrypted(_ id: ConversationID) -> Bool {
+        E2EERoutingRule.isTreatedAsEncrypted(
+            serverEncryption: conversation(id: id)?.encryption ?? E2EEServerEncryptionStore.encryption(for: id),
+            localEnabled: E2EEEnabledStore.isEnabled(conversationID: id)
+        )
+    }
+
+    /// Audit R1, receive side: a plaintext (non-envelope) message that
+    /// arrives in a conversation treated as encrypted is a mixed-mode
+    /// violation. It renders as an explicit notice — never as a normal
+    /// bubble carrying the sender's words, because those words were
+    /// not protected, and showing them normally would pretend they
+    /// were. Pure transform so the rule is unit-testable.
+    static func applyingEncryptionGuard(to messages: [Message], treatedAsEncrypted: Bool) -> [Message] {
+        guard treatedAsEncrypted else { return messages }
+        return messages.map { message in
+            Message(
+                id: message.id, conversationID: message.conversationID, sender: message.sender,
+                body: .text("This message was not encrypted, so it isn't shown. It arrived as a plain message in an encrypted chat."),
+                sentAt: message.sentAt, delivery: message.delivery, isOwn: message.isOwn
+            )
+        }
+    }
+
     /// Merges the newest server page with what is on screen. Older pages already loaded and local
     /// (sending / failed) bubbles are kept, so a refresh or poll never makes messages vanish or jump.
     /// Returns the server messages that were not on screen before.
     @discardableResult
     private func mergeLatest(_ page: MessagePage, into id: ConversationID) -> [Message] {
         let existing = threads[id] ?? []
-        let fresh = MessagingOrdering.messagesChronological(page.items)
+        let fresh = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(to: page.items, treatedAsEncrypted: isTreatedAsEncrypted(id)))
         let serverIDs = Set(fresh.map(\.id))
         let knownIDs = Set(existing.map(\.id))
         let oldestFresh = fresh.first?.sentAt
@@ -605,56 +669,98 @@ final class MessagingStore {
         return fresh.filter { !knownIDs.contains($0.id) }
     }
 
-    /// P14 receive wiring: E2EEService.receive existed in #517 but was
-    /// never called, so encrypted envelopes could not render at all.
-    /// For an enabled direct chat, fetch and decrypt envelopes on
-    /// thread refresh/poll and merge them as messages (ids prefixed
-    /// "e2ee-" so mergeLatest preserves them across plaintext
-    /// refreshes). Envelopes withheld by the key-change gate render as
-    /// an honest held-back notice — never as garbled text and never
-    /// silently dropped — and screenshot alerts render as the design's
-    /// in-chat event (section 9). Edit/delete/reaction envelope kinds
-    /// are not rendered by this minimal wiring. Returns how many
-    /// messages were newly added.
+    /// P14 receive wiring: for a direct chat treated as encrypted
+    /// (audit R1 rule — server state OR local record), fetch and
+    /// decrypt envelopes on thread refresh/poll and merge them as
+    /// messages (ids prefixed "e2ee-" so mergeLatest preserves them
+    /// across plaintext refreshes; the prefix IS the local-id to
+    /// server-envelope-id mapping — strip it to recover the envelope
+    /// id, which the disclosure report path relies on, audit R8).
+    /// Envelopes withheld by the key-change gate render as an honest
+    /// held-back notice — never as garbled text and never silently
+    /// dropped — and screenshot alerts render as the design's in-chat
+    /// event (section 9). The merge itself (E2EEEnvelopeMerger)
+    /// applies the full envelope vocabulary: message, voice,
+    /// screenshot-alert, edit, delete, reaction, and the server
+    /// tombstones (audit R5). Returns how many messages were newly
+    /// added.
     @discardableResult
     private func mergeEncryptedEnvelopes(into id: ConversationID) async -> Int {
-        guard E2EEEnabledStore.isEnabled(conversationID: id),
+        guard isTreatedAsEncrypted(id),
               let conversation = conversation(id: id), conversation.kind == .direct,
               let remote = conversation.participants.first else { return 0 }
         let service = E2EEService(client: client)
-        guard let envelopes = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
-        var items = threads[id] ?? []
-        let known = Set(items.map(\.id))
-        var added = 0
-        for envelope in envelopes {
-            let messageID = "e2ee-\(envelope.envelopeID)"
-            guard !known.contains(messageID) else { continue }
-            let sentAt = MessagingPayloadDecoder.decodeDate(envelope.createdAt) ?? Date()
-            if envelope.identityKeyChanged {
-                items.append(Message(
-                    id: messageID, conversationID: id, sender: remote,
-                    body: .text("This message is being held back because \(remote.displayName)'s security code changed. It has not been decrypted. Open the encryption info for this chat to review the new code."),
-                    sentAt: sentAt, delivery: .delivered, isOwn: false
-                ))
-                added += 1
-            } else if envelope.contentType == "screenshot-alert" {
-                items.append(Message(
-                    id: messageID, conversationID: id, sender: remote,
-                    body: .text("\(remote.displayName) took a screenshot."),
-                    sentAt: sentAt, delivery: .delivered, isOwn: false
-                ))
-                added += 1
-            } else if envelope.contentType == "message", let text = envelope.text {
-                items.append(Message(
-                    id: messageID, conversationID: id, sender: remote,
-                    body: .text(text), sentAt: sentAt, delivery: .delivered, isOwn: false
-                ))
-                added += 1
-                await service.markRead(envelopeID: envelope.envelopeID)
+        guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
+        var inputs: [E2EEEnvelopeMerger.Input] = []
+        for envelope in batch.envelopes {
+            var input = E2EEEnvelopeMerger.Input(
+                envelopeID: envelope.envelopeID,
+                contentType: envelope.contentType,
+                text: envelope.text,
+                targetEnvelopeID: envelope.targetEnvelopeID,
+                identityKeyChanged: envelope.identityKeyChanged,
+                createdAt: MessagingPayloadDecoder.decodeDate(envelope.createdAt) ?? Date()
+            )
+            // Encrypted voice note (audit R2): the decrypted text is a
+            // voice payload carrying the blob reference and file key.
+            // Fetch the sealed blob, decrypt it on this device, and
+            // hand the player a local file URL — the existing player
+            // already plays file URLs without any network fetch.
+            if envelope.contentType == "message", let payload = E2EEVoicePayload.decode(from: envelope.text) {
+                input.voiceAttachment = await decryptedVoiceAttachment(payload: payload, envelopeID: envelope.envelopeID)
+                if input.voiceAttachment == nil { continue }
             }
+            inputs.append(input)
         }
-        if added > 0 { threads[id] = MessagingOrdering.messagesChronological(items) }
-        return added
+        let result = E2EEEnvelopeMerger.apply(
+            envelopes: inputs,
+            tombstonedEnvelopeIDs: batch.tombstonedEnvelopeIDs,
+            to: threads[id] ?? [],
+            conversationID: id,
+            remote: remote,
+            alreadyAppliedControlEnvelopeIDs: E2EEAppliedControlStore.appliedEnvelopeIDs(conversationID: id)
+        )
+        if !result.newlyAppliedControlEnvelopeIDs.isEmpty {
+            E2EEAppliedControlStore.recordApplied(result.newlyAppliedControlEnvelopeIDs, conversationID: id)
+        }
+        if result.changed { threads[id] = MessagingOrdering.messagesChronological(result.items) }
+        for envelopeID in result.readableEnvelopeIDs {
+            await service.markRead(envelopeID: envelopeID)
+        }
+        return result.added
+    }
+
+    /// Fetch and decrypt an encrypted voice blob to a local file in
+    /// the caches directory (audit R2 receive side). Returns the
+    /// attachment for the merged voice message, or nil when the blob
+    /// cannot be fetched or decrypted — the message is then skipped
+    /// rather than shown as something it is not. Idempotent: a blob
+    /// already decrypted for this envelope is reused.
+    private func decryptedVoiceAttachment(payload: E2EEVoicePayload, envelopeID: String) async -> MessageAttachment? {
+        guard let fileKey = Data(base64Encoded: payload.fileKey) else { return nil }
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let fileURL = directory?.appendingPathComponent("e2ee-voice-\(envelopeID).m4a")
+        if let fileURL, FileManager.default.fileExists(atPath: fileURL.path) {
+            return MessageAttachment(
+                id: "e2ee-voice-\(envelopeID)", kind: .audio, mimeType: "audio/mp4",
+                byteSize: 0, durationMs: payload.durationMs,
+                waveform: payload.waveform.map { min(1, max(0, Double($0) / 100)) },
+                width: nil, height: nil, url: fileURL
+            )
+        }
+        guard let urlString = payload.url, let url = URL(string: urlString),
+              let sealed = try? await client.mediaData(from: url, maximumBytes: 20_000_000),
+              let audio = try? E2EEFileCrypto.decrypt(sealed, fileKey: fileKey),
+              let fileURL else { return nil }
+        do {
+            try audio.write(to: fileURL, options: [.atomic])
+        } catch { return nil }
+        return MessageAttachment(
+            id: "e2ee-voice-\(envelopeID)", kind: .audio, mimeType: "audio/mp4",
+            byteSize: audio.count, durationMs: payload.durationMs,
+            waveform: payload.waveform.map { min(1, max(0, Double($0) / 100)) },
+            width: nil, height: nil, url: fileURL
+        )
     }
 
     /// Older history, one server page at a time (`GET /v1/conversations/:id/messages?cursor=`).
@@ -716,6 +822,11 @@ final class MessagingStore {
         #if DEBUG
         if MessagingDebugFixture.isEnabled { return }
         #endif
+        // E2EE key maintenance lifecycle point (audit R3/R4): app
+        // session start — one-time prekey top-up on the server's
+        // low-stock signal, and signed prekey rotation when due.
+        // Best-effort and fire-and-forget; it never blocks probing.
+        Task { await E2EEService(client: client).performKeyMaintenance() }
         if let v3 = await repository.probeV3() {
             var merged = v3
             merged.photoVideo = false
@@ -759,6 +870,18 @@ final class MessagingStore {
             }
         }
         HapticEngine.shared.play(adding ? .lightImpact : .selection)
+        // Audit R5, send side: a reaction on an encrypted message goes
+        // as a reaction envelope, not to the plaintext reactions route
+        // (which cannot resolve an e2ee- id). The optimistic local
+        // update above stands on success.
+        if E2EEEnvelopeMerger.envelopeID(forLocalID: message.id) != nil {
+            let sent = await sendControlEnvelope(kind: "reaction", text: adding ? emoji : "remove:\(emoji)", target: message)
+            if !sent {
+                updateMessage(message.id, in: message.conversationID) { $0.reactions = before }
+                actionError = "Couldn't react."
+            }
+            return
+        }
         do {
             let server = try await repository.react(conversation: message.conversationID, message: message.id, emoji: emoji, on: adding)
             updateMessage(message.id, in: message.conversationID) { $0.reactions = server }
@@ -768,9 +891,65 @@ final class MessagingStore {
         }
     }
 
+    /// Re-key a local optimistic bubble to its server envelope id
+    /// (audit R5/R8 mapping): after an encrypted send confirms, the
+    /// bubble's id becomes "e2ee-" + envelope id, exactly like a
+    /// received envelope's local id, so edit / delete-for-everyone /
+    /// report on my own messages resolve the real envelope id.
+    private func renameLocalMessage(_ localID: MessageID, in id: ConversationID, toEnvelopeID envelopeID: String) {
+        guard var items = threads[id], let index = items.firstIndex(where: { $0.id == localID }) else { return }
+        let old = items[index]
+        items[index] = Message(
+            id: E2EEEnvelopeMerger.localID(forEnvelopeID: envelopeID), conversationID: old.conversationID, sender: old.sender,
+            body: old.body, sentAt: old.sentAt, delivery: old.delivery, isOwn: old.isOwn, localDraft: old.localDraft,
+            reactions: old.reactions, replyTo: old.replyTo, editedAt: old.editedAt, isDeleted: old.isDeleted,
+            kind: old.kind, attachments: old.attachments, mentions: old.mentions, clientMessageId: old.clientMessageId,
+            isForwarded: old.isForwarded, forwardedName: old.forwardedName, expiresAt: old.expiresAt
+        )
+        threads[id] = items
+    }
+
+    /// Send an edit / delete / reaction envelope for one of my own
+    /// encrypted messages (audit R5, send side): the kind is visible
+    /// to the relay, the content rides inside the ratchet ciphertext,
+    /// and the target is the REAL server envelope id recovered from
+    /// the local e2ee- id. Returns false on any failure — including
+    /// the key-change gate — and never falls back to the plaintext
+    /// routes, which cannot resolve e2ee- ids.
+    private func sendControlEnvelope(kind: String, text: String, target message: Message) async -> Bool {
+        guard let targetEnvelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id),
+              let remote = conversation(id: message.conversationID)?.participants.first else { return false }
+        do {
+            try await E2EEService(client: client).sendText(
+                text, conversationID: message.conversationID, remoteActorID: remote.id,
+                contentType: kind, targetEnvelopeID: targetEnvelopeID
+            )
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func edit(_ message: Message, text: String) async -> Bool {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard capabilities.edit, !clean.isEmpty else { return false }
+        // Audit R5, send side: editing an encrypted message sends an
+        // edit envelope (design section 8) and updates the local copy.
+        if E2EEEnvelopeMerger.envelopeID(forLocalID: message.id) != nil {
+            guard await sendControlEnvelope(kind: "edit", text: clean, target: message) else {
+                actionError = "Couldn't edit message."
+                HapticEngine.shared.play(.failure)
+                return false
+            }
+            updateMessage(message.id, in: message.conversationID) { m in
+                m = Message(id: m.id, conversationID: m.conversationID, sender: m.sender, body: .text(clean), sentAt: m.sentAt,
+                            delivery: m.delivery, isOwn: m.isOwn, localDraft: nil, reactions: m.reactions,
+                            replyTo: m.replyTo, editedAt: Date(), isDeleted: false,
+                            kind: m.kind, attachments: m.attachments, mentions: m.mentions, clientMessageId: m.clientMessageId)
+            }
+            HapticEngine.shared.play(.success)
+            return true
+        }
         do {
             let updated = try await repository.edit(conversation: message.conversationID, message: message.id, text: clean)
             updateMessage(message.id, in: message.conversationID) { m in
@@ -796,7 +975,16 @@ final class MessagingStore {
                         delivery: m.delivery, isOwn: true, localDraft: nil, isDeleted: true, kind: m.kind)
         }
         do {
-            try await repository.unsend(conversation: message.conversationID, message: message.id)
+            // Audit R5, send side: unsending an encrypted message sends
+            // a delete envelope; the server deletes the ciphertext and
+            // writes the tombstone honest clients apply on receipt.
+            if E2EEEnvelopeMerger.envelopeID(forLocalID: message.id) != nil {
+                guard await sendControlEnvelope(kind: "delete", text: "", target: message) else {
+                    throw APIError.unavailable("Couldn't unsend message.")
+                }
+            } else {
+                try await repository.unsend(conversation: message.conversationID, message: message.id)
+            }
             HapticEngine.shared.play(.success)
         } catch {
             updateMessage(message.id, in: message.conversationID) { $0 = before }
@@ -865,6 +1053,31 @@ final class MessagingStore {
     }
 
     func report(message: Message) async -> Bool {
+        // Audit R8: inside a conversation treated as encrypted, the
+        // report goes through the consented-disclosure flow (design
+        // section 10.2) with the REAL conversation id and the REAL
+        // server envelope id — recovered from the local id, which is
+        // the envelope id prefixed with "e2ee-" by construction of the
+        // merge layer. The generic plaintext report cannot resolve an
+        // e2ee- id, which is why reports from encrypted chats used to
+        // go nowhere. The user confirms the disclosure in the thread
+        // view before this is called (the reported message's decrypted
+        // text is exactly what is disclosed — nothing else).
+        if let envelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id),
+           isTreatedAsEncrypted(message.conversationID) {
+            do {
+                try await E2EEService(client: client).reportWithDisclosure(
+                    conversationID: message.conversationID,
+                    reportedActorID: message.sender.id,
+                    messages: [(envelopeID: envelopeID, text: message.body.text)]
+                )
+                HapticEngine.shared.play(.success)
+                return true
+            } catch {
+                actionError = "Couldn't send the report."
+                return false
+            }
+        }
         do {
             try await repository.report(targetType: "message", targetID: message.id, category: "other")
             HapticEngine.shared.play(.success)
@@ -1073,7 +1286,7 @@ final class MessagingStore {
         }
         do {
             var confirmed: Message?
-            let route = try await e2eeRouter.perform(
+            let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
                 text: text,
                 conversationID: id,
                 remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
@@ -1087,10 +1300,12 @@ final class MessagingStore {
             if route == .encrypted {
                 // The relay returns no Message to confirm with. Append a
                 // local sent copy when the thread is loaded, reusing the
-                // sender identity of an earlier own message in it.
+                // sender identity of an earlier own message in it. The
+                // copy is keyed by the real envelope id when the relay
+                // reported one, so it can be edited/deleted/reported.
                 if threads[id] != nil, let own = (threads[id] ?? []).last(where: { $0.isOwn }) {
                     let stored = Message(
-                        id: "local-\(UUID().uuidString)",
+                        id: sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? "local-\(UUID().uuidString)",
                         conversationID: id,
                         sender: own.sender,
                         body: .text(text),
@@ -1169,7 +1384,7 @@ final class MessagingStore {
         sendingIDs.insert(localID)
         do {
             var confirmed: Message?
-            let route = try await e2eeRouter.perform(
+            let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
                 text: text,
                 conversationID: id,
                 remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
@@ -1182,20 +1397,24 @@ final class MessagingStore {
             }
             if route == .encrypted {
                 // The relay returns no Message to confirm with: the
-                // optimistic bubble itself becomes the sent copy. Its
-                // local id keeps the composer's undo affordance off —
-                // delete-for-everyone for envelopes is not wired here.
-                // The reply preview stays on the bubble locally; the
-                // envelope contract has no reply-to field.
+                // optimistic bubble itself becomes the sent copy, and
+                // is re-keyed to the real envelope id when the relay
+                // reported one, so delete-for-everyone, edit and report
+                // work on it (audit R5/R8). The reply preview stays on
+                // the bubble locally; the envelope contract has no
+                // reply-to field.
                 var sent = optimistic
                 sent.delivery = .sent
                 sent.localDraft = nil
                 replace(localID: localID, in: id, with: sent)
+                if let sentEnvelopeID {
+                    renameLocalMessage(localID, in: id, toEnvelopeID: sentEnvelopeID)
+                }
                 sendingIDs.remove(localID)
                 noteLocalSend(sent, preview: text)
                 NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
                 HapticEngine.shared.play(.success)
-                return sent
+                return threads[id]?.first(where: { $0.id == sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID }) ?? sent
             }
             guard let confirmed else {
                 markFailed(localID: localID, in: id)
@@ -1904,6 +2123,13 @@ final class MessagingStore {
     /// Reconciles a server inbox page with local archive/hide flags without inventing chats the API never returned,
     /// while keeping archived snapshots so the Archived folder still has something to show.
     private func adoptInbox(_ items: [Conversation], replacing: Bool) {
+        // Audit R1: persist the server-surfaced encryption state of
+        // every adopted conversation, so the routing rule (and the
+        // composer router, which has no store access) can honour
+        // server-e2ee even where this device has no local record.
+        for item in items {
+            E2EEServerEncryptionStore.record(conversationID: item.id, encryption: item.encryption)
+        }
         adoptServerChatPins(items)
         var incoming = items
         for index in incoming.indices {
@@ -2515,6 +2741,31 @@ extension MessagingStore {
         }
         sendingIDs.insert(localID)
         do {
+            // Audit R2: in a conversation treated as encrypted (the R1
+            // rule), a voice note goes through the encrypted path —
+            // the audio is sealed under a per-file key and uploaded as
+            // an opaque blob, and the key travels inside a
+            // ratchet-encrypted message (E2EEService.sendVoiceNote).
+            // It must never reach the server as plaintext audio, so
+            // there is no fallback to the pipeline below when this
+            // branch is taken: a failure (including the key-change
+            // gate) fails the send honestly.
+            if isTreatedAsEncrypted(id), let encryptedConversation = conversation(id: id),
+               encryptedConversation.kind == .direct, let remote = encryptedConversation.participants.first {
+                let data = try Data(contentsOf: note.fileURL)
+                let voiceEnvelopeID = try await E2EEService(client: client).sendVoiceNote(
+                    audio: data, durationMs: note.durationMs, waveform: note.waveform,
+                    conversationID: id, remoteActorID: remote.id
+                )
+                updateMessage(localID, in: id) { $0.delivery = .sent }
+                if let voiceEnvelopeID {
+                    renameLocalMessage(localID, in: id, toEnvelopeID: voiceEnvelopeID)
+                }
+                sendingIDs.remove(localID)
+                HapticEngine.shared.play(.success)
+                NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
+                return threads[id]?.first(where: { $0.id == voiceEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID })
+            }
             let data = try Data(contentsOf: note.fileURL)
             let prepared = PreparedMedia(id: localID, kind: .audio, data: data, mimeType: mime, filename: "voice.m4a", altText: "Voice note")
             let uploaded = try await GreenfieldMediaUploader(client: client).upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
@@ -2536,7 +2787,11 @@ extension MessagingStore {
         } catch {
             markFailed(localID: localID, in: id)
             sendingIDs.remove(localID)
-            actionError = "Couldn't send voice note."
+            if (error as? E2EECryptoError) == .identityKeyChanged {
+                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
+            } else {
+                actionError = "Couldn't send voice note."
+            }
             HapticEngine.shared.play(.failure)
             return nil
         }
@@ -2664,4 +2919,164 @@ struct PostEngagementCounts: Hashable, Sendable {
     var likeCount: Int?
     var reactionCount: Int?
     var replyCount: Int?
+}
+
+/// The pure merge of decrypted envelopes into a thread (audit R5).
+/// Kept separate from MessagingStore so the behaviour is unit-testable
+/// without a server or a store: tombstones remove the local copy,
+/// delete envelopes remove their target, edit envelopes replace the
+/// target's text and mark it edited, reaction envelopes attach to
+/// their target, and message / voice / screenshot-alert envelopes
+/// append. Local message ids are the server envelope ids prefixed
+/// with "e2ee-" — that prefix is the local-id to envelope-id mapping
+/// every other path (report/disclosure included) relies on.
+enum E2EEEnvelopeMerger {
+    struct Input: Sendable {
+        var envelopeID: String
+        var contentType: String
+        var text: String?
+        var targetEnvelopeID: String?
+        var identityKeyChanged: Bool
+        var createdAt: Date
+        /// Prepared by the caller for voice payloads (the blob fetch +
+        /// decrypt is async and lives in the store); nil for every
+        /// other kind.
+        var voiceAttachment: MessageAttachment? = nil
+    }
+
+    struct Result: Sendable {
+        var items: [Message]
+        var added: Int
+        var changed: Bool
+        /// Envelopes whose content rendered and should be marked read.
+        var readableEnvelopeIDs: [String]
+        /// Control envelopes (edit/delete/reaction) applied by this
+        /// pass. The caller persists these (E2EEAppliedControlStore)
+        /// and passes them back as alreadyAppliedControlEnvelopeIDs on
+        /// the next pass: receive re-delivers every envelope on every
+        /// pass, and a reaction in particular is not idempotent — a
+        /// second application would count it twice.
+        var newlyAppliedControlEnvelopeIDs: [String] = []
+    }
+
+    static func localID(forEnvelopeID envelopeID: String) -> MessageID { "e2ee-\(envelopeID)" }
+
+    static func envelopeID(forLocalID localID: MessageID) -> String? {
+        localID.hasPrefix("e2ee-") ? String(localID.dropFirst(5)) : nil
+    }
+
+    static func apply(envelopes: [Input], tombstonedEnvelopeIDs: [String], to existing: [Message], conversationID: ConversationID, remote: ConversationParticipant, alreadyAppliedControlEnvelopeIDs: Set<String> = []) -> Result {
+        var items = existing
+        var changed = false
+        var added = 0
+        var readable: [String] = []
+        var newlyAppliedControl: [String] = []
+
+        // Tombstones first (audit R5): delete-for-everyone removes the
+        // recipient's local copy, which is the design section 8
+        // promise. A tombstone for a message we never rendered is a
+        // no-op.
+        if !tombstonedEnvelopeIDs.isEmpty {
+            let tombstoned = Set(tombstonedEnvelopeIDs.map(localID(forEnvelopeID:)))
+            let before = items.count
+            items.removeAll { tombstoned.contains($0.id) }
+            if items.count != before { changed = true }
+        }
+
+        for envelope in envelopes {
+            let messageID = localID(forEnvelopeID: envelope.envelopeID)
+            let known = items.contains { $0.id == messageID }
+            if envelope.identityKeyChanged {
+                guard !known else { continue }
+                items.append(Message(
+                    id: messageID, conversationID: conversationID, sender: remote,
+                    body: .text("This message is being held back because \(remote.displayName)'s security code changed. It has not been decrypted. Open the encryption info for this chat to review the new code."),
+                    sentAt: envelope.createdAt, delivery: .delivered, isOwn: false
+                ))
+                added += 1
+                changed = true
+                continue
+            }
+            switch envelope.contentType {
+            case "screenshot-alert":
+                guard !known else { continue }
+                items.append(Message(
+                    id: messageID, conversationID: conversationID, sender: remote,
+                    body: .text("\(remote.displayName) took a screenshot."),
+                    sentAt: envelope.createdAt, delivery: .delivered, isOwn: false
+                ))
+                added += 1
+                changed = true
+            case "message":
+                guard !known else { continue }
+                if let attachment = envelope.voiceAttachment {
+                    items.append(Message(
+                        id: messageID, conversationID: conversationID, sender: remote,
+                        body: .text(""), sentAt: envelope.createdAt, delivery: .delivered, isOwn: false,
+                        kind: .voice, attachments: [attachment]
+                    ))
+                    added += 1
+                    changed = true
+                    readable.append(envelope.envelopeID)
+                } else if let text = envelope.text, E2EEVoicePayload.decode(from: text) == nil {
+                    items.append(Message(
+                        id: messageID, conversationID: conversationID, sender: remote,
+                        body: .text(text), sentAt: envelope.createdAt, delivery: .delivered, isOwn: false
+                    ))
+                    added += 1
+                    changed = true
+                    readable.append(envelope.envelopeID)
+                }
+            case "edit":
+                // Replace the target's text and show the edited state;
+                // no edit history is retained for E2EE messages
+                // (design section 8).
+                guard !alreadyAppliedControlEnvelopeIDs.contains(envelope.envelopeID),
+                      let target = envelope.targetEnvelopeID, let newText = envelope.text,
+                      let index = items.firstIndex(where: { $0.id == localID(forEnvelopeID: target) }) else { continue }
+                newlyAppliedControl.append(envelope.envelopeID)
+                let old = items[index]
+                items[index] = Message(
+                    id: old.id, conversationID: old.conversationID, sender: old.sender,
+                    body: .text(newText), sentAt: old.sentAt, delivery: old.delivery, isOwn: old.isOwn,
+                    reactions: old.reactions, replyTo: old.replyTo, editedAt: envelope.createdAt,
+                    kind: old.kind, attachments: old.attachments
+                )
+                changed = true
+            case "delete":
+                guard !alreadyAppliedControlEnvelopeIDs.contains(envelope.envelopeID),
+                      let target = envelope.targetEnvelopeID else { continue }
+                newlyAppliedControl.append(envelope.envelopeID)
+                let before = items.count
+                items.removeAll { $0.id == localID(forEnvelopeID: target) }
+                if items.count != before { changed = true }
+            case "reaction":
+                // The emoji itself is inside the ciphertext (design
+                // section 6.4): the decrypted text IS the reaction —
+                // the bare emoji to add it, or "remove:" + emoji to
+                // take it back (the toggle-off half of the send side).
+                guard !alreadyAppliedControlEnvelopeIDs.contains(envelope.envelopeID),
+                      let target = envelope.targetEnvelopeID, let raw = envelope.text, !raw.isEmpty,
+                      let index = items.firstIndex(where: { $0.id == localID(forEnvelopeID: target) }) else { continue }
+                newlyAppliedControl.append(envelope.envelopeID)
+                if raw.hasPrefix("remove:") {
+                    let emoji = String(raw.dropFirst("remove:".count))
+                    if let reactionIndex = items[index].reactions.firstIndex(where: { $0.emoji == emoji && !$0.mine }) {
+                        items[index].reactions[reactionIndex].count -= 1
+                        if items[index].reactions[reactionIndex].count <= 0 {
+                            items[index].reactions.remove(at: reactionIndex)
+                        }
+                    }
+                } else if let reactionIndex = items[index].reactions.firstIndex(where: { $0.emoji == raw && !$0.mine }) {
+                    items[index].reactions[reactionIndex].count += 1
+                } else {
+                    items[index].reactions.append(MessageReaction(emoji: raw, count: 1, mine: false))
+                }
+                changed = true
+            default:
+                continue
+            }
+        }
+        return Result(items: items, added: added, changed: changed, readableEnvelopeIDs: readable, newlyAppliedControlEnvelopeIDs: newlyAppliedControl)
+    }
 }

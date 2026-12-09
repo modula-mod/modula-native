@@ -16,7 +16,13 @@ struct KeychainStore: Sendable {
         return result as? Data
     }
     func save(_ data: Data) throws {
-        let attributes: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        // Design section 14 floor: key material (including every E2EE
+        // store, which all save through this type) is only accessible
+        // while the device is unlocked, and never leaves this device.
+        // Audit R10: this was AfterFirstUnlockThisDeviceOnly, which left
+        // key material readable by a background process on a
+        // locked-but-once-unlocked device.
+        let attributes: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound { status = SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil) }
         guard status == errSecSuccess else { throw APIError.secureStorage }

@@ -1863,6 +1863,10 @@ struct ConversationView: View {
     @State private var replyTarget: Message?
     @State private var editing: Message?
     @State private var unsending: Message?
+    /// Audit R8 / design section 10.2: the message whose decrypted
+    /// content the user is about to disclose with a report from an
+    /// encrypted chat. Drives the preview-and-confirm dialog.
+    @State private var disclosureReportFor: Message?
     @State private var flyText: String?
     @State private var flyUp = false
     @State private var firstUnreadID: MessageID?
@@ -1931,6 +1935,22 @@ struct ConversationView: View {
                 }
             } message: {
                 Text("It disappears for everyone in this chat.")
+            }
+            .confirmationDialog(
+                "Report this message?",
+                isPresented: Binding(get: { disclosureReportFor != nil }, set: { if !$0 { disclosureReportFor = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Report and share this message", role: .destructive) {
+                    if let message = disclosureReportFor { Task { _ = await app.messaging.report(message: message) } }
+                    disclosureReportFor = nil
+                }
+                Button("Cancel", role: .cancel) { disclosureReportFor = nil }
+            } message: {
+                // Design section 10.2 preview: exactly what will be
+                // sent, in plain language, before anything leaves the
+                // device. Only the reported message is disclosed.
+                Text("This chat is end-to-end encrypted, so Modula can't read it. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with Modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
             }
             // Composer floats over the thread so messages scroll under its glass.
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -3039,7 +3059,16 @@ struct ConversationView: View {
         case "editHistory":
             editHistoryFor = message
         case "report":
-            Task { _ = await app.messaging.report(message: message) }
+            // Audit R8 / design section 10.2: reporting from an
+            // encrypted chat discloses the message's decrypted content
+            // to Modula, so it goes through the preview-and-confirm
+            // dialog first. Plaintext chats keep the existing
+            // immediate generic report.
+            if message.id.hasPrefix("e2ee-") {
+                disclosureReportFor = message
+            } else {
+                Task { _ = await app.messaging.report(message: message) }
+            }
         case "pinMessage":
             MessagingExtras.shared.togglePin(message)
             HapticEngine.shared.play(.confirmation)
@@ -3668,7 +3697,10 @@ struct ConversationComposerDock: View {
             onVoiceNote: app.messaging.capabilities.voiceNotes ? { note in
                 Task { await app.messaging.sendVoice(note, conversation: conversationID, viewer: dockViewer) }
             } : nil,
-            onSchedule: f4.scheduled ? { schedulingText = combinedDraft } : nil,
+            // Audit R1 (fix round, blocker B2): no scheduling affordance
+            // in a conversation treated as encrypted; the store refuses
+            // scheduling there too (MessagingStore.schedule).
+            onSchedule: f4.scheduled && !app.messaging.isTreatedAsEncrypted(conversationID) ? { schedulingText = combinedDraft } : nil,
             attachmentOptions: chatAttachmentOptions,
             onAttachmentOption: handleAttachmentOption,
             showsMascot: app.messaging.messages(for: conversationID).isEmpty,

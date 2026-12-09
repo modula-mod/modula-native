@@ -72,6 +72,60 @@ final class E2EEService {
         _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys/rotate", body: .object(body))
     }
 
+    /// Upload freshly generated one-time prekeys WITHOUT rotating the
+    /// signed prekey (audit R3). The server rotate endpoint accepts an
+    /// OPK-only body (its signedPrekey input is optional and defaults
+    /// to the stored one). The number generated is driven by the
+    /// server's remaining count (fix round note N3), not the local pool
+    /// size; no-op when the server pool is already at target size, so
+    /// callers can invoke this on a threshold check without spamming
+    /// the endpoint. The upload carries the full local pool as before:
+    /// the server insert is on-conflict-do-nothing, so re-uploading an
+    /// existing (or already-consumed) key id changes nothing there.
+    func topUpOneTimePrekeysAndUpload(serverRemaining: Int) async throws {
+        guard let identity = E2EEKeyStore.topUpOneTimePrekeys(serverRemaining: serverRemaining) else { return }
+        var oneTime: [[String: JSONValue]] = []
+        for (id, keyData) in identity.oneTimePrekeys.sorted(by: { $0.key < $1.key }) {
+            let pub = (try Curve25519KeyAgreementPublic(from: keyData)).base64EncodedString()
+            oneTime.append(["keyId": .number(Double(id)), "publicKey": .string(pub)])
+        }
+        let body: [String: JSONValue] = [
+            "deviceId": .string(identity.deviceID),
+            "oneTimePrekeys": .array(oneTime),
+        ]
+        _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys/rotate", body: .object(body))
+    }
+
+    /// Key maintenance lifecycle (audit R3 + R4), wired at enablement
+    /// and at app session start (MessagingStore.probeCapabilities):
+    /// - One-time prekeys: when the SERVER reports the remaining pool
+    ///   below the low-stock threshold (the server's count is the only
+    ///   trustworthy consumption accounting — a bundle fetch by a peer
+    ///   consumes one, a peek or an existing session consumes none),
+    ///   generate (target - remaining) fresh keys and upload them
+    ///   (fix round note N3: the amount comes from that same server
+    ///   count, so server-side consumption this device never saw is
+    ///   replenished too).
+    /// - Signed prekey: rotate when older than the cadence in
+    ///   E2EEKeyStore (7 days). Rotation is safe to run now that the
+    ///   previous SPK private key is retained and respond selects by
+    ///   key id (audit R4).
+    /// Best-effort by design: every step is individually guarded, and a
+    /// network failure simply defers maintenance to the next lifecycle
+    /// point. It never throws and never blocks a send.
+    func performKeyMaintenance() async {
+        // Only devices that already hold an identity maintain keys:
+        // maintenance must never enrol a device (or generate an
+        // identity) as a side effect of an app launch.
+        guard let identity = E2EEKeyStore.load() else { return }
+        if let remaining = await oneTimePrekeysRemaining(), remaining < E2EEKeyStore.oneTimePrekeyLowStock {
+            try? await topUpOneTimePrekeysAndUpload(serverRemaining: remaining)
+        }
+        if E2EEKeyStore.signedPrekeyRotationDue(identity) {
+            try? await rotateAndUpload()
+        }
+    }
+
     func devices(for actorID: String) async -> [RemoteDevice] {
         guard let value = try? await client.authenticatedJSON("GET", path: "/v1/e2ee/devices/\(actorID)"),
               let devices = value["devices"]?.array else { return [] }
@@ -104,40 +158,89 @@ final class E2EEService {
     /// run X3DH to create the session. A changed identity key surfaces as
     /// .changed so the UI can warn before anything sensitive is sent.
     ///
-    /// The bundle is fetched and re-observed on every call, even when a
-    /// session already exists: returning the stored trust state without
+    /// Audit R3: the bundle fetch strategy depends on whether a session
+    /// already exists (see E2EEBundleFetchStrategy). With a session, the
+    /// identity is re-verified CHEAPLY through the server's
+    /// non-consuming bundle read (fetchBundlePeek): re-observing still
+    /// happens on every call — returning the stored trust state without
     /// re-observing would make a key change on the server undetectable
-    /// for the life of the session (section 5.4). If the fetch fails
-    /// (for example offline) and a session and trust record already
-    /// exist, the stored state is returned — a change simply cannot be
-    /// detected without the fetch, and nothing new is trusted.
+    /// for the life of the session (section 5.4) — but no one-time
+    /// prekey is consumed and none is discarded unused, which is what
+    /// drained peers' pools on every send before this fix. Only session
+    /// establishment uses the consuming fetch, because only it needs a
+    /// one-time prekey. Consumption accounting matches the server: a
+    /// fetch is assumed to have consumed a key ONLY on the establishing
+    /// path.
+    ///
+    /// If the peek read is unavailable (an older server without the
+    /// endpoint) and a session and trust record already exist, the
+    /// stored state is returned — a change simply cannot be detected
+    /// without a read, nothing new is trusted, and the client does NOT
+    /// fall back to the consuming fetch, which would reintroduce the
+    /// drain this fix removes. With no trust record yet, the consuming
+    /// fetch is the only way to establish first trust, so it is used.
+    /// The same stored-state fallback covers a failed fetch (offline).
     func ensureSession(conversationID: String, remoteActorID: String) async throws -> E2EETrustState {
         let identity = E2EEKeyStore.loadOrGenerate()
         let hasSession = E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) != nil
-        let bundle: E2EEPrekeyBundle
-        let trust: E2EETrustState
-        do {
-            bundle = try await fetchBundle(remoteActorID: remoteActorID)
-            trust = try Self.verifyThenObserve(bundle: bundle, actorID: remoteActorID)
-        } catch {
-            if hasSession, let record = E2EETrustStore.record(for: remoteActorID) {
-                return record.state
+        let hasTrustRecord = E2EETrustStore.record(for: remoteActorID) != nil
+        switch E2EEBundleFetchStrategy.strategy(hasSession: hasSession, hasTrustRecord: hasTrustRecord) {
+        case .peek:
+            do {
+                let bundle = try await fetchBundlePeek(remoteActorID: remoteActorID)
+                return try Self.verifyThenObserve(bundle: bundle, actorID: remoteActorID)
+            } catch {
+                if let record = E2EETrustStore.record(for: remoteActorID) {
+                    return record.state
+                }
+                throw error
             }
-            throw error
-        }
-        if hasSession {
+        case .consuming:
+            let bundle: E2EEPrekeyBundle
+            let trust: E2EETrustState
+            do {
+                bundle = try await fetchBundle(remoteActorID: remoteActorID)
+                trust = try Self.verifyThenObserve(bundle: bundle, actorID: remoteActorID)
+            } catch {
+                if hasSession, let record = E2EETrustStore.record(for: remoteActorID) {
+                    return record.state
+                }
+                throw error
+            }
+            if hasSession {
+                return trust
+            }
+            let (session, _) = try E2EESession.initiate(myIdentity: identity, bundle: bundle)
+            E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
             return trust
         }
-        let (session, _) = try E2EESession.initiate(myIdentity: identity, bundle: bundle)
-        E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
-        return trust
     }
 
-    /// Fetch and parse a contact's prekey bundle. No trust is recorded
-    /// here and nothing is verified here — verification happens in
-    /// verifyThenObserve, before any trust is persisted.
+    /// Fetch and parse a contact's prekey bundle via the CONSUMING
+    /// read: the server hands out (and marks consumed) one one-time
+    /// prekey per call. Used only when establishing a session or first
+    /// trust (audit R3). No trust is recorded here and nothing is
+    /// verified here — verification happens in verifyThenObserve,
+    /// before any trust is persisted.
     private func fetchBundle(remoteActorID: String) async throws -> E2EEPrekeyBundle {
         let value = try await client.authenticatedJSON("GET", path: "/v1/e2ee/keys/\(remoteActorID)")
+        return try Self.parseBundle(from: value)
+    }
+
+    /// The NON-CONSUMING bundle read (audit R3, server contract:
+    /// GET /v1/e2ee/keys/:userId/peek returns the same bundle shape as
+    /// the consuming fetch but with no one-time prekey attached and
+    /// nothing marked consumed). Used to re-verify a contact's identity
+    /// cheaply when a session already exists. Clearly named so the
+    /// contract dependency is greppable; ensureSession falls back to
+    /// the stored trust state when this read is unavailable.
+    func fetchBundlePeek(remoteActorID: String) async throws -> E2EEPrekeyBundle {
+        let value = try await client.authenticatedJSON("GET", path: "/v1/e2ee/keys/\(remoteActorID)/peek")
+        return try Self.parseBundle(from: value)
+    }
+
+    /// Parse the first device bundle out of a key-server response.
+    static func parseBundle(from value: JSONValue) throws -> E2EEPrekeyBundle {
         guard let device = value["devices"]?.array?.first,
               let identityKey = device["identityKeyPublic"]?.string.flatMap({ Data(base64Encoded: $0) }),
               let signingKey = device["identitySigningPublic"]?.string.flatMap({ Data(base64Encoded: $0) }),
@@ -179,8 +282,17 @@ final class E2EEService {
 
     /// Encrypt and send one message. The first message in a session also
     /// carries the X3DH handshake values in its envelope metadata so the
-    /// responder can rebuild the agreement.
-    func sendText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil) async throws {
+    /// responder can rebuild the agreement. Returns the server-assigned
+    /// envelope id of the created envelope (from the relay's response),
+    /// so callers can key the local copy by it — the local-id to
+    /// envelope-id mapping own-message edit/delete/report rely on.
+    @discardableResult
+    func sendText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil) async throws -> String? {
+        // Audit R13: whether the session was already fully established
+        // before this send decides whether the X3DH handshake values
+        // ride on the envelope (see shouldAttachHandshake). Captured
+        // BEFORE ensureSession, which may create the session.
+        let priorSession = E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID)
         let trust = try await ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
         // Section 5.4: a changed identity key blocks sending until the
         // user explicitly accepts the new key. There is no silent
@@ -198,7 +310,7 @@ final class E2EEService {
             "contentType": .string(contentType),
             "ciphertext": .string(sealed.envelopeCiphertext.base64EncodedString()),
         ]
-        if let ephemeral = session.initiatorEphemeralPublic {
+        if Self.shouldAttachHandshake(priorSession: priorSession), let ephemeral = session.initiatorEphemeralPublic {
             // Handshake values for the responder (section 5.2): the X3DH
             // ephemeral public, our identity public, and which of the
             // responder's prekeys we used. Plain JSON, base64 on the wire;
@@ -215,7 +327,52 @@ final class E2EEService {
         }
         if let targetEnvelopeID { body["targetEnvelopeId"] = .string(targetEnvelopeID) }
         if let disappearingSeconds { body["disappearingSeconds"] = .number(Double(disappearingSeconds)) }
-        _ = try await client.authenticatedJSON("POST", path: "/v1/conversations/\(conversationID)/e2ee/envelopes", body: .object(body))
+        let response = try await client.authenticatedJSON("POST", path: "/v1/conversations/\(conversationID)/e2ee/envelopes", body: .object(body))
+        return response["envelopeId"]?.string
+    }
+
+    /// Audit R13 disposition: the handshake transcript (initiator
+    /// ephemeral + identity publics and the used prekey ids) is
+    /// attached only while the session is being established — there
+    /// was no prior session, or the prior session has no receiving
+    /// chain yet (the responder has never replied, so it may not hold
+    /// the handshake; this also keeps a retried first send working).
+    /// Once both directions exist, the responder provably holds
+    /// everything the handshake carried, and later initiator messages
+    /// omit it: the relay no longer receives a per-message handshake
+    /// transcript it does not need. Pure decision, unit-tested.
+    static func shouldAttachHandshake(priorSession: E2EESession?) -> Bool {
+        guard let priorSession else { return true }
+        return priorSession.receivingChainKey == nil
+    }
+
+    /// Encrypted voice note (design section 6.5, audit R2): encrypt
+    /// the audio under a fresh per-file key, upload the sealed blob
+    /// through the ordinary attachment pipeline as an opaque
+    /// application/octet-stream attachment (that pipeline stores and
+    /// serves bytes; it does not transcode them, and the declared
+    /// opaque type gives it nothing to process as audio), then send
+    /// the file key + blob reference + duration + waveform inside a
+    /// ratchet-encrypted message via sendText. The plaintext audio
+    /// never leaves the device. Throws whatever sendText throws — in
+    /// particular the key-change gate — and never falls back to the
+    /// plaintext voice path.
+    @discardableResult
+    func sendVoiceNote(audio: Data, durationMs: Int, waveform: [Int], conversationID: String, remoteActorID: String) async throws -> String? {
+        let (fileKey, sealed) = try E2EEFileCrypto.encrypt(audio)
+        let prepared = PreparedMedia(
+            id: UUID().uuidString, kind: .audio, data: sealed,
+            mimeType: "application/octet-stream", filename: "voice-note.bin", altText: "Voice note"
+        )
+        let uploaded = try await GreenfieldMediaUploader(client: client).upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
+        let payload = E2EEVoicePayload(
+            attachmentID: uploaded.remoteID,
+            url: uploaded.url?.absoluteString,
+            fileKey: fileKey.base64EncodedString(),
+            durationMs: durationMs,
+            waveform: waveform
+        )
+        return try await sendText(payload.encodedText(), conversationID: conversationID, remoteActorID: remoteActorID)
     }
 
     struct ReceivedEnvelope: Identifiable, Sendable {
@@ -235,12 +392,57 @@ final class E2EEService {
         var identityKeyChanged: Bool = false
     }
 
+    /// The result of one receive pass: the decrypted envelopes plus the
+    /// server tombstones (envelope ids deleted for everyone, audit R5)
+    /// the merge layer must apply to its local copies.
+    struct ReceiveBatch: Sendable {
+        var envelopes: [ReceivedEnvelope]
+        var tombstonedEnvelopeIDs: [String]
+    }
+
+    /// Page the envelope list until caught up (audit R6): each page is
+    /// requested with the previous page's nextCursor, all pages are
+    /// merged, and the merged set is decrypted — so there is no fixed
+    /// envelope ceiling. A hard page cap guards against a server that never
+    /// stops returning a cursor; reaching it simply means the next
+    /// receive pass continues where this one stopped. Delivered
+    /// semantics stay server-driven (the server marks delivery).
+    static let maxReceivePages = 200
+
+    /// The paging loop as a pure, stub-able fold (audit R6): fetchPage
+    /// is called with nil first, then with each page's nextCursor,
+    /// until a page arrives with no nextCursor. Items accumulate in
+    /// order; tombstones union across pages.
+    static func collectPages(fetchPage: (String?) async throws -> E2EEEnvelopePage) async throws -> E2EEEnvelopePage {
+        var merged = E2EEEnvelopePage(items: [], tombstonedEnvelopeIDs: [], nextCursor: nil)
+        var cursor: String?
+        var pages = 0
+        while true {
+            let page = try await fetchPage(cursor)
+            merged.items.append(contentsOf: page.items)
+            for id in page.tombstonedEnvelopeIDs where !merged.tombstonedEnvelopeIDs.contains(id) {
+                merged.tombstonedEnvelopeIDs.append(id)
+            }
+            pages += 1
+            guard let next = page.nextCursor, !next.isEmpty, pages < maxReceivePages else { break }
+            cursor = next
+        }
+        return merged
+    }
+
     /// Fetch envelopes and decrypt locally. Envelopes that fail decryption
     /// (tampered ciphertext, wrong keys) are dropped, never shown garbled —
     /// that failure is the integrity guarantee working (section 13).
-    func receive(conversationID: String, remoteActorID: String) async throws -> [ReceivedEnvelope] {
-        let value = try await client.authenticatedJSON("GET", path: "/v1/conversations/\(conversationID)/e2ee/envelopes")
-        guard let items = value["items"]?.array else { return [] }
+    func receive(conversationID: String, remoteActorID: String) async throws -> ReceiveBatch {
+        let page = try await Self.collectPages { cursor in
+            var path = "/v1/conversations/\(conversationID)/e2ee/envelopes?limit=100"
+            if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+                path += "&cursor=\(encoded)"
+            }
+            let value = try await client.authenticatedJSON("GET", path: path)
+            return E2EEEnvelopePage.parse(from: value)
+        }
+        let items = page.items
         let identity = E2EEKeyStore.loadOrGenerate()
         var received: [ReceivedEnvelope] = []
         for item in items {
@@ -277,11 +479,17 @@ final class E2EEService {
                 if E2EEKeyChangeGate.isBlocked(trustState: observed) {
                     keyChanged = true
                 } else {
-                    var session = try E2EESession.respond(myIdentity: identity, remoteIdentityKey: handshake.identityKey, ephemeralPublic: handshake.ephemeral, usedOneTimePrekeyID: handshake.oneTimePrekeyID)
-                    if let opkID = handshake.oneTimePrekeyID { E2EEKeyStore.consumeOneTimePrekey(id: opkID) }
-                    if let plain = try? session.decrypt(sealed) {
-                        text = String(data: plain, encoding: .utf8)
-                        E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
+                    // Audit R4: respond selects the SPK private key by
+                    // the handshake's usedSignedPrekeyID; if that key
+                    // has been rotated away past retention, respond
+                    // throws and the envelope is dropped (decryption
+                    // cannot succeed against the wrong key).
+                    if var session = try? E2EESession.respond(myIdentity: identity, remoteIdentityKey: handshake.identityKey, ephemeralPublic: handshake.ephemeral, usedOneTimePrekeyID: handshake.oneTimePrekeyID, usedSignedPrekeyID: handshake.signedPrekeyID) {
+                        if let opkID = handshake.oneTimePrekeyID { E2EEKeyStore.consumeOneTimePrekey(id: opkID) }
+                        if let plain = try? session.decrypt(sealed) {
+                            text = String(data: plain, encoding: .utf8)
+                            E2EESessionStore.save(session, conversationID: conversationID, actorID: remoteActorID)
+                        }
                     }
                 }
             }
@@ -295,17 +503,17 @@ final class E2EEService {
                 identityKeyChanged: keyChanged
             ))
         }
-        return received
+        return ReceiveBatch(envelopes: received, tombstonedEnvelopeIDs: page.tombstonedEnvelopeIDs)
     }
 
     /// Decode the handshake JSON carried in an envelope's ephemeralPublic
     /// field (see sendText). Returns nil for envelopes without one.
-    static func parseHandshake(_ value: String?) -> (ephemeral: Data, identityKey: Data, oneTimePrekeyID: Int?)? {
+    static func parseHandshake(_ value: String?) -> (ephemeral: Data, identityKey: Data, oneTimePrekeyID: Int?, signedPrekeyID: Int?)? {
         guard let value, let data = Data(base64Encoded: value),
               let json = try? JSONDecoder().decode(JSONValue.self, from: data),
               let ephemeral = json["e"]?.string.flatMap({ Data(base64Encoded: $0) }),
               let identityKey = json["ik"]?.string.flatMap({ Data(base64Encoded: $0) }) else { return nil }
-        return (ephemeral, identityKey, json["opk"]?.int)
+        return (ephemeral, identityKey, json["opk"]?.int, json["spk"]?.int)
     }
 
     func markRead(envelopeID: String) async {
@@ -341,4 +549,67 @@ final class E2EEService {
 /// private material without repeating CryptoKit boilerplate.
 func Curve25519KeyAgreementPublic(from privateRaw: Data) throws -> Data {
     try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateRaw).publicKey.rawRepresentation
+}
+
+/// Which bundle read ensureSession uses (audit R3). Pure decision so
+/// the prekey economy is testable without a server: a one-time prekey
+/// may be consumed only when there is something to establish with it —
+/// a new session, or a first trust record. When both a session and a
+/// trust record already exist, identity re-verification uses the
+/// non-consuming peek read and consumes nothing.
+enum E2EEBundleFetchStrategy: Equatable, Sendable {
+    case peek
+    case consuming
+
+    static func strategy(hasSession: Bool, hasTrustRecord: Bool) -> E2EEBundleFetchStrategy {
+        (hasSession && hasTrustRecord) ? .peek : .consuming
+    }
+}
+
+/// One page of the envelope list (audit R6). The server contract adds
+/// cursor + nextCursor to the list endpoint: a request carries the
+/// previous page's nextCursor, and a nil nextCursor in the response
+/// means the client is caught up.
+struct E2EEEnvelopePage: Sendable {
+    var items: [JSONValue]
+    var tombstonedEnvelopeIDs: [String]
+    var nextCursor: String?
+
+    static func parse(from value: JSONValue) -> E2EEEnvelopePage {
+        let tombstones = (value["tombstones"]?.array ?? []).compactMap { $0["envelopeId"]?.string }
+        return E2EEEnvelopePage(
+            items: value["items"]?.array ?? [],
+            tombstonedEnvelopeIDs: tombstones,
+            nextCursor: value["nextCursor"]?.string ?? value["next_cursor"]?.string
+        )
+    }
+}
+
+/// The payload of an encrypted voice note (design section 6.5, audit
+/// R2), carried INSIDE a ratchet-encrypted message: the audio blob was
+/// encrypted under a per-file random key (E2EEFileCrypto) and uploaded
+/// as an opaque attachment; this payload carries the blob reference,
+/// the file key, and the playback metadata. The prefix marker keeps a
+/// voice payload unambiguous against ordinary user text.
+struct E2EEVoicePayload: Codable, Sendable {
+    var attachmentID: String
+    var url: String?
+    var fileKey: String // base64
+    var durationMs: Int
+    var waveform: [Int] // 0...100 samples, as recorded
+
+    static let marker = "modula-e2ee-voice-v1:"
+
+    func encodedText() -> String {
+        guard let data = try? JSONEncoder().encode(self),
+              let json = String(data: data, encoding: .utf8) else { return Self.marker }
+        return Self.marker + json
+    }
+
+    static func decode(from text: String?) -> E2EEVoicePayload? {
+        guard let text, text.hasPrefix(marker) else { return nil }
+        let json = String(text.dropFirst(marker.count))
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(E2EEVoicePayload.self, from: data)
+    }
 }
