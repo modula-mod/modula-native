@@ -66,7 +66,7 @@ struct MolibooCelebrationView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.modulaPrimary)
                     .accessibilityIdentifier("celebration.exit.primary")
                     Text(style.version.title)
                         .font(.caption2)
