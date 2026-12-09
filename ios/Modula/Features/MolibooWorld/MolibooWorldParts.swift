@@ -109,7 +109,7 @@ struct MolibooStageCharacter: View {
     let gaze: Double
 
     var body: some View {
-        let live = animating && stage.awake
+        let live = animating && (stage.awake || stage.dozing)
         ZStack {
             softContactShadow.offset(y: 96)
             TimelineView(.animation(minimumInterval: 1.0 / 12, paused: !live)) { tl in
@@ -181,7 +181,7 @@ struct MolibooStageCharacter: View {
     }
 
     @ViewBuilder private var figure: some View {
-        let live = animating && stage.awake
+        let live = animating && (stage.awake || stage.dozing)
         if let img = MolibooPortrait.image(for: characterID) {
             Image(uiImage: img).resizable().interpolation(.high).antialiased(true).scaledToFit().frame(width: 230, height: 230)
                 .shadow(color: .black.opacity(0.10), radius: 4, y: 2)

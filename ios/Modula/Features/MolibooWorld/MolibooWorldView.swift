@@ -43,6 +43,11 @@ struct MolibooWorldView: View {
     @State private var care = MolibooCareStore.shared
     @State private var chat: MolibooChatModel?
     @State private var stage = MolibooStageState()
+    @State private var genesisStore: MolibooGenesisStore?
+    @State private var gazeFollow: Double?
+    @State private var gazeFollowAt: Date = .distantPast
+    @State private var gazeDrift: Double = 0
+    @State private var stageWidth: CGFloat = 1
     @State private var route: Route?
     @State private var showSwitcher = false
     @State private var switcherQuery = ""
@@ -91,6 +96,22 @@ struct MolibooWorldView: View {
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
     /// Animation runs only while foreground, not in Low Power Mode, not under Reduced Motion.
     private var motionAllowed: Bool { scenePhase == .active && !lowPower && !reduceMotion }
+    /// Presence S1 (§1.4): breathing + blink are the Low Power floor, so the
+    /// idle set runs whenever the stage is foregrounded and Reduce Motion is
+    /// off — Low Power Mode no longer freezes the companion solid.
+    private var idleMotionAllowed: Bool { scenePhase == .active && !reduceMotion }
+    /// The acting identity's revealed Personal Moliboo DNA, when the server
+    /// has returned one — the stage sky derives from it (§1.2). Nil keeps
+    /// today's stage; no DNA is ever invented locally.
+    private var presenceDNA: MolibooGenesisDNA? { genesisStore?.genesis?.dna }
+    private var dnaSky: MolibooStageSky? { MolibooStageSky(dna: presenceDNA, period: period) }
+    /// Gaze (§1.3): the composer wins (looking down at the work), then a
+    /// recent finger or tap on the stage, then the idle machine's slow drift.
+    private var stageGaze: Double {
+        if chat?.isTyping == true { return 1 }
+        if let gazeFollow, Date().timeIntervalSince(gazeFollowAt) < 3 { return gazeFollow }
+        return gazeDrift
+    }
     private var period: MolibooTimeOfDay {
         #if DEBUG
         if (0..<24).contains(debugHour) { return MolibooTimeOfDay.at(Calendar.current.date(bySettingHour: debugHour, minute: 0, second: 0, of: Date()) ?? Date()) }
@@ -100,6 +121,7 @@ struct MolibooWorldView: View {
     private var emotion: MolibooEmotion {
         if case .awaiting = chat?.phase { return .thinking }
         if case .submitting = chat?.phase { return .excited }
+        if stage.dozing { return .sleepy }
         if let e = stage.transient { return e }
         if chat?.isTyping == true { return .curious }
         return careState.emotion
@@ -246,16 +268,32 @@ struct MolibooWorldView: View {
             }
             if MOL03DebugHarness.arg("-MOLWorldPush") == "studio", route == nil { try? await Task.sleep(for: .seconds(2)); route = .studio(characterID) }
             #endif
+            if genesisStore == nil, let accountID = app.auth.account?.accountId {
+                let created = MolibooGenesisStore(client: app.client, accountID: accountID)
+                genesisStore = created
+                await created.load()
+            }
             if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
             care.refresh(characterID)
-            stage.wake(allowed: motionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
-            stage.startAmbient { motionAllowed && route == nil && sheet == nil }
+            stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
+            stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient }
             // Prefetch static roster thumbs so family grids never ImageRenderer mid-scroll.
             let ids = MolibooFamily.allCases.filter { !$0.isDraft }.flatMap { $0.kinds.map(\.rawValue) }
             Task(priority: .utility) { MolibooPortrait.warmThumbs(ids: ids) }
         }
+        .task {
+            // Presence S1 idle tick: low-frequency and coalescable (every
+            // 5 s), never a frame loop. Drives sleep/wake, the Focus Do Not
+            // Disturb calm state and gaze drift from the idle state machine.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { break }
+                stage.evaluateIdle(now: Date(), period: period, quietActive: ModulaFocus.quietActive())
+                gazeDrift = MolibooIdleStateMachine.gazeDrift(at: Date(), phase: stage.idlePhase, reduceMotion: reduceMotion)
+            }
+        }
         .onChange(of: scenePhase) { _, p in
-            if p == .active { care.refresh(characterID); stage.wake(allowed: motionAllowed, for: MolibooStageState.launchWakeSeconds) } else { stage.sleepNow() }
+            if p == .active { care.refresh(characterID); stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds) } else { stage.sleepNow() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -342,9 +380,10 @@ struct MolibooWorldView: View {
                         .blur(radius: reduceMotion ? 0 : 8)
                         .offset(y: 108)
                         .allowsHitTesting(false)
-                    MolibooStageCharacter(characterID: characterID, emotion: emotion, stage: stage, animating: motionAllowed && scrollY < 90,
-                                          gaze: chat?.isTyping == true ? 1 : 0)
+                    MolibooStageCharacter(characterID: characterID, emotion: emotion, stage: stage, animating: idleMotionAllowed && scrollY < 90,
+                                          gaze: stageGaze)
                         .frame(width: 248, height: 248)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
                         .padding(Self.waveRoom)
@@ -385,15 +424,43 @@ struct MolibooWorldView: View {
                 }
             }
             .padding(.vertical, ModulaSpacing.md)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stageWidth = $0 }
+            // Gaze follows a finger or tap near the figure (§1.3); a touch is
+            // also stage interaction, so it wakes a dozing companion at once.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        stage.poke(allowed: idleMotionAllowed)
+                        guard !reduceMotion else { return }
+                        gazeFollow = min(1, max(-1, (value.location.x / max(stageWidth, 1)) * 2 - 1))
+                        gazeFollowAt = Date()
+                    }
+            )
     }
 
     private var stageAccent: Color { kind?.palette.accent ?? teal }
+
+    /// The stage sky (§1.2): the DNA-derived gradient pair when the acting
+    /// identity's revealed companion carries DNA; otherwise today's accent
+    /// stage, unchanged. The equipped Scene image at the top of the page
+    /// still applies exactly as today, either way.
+    private var stageBackdropColors: [Color] {
+        if let dnaSky { return dnaSky.gradientColors }
+        return [stageAccent.opacity(0.24), stageAccent.opacity(0.08)]
+    }
 
     /// Static gradient stage (no blur, no animation): cheap to draw and calm behind the 2D rig.
     private var stageBackdrop: some View {
         let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
         return shape
-            .fill(LinearGradient(colors: [stageAccent.opacity(0.24), stageAccent.opacity(0.08)], startPoint: .top, endPoint: .bottom))
+            .fill(LinearGradient(colors: stageBackdropColors, startPoint: .top, endPoint: .bottom))
+            .overlay {
+                // The DNA particle field: static unless the sky itself
+                // changes (§1.4) — no TimelineView, no ambient loop.
+                if let dnaSky {
+                    MolibooStageParticleField(sky: dnaSky).clipShape(shape)
+                }
+            }
             .overlay {
                 RadialGradient(colors: [Color.white.opacity(0.42), .clear], center: UnitPoint(x: 0.5, y: 0.42), startRadius: 8, endRadius: 170)
                     .clipShape(shape)
@@ -948,6 +1015,24 @@ final class MolibooStageState {
     private(set) var bounceToken = 0
     private(set) var bounces = 0
     private(set) var blinkToken = 0
+    /// Presence S1 idle machine (sleep / Focus-calm / gaze), driven by the
+    /// World view's low-frequency tick and by every stage interaction. Its
+    /// thresholds come from the user's selected Presence style (§5.3).
+    private(set) var idleMachine = MolibooIdleStateMachine(style: MolibooPresenceStyleStore().currentStyle(), start: Date())
+    var idlePhase: MolibooIdleStateMachine.Phase { idleMachine.phase }
+    var dozing: Bool { idleMachine.phase == .dozing }
+    var mayInitiateAmbient: Bool { idleMachine.mayInitiateAmbient }
+
+    /// Advances sleep/calm from the tick. Entering doze keeps the blink
+    /// loop alive — a sleeping companion still breathes and blinks, slowly.
+    func evaluateIdle(now: Date, period: MolibooTimeOfDay, quietActive: Bool) {
+        let was = idleMachine.phase
+        idleMachine.tick(now: now, period: period, quietActive: quietActive)
+        if idleMachine.phase == .dozing, was != .dozing { scheduleBlinks() }
+    }
+
+    private func noteInteraction() { idleMachine.interact(at: Date()) }
+    private var blinkInterval: ClosedRange<Double> { MolibooPresenceStyleStore().currentStyle().blinkInterval }
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     @ObservationIgnored private var blinkTask: Task<Void, Never>?
     @ObservationIgnored private var transientTask: Task<Void, Never>?
@@ -958,6 +1043,7 @@ final class MolibooStageState {
     }
 
     func wake(allowed: Bool, for seconds: Double? = nil) {
+        noteInteraction()
         guard allowed else { sleepNow(); return }
         awake = true
         settleTask?.cancel()
@@ -1016,10 +1102,11 @@ final class MolibooStageState {
     /// Irregular blinks (2.5–6 s apart) while awake. One-shot animations, not a frame loop.
     private func scheduleBlinks() {
         guard blinkTask == nil else { return }
+        let interval = blinkInterval
         blinkTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Double.random(in: 2.5...6)))
-                guard let self, self.awake, !Task.isCancelled else { break }
+                try? await Task.sleep(for: .seconds(Double.random(in: interval)))
+                guard let self, self.awake || self.dozing, !Task.isCancelled else { break }
                 self.blinkToken += 1
             }
             self?.blinkTask = nil

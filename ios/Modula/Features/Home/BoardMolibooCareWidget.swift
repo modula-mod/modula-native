@@ -133,14 +133,33 @@ struct BoardMolibooCareFace: View {
 
     // MARK: - Art
 
+    @Environment(\.accessibilityReduceMotion) private var boardReduceMotion
+    @Environment(\.scenePhase) private var boardScenePhase
+
     /// The equipped Moliboo's figure (still, happy pose), or a placeholder
     /// when none is equipped.
+    ///
+    /// Presence S1 (§1.1/§1.4): the Board is the doorstep, not the home — its
+    /// motion ceiling is `MolibooPresenceMotionPolicy.boardMode`, a static
+    /// render with at most the blink. The figure stays a still pose; a
+    /// periodic 4.5 s timeline (not a frame loop) squashes it for one blink
+    /// beat, and only while the app is foregrounded and Reduce Motion is
+    /// off. Care truth above (streak, coins, next achievement) is read from
+    /// the same stores as before — nothing is invented and nothing here
+    /// pays stage prices.
     @ViewBuilder
     private func molibooArt(size: CGFloat) -> some View {
-        if let kind = equippedKind {
-            ModulaMascotFigure(kind: kind, pose: .still(.happy), size: size)
-        } else {
-            MolibooEmptyArt(mood: .happy, size: size * 1.6)
+        TimelineView(.periodic(from: .now, by: 4.5)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.5)
+            let blinking = boardScenePhase == .active && !boardReduceMotion && phase < 0.15
+            Group {
+                if let kind = equippedKind {
+                    ModulaMascotFigure(kind: kind, pose: .still(.happy), size: size)
+                } else {
+                    MolibooEmptyArt(mood: .happy, size: size * 1.6)
+                }
+            }
+            .scaleEffect(x: 1, y: blinking ? 0.94 : 1, anchor: .bottom)
         }
     }
 }
