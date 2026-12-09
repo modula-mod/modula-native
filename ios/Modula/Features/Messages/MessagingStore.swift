@@ -253,6 +253,16 @@ final class MessagingStore {
 
     // MARK: Scheduled messages
 
+    /// Audit R1 (fix round, blocker B2): the honest refusal used by every
+    /// scheduled-send entry point in a conversation treated as encrypted.
+    /// Scheduling is impossible there by construction: a scheduled message
+    /// has to be held until its send time, and for the server-scheduled
+    /// path the holder is the server, which would have to hold the text
+    /// unencrypted. The local on-device schedule path is refused with the
+    /// same copy for consistency, and its dispatcher flags pre-existing
+    /// items instead of sending them (see MessagingExtras.dispatchDue).
+    static let schedulingUnavailableInEncryptedChat = "Scheduling isn't available in encrypted chats. A scheduled message would have to be kept unencrypted until it's sent, so messages in this chat can only be sent straight away."
+
     func scheduled(for conversation: ConversationID) -> [ScheduledMessage] {
         (scheduledByConversation[conversation] ?? []).filter(\.isOpen).sorted { $0.sendAt < $1.sendAt }
     }
@@ -266,6 +276,14 @@ final class MessagingStore {
     func schedule(_ text: String, in conversation: ConversationID, at date: Date) async -> Bool {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard capabilities.features4.scheduled, !body.isEmpty else { return false }
+        // Audit R1 (fix round, blocker B2): the schedule endpoint stores
+        // the message text on the server until send time, so scheduling
+        // in a conversation treated as encrypted would put plaintext on
+        // the server. Refuse under the same routing rule as every send.
+        guard !isTreatedAsEncrypted(conversation) else {
+            actionError = Self.schedulingUnavailableInEncryptedChat
+            return false
+        }
         do {
             if let item = try await repository.schedule(conversation: conversation, text: body, sendAt: date) {
                 scheduledByConversation[conversation, default: []].append(item)
@@ -279,6 +297,14 @@ final class MessagingStore {
     }
 
     func updateScheduled(_ item: ScheduledMessage, text: String?, sendAt: Date?) async {
+        // Audit R1 (fix round, blocker B2): editing or retiming a server
+        // scheduled message in a now-encrypted conversation would keep
+        // (or newly put) plaintext on the server. Refuse; cancelling the
+        // item stays allowed, since that removes the stored text.
+        guard !isTreatedAsEncrypted(item.conversationID) else {
+            actionError = Self.schedulingUnavailableInEncryptedChat
+            return
+        }
         do {
             let updated = try await repository.updateScheduled(conversation: item.conversationID, id: item.id, text: text, sendAt: sendAt)
             replaceScheduled(updated ?? item)
@@ -296,6 +322,15 @@ final class MessagingStore {
     }
 
     func sendScheduledNow(_ item: ScheduledMessage) async {
+        // Audit R1 (fix round, blocker B2): an item scheduled before its
+        // conversation became treated as encrypted must not now be
+        // delivered as a plaintext server message. Refuse honestly; the
+        // user can cancel it (which deletes the stored text) or send the
+        // message again straight away through the encrypted path.
+        guard !isTreatedAsEncrypted(item.conversationID) else {
+            actionError = Self.schedulingUnavailableInEncryptedChat
+            return
+        }
         do {
             if let updated = try await repository.sendScheduledNow(conversation: item.conversationID, id: item.id) { replaceScheduled(updated) }
             await refreshThread(item.conversationID)

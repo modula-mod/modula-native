@@ -3697,7 +3697,10 @@ struct ConversationComposerDock: View {
             onVoiceNote: app.messaging.capabilities.voiceNotes ? { note in
                 Task { await app.messaging.sendVoice(note, conversation: conversationID, viewer: dockViewer) }
             } : nil,
-            onSchedule: f4.scheduled ? { schedulingText = combinedDraft } : nil,
+            // Audit R1 (fix round, blocker B2): no scheduling affordance
+            // in a conversation treated as encrypted; the store refuses
+            // scheduling there too (MessagingStore.schedule).
+            onSchedule: f4.scheduled && !app.messaging.isTreatedAsEncrypted(conversationID) ? { schedulingText = combinedDraft } : nil,
             attachmentOptions: chatAttachmentOptions,
             onAttachmentOption: handleAttachmentOption,
             showsMascot: app.messaging.messages(for: conversationID).isEmpty,

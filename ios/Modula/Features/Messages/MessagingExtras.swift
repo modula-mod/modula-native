@@ -322,6 +322,23 @@ final class MessagingExtras {
         MessageScheduleStore.save(scheduled, defaults)
     }
 
+    /// Audit R1 (fix round, blocker B2): flag every not-yet-failed
+    /// scheduled item for one conversation as failed WITHOUT sending it,
+    /// and return how many were flagged. Used when a conversation has
+    /// become treated as encrypted after its items were scheduled: those
+    /// items must not go out as plaintext messages, and the flag is what
+    /// the chat UI surfaces as "scheduled message needs attention".
+    @discardableResult
+    func flagScheduledAsUndeliverable(in conversationID: ConversationID) -> Int {
+        var flagged = 0
+        for index in scheduled.indices where scheduled[index].conversationID == conversationID && !scheduled[index].failed {
+            scheduled[index].failed = true
+            flagged += 1
+        }
+        if flagged > 0 { MessageScheduleStore.save(scheduled, defaults) }
+        return flagged
+    }
+
     func retryScheduled(_ itemID: String) {
         guard let index = scheduled.firstIndex(where: { $0.id == itemID }) else { return }
         scheduled[index].failed = false
@@ -355,6 +372,17 @@ final class MessagingExtras {
 
     func dispatchDue(using messaging: MessagingStore) async {
         guard messaging.capabilities.send, !scheduled.isEmpty else { return }
+        // Audit R1 (fix round, blocker B2): an item scheduled before its
+        // conversation became treated as encrypted must not be delivered
+        // as a plaintext message now. Flag it for the user's attention
+        // instead of sending it; the due-message pass below skips failed
+        // items, so flagged items never reach the send closure.
+        let treatedConversations = Set(scheduled.map(\.conversationID).filter { messaging.isTreatedAsEncrypted($0) })
+        var flagged = 0
+        for id in treatedConversations { flagged += flagScheduledAsUndeliverable(in: id) }
+        if flagged > 0 {
+            show(flagged == 1 ? "A scheduled message wasn't sent because its chat is now encrypted" : "Scheduled messages weren't sent because their chats are now encrypted")
+        }
         await dispatchDue { text, id in await messaging.sendPrepared(text: text, conversation: id) }
     }
 

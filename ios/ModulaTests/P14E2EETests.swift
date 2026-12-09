@@ -565,14 +565,112 @@ final class P14E2EETests: XCTestCase {
     }
 
     func testOneTimePrekeyTopUpRefillsPoolOnce() {
+        // Updated in the fix round (note N3): the top-up amount is now
+        // computed from the server-reported remaining count, generating
+        // (target - remaining) fresh keys.
         E2EEKeyStore.purgeAll()
-        E2EEKeyStore.save(makeIdentity(deviceID: "bob-device")) // pool of 5
-        let topped = E2EEKeyStore.topUpOneTimePrekeys()
-        XCTAssertEqual(topped?.oneTimePrekeys.count, E2EEKeyStore.oneTimePrekeyPoolSize)
-        // A second top-up with a full pool is a no-op (nil), so the
-        // caller never uploads when nothing changed.
-        XCTAssertNil(E2EEKeyStore.topUpOneTimePrekeys())
+        E2EEKeyStore.save(makeIdentity(deviceID: "bob-device")) // local pool of 5
+        let topped = E2EEKeyStore.topUpOneTimePrekeys(serverRemaining: 5)
+        XCTAssertEqual(topped?.oneTimePrekeys.count, 5 + (E2EEKeyStore.oneTimePrekeyPoolSize - 5))
+        // A server pool already at target size is a no-op (nil), so the
+        // caller never uploads when nothing is needed.
+        XCTAssertNil(E2EEKeyStore.topUpOneTimePrekeys(serverRemaining: E2EEKeyStore.oneTimePrekeyPoolSize))
+        XCTAssertNil(E2EEKeyStore.topUpOneTimePrekeys(serverRemaining: E2EEKeyStore.oneTimePrekeyPoolSize + 10))
         E2EEKeyStore.purgeAll()
+    }
+
+    func testOneTimePrekeyTopUpReplenishesServerDrainDespiteFullLocalPool() {
+        // The drain case from note N3: the server handed out keys that
+        // never reached this device, so the local pool still looks full
+        // while the server pool is nearly empty. A local-count top-up
+        // would upload nothing; the server-count top-up must generate
+        // (target - remaining) fresh keys with fresh ids.
+        E2EEKeyStore.purgeAll()
+        var identity = makeIdentity(deviceID: "bob-device")
+        E2EEKeyStore.topUpOneTimePrekeys(in: &identity) // local pool full at target size
+        XCTAssertEqual(identity.oneTimePrekeys.count, E2EEKeyStore.oneTimePrekeyPoolSize)
+        E2EEKeyStore.save(identity)
+        let topped = E2EEKeyStore.topUpOneTimePrekeys(serverRemaining: 10)
+        XCTAssertEqual(topped?.oneTimePrekeys.count, E2EEKeyStore.oneTimePrekeyPoolSize + (E2EEKeyStore.oneTimePrekeyPoolSize - 10))
+        // Fresh ids sit above every pre-existing id, so drained keys are
+        // never re-issued under a different private key.
+        XCTAssertEqual(topped?.oneTimePrekeys.keys.max(), E2EEKeyStore.oneTimePrekeyPoolSize + (E2EEKeyStore.oneTimePrekeyPoolSize - 10))
+        E2EEKeyStore.purgeAll()
+    }
+
+    // MARK: - Audit R1 fix round (blocker B2): scheduled sends obey the routing rule
+
+    /// A store with the server scheduled-send capability switched on, so
+    /// the only thing that can refuse a schedule is the encryption gate.
+    private func schedulingStore() -> MessagingStore {
+        var caps = MessagingBackendCapabilities.production
+        caps.features4.scheduled = true
+        return MessagingStore(
+            client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")),
+            capabilities: caps
+        )
+    }
+
+    func testScheduleIsRefusedInTreatedAsEncryptedConversation() async {
+        E2EEKeyStore.purgeAll()
+        let conversationID = "conv-schedule-encrypted"
+        E2EEEnabledStore.setEnabled(true, conversationID: conversationID)
+        let store = schedulingStore()
+        let scheduled = await store.schedule("Hello later", in: conversationID, at: Date().addingTimeInterval(3600))
+        XCTAssertFalse(scheduled)
+        XCTAssertEqual(store.actionError, MessagingStore.schedulingUnavailableInEncryptedChat)
+        XCTAssertTrue(store.scheduled(for: conversationID).isEmpty)
+        E2EEKeyStore.purgeAll()
+    }
+
+    func testScheduleIsNotRefusedByTheEncryptionGateWhenBothSignalsOff() async {
+        E2EEKeyStore.purgeAll()
+        let store = schedulingStore()
+        let conversationID = "conv-schedule-plain"
+        // Both signals off: the encryption gate must not fire. There is
+        // no signed-in session in the test environment, so the schedule
+        // call itself fails further down; the assertion is that the
+        // failure is NOT the encryption refusal.
+        _ = await store.schedule("Hello later", in: conversationID, at: Date().addingTimeInterval(3600))
+        XCTAssertNotEqual(store.actionError, MessagingStore.schedulingUnavailableInEncryptedChat)
+        E2EEKeyStore.purgeAll()
+    }
+
+    func testSendScheduledNowIsRefusedInTreatedAsEncryptedConversation() async {
+        // An item scheduled BEFORE the conversation became encrypted:
+        // send-now must refuse rather than deliver it as plaintext.
+        E2EEKeyStore.purgeAll()
+        let conversationID = "conv-schedule-send-now"
+        E2EEEnabledStore.setEnabled(true, conversationID: conversationID)
+        let store = schedulingStore()
+        let item = ScheduledMessage(
+            id: "sched-1", conversationID: conversationID, text: "Hello later",
+            sendAt: Date(), state: .pending, sentMessageID: nil, failureReason: nil
+        )
+        await store.sendScheduledNow(item)
+        XCTAssertEqual(store.actionError, MessagingStore.schedulingUnavailableInEncryptedChat)
+        E2EEKeyStore.purgeAll()
+    }
+
+    func testLocalScheduledItemIsFlaggedNotSentWhenConversationBecomesEncrypted() async {
+        // The on-device dispatcher path: an item scheduled before its
+        // conversation became treated as encrypted is flagged as failed
+        // (needs attention) and the send closure is never invoked.
+        let defaults = UserDefaults(suiteName: "P14E2EETests.scheduled")!
+        defaults.removePersistentDomain(forName: "P14E2EETests.scheduled")
+        let extras = MessagingExtras(defaults: defaults)
+        let conversationID = "conv-local-schedule-encrypted"
+        let store = schedulingStore()
+        XCTAssertEqual(extras.schedule(text: "Hello later", at: Date().addingTimeInterval(3600), in: conversationID), .ok)
+        E2EEKeyStore.purgeAll()
+        E2EEEnabledStore.setEnabled(true, conversationID: conversationID)
+        // dispatchDue(using:) consults the store's routing rule itself:
+        // the pre-encryption item must come out flagged, not sent.
+        await extras.dispatchDue(using: store)
+        XCTAssertEqual(extras.scheduled(for: conversationID).count, 1)
+        XCTAssertTrue(extras.scheduled(for: conversationID).allSatisfy(\.failed))
+        E2EEKeyStore.purgeAll()
+        defaults.removePersistentDomain(forName: "P14E2EETests.scheduled")
     }
 
     // MARK: - Audit R4: signed prekey rotation safety

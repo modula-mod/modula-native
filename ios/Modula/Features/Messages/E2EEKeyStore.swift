@@ -150,18 +150,27 @@ enum E2EEKeyStore {
         }
     }
 
-    /// Top the local one-time prekey pool back up WITHOUT rotating the
-    /// signed prekey (audit R3): driven by the server's remaining-count
-    /// signal, so replenishment happens when the server pool runs low,
-    /// not on a local guess. Returns the updated identity when new keys
-    /// were generated, nil when the local pool is already full (the
-    /// caller uploads only on a non-nil return, so a no-op top-up never
-    /// spams the rotate endpoint).
-    static func topUpOneTimePrekeys() -> E2EEIdentity? {
-        guard var identity = load() else { return nil }
-        let before = identity.oneTimePrekeys.count
-        topUpOneTimePrekeys(in: &identity)
-        guard identity.oneTimePrekeys.count > before else { return nil }
+    /// Generate fresh one-time prekeys based on the SERVER's remaining
+    /// count (audit R3, fix round note N3): exactly
+    /// (oneTimePrekeyPoolSize - serverRemaining) new keys, however many
+    /// private keys are held locally. The earlier local-count basis
+    /// missed the drain case R3 exists to prevent: when the server hands
+    /// out keys that never reach this device (a peer's fetch-and-discard,
+    /// or a malicious drainer), those private keys stay in the local pool
+    /// forever, so the local pool looks full while the server pool is
+    /// empty and nothing was replenished. Fresh keys always take new ids
+    /// above the current maximum, so a drained key is never re-issued
+    /// under a different private key. Returns the updated identity when
+    /// new keys were generated, nil when the server pool is already at
+    /// (or above) the target size (the caller uploads only on a non-nil
+    /// return, so a no-op top-up never spams the rotate endpoint).
+    static func topUpOneTimePrekeys(serverRemaining: Int) -> E2EEIdentity? {
+        let needed = oneTimePrekeyPoolSize - serverRemaining
+        guard needed > 0, var identity = load() else { return nil }
+        let nextID = (identity.oneTimePrekeys.keys.max() ?? 0) + 1
+        for index in nextID..<(nextID + needed) {
+            identity.oneTimePrekeys[index] = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        }
         save(identity)
         return identity
     }

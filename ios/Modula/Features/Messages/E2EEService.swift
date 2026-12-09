@@ -75,11 +75,15 @@ final class E2EEService {
     /// Upload freshly generated one-time prekeys WITHOUT rotating the
     /// signed prekey (audit R3). The server rotate endpoint accepts an
     /// OPK-only body (its signedPrekey input is optional and defaults
-    /// to the stored one). No-op when the local pool is already full,
-    /// so callers can invoke this on a threshold check without
-    /// spamming the endpoint.
-    func topUpOneTimePrekeysAndUpload() async throws {
-        guard let identity = E2EEKeyStore.topUpOneTimePrekeys() else { return }
+    /// to the stored one). The number generated is driven by the
+    /// server's remaining count (fix round note N3), not the local pool
+    /// size; no-op when the server pool is already at target size, so
+    /// callers can invoke this on a threshold check without spamming
+    /// the endpoint. The upload carries the full local pool as before:
+    /// the server insert is on-conflict-do-nothing, so re-uploading an
+    /// existing (or already-consumed) key id changes nothing there.
+    func topUpOneTimePrekeysAndUpload(serverRemaining: Int) async throws {
+        guard let identity = E2EEKeyStore.topUpOneTimePrekeys(serverRemaining: serverRemaining) else { return }
         var oneTime: [[String: JSONValue]] = []
         for (id, keyData) in identity.oneTimePrekeys.sorted(by: { $0.key < $1.key }) {
             let pub = (try Curve25519KeyAgreementPublic(from: keyData)).base64EncodedString()
@@ -98,7 +102,10 @@ final class E2EEService {
     ///   below the low-stock threshold (the server's count is the only
     ///   trustworthy consumption accounting — a bundle fetch by a peer
     ///   consumes one, a peek or an existing session consumes none),
-    ///   generate and upload a fresh pool.
+    ///   generate (target - remaining) fresh keys and upload them
+    ///   (fix round note N3: the amount comes from that same server
+    ///   count, so server-side consumption this device never saw is
+    ///   replenished too).
     /// - Signed prekey: rotate when older than the cadence in
     ///   E2EEKeyStore (7 days). Rotation is safe to run now that the
     ///   previous SPK private key is retained and respond selects by
@@ -112,7 +119,7 @@ final class E2EEService {
         // identity) as a side effect of an app launch.
         guard let identity = E2EEKeyStore.load() else { return }
         if let remaining = await oneTimePrekeysRemaining(), remaining < E2EEKeyStore.oneTimePrekeyLowStock {
-            try? await topUpOneTimePrekeysAndUpload()
+            try? await topUpOneTimePrekeysAndUpload(serverRemaining: remaining)
         }
         if E2EEKeyStore.signedPrekeyRotationDue(identity) {
             try? await rotateAndUpload()
