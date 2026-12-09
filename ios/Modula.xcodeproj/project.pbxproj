@@ -118,6 +118,8 @@
 		C1F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift */; };
 		02E5B361C03A5E96E30FB139 /* MolibooWorldParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */; };
 		665A72EAB1D0B7C25F2A312C /* MolibooWorldView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */; };
+		B1PRESENCES1BUILD0000001 /* MolibooPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES1FILE00000001 /* MolibooPresence.swift */; };
+		B1PRESENCES1TESTBUILD001 /* MolibooPresenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */; };
 		D8FD802C3C171BADADA083A4 /* MolibooWorldModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3C4E9DB4815AD01B90DF74F /* MolibooWorldModel.swift */; };
 		164866914AF0CCC86877F8F8 /* ModulaWordmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC8AD5259BA1CC69A35AAEE4 /* ModulaWordmark.swift */; };
 		A1B2C3D4E5F60718293A4B5C /* MoliboosWordmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* MoliboosWordmark.swift */; };
@@ -985,6 +987,8 @@
 		C0F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCardCollectionView.swift; path = Features/Moliboo3D/MolibooCardCollectionView.swift; sourceTree = "<group>"; };
 		699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldParts.swift; path = Features/MolibooWorld/MolibooWorldParts.swift; sourceTree = "<group>"; };
 		014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldView.swift; path = Features/MolibooWorld/MolibooWorldView.swift; sourceTree = "<group>"; };
+		B1PRESENCES1FILE00000001 /* MolibooPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooPresence.swift; path = Features/MolibooWorld/MolibooPresence.swift; sourceTree = "<group>"; };
+		B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceTests.swift; sourceTree = "<group>"; };
 		C3C4E9DB4815AD01B90DF74F /* MolibooWorldModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldModel.swift; path = Features/MolibooWorld/MolibooWorldModel.swift; sourceTree = "<group>"; };
 		EC8AD5259BA1CC69A35AAEE4 /* ModulaWordmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ModulaWordmark.swift; path = DesignSystem/ModulaWordmark.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5D /* MoliboosWordmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MoliboosWordmark.swift; path = DesignSystem/MoliboosWordmark.swift; sourceTree = "<group>"; };
@@ -1934,6 +1938,7 @@
 				8C21129D0F87411096F0EF8A /* VerificationTests.swift */,
 				E012391C1A761209D2AA0AEE /* RecapTests.swift */,
 				BC78C4111493BED37DE23D0B /* MolibooGenesisTests.swift */,
+				B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */,
 				A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */,
 				834A240ED776595650758ACA /* LI02IntelligenceTests.swift */,
 				A40300000000000000000002 /* LI03AppleProviderTests.swift */,
@@ -2297,6 +2302,7 @@
 				C0F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift */,
 				699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */,
 				014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */,
+				B1PRESENCES1FILE00000001 /* MolibooPresence.swift */,
 				C3C4E9DB4815AD01B90DF74F /* MolibooWorldModel.swift */,
 				EC8AD5259BA1CC69A35AAEE4 /* ModulaWordmark.swift */,
 				A1B2C3D4E5F60718293A4B5D /* MoliboosWordmark.swift */,
@@ -3140,6 +3146,7 @@
 				6ECC96543D004968824E4D21 /* VerificationTests.swift in Sources */,
 				468D390B47E928EFA0E7AFA5 /* RecapTests.swift in Sources */,
 				125C654D42EAE82AB09536F0 /* MolibooGenesisTests.swift in Sources */,
+				B1PRESENCES1TESTBUILD001 /* MolibooPresenceTests.swift in Sources */,
 				A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */,
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				F7E100000000000000000004 /* ExpandableTabBarTests.swift in Sources */,
@@ -3398,6 +3405,7 @@
 				C1F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift in Sources */,
 				02E5B361C03A5E96E30FB139 /* MolibooWorldParts.swift in Sources */,
 				665A72EAB1D0B7C25F2A312C /* MolibooWorldView.swift in Sources */,
+				B1PRESENCES1BUILD0000001 /* MolibooPresence.swift in Sources */,
 				D8FD802C3C171BADADA083A4 /* MolibooWorldModel.swift in Sources */,
 				164866914AF0CCC86877F8F8 /* ModulaWordmark.swift in Sources */,
 				A1B2C3D4E5F60718293A4B5C /* MoliboosWordmark.swift in Sources */,
