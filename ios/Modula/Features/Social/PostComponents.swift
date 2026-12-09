@@ -272,9 +272,27 @@ struct PostHeader: View {
                         if let author = post.author {
                             ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 40)
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(author.displayName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(2)
+                                HStack(spacing: 4) {
+                                    Text(author.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(2)
+                                    // Company Pages §2.4: the affiliation
+                                    // badge in the byline, only from the
+                                    // author DTO's affiliations.
+                                    AffiliationBylineBadge(affiliations: author.affiliations, size: 15)
+                                    if author.page != nil {
+                                        // §5: a page is never mistaken for
+                                        // a person — the kind marker comes
+                                        // only from the DTO page block.
+                                        Text("Page")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Color.primary.opacity(0.06), in: Capsule())
+                                            .accessibilityLabel("Page")
+                                    }
+                                }
                                 Text(headerContext(author: author))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -336,7 +354,13 @@ private struct PostCommentPrompt: View {
     var body: some View {
         Button(action: onComment) {
             HStack(spacing: 9) {
-                if let profile = app.profile.ownProfile {
+                if let acting = app.actingActor.actingProfile {
+                    // Company Pages §3.2: the comment field carries the
+                    // acting identity's image — nothing is ever posted
+                    // under an identity the UI isn't showing.
+                    ModulaAvatar(initials: acting.initials, url: acting.avatarURL, size: 28, name: acting.displayName)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                } else if let profile = app.profile.ownProfile {
                     ModulaAvatar(initials: profile.initials, url: profile.avatarURL, size: 28)
                 } else {
                     Image(systemName: "person.crop.circle")

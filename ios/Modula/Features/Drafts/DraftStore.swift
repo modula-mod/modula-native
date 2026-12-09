@@ -393,6 +393,16 @@ final class DraftStore {
     func publish(_ creation: CreationDraft, fallback: PublishingRepository) async throws -> SocialPost {
         upsertCreation(creation, debounce: false)
         guard flush() else { throw DraftSyncError.localSave(saveError ?? "The draft could not be saved locally.") }
+        // Company Pages §3/§8 rule 3: the draft-sync publish endpoint
+        // does NOT resolve `X-Acting-Actor` — it always authors as the
+        // primary actor. A draft composed as a non-primary identity
+        // therefore publishes through the direct post create (which
+        // does resolve it), never silently under the wrong name.
+        if let actingActorId = creation.actingActorId, !actingActorId.isEmpty {
+            let post = try await fallback.publish(creation)
+            markPublished(id: creation.id)
+            return post
+        }
         guard syncEnabled, let repository, accountID != nil else {
             let post = try await fallback.publish(creation)
             markPublished(id: creation.id)

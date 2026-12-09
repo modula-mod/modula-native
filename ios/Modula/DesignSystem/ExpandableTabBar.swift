@@ -30,11 +30,13 @@ final class ExpandableTabBarStore {
     private(set) var state: ExpandableBarState = .resting
 
     /// The non-primary identity the user is currently acting as, when one
-    /// exists. Fed by the company-pages `ActingActorStore` when that
-    /// programme lands in main; no such store exists yet, so this is nil
-    /// and no acting-as treatment renders — the capsule never shows an
-    /// identity the server has not confirmed (DESIGN §2.2 failure honesty).
+    /// exists. Fed by the company-pages `ActingActorStore` (synced in
+    /// `ExpandableTabBar` from `AppEnvironment.actingActor`): the name
+    /// and identity image come from the acting identity's profile DTO,
+    /// so the capsule never shows an identity the server has not
+    /// confirmed (DESIGN §2.2 failure honesty).
     var actingIdentityName: String?
+    var actingIdentityAvatarURL: URL?
 
     func openPanel() {
         guard state == .resting else { return }
@@ -437,6 +439,8 @@ struct ExpandableBottomChrome: View {
     var showsAccessory = true
     let store: ExpandableTabBarStore
 
+    @Environment(AppEnvironment.self) private var app
+
     var body: some View {
         VStack(spacing: 0) {
             if showsAccessory {
@@ -444,6 +448,42 @@ struct ExpandableBottomChrome: View {
                     .padding(.horizontal, ModulaSpacing.xs)
                     .padding(.top, ModulaSpacing.xxs)
                     .padding(.bottom, ModulaSpacing.hairline)
+            }
+            // The persistent acting-as label (company-pages DESIGN §3):
+            // while the acting actor is a saved non-primary identity the
+            // shell says so, verbatim, above the bar — the anti-wrong-
+            // identity guarantee is a UI invariant, not a setting.
+            if let actingName = app.actingActor.actingIdentityName {
+                ActingAsPill(name: actingName)
+                    .padding(.bottom, ModulaSpacing.xxs)
+            }
+            if let notice = app.actingActor.fallbackNotice {
+                // An acting-as authorisation failure dropped the context
+                // back to the primary actor: the banner says so, in the
+                // open, until dismissed (§8 rule 3 — never silent).
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.semibold))
+                    Text(notice)
+                        .font(.caption.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        app.actingActor.dismissFallbackNotice()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                    }
+                    .accessibilityLabel("Dismiss")
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.18), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, ModulaSpacing.xs)
+                .padding(.bottom, ModulaSpacing.xxs)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("shell.actingAsFallback")
             }
             ExpandableTabBar(store: store)
         }
@@ -510,6 +550,7 @@ struct ExpandableTabBar: View {
             await app.identities.loadIfNeeded()
             await app.profileAssemblies.loadIfNeeded()
             if app.auth.isSignedIn {
+                await app.actingActor.loadPagesIfNeeded()
                 let client = app.client
                 focusSession.transport = { @MainActor (method, path, body) in
                     try await client.authenticatedJSON(method, path: path, body: body)
@@ -517,11 +558,27 @@ struct ExpandableTabBar: View {
                 await focusSession.load()
             }
         }
+        .onChange(of: app.actingActor.actingActorId) { _, _ in
+            // The bar's acting-as treatment is a mirror of the one
+            // ActingActorStore (company-pages §3): name + identity image
+            // from the acting identity's DTO, nil as the primary actor.
+            store.actingIdentityName = app.actingActor.actingIdentityName
+            store.actingIdentityAvatarURL = app.actingActor.actingAvatarURL
+        }
+        .onAppear {
+            store.actingIdentityName = app.actingActor.actingIdentityName
+            store.actingIdentityAvatarURL = app.actingActor.actingAvatarURL
+        }
         .onChange(of: store.state) { _, state in
             // Opening the panel re-reads both canonical stores, so the
             // menu's checks open on confirmed state, not on a stale cache.
             if state == .panel, app.auth.isSignedIn, focusSession.transport != nil {
                 Task { await focusSession.load() }
+            }
+            if state == .panel, app.auth.isSignedIn {
+                // The switcher's rows re-read their source of truth
+                // (`GET /v1/me/pages` + the identities list) on open.
+                Task { await app.actingActor.loadPages() }
             }
             if state == .resting { dndOptionsOpen = false }
         }
@@ -787,10 +844,10 @@ struct ExpandableTabBar: View {
     @ViewBuilder
     private func capsuleAvatar(size: CGFloat) -> some View {
         if let acting = store.actingIdentityName {
-            // Acting as a page: rounded-square avatar + accent ring (§2.1).
-            // (No acting actor exists in main yet — see the store note —
-            // so this renders only once the company-pages store feeds it.)
-            ModulaAvatar(initials: String(acting.prefix(1)).uppercased(), size: size)
+            // Acting as a saved identity: its identity image (resolved
+            // from its profile DTO by ActingActorStore), rounded-square
+            // + accent ring (§2.1).
+            ModulaAvatar(initials: String(acting.prefix(1)).uppercased(), url: store.actingIdentityAvatarURL, size: size, name: acting)
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
@@ -871,9 +928,10 @@ struct ExpandableTabBar: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        // The acting identity's real badges, from the
-                        // identity DTO — never another identity's (§2.2).
-                        if let badges = app.profile.ownProfile?.badges, !badges.isEmpty {
+                        // The shown identity's real badges, from its own
+                        // DTO — the acting identity's when acting, never
+                        // another identity's (§2.2).
+                        if let badges = headerBadges, !badges.isEmpty {
                             ProfileBadgeChipsRow(badges: badges)
                         }
                     }
@@ -888,14 +946,27 @@ struct ExpandableTabBar: View {
     }
 
     private var headerName: String {
-        app.profile.ownProfile?.displayName
+        if let acting = app.actingActor.actingProfile {
+            return acting.displayName
+        }
+        return app.profile.ownProfile?.displayName
             ?? app.identities.primaryIdentity?.displayName
             ?? app.auth.account?.primaryHandle
             ?? "You"
     }
 
     private var headerHandle: String? {
-        app.profile.ownProfile?.handle ?? app.identities.primaryIdentity?.handle
+        if let acting = app.actingActor.actingProfile {
+            return acting.handle
+        }
+        return app.profile.ownProfile?.handle ?? app.identities.primaryIdentity?.handle
+    }
+
+    private var headerBadges: [ProfileBadge]? {
+        if let acting = app.actingActor.actingProfile {
+            return acting.badges
+        }
+        return app.profile.ownProfile?.badges
     }
 
     private var focusButton: some View {
@@ -921,35 +992,77 @@ struct ExpandableTabBar: View {
         .accessibilityHint("Opens the Focus menu")
     }
 
-    /// Real sources only: the account's primary identity ("You") plus the
-    /// other identities the shipped identities API returns (PR #525).
-    /// Acting-as switching itself belongs to the company-pages programme
-    /// (`ActingActorStore` + `GET /v1/me/pages`), which has not landed in
-    /// main — so no row pretends to switch: the current identity is marked,
-    /// and another identity's row opens that identity. No placeholder rows.
+    /// The switcher (company-pages DESIGN §3/§7): rows come from the two
+    /// real sources — the identities list (PR #525) and `GET /v1/me/pages`
+    /// via `ActingActorStore` — and selecting a row SETS the acting actor:
+    /// the primary identity ("You"), each owned identity/page, and each
+    /// role-held page with its role shown. No row exists for a page the
+    /// server did not return (§8 rule 3). The current acting identity is
+    /// the checked row; a user with no pages sees only themselves (§8
+    /// rule 6).
     private var switchList: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-            Text("Your identities")
+            Text("Act as")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
+            let acting = app.actingActor
             let identities = app.identities.identities
             if identities.isEmpty {
-                identityRow(name: headerName, detail: "You", isCurrent: true) {
+                identityRow(name: headerName, detail: "You", isCurrent: acting.actingActorId == nil) {
+                    acting.setActingAsPrimary()
                     store.collapse()
-                    navigation.select(.profile)
                 }
             } else {
                 ForEach(identities) { identity in
+                    if identity.isPrimary {
+                        identityRow(
+                            name: identity.displayName,
+                            detail: "You",
+                            isCurrent: acting.actingActorId == nil
+                        ) {
+                            acting.setActingAsPrimary()
+                            store.collapse()
+                        }
+                    } else {
+                        identityRow(
+                            name: identity.displayName,
+                            detail: switcherDetail(for: identity),
+                            isCurrent: acting.actingActorId == identity.actorId
+                        ) {
+                            Task { await acting.setActingActor(actorId: identity.actorId, handle: identity.handle) }
+                            store.collapse()
+                        }
+                    }
+                }
+                // Role-held pages the account does not own (owned pages
+                // already appear as their identity row above).
+                let ownedIds = Set(identities.map(\.actorId))
+                ForEach(acting.pages.filter { !$0.isOwned && !ownedIds.contains($0.actorId) }) { page in
                     identityRow(
-                        name: identity.displayName,
-                        detail: identity.isPrimary ? "You" : kindLabel(identity.kind),
-                        isCurrent: identity.isPrimary
+                        name: page.displayName,
+                        detail: "\(page.accessLabel) · \(PageCategory.label(for: page.category)) page",
+                        isCurrent: acting.actingActorId == page.actorId
                     ) {
-                        openIdentity(identity)
+                        Task { await acting.setActingActor(actorId: page.actorId, handle: page.handle) }
+                        store.collapse()
                     }
                 }
             }
+            if let error = acting.pagesError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    /// An owned identity's switcher detail: its page standing when it
+    /// has a page (from `/v1/me/pages`), else its identity kind.
+    private func switcherDetail(for identity: OwnedIdentity) -> String {
+        if let page = app.actingActor.pageAccess(actorId: identity.actorId) {
+            return "\(PageCategory.label(for: page.category)) page · \(page.accessLabel)"
+        }
+        return kindLabel(identity.kind)
     }
 
     private func identityRow(name: String, detail: String, isCurrent: Bool, action: @escaping () -> Void) -> some View {
@@ -968,7 +1081,7 @@ struct ExpandableTabBar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isCurrent ? "\(name), \(detail), current identity" : "Open \(name), \(detail)")
+        .accessibilityLabel(isCurrent ? "\(name), \(detail), current identity" : "Act as \(name), \(detail)")
     }
 
     private func kindLabel(_ kind: String) -> String {
@@ -977,17 +1090,6 @@ struct ExpandableTabBar: View {
         case "team": "Team"
         case "service": "Service"
         default: "Identity"
-        }
-    }
-
-    private func openIdentity(_ identity: OwnedIdentity) {
-        store.collapse()
-        if identity.isPrimary {
-            navigation.select(.profile)
-        } else if let profileId = identity.profileId {
-            navigation.open(.profile(profileId, .overview))
-        } else {
-            showsIdentities = true
         }
     }
 

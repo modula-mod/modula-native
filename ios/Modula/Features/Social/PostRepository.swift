@@ -145,10 +145,14 @@ actor GreenfieldPostRepository: PostRepository {
         if let quotedCommentID, parentID == nil { body["quotedCommentId"] = .string(quotedCommentID) }
         let path = parentID.map { "/v1/comments/\(Self.pathEscaped($0))/replies" }
             ?? PostBackendCapabilities.CommentPaths.create(postID: postID)
+        // Company Pages §3: comment create and reply are the other two
+        // routes that resolve `X-Acting-Actor` server-side; the header
+        // carries the client's current acting actor (none = primary).
         let value: JSONValue = try await client.authenticatedJSON(
             "POST",
             path: path,
-            body: .object(body)
+            body: .object(body),
+            actingActorId: nil
         )
         let payload = value["comment"] ?? value
         if let decoded = SocialPayloadDecoder.comment(payload, fallbackPostID: postID) {
