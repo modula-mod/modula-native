@@ -174,13 +174,18 @@ struct MyPage: Equatable, Sendable, Identifiable {
     }
 
     static func from(_ value: JSONValue) -> MyPage? {
-        guard let actorId = value["actorId"]?.string else { return nil }
+        // `access` is required and fail-closed: a row without it is
+        // dropped rather than defaulted to "owner" — the server always
+        // sends it, and defaulting a missing standing to the highest
+        // one could mask a contract break as ownership.
+        guard let actorId = value["actorId"]?.string,
+              let access = value["access"]?.string else { return nil }
         return MyPage(
             actorId: actorId,
             handle: value["handle"]?.string ?? "",
             displayName: value["displayName"]?.string ?? value["handle"]?.string ?? "",
             category: value["category"]?.string ?? "",
-            access: value["access"]?.string ?? "owner",
+            access: access,
             role: value["role"]?.string
         )
     }
@@ -240,8 +245,9 @@ struct PageAffiliation: Equatable, Sendable, Identifiable {
     var isActive: Bool { state == "active" }
 
     /// Displayable on the page's roster under the manage view's own data:
-    /// active and not page-hidden. (The public surfaces additionally need
-    /// the verification gate, which only the profile DTO applies — the
+    /// active and not page-hidden. (The public header additionally needs
+    /// the verification gate, which only the profile DTO carries —
+    /// applied via `PageTeam.publicRoster(verifiedOrganisation:)`; the
     /// manage view is private to owner/Admin, so it shows every state.)
     var showsOnPageRoster: Bool { isActive && !pageHidden }
 
@@ -288,6 +294,17 @@ struct PageTeam: Equatable, Sendable {
             roles: (value["roles"]?.array ?? []).compactMap(PageTeamRole.from),
             affiliations: PageAffiliation.decodeList(value["affiliations"])
         )
+    }
+
+    /// The rows this manage payload may contribute to the page's
+    /// PUBLIC header roster (§2.3): the manage view itself shows every
+    /// state, but the public display rule additionally requires the
+    /// page owner's organisation verification — the derived fact only
+    /// the profile DTO carries. While it is false the public roster is
+    /// empty, matching the DTO's `teamCount` of 0.
+    func publicRoster(verifiedOrganisation: Bool) -> [PageAffiliation] {
+        guard verifiedOrganisation else { return [] }
+        return affiliations.filter(\.showsOnPageRoster)
     }
 }
 

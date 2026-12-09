@@ -118,9 +118,15 @@ struct PageProfileSections: View {
         return access.access == "owner" || access.access == "admin"
     }
 
+    /// The PUBLIC roster (§2.3): the team endpoint is a private manage
+    /// view and returns rows regardless of the verification gate, so
+    /// this header additionally requires the DTO page block's derived
+    /// `verifiedOrganisation` — while the gate is unmet no rows render
+    /// here and `page.teamCount` reads 0, so the two never disagree.
+    /// (The private manage screens keep showing every state.)
     private var roster: [PageAffiliation] {
         guard let pageActorId, let team = app.companyPages.teams[pageActorId] else { return [] }
-        return team.affiliations.filter(\.showsOnPageRoster)
+        return team.publicRoster(verifiedOrganisation: page?.verifiedOrganisation ?? false)
     }
 
     var body: some View {

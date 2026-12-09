@@ -116,6 +116,20 @@ final class CompanyPagesTests: XCTestCase {
         XCTAssertFalse(store.isActingAsNonPrimary)
     }
 
+    func testActingActorResolutionFailureStaysOnPrimaryVisibly() async {
+        // An unconfigured client fails the profile fetch deterministically:
+        // resolve-first must leave no acting context behind — neither in
+        // the store nor (by construction, commit happens only after a
+        // successful resolve) in the client's X-Acting-Actor state — and
+        // the fallback must be visible, never silent (§3.2, §8 rule 3).
+        let store = ActingActorStore(client: GreenfieldClient(baseURL: nil))
+        await store.setActingActor(actorId: "actor-x", handle: "acme")
+        XCTAssertNil(store.actingActorId)
+        XCTAssertNil(store.actingIdentityName)
+        XCTAssertFalse(store.isActingAsNonPrimary)
+        XCTAssertNotNil(store.fallbackNotice, "A failed switch falls back visibly")
+    }
+
     func testActingAuthorisationFailureWithoutContextIsNoOp() {
         let store = ActingActorStore(client: GreenfieldClient(baseURL: nil))
         store.handleActingAuthorisationFailure()
@@ -151,5 +165,74 @@ final class CompanyPagesTests: XCTestCase {
         ]))
         XCTAssertEqual(affiliation?.isActive, true)
         XCTAssertEqual(affiliation?.showsOnPageRoster, false, "Page-hidden rows never show on the roster")
+    }
+
+    func testMyPageMissingAccessIsDropped() {
+        // Fail-closed (review minor): a switcher row without the
+        // server-sent `access` standing is dropped, never defaulted
+        // to "owner".
+        let row = MyPage.from(json([
+            "actorId": "a1", "handle": "acme", "displayName": "Acme", "category": "company",
+        ]))
+        XCTAssertNil(row)
+    }
+
+    func testPageTeamDecodesFullPayload() {
+        let team = PageTeam.from(json([
+            "pageActorId": "actor-1",
+            "pageHandle": "acme",
+            "roles": [[
+                "personActorId": "actor-2", "personHandle": "alex", "personDisplayName": "Alex",
+                "role": "admin", "grantedByAccountId": "acct-1", "createdAt": "2026-12-09T00:00:00.000Z",
+            ]],
+            "affiliations": [[
+                "affiliationId": "aff-1", "pageActorId": "actor-1", "pageHandle": "acme",
+                "pageDisplayName": "Acme", "personActorId": "actor-2", "personHandle": "alex",
+                "personDisplayName": "Alex", "title": "Designer", "state": "active",
+                "invitedBy": "page", "personHidden": false, "pageHidden": false,
+            ]],
+        ]))
+        XCTAssertEqual(team?.roles.count, 1)
+        XCTAssertEqual(team?.roles.first?.role, "admin")
+        XCTAssertEqual(team?.affiliations.count, 1)
+        XCTAssertEqual(team?.affiliations.first?.title, "Designer")
+    }
+
+    func testPublicRosterRequiresVerificationGate() {
+        // §2.3: identical manage payload — the public header roster is
+        // empty while the page owner's organisation verification gate
+        // is unmet (matching the DTO's teamCount of 0), and shows the
+        // active, not-page-hidden rows once it is met.
+        let team = PageTeam.from(json([
+            "pageActorId": "actor-1",
+            "pageHandle": "acme",
+            "roles": [],
+            "affiliations": [[
+                "affiliationId": "aff-1", "pageActorId": "actor-1", "pageHandle": "acme",
+                "pageDisplayName": "Acme", "personActorId": "actor-2", "personHandle": "alex",
+                "personDisplayName": "Alex", "title": "Designer", "state": "active",
+                "invitedBy": "page", "personHidden": false, "pageHidden": false,
+            ]],
+        ]))
+        XCTAssertEqual(team?.publicRoster(verifiedOrganisation: false).count, 0)
+        XCTAssertEqual(team?.publicRoster(verifiedOrganisation: true).count, 1)
+        XCTAssertEqual(team?.publicRoster(verifiedOrganisation: true).first?.personHandle, "alex")
+    }
+
+    func testInvitesListDecodesWrappedShape() {
+        // The inbox payload wraps rows in an `invites` key — the exact
+        // extraction `listAffiliationInvites` performs.
+        let payload = json([
+            "invites": [[
+                "affiliationId": "aff-9", "pageActorId": "actor-1", "pageHandle": "acme",
+                "pageDisplayName": "Acme", "personActorId": "actor-2", "personHandle": "alex",
+                "personDisplayName": "Alex", "title": "Advisor", "state": "invited",
+                "invitedBy": "person", "personHidden": false, "pageHidden": false,
+            ]],
+        ])
+        let invites = PageAffiliation.decodeList(payload["invites"] ?? payload)
+        XCTAssertEqual(invites.count, 1)
+        XCTAssertEqual(invites.first?.isInvited, true)
+        XCTAssertEqual(invites.first?.invitedBy, "person")
     }
 }

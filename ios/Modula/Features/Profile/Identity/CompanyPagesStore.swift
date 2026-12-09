@@ -100,16 +100,32 @@ final class ActingActorStore {
 
     /// Sets the acting actor to an owned identity or a role-held page.
     /// The identity's real name/handle/image are resolved from its
-    /// profile DTO before the context is announced anywhere.
+    /// profile DTO BEFORE the context is committed anywhere: neither
+    /// `actingActorId` nor the client's `X-Acting-Actor` context moves
+    /// until the profile has loaded. On failure the context stays on —
+    /// or drops back to — the primary actor VISIBLY via
+    /// `fallbackNotice`, so the client never carries an acting actor
+    /// the UI is not currently showing (§3.2 invariant, §8 rule 3).
     func setActingActor(actorId: String, handle: String) async {
         guard actorId != actingActorId else { return }
+        let contextAtStart = actingActorId
+        let resolved: ModulaProfile?
+        do {
+            resolved = try await client.companyPageProfile(handle: handle)
+        } catch {
+            resolved = nil
+        }
+        // A reset or another switch committed while resolving owns the
+        // context now — do not overwrite it with this stale resolution.
+        guard actingActorId == contextAtStart else { return }
+        guard let resolved else {
+            dropToPrimary(notice: "That identity couldn't be loaded, so you're acting as yourself again.")
+            return
+        }
         actingActorId = actorId
+        actingProfile = resolved
         fallbackNotice = nil
         await client.setActingActorId(actorId)
-        actingProfile = try? await client.companyPageProfile(handle: handle)
-        // The fetch may have raced a reset/switch back to primary: only
-        // keep the profile if the context still points at this actor.
-        if actingActorId != actorId { actingProfile = nil }
     }
 
     /// Back to the account's primary actor. User-chosen switches are
