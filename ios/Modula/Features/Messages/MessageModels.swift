@@ -103,6 +103,12 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var disappearingTtlSeconds: Int? = nil
     /// Shared chat theme preset id (`chatThemes`); nil = default.
     var theme: String? = nil
+    /// Server-surfaced per-conversation encryption state (audit R1):
+    /// "e2ee" when the server has the conversation marked encrypted,
+    /// anything else (including nil on older servers) is not. The
+    /// client treats a conversation as encrypted when EITHER this
+    /// server state or the local E2EEEnabledStore record says so.
+    var encryption: String? = nil
 
     var title: String {
         if let titleOverride, !titleOverride.isEmpty { return titleOverride }
@@ -391,7 +397,8 @@ enum MessagingPayloadDecoder {
             serverPinned: value["pinned"]?.bool ?? false,
             notificationLevel: value["notificationLevel"]?.string,
             disappearingTtlSeconds: value["disappearingTtlSeconds"]?.int,
-            theme: value["theme"]?.string
+            theme: value["theme"]?.string,
+            encryption: value["encryption"]?.string
         )
     }
 

@@ -65,6 +65,12 @@ enum E2EECryptoError: Error {
     /// explicitly accepted the new key (design section 5.4). Sending is
     /// blocked while this is thrown; it is never cleared implicitly.
     case identityKeyChanged
+    /// The handshake names a signed prekey this device no longer holds
+    /// (audit R4): it was rotated away and its retention bound passed.
+    /// Failing honestly here is the only correct outcome — substituting
+    /// the current SPK would derive a different secret and fail later,
+    /// less diagnosably.
+    case signedPrekeyUnavailable
 }
 
 /// Double Ratchet session state (section 5.6). Codable so the session store
@@ -155,8 +161,18 @@ struct E2EESession: Codable, Sendable {
     /// X3DH, responding side: rebuilds the agreement from the initiator's
     /// identity + ephemeral keys carried in the first envelope, then deletes
     /// the used one-time prekey (the caller performs the deletion).
-    static func respond(myIdentity: E2EEIdentity, remoteIdentityKey: Data, ephemeralPublic: Data, usedOneTimePrekeyID: Int?) throws -> E2EESession {
-        let spk = try myIdentity.signedPrekeyKey()
+    ///
+    /// Audit R4: the SPK private key is selected by the handshake's
+    /// usedSignedPrekeyID, not assumed to be the current key — after a
+    /// rotation, an in-flight first message was encrypted against the
+    /// previous SPK, and only that key (retained by E2EEKeyStore)
+    /// derives the initiator's secret. A named key this device no
+    /// longer holds throws signedPrekeyUnavailable.
+    static func respond(myIdentity: E2EEIdentity, remoteIdentityKey: Data, ephemeralPublic: Data, usedOneTimePrekeyID: Int?, usedSignedPrekeyID: Int? = nil) throws -> E2EESession {
+        guard let spkPrivate = myIdentity.signedPrekeyPrivateKey(forID: usedSignedPrekeyID) else {
+            throw E2EECryptoError.signedPrekeyUnavailable
+        }
+        let spk = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: spkPrivate)
         let ik = try myIdentity.agreementKey()
         func agree(_ priv: Curve25519.KeyAgreement.PrivateKey, _ pub: Data) throws -> Data {
             let publicKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: pub)
@@ -176,7 +192,7 @@ struct E2EESession: Codable, Sendable {
             rootKey: shared,
             sendingChainKey: nil,
             receivingChainKey: nil,
-            sendingRatchetPrivate: myIdentity.signedPrekeyPrivateKey,
+            sendingRatchetPrivate: spkPrivate,
             receivingRatchetPublic: nil
         )
     }
@@ -293,5 +309,35 @@ enum E2EESessionStore {
     private static func persist(_ sessions: [String: E2EESession]) {
         guard let data = try? JSONEncoder().encode(sessions) else { return }
         try? KeychainStore(namespace: namespace).save(data)
+    }
+}
+
+/// Per-file symmetric encryption for attachments (design section 6.5,
+/// audit R2): a fresh random AES-256 key encrypts the file blob with
+/// AES-256-GCM; the blob is uploaded as an opaque attachment and the
+/// key travels inside the ratchet-encrypted message, so the relay
+/// stores and serves only ciphertext and can never thumbnail, scan or
+/// transcode the plaintext. This is additive to the ratchet layer —
+/// it does not touch the X3DH/Double Ratchet construction.
+enum E2EEFileCrypto {
+    /// Encrypt one blob. Returns the file key (which must only ever
+    /// travel inside a ratchet-encrypted message) and the sealed blob
+    /// (AES-GCM combined form: nonce, ciphertext, tag).
+    static func encrypt(_ plaintext: Data) throws -> (fileKey: Data, sealed: Data) {
+        let key = SymmetricKey(size: .bits256)
+        let sealed = try AES.GCM.seal(plaintext, using: key)
+        guard let combined = sealed.combined else { throw E2EECryptoError.decryptionFailed }
+        return (key.withUnsafeBytes { Data($0) }, combined)
+    }
+
+    /// Open a blob sealed by encrypt. A wrong key or a tampered blob
+    /// fails closed with decryptionFailed.
+    static func decrypt(_ sealed: Data, fileKey: Data) throws -> Data {
+        do {
+            let box = try AES.GCM.SealedBox(combined: sealed)
+            return try AES.GCM.open(box, using: SymmetricKey(data: fileKey))
+        } catch {
+            throw E2EECryptoError.decryptionFailed
+        }
     }
 }

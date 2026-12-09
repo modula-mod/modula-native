@@ -163,7 +163,14 @@ struct E2EEEncryptionInfoView: View {
     }
 
     private func load() async {
-        encryptionEnabled = E2EEEnabledStore.isEnabled(conversationID: conversationID)
+        // Audit R1: the info screen must be honest about the mixed
+        // state — a conversation the SERVER has marked e2ee shows as
+        // encrypted here even when this device has no local record
+        // (for example after a reinstall), matching the routing rule.
+        encryptionEnabled = E2EERoutingRule.isTreatedAsEncrypted(
+            serverEncryption: E2EEServerEncryptionStore.encryption(for: conversationID),
+            localEnabled: E2EEEnabledStore.isEnabled(conversationID: conversationID)
+        )
         guard encryptionEnabled else { return }
         try? await service.enrol()
         let state = try? await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
@@ -188,7 +195,12 @@ struct E2EEEncryptionInfoView: View {
             try await service.enrol()
             try await service.enableEncryption(conversationID: conversationID)
             E2EEEnabledStore.setEnabled(true, conversationID: conversationID)
+            E2EEServerEncryptionStore.record(conversationID: conversationID, encryption: "e2ee")
             encryptionEnabled = true
+            // Key maintenance lifecycle point (audit R3/R4): a fresh
+            // enablement is the natural moment to top up the one-time
+            // prekey pool and rotate the signed prekey if it is due.
+            await service.performKeyMaintenance()
             await load()
         } catch {
             enableError = "Couldn't turn on encryption. Check your connection and try again."

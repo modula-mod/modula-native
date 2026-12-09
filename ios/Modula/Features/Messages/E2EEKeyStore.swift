@@ -4,8 +4,8 @@ import Foundation
 /// P14 E2E DMs — on-device key material (design P14-E2E-DESIGN.md section 5).
 ///
 /// Everything private lives only in the iOS Keychain, via the app's
-/// KeychainStore (kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly or
-/// stricter). Private keys never leave the device and are never backed up
+/// KeychainStore (kSecAttrAccessibleWhenUnlockedThisDeviceOnly, the
+/// design section 14 floor). Private keys never leave the device and are never backed up
 /// to the server — there is no server-side key backup, by design (section
 /// 5.5): lose the phone, lose the keys, and contacts see a key change.
 struct E2EEIdentity: Codable, Sendable {
@@ -15,6 +15,19 @@ struct E2EEIdentity: Codable, Sendable {
     var agreementPrivateKey: Data
     var signedPrekeyPrivateKey: Data
     var signedPrekeyID: Int
+    /// Previous signed prekey private keys, keyed by their key id
+    /// (audit R4). Rotation used to overwrite the old SPK private key,
+    /// which made any in-flight first message encrypted against the old
+    /// SPK undecryptable. Retention rule: at most
+    /// E2EEKeyStore.maxRetainedSignedPrekeys previous keys are kept,
+    /// newest first; a retained key is dropped only when a newer
+    /// rotation pushes it past that bound. Responders select the key by
+    /// the handshake's usedSignedPrekeyID (see E2EESession.respond).
+    var previousSignedPrekeys: [Int: Data] = [:]
+    /// When the current signed prekey was created (rotation cadence,
+    /// audit R3/R4). Nil for identities stored before this field
+    /// existed; nil is treated as "rotation due".
+    var signedPrekeyRotatedAt: Date? = nil
     var oneTimePrekeys: [Int: Data]
     var deviceID: String
     var createdAt: Date
@@ -32,6 +45,16 @@ struct E2EEIdentity: Codable, Sendable {
     func signedPrekeyKey() throws -> Curve25519.KeyAgreement.PrivateKey {
         try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: signedPrekeyPrivateKey)
     }
+    /// The signed prekey private key for a specific key id: the current
+    /// key when the id matches (or is nil, for handshakes that predate
+    /// the id being carried), otherwise a retained previous key
+    /// (audit R4). Nil when that key is gone — the caller must fail
+    /// honestly rather than substitute the current key, because DH
+    /// against the wrong SPK cannot produce the initiator's secret.
+    func signedPrekeyPrivateKey(forID keyID: Int?) -> Data? {
+        guard let keyID, keyID != signedPrekeyID else { return signedPrekeyPrivateKey }
+        return previousSignedPrekeys[keyID]
+    }
     func signedPrekeySignature() throws -> Data {
         try signingKey().signature(for: signedPrekeyPublicKey)
     }
@@ -41,6 +64,13 @@ enum E2EEKeyStore {
     private static let namespace = "e2ee.identity.v1"
     static let oneTimePrekeyPoolSize = 100
     static let oneTimePrekeyLowStock = 20
+    /// Audit R4 retention bound: how many previous signed prekey
+    /// private keys are kept alongside the current one.
+    static let maxRetainedSignedPrekeys = 2
+    /// Signed prekey rotation cadence (design section 5.1: every 7
+    /// days or every 100 sessions, whichever first; the session-count
+    /// trigger is not tracked, so the time trigger governs).
+    static let signedPrekeyMaxAge: TimeInterval = 7 * 24 * 60 * 60
 
     static func load() -> E2EEIdentity? {
         guard let data = try? KeychainStore(namespace: namespace).load(),
@@ -70,6 +100,7 @@ enum E2EEKeyStore {
             agreementPrivateKey: agreement.rawRepresentation,
             signedPrekeyPrivateKey: signedPrekey.rawRepresentation,
             signedPrekeyID: 1,
+            signedPrekeyRotatedAt: Date(),
             oneTimePrekeys: pool,
             deviceID: deviceID,
             createdAt: Date()
@@ -84,18 +115,62 @@ enum E2EEKeyStore {
 
     /// Rotate the signed prekey and top the one-time pool back up
     /// (section 5.1: rotation limits prekey-compromise exposure).
+    ///
+    /// Audit R4: the outgoing SPK private key is RETAINED in
+    /// previousSignedPrekeys (bounded by maxRetainedSignedPrekeys,
+    /// newest kept) instead of being overwritten, so a first message
+    /// whose handshake names the old key id can still be answered.
     static func rotateSignedPrekey() -> E2EEIdentity? {
         guard var identity = load() else { return nil }
+        var retained = identity.previousSignedPrekeys
+        retained[identity.signedPrekeyID] = identity.signedPrekeyPrivateKey
+        if retained.count > maxRetainedSignedPrekeys {
+            // Keep the newest previous keys by id; the oldest fall off.
+            for staleID in retained.keys.sorted().prefix(retained.count - maxRetainedSignedPrekeys) {
+                retained[staleID] = nil
+            }
+        }
+        identity.previousSignedPrekeys = retained
         identity.signedPrekeyPrivateKey = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         identity.signedPrekeyID += 1
+        identity.signedPrekeyRotatedAt = Date()
+        topUpOneTimePrekeys(in: &identity)
+        save(identity)
+        return identity
+    }
+
+    /// Generate fresh one-time prekeys until the local pool is back at
+    /// full size. Mutates the passed identity; the caller saves.
+    static func topUpOneTimePrekeys(in identity: inout E2EEIdentity) {
         let nextID = (identity.oneTimePrekeys.keys.max() ?? 0) + 1
         if identity.oneTimePrekeys.count < oneTimePrekeyPoolSize {
             for index in nextID..<(nextID + (oneTimePrekeyPoolSize - identity.oneTimePrekeys.count)) {
                 identity.oneTimePrekeys[index] = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
             }
         }
+    }
+
+    /// Top the local one-time prekey pool back up WITHOUT rotating the
+    /// signed prekey (audit R3): driven by the server's remaining-count
+    /// signal, so replenishment happens when the server pool runs low,
+    /// not on a local guess. Returns the updated identity when new keys
+    /// were generated, nil when the local pool is already full (the
+    /// caller uploads only on a non-nil return, so a no-op top-up never
+    /// spams the rotate endpoint).
+    static func topUpOneTimePrekeys() -> E2EEIdentity? {
+        guard var identity = load() else { return nil }
+        let before = identity.oneTimePrekeys.count
+        topUpOneTimePrekeys(in: &identity)
+        guard identity.oneTimePrekeys.count > before else { return nil }
         save(identity)
         return identity
+    }
+
+    /// True when the current signed prekey is older than the rotation
+    /// cadence (or predates rotation tracking).
+    static func signedPrekeyRotationDue(_ identity: E2EEIdentity, now: Date = Date()) -> Bool {
+        guard let rotatedAt = identity.signedPrekeyRotatedAt else { return true }
+        return now.timeIntervalSince(rotatedAt) >= signedPrekeyMaxAge
     }
 
     /// A used one-time prekey is deleted at once (section 5.2 step 3).
@@ -114,6 +189,8 @@ enum E2EEKeyStore {
         E2EESessionStore.purgeAll()
         E2EETrustStore.purgeAll()
         E2EEEnabledStore.purgeAll()
+        E2EEServerEncryptionStore.purgeAll()
+        E2EEAppliedControlStore.purgeAll()
     }
 }
 

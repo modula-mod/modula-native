@@ -245,6 +245,7 @@ final class P14E2EETests: XCTestCase {
             isEnabled: { $0 == "conv-1" },
             sendEncrypted: { text, conversationID, remoteActorID, _ in
                 encrypted.append((text, conversationID, remoteActorID))
+                return nil
             }
         )
         let route = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: "bob", disappearingSeconds: nil) {
@@ -263,7 +264,7 @@ final class P14E2EETests: XCTestCase {
         var plaintextCalls = 0
         let router = E2EEComposerRouter(
             isEnabled: { _ in false },
-            sendEncrypted: { _, _, _, _ in encryptedCalls += 1 }
+            sendEncrypted: { _, _, _, _ in encryptedCalls += 1; return nil }
         )
         let route = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: "bob", disappearingSeconds: nil) {
             plaintextCalls += 1
@@ -281,7 +282,7 @@ final class P14E2EETests: XCTestCase {
         var plaintextCalls = 0
         let router = E2EEComposerRouter(
             isEnabled: { _ in true },
-            sendEncrypted: { _, _, _, _ in encryptedCalls += 1 }
+            sendEncrypted: { _, _, _, _ in encryptedCalls += 1; return nil }
         )
         let route = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: nil, disappearingSeconds: nil) {
             plaintextCalls += 1
@@ -334,5 +335,348 @@ final class P14E2EETests: XCTestCase {
         XCTAssertEqual(forward, backward)
         XCTAssertEqual(forward.split(separator: " ").count, 12)
         XCTAssertTrue(forward.split(separator: " ").allSatisfy { $0.count == 5 })
+    }
+
+    // MARK: - Audit R1: mixed-mode routing rule
+
+    func testRoutingRuleTreatsEitherSignalAsEncrypted() {
+        // Server on, local off (the reinstall / other-participant case):
+        // treated as encrypted.
+        XCTAssertTrue(E2EERoutingRule.isTreatedAsEncrypted(serverEncryption: "e2ee", localEnabled: false))
+        // Local on, server off or unknown: treated as encrypted.
+        XCTAssertTrue(E2EERoutingRule.isTreatedAsEncrypted(serverEncryption: "plaintext", localEnabled: true))
+        XCTAssertTrue(E2EERoutingRule.isTreatedAsEncrypted(serverEncryption: nil, localEnabled: true))
+        // Plaintext is allowed ONLY when both say off.
+        XCTAssertTrue(E2EERoutingRule.plaintextAllowed(serverEncryption: "plaintext", localEnabled: false))
+        XCTAssertTrue(E2EERoutingRule.plaintextAllowed(serverEncryption: nil, localEnabled: false))
+        XCTAssertFalse(E2EERoutingRule.plaintextAllowed(serverEncryption: "e2ee", localEnabled: false))
+        XCTAssertFalse(E2EERoutingRule.plaintextAllowed(serverEncryption: nil, localEnabled: true))
+    }
+
+    func testRouterServerOnLocalOffRoutesEncrypted() async throws {
+        var encryptedCalls = 0
+        var plaintextCalls = 0
+        let router = E2EEComposerRouter(
+            isEnabled: { _ in false },
+            serverEncryption: { _ in "e2ee" },
+            sendEncrypted: { _, _, _, _ in encryptedCalls += 1; return "env-1" }
+        )
+        let (route, envelopeID) = try await router.performWithEnvelopeID(text: "Hello", conversationID: "conv-1", remoteActorID: "bob", disappearingSeconds: nil) {
+            plaintextCalls += 1
+        }
+        XCTAssertEqual(route, .encrypted)
+        XCTAssertEqual(envelopeID, "env-1")
+        XCTAssertEqual(encryptedCalls, 1)
+        XCTAssertEqual(plaintextCalls, 0)
+    }
+
+    func testRouterServerOnUnestablishableSessionRefusesWithoutPlaintextFallback() async {
+        // Server says e2ee but the encrypted send cannot establish a
+        // session: the send must refuse, never fall back to plaintext.
+        var plaintextCalls = 0
+        let router = E2EEComposerRouter(
+            isEnabled: { _ in false },
+            serverEncryption: { _ in "e2ee" },
+            sendEncrypted: { _, _, _, _ in throw E2EECryptoError.noSession }
+        )
+        do {
+            _ = try await router.perform(text: "Hello", conversationID: "conv-1", remoteActorID: "bob", disappearingSeconds: nil) {
+                plaintextCalls += 1
+            }
+            XCTFail("An unestablishable encrypted send must refuse")
+        } catch {
+            XCTAssertEqual(error as? E2EECryptoError, .noSession)
+        }
+        XCTAssertEqual(plaintextCalls, 0)
+    }
+
+    func testPlaintextInEncryptedConversationRendersAsViolationNotice() {
+        let bob = ConversationParticipant(id: "bob", handle: "bob", displayName: "Bob", avatarURL: nil)
+        let message = Message(
+            id: "m1", conversationID: "conv-1", sender: bob,
+            body: .text("words that were never protected"),
+            sentAt: Date(), delivery: .sent, isOwn: false
+        )
+        let guarded = MessagingStore.applyingEncryptionGuard(to: [message], treatedAsEncrypted: true)
+        XCTAssertEqual(guarded.count, 1)
+        XCTAssertFalse(guarded[0].body.text.contains("never protected"))
+        XCTAssertTrue(guarded[0].body.text.contains("was not encrypted"))
+        // And with both signals off the message passes through untouched.
+        let unguarded = MessagingStore.applyingEncryptionGuard(to: [message], treatedAsEncrypted: false)
+        XCTAssertEqual(unguarded[0].body.text, "words that were never protected")
+    }
+
+    // MARK: - Audit R5: envelope merge (tombstone / edit / delete / reaction)
+
+    private var mergerRemote: ConversationParticipant {
+        ConversationParticipant(id: "bob", handle: "bob", displayName: "Bob", avatarURL: nil)
+    }
+
+    private func mergerInput(_ envelopeID: String, _ contentType: String, text: String? = nil, target: String? = nil, heldBack: Bool = false) -> E2EEEnvelopeMerger.Input {
+        E2EEEnvelopeMerger.Input(
+            envelopeID: envelopeID, contentType: contentType, text: text,
+            targetEnvelopeID: target, identityKeyChanged: heldBack, createdAt: Date()
+        )
+    }
+
+    private func mergedBaseThread() -> [Message] {
+        E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-1", "message", text: "Hello")],
+            tombstonedEnvelopeIDs: [], to: [], conversationID: "conv-1", remote: mergerRemote
+        ).items
+    }
+
+    func testMergerAppendsMessageAndReportsItReadable() {
+        let result = E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-1", "message", text: "Hello")],
+            tombstonedEnvelopeIDs: [], to: [], conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertEqual(result.items.count, 1)
+        XCTAssertEqual(result.items[0].id, "e2ee-env-1")
+        XCTAssertEqual(result.items[0].body.text, "Hello")
+        XCTAssertEqual(result.added, 1)
+        XCTAssertEqual(result.readableEnvelopeIDs, ["env-1"])
+        // The local-id to envelope-id mapping the report path relies on.
+        XCTAssertEqual(E2EEEnvelopeMerger.envelopeID(forLocalID: "e2ee-env-1"), "env-1")
+        XCTAssertNil(E2EEEnvelopeMerger.envelopeID(forLocalID: "plain-1"))
+    }
+
+    func testMergerTombstoneRemovesLocalCopy() {
+        let result = E2EEEnvelopeMerger.apply(
+            envelopes: [], tombstonedEnvelopeIDs: ["env-1"],
+            to: mergedBaseThread(), conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertTrue(result.items.isEmpty)
+        XCTAssertTrue(result.changed)
+    }
+
+    func testMergerDeleteEnvelopeRemovesTarget() {
+        let result = E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-2", "delete", target: "env-1")],
+            tombstonedEnvelopeIDs: [], to: mergedBaseThread(), conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertTrue(result.items.isEmpty)
+    }
+
+    func testMergerEditEnvelopeReplacesTextAndMarksEdited() {
+        let result = E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-2", "edit", text: "Hello, corrected", target: "env-1")],
+            tombstonedEnvelopeIDs: [], to: mergedBaseThread(), conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertEqual(result.items.count, 1)
+        XCTAssertEqual(result.items[0].body.text, "Hello, corrected")
+        XCTAssertNotNil(result.items[0].editedAt)
+    }
+
+    func testMergerReactionEnvelopeAttachesAndRemoves() {
+        let attached = E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-2", "reaction", text: "👍", target: "env-1")],
+            tombstonedEnvelopeIDs: [], to: mergedBaseThread(), conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertEqual(attached.items[0].reactions.count, 1)
+        XCTAssertEqual(attached.items[0].reactions[0].emoji, "👍")
+        XCTAssertFalse(attached.items[0].reactions[0].mine)
+        let removed = E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-3", "reaction", text: "remove:👍", target: "env-1")],
+            tombstonedEnvelopeIDs: [], to: attached.items, conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertTrue(removed.items[0].reactions.isEmpty)
+    }
+
+    func testMergerControlEnvelopesAreNotAppliedTwice() {
+        // Receive re-delivers every envelope on every pass; the store
+        // persists applied control ids and passes them back, so a
+        // reaction must never count twice.
+        let first = E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-2", "reaction", text: "👍", target: "env-1")],
+            tombstonedEnvelopeIDs: [], to: mergedBaseThread(), conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertEqual(first.newlyAppliedControlEnvelopeIDs, ["env-2"])
+        let second = E2EEEnvelopeMerger.apply(
+            envelopes: [mergerInput("env-2", "reaction", text: "👍", target: "env-1")],
+            tombstonedEnvelopeIDs: [], to: first.items, conversationID: "conv-1", remote: mergerRemote,
+            alreadyAppliedControlEnvelopeIDs: Set(first.newlyAppliedControlEnvelopeIDs)
+        )
+        XCTAssertEqual(second.items[0].reactions[0].count, 1)
+        XCTAssertTrue(second.newlyAppliedControlEnvelopeIDs.isEmpty)
+    }
+
+    func testMergerVoiceEnvelopeRendersAsVoiceMessage() {
+        let attachment = MessageAttachment(
+            id: "e2ee-voice-env-7", kind: .audio, mimeType: "audio/mp4", byteSize: 42,
+            durationMs: 1500, waveform: [0.5], width: nil, height: nil,
+            url: URL(fileURLWithPath: "/tmp/e2ee-voice-env-7.m4a")
+        )
+        var input = mergerInput("env-7", "message", text: E2EEVoicePayload(attachmentID: "att-1", url: nil, fileKey: "AAAA", durationMs: 1500, waveform: [50]).encodedText())
+        input.voiceAttachment = attachment
+        let result = E2EEEnvelopeMerger.apply(
+            envelopes: [input], tombstonedEnvelopeIDs: [], to: [],
+            conversationID: "conv-1", remote: mergerRemote
+        )
+        XCTAssertEqual(result.items.count, 1)
+        XCTAssertEqual(result.items[0].kind, .voice)
+        XCTAssertEqual(result.items[0].voiceAttachment?.durationMs, 1500)
+    }
+
+    // MARK: - Audit R6: receive paging
+
+    func testCollectPagesPagesUntilCaughtUp() async throws {
+        var cursors: [String?] = []
+        let merged = try await E2EEService.collectPages { cursor in
+            cursors.append(cursor)
+            switch cursor {
+            case nil:
+                return E2EEEnvelopePage(items: [.string("a"), .string("b")], tombstonedEnvelopeIDs: [], nextCursor: "c1")
+            case "c1":
+                return E2EEEnvelopePage(items: [.string("c")], tombstonedEnvelopeIDs: ["env-9"], nextCursor: "c2")
+            default:
+                return E2EEEnvelopePage(items: [.string("d")], tombstonedEnvelopeIDs: ["env-9", "env-10"], nextCursor: nil)
+            }
+        }
+        // More than one page is fetched and merged in order, and the
+        // loop terminates exactly when a page reports no next cursor.
+        XCTAssertEqual(merged.items.count, 4)
+        XCTAssertEqual(merged.tombstonedEnvelopeIDs, ["env-9", "env-10"])
+        XCTAssertEqual(cursors.count, 3)
+        XCTAssertNil(cursors[0])
+        XCTAssertEqual(cursors[1], "c1")
+        XCTAssertEqual(cursors[2], "c2")
+    }
+
+    func testCollectPagesSinglePageTerminates() async throws {
+        var calls = 0
+        let merged = try await E2EEService.collectPages { _ in
+            calls += 1
+            return E2EEEnvelopePage(items: [.string("only")], tombstonedEnvelopeIDs: [], nextCursor: nil)
+        }
+        XCTAssertEqual(merged.items.count, 1)
+        XCTAssertEqual(calls, 1)
+    }
+
+    // MARK: - Audit R3: prekey economy
+
+    func testBundleFetchStrategyConsumesOnlyWhenEstablishing() {
+        // Session + trust record: peek (non-consuming) re-verification.
+        XCTAssertEqual(E2EEBundleFetchStrategy.strategy(hasSession: true, hasTrustRecord: true), .peek)
+        // Anything not yet established uses the consuming fetch.
+        XCTAssertEqual(E2EEBundleFetchStrategy.strategy(hasSession: true, hasTrustRecord: false), .consuming)
+        XCTAssertEqual(E2EEBundleFetchStrategy.strategy(hasSession: false, hasTrustRecord: true), .consuming)
+        XCTAssertEqual(E2EEBundleFetchStrategy.strategy(hasSession: false, hasTrustRecord: false), .consuming)
+    }
+
+    func testOneTimePrekeyTopUpRefillsPoolOnce() {
+        E2EEKeyStore.purgeAll()
+        E2EEKeyStore.save(makeIdentity(deviceID: "bob-device")) // pool of 5
+        let topped = E2EEKeyStore.topUpOneTimePrekeys()
+        XCTAssertEqual(topped?.oneTimePrekeys.count, E2EEKeyStore.oneTimePrekeyPoolSize)
+        // A second top-up with a full pool is a no-op (nil), so the
+        // caller never uploads when nothing changed.
+        XCTAssertNil(E2EEKeyStore.topUpOneTimePrekeys())
+        E2EEKeyStore.purgeAll()
+    }
+
+    // MARK: - Audit R4: signed prekey rotation safety
+
+    func testRotateSignedPrekeyRetainsBoundedPreviousKeys() {
+        E2EEKeyStore.purgeAll()
+        E2EEKeyStore.save(makeIdentity(deviceID: "bob-device"))
+        var rotated: E2EEIdentity?
+        for _ in 0..<4 { rotated = E2EEKeyStore.rotateSignedPrekey() }
+        XCTAssertEqual(rotated?.signedPrekeyID, 5)
+        XCTAssertEqual(rotated?.previousSignedPrekeys.count, E2EEKeyStore.maxRetainedSignedPrekeys)
+        // The two newest previous keys are retained, older ones dropped.
+        XCTAssertNotNil(rotated?.signedPrekeyPrivateKey(forID: 4))
+        XCTAssertNotNil(rotated?.signedPrekeyPrivateKey(forID: 3))
+        XCTAssertNil(rotated?.signedPrekeyPrivateKey(forID: 2))
+        // The current id resolves to the current key.
+        XCTAssertEqual(rotated?.signedPrekeyPrivateKey(forID: 5), rotated?.signedPrekeyPrivateKey)
+        XCTAssertEqual(rotated?.signedPrekeyPrivateKey(forID: nil), rotated?.signedPrekeyPrivateKey)
+        E2EEKeyStore.purgeAll()
+    }
+
+    func testRespondUsesRetainedPreviousSignedPrekey() throws {
+        let aliceIdentity = makeIdentity(deviceID: "alice-device")
+        var bobIdentity = makeIdentity(deviceID: "bob-device")
+        let bobBundle = try bundle(for: bobIdentity)
+        let (aliceSession, ephemeral) = try E2EESession.initiate(myIdentity: aliceIdentity, bundle: bobBundle)
+        var alice = aliceSession
+        let first = try alice.encrypt(Data("first".utf8))
+
+        // Bob rotates AFTER Alice fetched his bundle: the current SPK
+        // is now a different key, and the old one is retained.
+        bobIdentity.previousSignedPrekeys = [bobIdentity.signedPrekeyID: bobIdentity.signedPrekeyPrivateKey]
+        bobIdentity.signedPrekeyPrivateKey = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        bobIdentity.signedPrekeyID += 1
+
+        // Respond must select the retained key named by the handshake,
+        // not the current key — with the current key the DH outputs
+        // differ and the first message cannot decrypt.
+        var bob = try E2EESession.respond(
+            myIdentity: bobIdentity,
+            remoteIdentityKey: aliceIdentity.agreementPublicKey,
+            ephemeralPublic: ephemeral,
+            usedOneTimePrekeyID: bobBundle.oneTimePrekeyID,
+            usedSignedPrekeyID: bobBundle.signedPrekeyID
+        )
+        XCTAssertEqual(try bob.decrypt(first), Data("first".utf8))
+    }
+
+    func testRespondFailsHonestlyWhenNamedSignedPrekeyIsGone() throws {
+        let aliceIdentity = makeIdentity(deviceID: "alice-device")
+        let bobIdentity = makeIdentity(deviceID: "bob-device")
+        let bobBundle = try bundle(for: bobIdentity)
+        let (_, ephemeral) = try E2EESession.initiate(myIdentity: aliceIdentity, bundle: bobBundle)
+        XCTAssertThrowsError(try E2EESession.respond(
+            myIdentity: bobIdentity,
+            remoteIdentityKey: aliceIdentity.agreementPublicKey,
+            ephemeralPublic: ephemeral,
+            usedOneTimePrekeyID: bobBundle.oneTimePrekeyID,
+            usedSignedPrekeyID: 99
+        )) { error in
+            XCTAssertEqual(error as? E2EECryptoError, .signedPrekeyUnavailable)
+        }
+    }
+
+    // MARK: - Audit R2: file encryption and voice payload
+
+    func testFileCryptoRoundTripAndWrongKeyFails() throws {
+        let audio = Data("pretend m4a bytes".utf8)
+        let (fileKey, sealed) = try E2EEFileCrypto.encrypt(audio)
+        XCTAssertNotEqual(sealed, audio)
+        XCTAssertEqual(try E2EEFileCrypto.decrypt(sealed, fileKey: fileKey), audio)
+        let wrongKey = Data(repeating: 7, count: 32)
+        XCTAssertThrowsError(try E2EEFileCrypto.decrypt(sealed, fileKey: wrongKey)) { error in
+            XCTAssertEqual(error as? E2EECryptoError, .decryptionFailed)
+        }
+    }
+
+    func testVoicePayloadRoundTripsAndPlainTextIsNotAPayload() {
+        let payload = E2EEVoicePayload(attachmentID: "att-1", url: "https://example.invalid/blob", fileKey: "a2V5", durationMs: 2300, waveform: [10, 90])
+        let decoded = E2EEVoicePayload.decode(from: payload.encodedText())
+        XCTAssertEqual(decoded?.attachmentID, "att-1")
+        XCTAssertEqual(decoded?.durationMs, 2300)
+        XCTAssertEqual(decoded?.waveform, [10, 90])
+        XCTAssertNil(E2EEVoicePayload.decode(from: "just an ordinary message"))
+        XCTAssertNil(E2EEVoicePayload.decode(from: nil))
+    }
+
+    // MARK: - Audit R13: handshake attachment rule
+
+    func testHandshakeAttachedOnlyWhileEstablishing() {
+        // No prior session: attach.
+        XCTAssertTrue(E2EEService.shouldAttachHandshake(priorSession: nil))
+        // Prior session with no receiving chain yet (responder has
+        // never replied): still attach — they may not hold it yet.
+        let establishing = E2EESession(
+            rootKey: Data(count: 32), sendingChainKey: Data(count: 32), receivingChainKey: nil,
+            sendingRatchetPrivate: Data(count: 32), receivingRatchetPublic: nil
+        )
+        XCTAssertTrue(E2EEService.shouldAttachHandshake(priorSession: establishing))
+        // Fully established session (both directions): omit.
+        let established = E2EESession(
+            rootKey: Data(count: 32), sendingChainKey: Data(count: 32), receivingChainKey: Data(count: 32),
+            sendingRatchetPrivate: Data(count: 32), receivingRatchetPublic: nil
+        )
+        XCTAssertFalse(E2EEService.shouldAttachHandshake(priorSession: established))
     }
 }
