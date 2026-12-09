@@ -53,9 +53,9 @@ final class GoalsTests: XCTestCase {
                       deadlineAt: String? = nil,
                       percent: Int = 25,
                       current: Double = 1) throws -> GoalDto {
-        try XCTUnwrap(GoalDto.from(goalJSON(status: status, completedAt: completedAt,
-                                            streak: streak, deadlineAt: deadlineAt,
-                                            percent: percent, current: current)))
+        try XCTUnwrap(GoalDto.from(goalJSON(current: current, percent: percent,
+                                            deadlineAt: deadlineAt, status: status,
+                                            completedAt: completedAt, streak: streak)))
     }
 
     // MARK: - DTO decoding (§2.1)
@@ -153,8 +153,8 @@ final class GoalsTests: XCTestCase {
 
     func testRecordProgressOutcomeDecodesCreatedFlag() throws {
         let outcome = try XCTUnwrap(RecordGoalProgressOutcome.from(.object([
-            "goal": goalJSON(status: "completed", completedAt: "2026-12-09T23:28:45.188Z",
-                             percent: 100, current: 4),
+            "goal": goalJSON(current: 4, percent: 100,
+                             status: "completed", completedAt: "2026-12-09T23:28:45.188Z"),
             "entry": .object([
                 "id": .string("gpe_9"), "goalId": .string("goal_1"),
                 "amountDelta": .number(3), "note": .null,
