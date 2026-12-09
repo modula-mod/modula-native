@@ -41,7 +41,7 @@ enum ModulaFocusState {
     /// Badge for the Activity tab, honouring Settings → Focus while a Focus filter is on.
     static func activityBadge(unread: Int, unreadMentions: Int, now: Date = Date()) -> Int {
         // Settings → Notifications → Quiet Hours hides the badge inside the window.
-        if QuietHoursWindow.stored().contains(now) { return 0 }
+        if QuietHoursWindow.stored().isQuiet(at: now) { return 0 }
         guard ModulaPreferences.focusFilterActive else { return unread }
         if ModulaPreferences.hidesBadgesNow {
             return ModulaPreferences.focusAllowsMentions ? unreadMentions : 0
