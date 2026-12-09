@@ -129,6 +129,14 @@ struct E2EESession: Codable, Sendable {
     /// subsequent messages use the v1 AD convention (header only).
     var pendingFirstSendADPrefix: Data? = nil
     var pendingFirstReceiveADPrefix: Data? = nil
+    /// Blocker-5 fix (review 6265311911): when the v2 counter-0
+    /// message key goes into the skipped-key store (a later counter
+    /// arrived first), its first-message AD prefix travels with the
+    /// stored key under the same dictionary key, so the skipped path
+    /// opens counter 0 with the prefix it was sealed with while
+    /// every other skipped counter opens without one. Optional so
+    /// session blobs written before this field still decode.
+    var skippedMessageKeyADPrefixes: [String: Data]? = nil
 
     var establishedVersion: Int { protocolVersion ?? 1 }
 
@@ -154,6 +162,18 @@ struct E2EESession: Codable, Sendable {
         let messageKey = HMAC<SHA256>.authenticationCode(for: Data([0x01]), using: key)
         let next = HMAC<SHA256>.authenticationCode(for: Data([0x02]), using: key)
         return (messageKey.withUnsafeBytes { Data($0) }, next.withUnsafeBytes { Data($0) })
+    }
+
+    /// Test-visible wrappers (blocker-4 fix, review 6265311911): the
+    /// golden-vector suite pins kdfRoot and chainStep exactly; the
+    /// helpers themselves stay private and these wrappers add no
+    /// behaviour, only visibility for the test target.
+    static func kdfRootForTesting(rootKey: Data, dhOutput: Data) -> (Data, Data) {
+        kdfRoot(rootKey: rootKey, dhOutput: dhOutput)
+    }
+
+    static func chainStepForTesting(_ chainKey: Data) -> (messageKey: Data, nextChainKey: Data) {
+        chainStep(chainKey)
     }
 
     private static func dh(_ privateKey: Data, _ publicKey: Data) throws -> Data {
@@ -381,7 +401,12 @@ struct E2EESession: Codable, Sendable {
         let header = message.header
         let skippedKey = "\(header.ratchetPublic.base64EncodedString()):\(header.counter)"
         if let messageKey = skippedMessageKeys.removeValue(forKey: skippedKey) {
-            return try Self.open(message, messageKey: messageKey, adPrefix: nil)
+            // The v2 AD prefix binds to counter 0 only; a skipped
+            // counter-0 key carries its prefix in the side store
+            // (see storeSkippedMessageKeys), all other skipped
+            // counters open with no prefix, exactly as sealed.
+            let skippedPrefix = skippedMessageKeyADPrefixes?.removeValue(forKey: skippedKey)
+            return try Self.open(message, messageKey: messageKey, adPrefix: skippedPrefix)
         }
         if header.ratchetPublic != receivingRatchetPublic {
             try ratchetStep(newRemotePublic: header.ratchetPublic, previousCounter: header.previousCounter)
@@ -391,7 +416,7 @@ struct E2EESession: Codable, Sendable {
         let (messageKey, nextChain) = Self.chainStep(receivingChainKey!)
         receivingChainKey = nextChain
         receiveCounter += 1
-        let adPrefix = establishedVersion == 2 ? pendingFirstReceiveADPrefix : nil
+        let adPrefix = (establishedVersion == 2 && header.counter == 0) ? pendingFirstReceiveADPrefix : nil
         let plaintext = try Self.open(message, messageKey: messageKey, adPrefix: adPrefix)
         // The prefix binds exactly one message; it is cleared only on
         // success, and callers persist the session only after a
@@ -420,7 +445,18 @@ struct E2EESession: Codable, Sendable {
             guard let chain = receivingChainKey else { throw E2EECryptoError.noSession }
             let (messageKey, nextChain) = Self.chainStep(chain)
             receivingChainKey = nextChain
-            skippedMessageKeys["\(chainPublic.base64EncodedString()):\(receiveCounter)"] = messageKey
+            let storedKey = "\(chainPublic.base64EncodedString()):\(receiveCounter)"
+            skippedMessageKeys[storedKey] = messageKey
+            if receiveCounter == 0, establishedVersion == 2, let prefix = pendingFirstReceiveADPrefix {
+                // Counter 0 is being skipped over: its AD prefix
+                // moves with its stored key (the prefix binds to
+                // counter 0 only, never to the message that caused
+                // the skip), and the pending slot is cleared so no
+                // other counter can consume it.
+                if skippedMessageKeyADPrefixes == nil { skippedMessageKeyADPrefixes = [:] }
+                skippedMessageKeyADPrefixes?[storedKey] = prefix
+                pendingFirstReceiveADPrefix = nil
+            }
             receiveCounter += 1
         }
     }

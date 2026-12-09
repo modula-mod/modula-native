@@ -3,6 +3,10 @@
 // sections 1.1 / 4.3, using @noble/post-quantum (ML-KEM, FIPS 203),
 // @noble/curves (X25519) and @noble/hashes (HKDF-SHA-256 / HMAC / SHA-256).
 // Usage: node generate_vectors.mjs > pqxdh-golden-vectors.json
+// Dependencies are pinned in package.json (@noble/hashes 1.8.0,
+// @noble/curves 1.9.7, @noble/post-quantum 0.4.1): run npm install
+// in this directory first. Unpinned current @noble/hashes throws
+// (hkdf info must be bytes) and generates nothing.
 import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { sha256 } from '@noble/hashes/sha2.js';

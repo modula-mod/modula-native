@@ -16,11 +16,11 @@ import Crypto
 ///   revision Package.resolved already carried transitively).
 ///
 /// Private-key storage form (design section 3.3): the API's seed
-/// representation (the 64-byte FIPS 203 seed, d || z) where the
-/// platform exposes one; the decoder also accepts the API's canonical
-/// expanded private-key representation (3,168 bytes) so ACVP vectors
-/// and any future storage-form change still read. Never a
-/// hand-serialised internal form.
+/// representation only (the 64-byte FIPS 203 seed, d || z). Both
+/// provider APIs expose a seed representation and storage is
+/// seed-only; the expanded private-key form is not reconstructed
+/// anywhere (swift-crypto 4.5.2 has no expanded-form private-key
+/// initializer). Never a hand-serialised internal form.
 ///
 /// TEST STATUS: everything in this file is UNEXECUTED — there is no
 /// Xcode on the build host; the suites in P14E2EEV2Tests are owed
@@ -35,7 +35,7 @@ protocol E2EEKEMProvider: Sendable {
     /// (ACVP key-generation vectors drive this).
     func privateRepresentation(seed: Data) throws -> Data
     /// Public key (exactly 1,568 bytes) for a stored representation
-    /// (seed form or expanded form).
+    /// (seed form only).
     func publicKey(privateRepresentation: Data) throws -> Data
     /// Encapsulate to a 1,568-byte public key: (shared secret, CT).
     func encapsulate(to publicKey: Data) throws -> (sharedSecret: Data, ciphertext: Data)
@@ -56,7 +56,6 @@ enum E2EEKEMParameters {
     static let ciphertextLength = 1_568
     static let sharedSecretLength = 32
     static let seedLength = 64
-    static let expandedPrivateKeyLength = 3_168
 }
 
 #if canImport(Crypto)
@@ -65,13 +64,15 @@ struct SwiftCryptoKEMProvider: E2EEKEMProvider {
     var providerName: String { "swift-crypto" }
 
     private func privateKey(from representation: Data) throws -> Crypto.MLKEM1024.PrivateKey {
-        if representation.count == E2EEKEMParameters.seedLength {
-            return try Crypto.MLKEM1024.PrivateKey(seedRepresentation: representation)
+        // Seed form only (design section 3.3): swift-crypto 4.5.2
+        // MLKEM1024.PrivateKey has no rawRepresentation initializer
+        // for the expanded form. The seed initializer requires the
+        // publicKey argument explicitly (no default); nil lets the
+        // implementation derive it from the seed.
+        guard representation.count == E2EEKEMParameters.seedLength else {
+            throw E2EEKEMError.invalidPrivateRepresentation
         }
-        if representation.count == E2EEKEMParameters.expandedPrivateKeyLength {
-            return try Crypto.MLKEM1024.PrivateKey(rawRepresentation: representation)
-        }
-        throw E2EEKEMError.invalidPrivateRepresentation
+        return try Crypto.MLKEM1024.PrivateKey(seedRepresentation: representation, publicKey: nil)
     }
 
     func generatePrivateRepresentation() throws -> Data {
@@ -80,7 +81,7 @@ struct SwiftCryptoKEMProvider: E2EEKEMProvider {
 
     func privateRepresentation(seed: Data) throws -> Data {
         guard seed.count == E2EEKEMParameters.seedLength else { throw E2EEKEMError.invalidPrivateRepresentation }
-        return try Crypto.MLKEM1024.PrivateKey(seedRepresentation: seed).seedRepresentation
+        return try Crypto.MLKEM1024.PrivateKey(seedRepresentation: seed, publicKey: nil).seedRepresentation
     }
 
     func publicKey(privateRepresentation: Data) throws -> Data {
@@ -90,8 +91,10 @@ struct SwiftCryptoKEMProvider: E2EEKEMProvider {
     func encapsulate(to publicKey: Data) throws -> (sharedSecret: Data, ciphertext: Data) {
         guard publicKey.count == E2EEKEMParameters.publicKeyLength else { throw E2EEKEMError.invalidPublicKeyLength }
         let pub = try Crypto.MLKEM1024.PublicKey(rawRepresentation: publicKey)
-        let (encapsulated, sharedSecret) = try pub.encapsulate()
-        return (sharedSecret.withUnsafeBytes { Data($0) }, encapsulated)
+        // swift-crypto returns the KEM.EncapsulationResult struct;
+        // the tuple destructuring form is CryptoKit's (below).
+        let result = try pub.encapsulate()
+        return (result.sharedSecret.withUnsafeBytes { Data($0) }, result.encapsulated)
     }
 
     func decapsulate(ciphertext: Data, privateRepresentation: Data) throws -> Data {
@@ -109,13 +112,13 @@ struct CryptoKitKEMProvider: E2EEKEMProvider {
     var providerName: String { "CryptoKit" }
 
     private func privateKey(from representation: Data) throws -> MLKEM1024.PrivateKey {
-        if representation.count == E2EEKEMParameters.seedLength {
-            return try MLKEM1024.PrivateKey(seedRepresentation: representation)
+        // Seed form only (design section 3.3), same as the
+        // swift-crypto provider; the seed initializer requires the
+        // publicKey argument explicitly (no default).
+        guard representation.count == E2EEKEMParameters.seedLength else {
+            throw E2EEKEMError.invalidPrivateRepresentation
         }
-        if representation.count == E2EEKEMParameters.expandedPrivateKeyLength {
-            return try MLKEM1024.PrivateKey(rawRepresentation: representation)
-        }
-        throw E2EEKEMError.invalidPrivateRepresentation
+        return try MLKEM1024.PrivateKey(seedRepresentation: representation, publicKey: nil)
     }
 
     func generatePrivateRepresentation() throws -> Data {
@@ -124,7 +127,7 @@ struct CryptoKitKEMProvider: E2EEKEMProvider {
 
     func privateRepresentation(seed: Data) throws -> Data {
         guard seed.count == E2EEKEMParameters.seedLength else { throw E2EEKEMError.invalidPrivateRepresentation }
-        return try MLKEM1024.PrivateKey(seedRepresentation: seed).seedRepresentation
+        return try MLKEM1024.PrivateKey(seedRepresentation: seed, publicKey: nil).seedRepresentation
     }
 
     func publicKey(privateRepresentation: Data) throws -> Data {

@@ -115,24 +115,45 @@ final class P14E2EEV2Tests: XCTestCase {
                 let representation = try provider.privateRepresentation(seed: seed)
                 let publicKey = try provider.publicKey(privateRepresentation: representation)
                 XCTAssertEqual(publicKey, try hex(XCTUnwrap(vector["ek"] as? String)), "\(provider.providerName) keygen ek mismatch tcId \(vector["tcId"] ?? "?")")
-                // The expanded private key form must decode to the same key.
-                let expanded = try hex(XCTUnwrap(vector["dk"] as? String))
-                XCTAssertEqual(try provider.publicKey(privateRepresentation: expanded), publicKey, "\(provider.providerName) expanded dk mismatch")
+                // The fixture dk is the expanded private-key form. It
+                // is deliberately NOT imported: reconstruction is
+                // seed-only (design section 3.3) and swift-crypto
+                // 4.5.2 has no expanded-form private-key initializer
+                // (blocker-2 fix, review 6265311911).
             }
         }
     }
 
+    /// Seed-form decapsulation known-answer vectors (blocker-2 fix,
+    /// review 6265311911). The fixture encapsulate array keys its
+    /// vectors by the expanded dk, which seed-only reconstruction
+    /// cannot import, so the pinned decaps vectors here are the
+    /// fixture decapsulateSeedForm entries: their keys are the ACVP
+    /// keygen vectors (seed d || z, looked up by tcId) and their
+    /// ciphertexts/shared secrets were produced for those keys by
+    /// the pinned noble reference implementation with fixed
+    /// encapsulation randomness (see the fixture source note) — so
+    /// decapsulation is still checked against values no Swift code
+    /// produced, on both provider paths.
     func testACVPDecapsulateVectors() throws {
         let fixture = try fixtureJSON("mlkem1024-acvp-vectors")
-        let vectors = try XCTUnwrap(fixture["encapsulate"] as? [[String: Any]])
+        let keygen = try XCTUnwrap(fixture["keygen"] as? [[String: Any]])
+        let vectors = try XCTUnwrap(fixture["decapsulateSeedForm"] as? [[String: Any]])
         XCTAssertFalse(vectors.isEmpty)
+        var seedsByTcId: [Int: Data] = [:]
+        for vector in keygen {
+            let tcId = try XCTUnwrap(vector["tcId"] as? Int)
+            seedsByTcId[tcId] = try hex(XCTUnwrap(vector["d"] as? String)) + hex(XCTUnwrap(vector["z"] as? String))
+        }
         for provider in providers {
             for vector in vectors {
+                let tcId = try XCTUnwrap(vector["tcId"] as? Int)
+                let representation = try provider.privateRepresentation(seed: XCTUnwrap(seedsByTcId[tcId]))
                 let secret = try provider.decapsulate(
                     ciphertext: try hex(XCTUnwrap(vector["c"] as? String)),
-                    privateRepresentation: try hex(XCTUnwrap(vector["dk"] as? String))
+                    privateRepresentation: representation
                 )
-                XCTAssertEqual(secret, try hex(XCTUnwrap(vector["k"] as? String)), "\(provider.providerName) decaps mismatch tcId \(vector["tcId"] ?? "?")")
+                XCTAssertEqual(secret, try hex(XCTUnwrap(vector["k"] as? String)), "\(provider.providerName) seed-form decaps mismatch tcId \(tcId)")
             }
         }
     }
@@ -266,25 +287,47 @@ final class P14E2EEV2Tests: XCTestCase {
     }
 
     /// Item 3: CT replayed from another conversation -> AD mismatch.
+    /// Reworked in the fix round for review 6265311911 so that ONLY
+    /// the AD term differs between the sealing and opening attempts:
+    /// both Bob sessions below are derived from the identical
+    /// handshake (same identities, same ephemeral, same CT
+    /// decapsulation — hence identical session keys) and open the
+    /// identical ciphertext; the replay session's pending AD prefix
+    /// is recomputed over a different CT hash, so its failure is
+    /// evidence for the section 4.3 AD binding itself (deviation
+    /// D-4), not for a key mismatch. The positive control with the
+    /// untouched prefix decrypts the same ciphertext.
     func testCTReplayedCrossConversationFails() throws {
         let provider = try XCTUnwrap(E2EEKEM.activeProvider)
         let alice = try makeIdentity(deviceID: "alice", kemProvider: nil)
         let bob = try makeIdentity(deviceID: "bob", kemProvider: provider)
-        let carol = try makeIdentity(deviceID: "carol", kemProvider: nil)
         let bobBundle = try bundle(for: bob, kemProvider: provider)
-        var (aliceSession, _, kemCT) = try E2EESession.initiateV2(myIdentity: alice, bundle: bobBundle, kemProvider: provider)
+        var (aliceSession, ephemeral, kemCT) = try E2EESession.initiateV2(myIdentity: alice, bundle: bobBundle, kemProvider: provider)
         let first = try aliceSession.encrypt(Data("for bob only".utf8))
-        // Carol's handshake values, Bob's replayed CT: decapsulation
-        // succeeds (same key) but the AD binds Carol's identity, so
-        // the first message must fail.
-        let (_, carolEphemeral, _) = try E2EESession.initiateV2(myIdentity: carol, bundle: bobBundle, kemProvider: provider)
-        var bobSession = try E2EESession.respondV2(
-            myIdentity: bob, remoteIdentityKey: carol.agreementPublicKey,
-            ephemeralPublic: carolEphemeral, usedOneTimePrekeyID: bobBundle.oneTimePrekeyID,
-            usedSignedPrekeyID: bobBundle.signedPrekeyID, kemKeyID: bob.kemKeyID,
-            kemCiphertext: kemCT, kemProvider: provider
+        func respondSession() throws -> E2EESession {
+            try E2EESession.respondV2(
+                myIdentity: bob, remoteIdentityKey: alice.agreementPublicKey,
+                ephemeralPublic: ephemeral, usedOneTimePrekeyID: bobBundle.oneTimePrekeyID,
+                usedSignedPrekeyID: bobBundle.signedPrekeyID, kemKeyID: bob.kemKeyID,
+                kemCiphertext: kemCT, kemProvider: provider
+            )
+        }
+        // Positive control: identical keys, untouched AD prefix.
+        var controlSession = try respondSession()
+        XCTAssertEqual(try controlSession.decrypt(first), Data("for bob only".utf8))
+        // Replay: identical keys, same ciphertext — only the AD
+        // prefix's CT hash differs (a same-length CT that was never
+        // decapsulated here; it feeds the prefix computation only).
+        var replaySession = try respondSession()
+        var otherCT = kemCT
+        otherCT[otherCT.startIndex] ^= 0xFF
+        replaySession.pendingFirstReceiveADPrefix = E2EESession.v2FirstMessageADPrefix(
+            initiatorIdentityKey: alice.agreementPublicKey,
+            responderIdentityKey: bob.agreementPublicKey,
+            kemKeyID: bob.kemKeyID,
+            kemCiphertext: otherCT
         )
-        XCTAssertThrowsError(try bobSession.decrypt(first))
+        XCTAssertThrowsError(try replaySession.decrypt(first))
     }
 
     /// Item 6: invalid KEM signature, or a signature over a different
@@ -413,6 +456,36 @@ final class P14E2EEV2Tests: XCTestCase {
         let m3 = try aliceSession.encrypt(Data("m3".utf8))
         XCTAssertEqual(try bobSession.decrypt(m3), Data("m3".utf8))
         XCTAssertEqual(try bobSession.decrypt(m2), Data("m2".utf8))
+    }
+
+    /// Blocker-5 regression (review 6265311911): the first two v2
+    /// messages delivered OUT OF ORDER — counter 1 before counter 0.
+    /// Counter 1 was sealed header-only and must open without the
+    /// first-message AD prefix; counter 0 was sealed with the prefix
+    /// and must open with it through the skipped-key store. Both
+    /// decrypt and the session continues in both directions.
+    func testV2FirstMessagesOutOfOrderCounter1BeforeCounter0() throws {
+        let provider = try XCTUnwrap(E2EEKEM.activeProvider)
+        let alice = try makeIdentity(deviceID: "alice", kemProvider: nil)
+        let bob = try makeIdentity(deviceID: "bob", kemProvider: provider)
+        let bobBundle = try bundle(for: bob, kemProvider: provider)
+        var (aliceSession, ephemeral, kemCT) = try E2EESession.initiateV2(myIdentity: alice, bundle: bobBundle, kemProvider: provider)
+        var bobSession = try E2EESession.respondV2(
+            myIdentity: bob, remoteIdentityKey: alice.agreementPublicKey,
+            ephemeralPublic: ephemeral, usedOneTimePrekeyID: bobBundle.oneTimePrekeyID,
+            usedSignedPrekeyID: bobBundle.signedPrekeyID, kemKeyID: bob.kemKeyID,
+            kemCiphertext: kemCT, kemProvider: provider
+        )
+        let m0 = try aliceSession.encrypt(Data("counter zero".utf8))
+        let m1 = try aliceSession.encrypt(Data("counter one".utf8))
+        XCTAssertEqual(m0.header.counter, 0)
+        XCTAssertEqual(m1.header.counter, 1)
+        XCTAssertEqual(try bobSession.decrypt(m1), Data("counter one".utf8))
+        XCTAssertEqual(try bobSession.decrypt(m0), Data("counter zero".utf8))
+        let m2 = try aliceSession.encrypt(Data("counter two".utf8))
+        XCTAssertEqual(try bobSession.decrypt(m2), Data("counter two".utf8))
+        let reply = try bobSession.encrypt(Data("reply".utf8))
+        XCTAssertEqual(try aliceSession.decrypt(reply), Data("reply".utf8))
     }
 
     // MARK: - Interop at the core (design section 8)
