@@ -240,6 +240,32 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertFalse(AppTab.barCandidates.contains(.profile), "Identity lives in the capsule, not the strip")
     }
 
+    // MARK: Accessories non-selection semantics (DESIGN §1.2a)
+
+    func testAccessoriesDoesNotSelectAndRequestsDockOpening() {
+        // The coordinator-level contract the Accessories tab's tap
+        // relies on: selecting Accessories never changes the selected
+        // tab and requests the Modules Dock opening instead.
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = true
+        navigation.select(.discover)
+        XCTAssertEqual(navigation.selectedTab, .discover)
+        navigation.select(.accessories)
+        XCTAssertEqual(navigation.selectedTab, .discover, "Accessories never becomes the selected tab")
+        XCTAssertTrue(navigation.spatial.isDockOpen, "Accessories requests the Modules Dock opening")
+    }
+
+    func testAccessoriesWithoutSpatialRequestsInstalledModulesSheet() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.select(.activity)
+        XCTAssertEqual(navigation.selectedTab, .activity)
+        navigation.select(.accessories)
+        XCTAssertEqual(navigation.selectedTab, .activity, "Accessories never becomes the selected tab")
+        XCTAssertEqual(navigation.presented, .installedModules,
+                       "Without spatial navigation the Dock request is the installed-modules sheet")
+    }
+
     func testAccessoriesSurvivesSanitising() {
         let bar = AppTab.sanitizedBar([.home, .modules, .accessories, .activity])
         XCTAssertEqual(bar, [.home, .modules, .accessories, .activity])
