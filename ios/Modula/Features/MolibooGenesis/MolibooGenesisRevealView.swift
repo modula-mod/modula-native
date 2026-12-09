@@ -90,6 +90,13 @@ struct MolibooGenesisRevealView: View {
 
     private func begin() async {
         await store.load()
+        if store.phase == .loaded {
+            // Presence S6: the companion is being revealed NOW — stamp
+            // it server-side (POST /genesis/reveal, exactly once). The
+            // flow never waits on or reads back the stamp; the call is
+            // the record, fired alongside the experience it belongs to.
+            Task { await store.recordReveal() }
+        }
         switch store.phase {
         case .loaded:
             if store.genesis?.isNamed == true {

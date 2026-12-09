@@ -83,6 +83,26 @@ final class MolibooGenesisStore {
         }
     }
 
+    /// Presence S6: records the reveal on the server the first time
+    /// this store's companion is actually shown in the reveal flow, so
+    /// `revealed_at` is stamped (exactly once, server-side). Strictly
+    /// best-effort and fire-and-forget from the UI: a failure leaves
+    /// the flag unset so a later presentation retries, and nothing in
+    /// the flow reads the stamp back or depends on it.
+    private var revealRecorded = false
+
+    func recordReveal() async {
+        guard !revealRecorded, genesis != nil else { return }
+        revealRecorded = true
+        do {
+            if let updated = try await api.reveal() {
+                genesis = updated
+            }
+        } catch {
+            revealRecorded = false
+        }
+    }
+
     func loadCertificates() async {
         do {
             certificates = try await api.certificates()

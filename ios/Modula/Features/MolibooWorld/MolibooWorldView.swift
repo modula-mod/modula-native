@@ -48,6 +48,9 @@ struct MolibooWorldView: View {
     /// companion — the care reflection's only input. No state yet means
     /// the neutral profile (exact S1 behaviour), never an invented one.
     @State private var bondingStore: MolibooBondingStore?
+    /// Presence S6 (§5): the celebration coordinator for this visit.
+    /// Evaluated once, at the World-arrival seam in the load task below.
+    @State private var celebrationStore: MolibooCelebrationStore?
     /// Presence S2: this view's own read of the server-confirmed Focus
     /// state. Same `FocusSession` type the tab bar uses; the bar's own
     /// instance is private to it, so World loads its own read-back.
@@ -275,6 +278,21 @@ struct MolibooWorldView: View {
                     .transition(.opacity)
                     .zIndex(10)
             }
+            if let presentedCelebration = celebrationStore?.presented {
+                // Presence S6 (§5): a celebration, full-screen, over the
+                // home it belongs to — presented only by the arrival-seam
+                // evaluation below, never over another surface.
+                MolibooCelebrationView(milestone: presentedCelebration,
+                                       characterID: characterID,
+                                       sky: dnaSky,
+                                       genesis: genesisStore?.genesis,
+                                       certificate: genesisStore?.originCertificate,
+                                       bonding: bondingStore?.state) {
+                    Task { await celebrationStore?.dismissPresented() }
+                }
+                .transition(.opacity)
+                .zIndex(20)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
@@ -341,6 +359,28 @@ struct MolibooWorldView: View {
                 await focusSession.load()
             }
             if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
+            // Presence S6 (§5.2): THE celebration seam — arriving at
+            // World, with the visit's real inputs now loaded (Genesis
+            // companion, server bonding state, Focus read-back). The
+            // restraint engine inside the store decides: once-only
+            // against the server ledger, suppressed under the Focus
+            // mode (S3) or the user's Do Not Disturb (waiting, never
+            // consumed), deferred when the ledger is unreachable. Not
+            // run while the first-visit welcome or a pushed route owns
+            // the screen — never over another surface.
+            if celebrationStore == nil { celebrationStore = MolibooCelebrationStore(client: app.client) }
+            if genesisStore?.certificates.isEmpty == true {
+                await genesisStore?.loadCertificates()
+            }
+            if !showWelcome, route == nil {
+                await celebrationStore?.evaluateAtWorldArrival(
+                    companion: genesisStore?.genesis,
+                    bonding: bondingStore?.state,
+                    hasOriginCertificate: genesisStore?.originCertificate != nil,
+                    suppressed: modeEffects.suppressesCelebrations
+                        || focusKind == .doNotDisturb
+                        || focusSession.quietActive(now: Date()))
+            }
             // Presence S3 (§2.4): resolve this visit's starting mode —
             // a pending stage pre-selection (visible, visit-only) wins,
             // then this conversation's remembered mode, then the home
