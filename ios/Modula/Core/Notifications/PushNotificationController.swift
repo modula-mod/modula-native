@@ -49,12 +49,40 @@ struct PushPreferences: Codable, Equatable, Sendable {
         var start: String
         var end: String
         var timezone: String
+        /// Manual activation (Focus Do Not Disturb, server PR #408): the
+        /// shared DTO's manual form of this same canonical window.
+        /// `manualUntil` is the optional end instant (ISO8601); nil with
+        /// `manualActive` true means "until I turn it off". `activeNow` and
+        /// `effectiveEndsAt` are the server-composed effective state that
+        /// push dispatch and the digest worker honour.
+        var manualActive: Bool = false
+        var manualUntil: String? = nil
+        var activeNow: Bool = false
+        var effectiveEndsAt: String? = nil
     }
     var enabled: Bool
     var categories: [String: Bool]
     var quietHours: QuietHours
     var version: Int
     var updatedAt: String
+}
+
+extension PushPreferences.QuietHours {
+    private enum CodingKeys: String, CodingKey {
+        case enabled, start, end, timezone, manualActive, manualUntil, activeNow, effectiveEndsAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try box.decode(Bool.self, forKey: .enabled)
+        start = try box.decode(String.self, forKey: .start)
+        end = try box.decode(String.self, forKey: .end)
+        timezone = try box.decode(String.self, forKey: .timezone)
+        manualActive = try box.decodeIfPresent(Bool.self, forKey: .manualActive) ?? false
+        manualUntil = try box.decodeIfPresent(String.self, forKey: .manualUntil)
+        activeNow = try box.decodeIfPresent(Bool.self, forKey: .activeNow) ?? false
+        effectiveEndsAt = try box.decodeIfPresent(String.self, forKey: .effectiveEndsAt)
+    }
 }
 
 enum PushCategoryKey: String, CaseIterable, Identifiable, Sendable {

@@ -58,11 +58,154 @@ final class ExpandableTabBarTests: XCTestCase {
     func testFocusRowsShipOnlyWhatIsReal() {
         let rows = ModulaFocus.rows()
         XCTAssertEqual(rows.map(\.kind), [.online, .idle, .doNotDisturb, .invisible], "Menu order is fixed")
-        XCTAssertEqual(ModulaFocus.availableRows.map(\.kind), [.online],
-                       "Only Online Focus is real at build time: presence is binary, Quiet Hours has no manual activation, masking has not landed")
+        XCTAssertEqual(ModulaFocus.availableRows.map(\.kind), [.online, .idle, .doNotDisturb, .invisible],
+                       "Every row's wiring is live (server PR #408): the Focus endpoint for Idle/Invisible, manual Quiet Hours activation for Do Not Disturb")
         for row in rows where !row.isAvailable {
             XCTAssertNotNil(row.unavailableReason, "Every deferred row records precisely what is missing")
         }
+    }
+
+    // MARK: Dual-check unification (DESIGN SS2.4)
+
+    func testDualCheckOnlinePlusDoNotDisturb() {
+        // Reachability and quiet are independent checks: Online Focus and
+        // Do Not Disturb carry the check at the same time.
+        XCTAssertTrue(ModulaFocus.rowIsChecked(.online, reachability: .online, quietActive: true))
+        XCTAssertTrue(ModulaFocus.rowIsChecked(.doNotDisturb, reachability: .online, quietActive: true))
+        XCTAssertFalse(ModulaFocus.rowIsChecked(.idle, reachability: .online, quietActive: true))
+        XCTAssertFalse(ModulaFocus.rowIsChecked(.invisible, reachability: .online, quietActive: true))
+        // And each reachability checks alone when it is the confirmed one.
+        XCTAssertTrue(ModulaFocus.rowIsChecked(.idle, reachability: .idle, quietActive: false))
+        XCTAssertTrue(ModulaFocus.rowIsChecked(.invisible, reachability: .invisible, quietActive: false))
+        XCTAssertFalse(ModulaFocus.rowIsChecked(.doNotDisturb, reachability: .idle, quietActive: false))
+    }
+
+    func testReachabilityMappingAndDotPriority() {
+        XCTAssertEqual(ModulaFocus.reachabilityKind(for: .online), .online)
+        XCTAssertEqual(ModulaFocus.reachabilityKind(for: .idle), .idle)
+        XCTAssertEqual(ModulaFocus.reachabilityKind(for: .invisible), .invisible)
+        XCTAssertNil(ModulaFocus.reachabilityKind(for: .offline), "Offline has no row; nothing unconfirmed is rendered for it")
+        XCTAssertNil(ModulaFocus.reachabilityKind(for: nil))
+        // The dot: Invisible's hollow glyph wins (owner-only, from their
+        // own read-back), then Do Not Disturb, then reachability.
+        XCTAssertEqual(ModulaFocus.dotKind(reachability: .invisible, quietActive: true), .invisible)
+        XCTAssertEqual(ModulaFocus.dotKind(reachability: .online, quietActive: true), .doNotDisturb)
+        XCTAssertEqual(ModulaFocus.dotKind(reachability: .idle, quietActive: false), .idle)
+        XCTAssertEqual(ModulaFocus.dotKind(reachability: .online, quietActive: false), .online)
+    }
+
+    func testDoNotDisturbDurationsWriteRealEndTimes() {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 15, minute: 30))!
+        XCTAssertEqual(ModulaFocus.manualUntil(for: .oneHour, now: now, calendar: calendar), now.addingTimeInterval(3600))
+        let morning = ModulaFocus.manualUntil(for: .tomorrowMorning, now: now, calendar: calendar)
+        XCTAssertEqual(morning, calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 7, minute: 0)))
+        XCTAssertNil(ModulaFocus.manualUntil(for: .untilTurnedOff, now: now, calendar: calendar), "Indefinite writes a null manualUntil")
+    }
+
+    func testManualQuietHoursMirrorDrivesBadgeTruth() {
+        let suite = "focus-manual-mirror-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        QuietHoursWindow.mirror(
+            PushPreferences.QuietHours(enabled: false, start: "22:00", end: "07:00", timezone: "UTC", manualActive: true, manualUntil: nil, activeNow: true, effectiveEndsAt: nil),
+            defaults: defaults
+        )
+        let stored = QuietHoursWindow.stored(defaults)
+        XCTAssertTrue(stored.manualActiveNow(Date()), "Indefinite manual activation is live")
+        XCTAssertTrue(stored.isQuiet(at: Date()), "Manual DND suppresses the badge exactly like a window")
+        QuietHoursWindow.mirror(
+            PushPreferences.QuietHours(enabled: false, start: "22:00", end: "07:00", timezone: "UTC", manualActive: true, manualUntil: "2000-01-01T00:00:00.000Z", activeNow: false, effectiveEndsAt: nil),
+            defaults: defaults
+        )
+        XCTAssertFalse(QuietHoursWindow.stored(defaults).manualActiveNow(Date()), "An expired manual activation is not active")
+    }
+
+    func testLoadedPreferencesWithExpiredManualUntilReadQuietInactive() async {
+        // Review blocker (PR #527): the session's quiet check must be
+        // the mirrored window's time-evaluated `isQuiet`, not the
+        // server-composed `activeNow` snapshot taken at load time. A
+        // timed DND whose `manualUntil` has passed reads quiet-inactive
+        // — row unchecked, no DND dot — with no reload, even
+        // though the loaded snapshot still says `activeNow: true`.
+        let defaults = UserDefaults.standard
+        let keys = [QuietHoursWindow.enabledKey, QuietHoursWindow.startKey, QuietHoursWindow.endKey,
+                    QuietHoursWindow.manualActiveKey, QuietHoursWindow.manualUntilKey,
+                    ModulaPreferences.Key.focusFilterActive]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        defaults.set(false, forKey: ModulaPreferences.Key.focusFilterActive)
+
+        let session = FocusSession()
+        session.transport = { _, path, _ in
+            if path == FocusSession.focusPath {
+                return .object(["invisible": .bool(false), "idlePinned": .bool(false), "effectiveStatus": .string("online")])
+            }
+            return .object([
+                "enabled": .bool(true),
+                "categories": .object([:]),
+                "quietHours": .object([
+                    "enabled": .bool(false),
+                    "start": .string("22:00"),
+                    "end": .string("07:00"),
+                    "timezone": .string("UTC"),
+                    "manualActive": .bool(true),
+                    // The timed activation ("For 1 hour") already ended.
+                    "manualUntil": .string("2000-01-01T00:00:00.000Z"),
+                    // The stale load-time snapshot still claims active.
+                    "activeNow": .bool(true),
+                    "effectiveEndsAt": .null,
+                ]),
+                "version": .number(1),
+                "updatedAt": .string("2000-01-01T00:00:00.000Z"),
+            ])
+        }
+        await session.load()
+        XCTAssertNotNil(session.preferences, "Preferences were loaded and confirmed")
+        XCTAssertTrue(session.preferences?.quietHours.activeNow ?? false,
+                      "The load-time snapshot says active — the stale value the old check trusted")
+        XCTAssertFalse(session.quietActive, "An expired manual activation is quiet-inactive without any reload")
+        XCTAssertFalse(
+            ModulaFocus.rowIsChecked(.doNotDisturb, reachability: session.reachability, quietActive: session.quietActive),
+            "The Do Not Disturb row is unchecked after expiry"
+        )
+        XCTAssertEqual(
+            ModulaFocus.dotKind(reachability: session.reachability, quietActive: session.quietActive),
+            .online,
+            "No Do Not Disturb dot after expiry — the dot never lies"
+        )
+        // And the mirror the badge reads agrees: one shared truth.
+        XCTAssertFalse(QuietHoursWindow.stored().isQuiet(at: Date()))
+    }
+
+    // MARK: Apply failure (DESIGN SS2.3)
+
+    func testApplyFailureKeepsUnconfirmedState() async {
+        let session = FocusSession()
+        session.transport = { _, _, _ in
+            .object(["invisible": .bool(true), "idlePinned": .bool(false), "effectiveStatus": .string("invisible")])
+        }
+        XCTAssertTrue(await session.applyReachability(.invisible))
+        XCTAssertEqual(session.focus?.effectiveStatus, .invisible)
+        XCTAssertEqual(session.reachability, .invisible)
+        struct Offline: Error {}
+        session.transport = { _, _, _ in throw Offline() }
+        XCTAssertFalse(await session.applyReachability(.online), "A failed apply does not report success")
+        XCTAssertEqual(session.focus?.effectiveStatus, .invisible, "The confirmed state is untouched by the failure")
+        XCTAssertNotNil(session.applyError, "The failure is surfaced for the menu to show")
+    }
+
+    func testDoNotDisturbFailureKeepsUnconfirmedState() async {
+        let session = FocusSession()
+        struct Offline: Error {}
+        session.transport = { _, _, _ in throw Offline() }
+        XCTAssertFalse(await session.applyDoNotDisturb(until: nil))
+        XCTAssertNil(session.preferences, "No preferences were confirmed")
+        XCTAssertNotNil(session.applyError)
     }
 
     func testEffectiveFocusReflectsQuietHoursWindow() {

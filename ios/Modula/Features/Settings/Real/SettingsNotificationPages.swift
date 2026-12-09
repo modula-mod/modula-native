@@ -156,10 +156,17 @@ struct QuietHoursWindow: Equatable, Sendable {
     var enabled: Bool
     var startMinutes: Int
     var endMinutes: Int
+    /// Manual activation mirrored from the canonical store (Focus Do Not
+    /// Disturb, server PR #408): the flag plus its optional end instant.
+    /// Nil `manualUntil` with the flag set means "until I turn it off".
+    var manualActive: Bool = false
+    var manualUntil: Date? = nil
 
     static let enabledKey = "settings.quietHours.enabled"
     static let startKey = "settings.quietHours.start"
     static let endKey = "settings.quietHours.end"
+    static let manualActiveKey = "settings.quietHours.manualActive"
+    static let manualUntilKey = "settings.quietHours.manualUntil"
 
     /// Refreshes the local mirror from the canonical server store. Called
     /// only by `PushPreferencesModel`; no settings surface writes these
@@ -168,14 +175,53 @@ struct QuietHoursWindow: Equatable, Sendable {
         defaults.set(quiet.enabled, forKey: enabledKey)
         defaults.set(minutes(quiet.start) ?? 22 * 60, forKey: startKey)
         defaults.set(minutes(quiet.end) ?? 7 * 60, forKey: endKey)
+        defaults.set(quiet.manualActive, forKey: manualActiveKey)
+        if let until = isoDate(quiet.manualUntil) {
+            defaults.set(until.timeIntervalSince1970, forKey: manualUntilKey)
+        } else {
+            defaults.removeObject(forKey: manualUntilKey)
+        }
     }
 
     nonisolated static func stored(_ defaults: UserDefaults = .standard) -> QuietHoursWindow {
         QuietHoursWindow(
             enabled: defaults.bool(forKey: enabledKey),
             startMinutes: defaults.object(forKey: startKey) as? Int ?? 22 * 60,
-            endMinutes: defaults.object(forKey: endKey) as? Int ?? 7 * 60
+            endMinutes: defaults.object(forKey: endKey) as? Int ?? 7 * 60,
+            manualActive: defaults.bool(forKey: manualActiveKey),
+            manualUntil: (defaults.object(forKey: manualUntilKey) as? Double).map { Date(timeIntervalSince1970: $0) }
         )
+    }
+
+    /// True while a mirrored manual activation is in effect: the flag is
+    /// set and its end instant (when it has one) has not passed. Mirrors
+    /// the server's `manualQuietHoursActive` exactly.
+    nonisolated func manualActiveNow(_ date: Date) -> Bool {
+        manualActive && (manualUntil == nil || manualUntil! > date)
+    }
+
+    /// Quiet by either form of the one canonical store: inside the
+    /// scheduled window, or under a live manual activation. This is the
+    /// `activeNow` truth the badge suppression and the Focus dot share.
+    nonisolated func isQuiet(at date: Date, calendar: Calendar = .current) -> Bool {
+        contains(date, calendar: calendar) || manualActiveNow(date)
+    }
+
+    /// Parses the DTO's ISO8601 instants (the server emits fractional
+    /// seconds; tolerate their absence).
+    nonisolated static func isoDate(_ string: String?) -> Date? {
+        guard let string else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: string) { return date }
+        return ISO8601DateFormatter().date(from: string)
+    }
+
+    /// Encodes an instant the way the DTO carries it.
+    nonisolated static func isoString(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
     }
 
     /// True when `date` falls inside the window; windows may cross midnight.

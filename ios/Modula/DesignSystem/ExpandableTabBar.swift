@@ -133,56 +133,278 @@ struct ModulaFocusRow: Identifiable, Sendable {
 }
 
 enum ModulaFocus {
-    /// Effective Focus, computed from the same stores Settings edits — the
-    /// canonical Quiet Hours mirror (`QuietHoursWindow`, written only by
-    /// the push-preferences model after a server-confirmed load/save) and
-    /// the iOS Focus-filter state — so the bar and Settings can never
-    /// disagree (DESIGN §2.4: the dot never lies).
-    static func effective(now: Date = Date()) -> ModulaFocusKind {
-        if QuietHoursWindow.stored().contains(now) { return .doNotDisturb }
-        if ModulaPreferences.focusFilterActive { return .doNotDisturb }
-        return .online
+    /// The server-composed Quiet Hours truth: quiet by the scheduled
+    /// window, by a live manual activation (Do Not Disturb), or by the
+    /// iOS Focus filter — the same stores Settings edits.
+    static func quietActive(now: Date = Date()) -> Bool {
+        QuietHoursWindow.stored().isQuiet(at: now) || ModulaPreferences.focusFilterActive
     }
 
-    /// "Quiet Hours until 07:00" while a scheduled window is active.
+    /// Effective Focus from the local stores alone — the fallback used
+    /// until the server Focus read-back has confirmed a state, and when
+    /// the Focus endpoint is unreachable. It can only ever produce the
+    /// pre-existing local truths (Online Focus / Do Not Disturb); the new
+    /// rows (Idle, Invisible) are rendered only from a confirmed
+    /// read-back, never from a local guess.
+    static func effective(now: Date = Date()) -> ModulaFocusKind {
+        quietActive(now: now) ? .doNotDisturb : .online
+    }
+
+    /// "07:00" while a scheduled window is active (its end clock).
     static func quietHoursEndLabel(now: Date = Date()) -> String? {
         let window = QuietHoursWindow.stored()
-        guard window.contains(now) else { return nil }
+        guard window.contains(now), !window.manualActiveNow(now) else { return nil }
         return QuietHoursWindow.clock(window.endMinutes)
     }
 
-    /// Every Focus state, in menu order, with its build-time availability.
+    /// The end of a manual activation, when it has one: "until 07:00"
+    /// for a timed activation, "until you turn it off" for an indefinite
+    /// one, nil when no manual activation is live.
+    static func manualEndLabel(now: Date = Date()) -> String? {
+        let window = QuietHoursWindow.stored()
+        guard window.manualActiveNow(now) else { return nil }
+        guard let until = window.manualUntil else { return "until you turn it off" }
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: until)
+        return "until " + QuietHoursWindow.clock((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
+    }
+
+    // MARK: Dual-check unification (DESIGN SS2.4)
+
+    /// Reachability — where your attention is and who can connect with
+    /// your identity — is one check; Do Not Disturb (quiet active) is an
+    /// independent second check. They are computed and displayed
+    /// independently: you can be Online Focus + Do Not Disturb at once.
+
+    /// The reachability kind a server `effectiveStatus` confirms, or nil
+    /// when the status has no menu row (`offline` — there is no Offline
+    /// row; the owner's own session is live, and the fallback below
+    /// applies until the channel reports a row state).
+    static func reachabilityKind(for status: PresenceEffectiveStatus?) -> ModulaFocusKind? {
+        switch status {
+        case .online: .online
+        case .idle: .idle
+        case .invisible: .invisible
+        case .offline, nil: nil
+        }
+    }
+
+    /// Whether a menu row carries the check. The reachability rows check
+    /// against the confirmed reachability; the Do Not Disturb row checks
+    /// against quiet — both can be checked at the same time.
+    static func rowIsChecked(_ kind: ModulaFocusKind, reachability: ModulaFocusKind, quietActive: Bool) -> Bool {
+        kind == .doNotDisturb ? quietActive : reachability == kind
+    }
+
+    /// The one glyph the capsule dot shows, by priority: Invisible (the
+    /// hollow ring, rendered only for the owner from their own
+    /// read-back), then Do Not Disturb, then the reachability kind.
+    static func dotKind(reachability: ModulaFocusKind, quietActive: Bool) -> ModulaFocusKind {
+        if reachability == .invisible { return .invisible }
+        if quietActive { return .doNotDisturb }
+        return reachability
+    }
+
+    // MARK: Do Not Disturb timed variants (DESIGN SS2.4)
+
+    enum DoNotDisturbDuration: CaseIterable, Sendable {
+        case oneHour
+        case tomorrowMorning
+        case untilTurnedOff
+
+        var title: String {
+            switch self {
+            case .oneHour: "For 1 hour"
+            case .tomorrowMorning: "Until tomorrow morning"
+            case .untilTurnedOff: "Until I turn it off"
+            }
+        }
+    }
+
+    /// The real end instant a duration writes as `manualUntil`; nil is
+    /// the indefinite form ("until I turn it off"). "Tomorrow morning"
+    /// is 07:00 local — the canonical window's default end.
+    static func manualUntil(for duration: DoNotDisturbDuration, now: Date = Date(), calendar: Calendar = .current) -> Date? {
+        switch duration {
+        case .oneHour:
+            return now.addingTimeInterval(60 * 60)
+        case .tomorrowMorning:
+            let startOfToday = calendar.startOfDay(for: now)
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? now
+            return calendar.date(bySettingHour: 7, minute: 0, second: 0, of: tomorrow)
+        case .untilTurnedOff:
+            return nil
+        }
+    }
+
+    /// Every Focus state, in menu order. A row exists iff its wiring
+    /// exists — the honesty property is structural (DESIGN SS2.4):
     ///
-    /// - Online Focus: real today — the presence channel's default state.
-    /// - Idle: NOT available. The presence channel is binary — the server
-    ///   answers online/offline (plus hidden) from `lastActiveAt` within an
-    ///   online window; there is no away/idle derivation to derive from,
-    ///   and the client reports heartbeats only. Missing: an idle status
-    ///   in the presence DTO (server derivation or a client inactivity
-    ///   report) before this row can ship (DESIGN §2.4, Q8).
-    /// - Do Not Disturb: NOT available as a switch. The canonical Quiet
-    ///   Hours store is a scheduled window only — its contract
-    ///   (enabled/start/end/timezone) has no manual-activation form yet,
-    ///   so there is nothing real for the row to write. The *effective*
-    ///   state above still reflects an active window. Missing: slice
-    ///   S2a's manual-activation API on the canonical store.
-    /// - Invisible: NOT available. The messaging privacy setting
-    ///   `presenceVisibility = nobody` masks presence reads, but it is
-    ///   reciprocal (you then see no one) and typing indicators are not
-    ///   masked, so it is not the end-to-end masking DESIGN §2.4
-    ///   requires. Missing: slice S2b's per-account masked flag honoured
-    ///   on every surface presence is rendered or inferred from.
+    /// - Online Focus: the channel's default state; selecting it clears
+    ///   the idle pin and the mask through the Focus endpoint.
+    /// - Idle: the pin is real — `PATCH /v1/presence/focus`
+    ///   `{idlePinned: true}` (server PR #408), and contacts see it via
+    ///   the read-back `effectiveStatus`. Derived idle does NOT exist:
+    ///   the channel is binary with a socket heartbeat and no inactivity
+    ///   signal, so nothing here derives it or pretends contacts see a
+    ///   derived state; the row is the pin, honestly.
+    /// - Do Not Disturb: a real switch over the canonical Quiet Hours
+    ///   store's manual activation (server PR #408, `quietHours`
+    ///   `manualActive` / `manualUntil` on `PATCH /v1/push/preferences`).
+    /// - Invisible: end-to-end masking is real — `PATCH
+    ///   /v1/presence/focus` `{invisible: true}` (server PR #408); the
+    ///   server reports the masked actor as offline, with no last-active
+    ///   time, on every surface, and withholds typing.
     static func rows() -> [ModulaFocusRow] {
-        [
-            ModulaFocusRow(kind: .online, isAvailable: true, unavailableReason: nil),
-            ModulaFocusRow(kind: .idle, isAvailable: false, unavailableReason: "Presence is binary (online/offline); no away derivation exists yet."),
-            ModulaFocusRow(kind: .doNotDisturb, isAvailable: false, unavailableReason: "The canonical Quiet Hours store has no manual-activation form yet (slice S2a)."),
-            ModulaFocusRow(kind: .invisible, isAvailable: false, unavailableReason: "End-to-end presence masking has not landed yet (slice S2b)."),
-        ]
+        ModulaFocusKind.allCases.map { ModulaFocusRow(kind: $0, isAvailable: true, unavailableReason: nil) }
     }
 
     /// The rows the menu renders: exactly the states that are real.
     static var availableRows: [ModulaFocusRow] { rows().filter(\.isAvailable) }
+}
+
+// MARK: - Focus server state (server PR #408)
+
+/// The Focus read-back DTO (`GET / PATCH /v1/presence/focus`,
+/// `FocusDto` in the messaging service): the actor's own masking and
+/// idle pin, plus the status the server composes from them.
+struct PresenceFocus: Codable, Equatable, Sendable {
+    var invisible: Bool
+    var idlePinned: Bool
+    var effectiveStatus: PresenceEffectiveStatus
+}
+
+/// The full `effectiveStatus` enum from the server DTO: `online`,
+/// `idle`, `offline`, `invisible` (a masked actor's own read-back).
+enum PresenceEffectiveStatus: String, Codable, Sendable {
+    case online, idle, offline, invisible
+}
+
+/// The tab bar's server-confirmed Focus state. Nothing here is assumed:
+/// `focus` and `preferences` hold only values a server response carried,
+/// a row's check is rendered from them, and a failed apply leaves them
+/// untouched (and the menu open, showing the failure) — DESIGN SS2.3's
+/// apply-failure rule. The transport is injectable so the failure
+/// behaviour is testable without a network.
+@MainActor @Observable
+final class FocusSession {
+    typealias Transport = @MainActor (String, String, JSONValue?) async throws -> JSONValue
+
+    private(set) var focus: PresenceFocus?
+    private(set) var preferences: PushPreferences?
+    private(set) var applying = false
+    var applyError: String?
+    var transport: Transport?
+
+    static let focusPath = "/v1/presence/focus"
+
+    /// Loads both canonical read-backs. A failure leaves the previous
+    /// confirmed state in place — the bar falls back to local truth for
+    /// the pre-existing rows and renders nothing unconfirmed for the new
+    /// ones. A successful preferences load refreshes the local Quiet
+    /// Hours mirror, so badge suppression and the dot share the truth.
+    func load() async {
+        guard let transport else { return }
+        if let value = try? await transport("GET", Self.focusPath, nil),
+           let decoded = try? GreenfieldValueDecoder.decode(PresenceFocus.self, from: value) {
+            focus = decoded
+        }
+        if let value = try? await transport("GET", PushAPI.preferences, nil),
+           let decoded = try? GreenfieldValueDecoder.decode(PushPreferences.self, from: value) {
+            preferences = decoded
+            QuietHoursWindow.mirror(decoded.quietHours)
+        }
+    }
+
+    /// Applies a reachability selection. Online Focus clears the pin and
+    /// the mask; Idle pins (and unmasks — one reachability at a time);
+    /// Invisible masks. Returns true only when the server confirmed.
+    func applyReachability(_ kind: ModulaFocusKind) async -> Bool {
+        guard let transport, !applying else { return false }
+        let body: JSONValue
+        switch kind {
+        case .online: body = .object(["invisible": .bool(false), "idlePinned": .bool(false)])
+        case .idle: body = .object(["invisible": .bool(false), "idlePinned": .bool(true)])
+        case .invisible: body = .object(["invisible": .bool(true)])
+        case .doNotDisturb: return false
+        }
+        applying = true
+        defer { applying = false }
+        do {
+            let value = try await transport("PATCH", Self.focusPath, body)
+            focus = try GreenfieldValueDecoder.decode(PresenceFocus.self, from: value)
+            applyError = nil
+            return true
+        } catch {
+            applyError = "Couldn\u{2019}t update Focus. Check your connection and try again."
+            return false
+        }
+    }
+
+    /// Turns Do Not Disturb on with a real end instant (nil = "until I
+    /// turn it off"), through the canonical store's manual activation.
+    func applyDoNotDisturb(until: Date?) async -> Bool {
+        var quiet: [String: JSONValue] = ["manualActive": .bool(true)]
+        quiet["manualUntil"] = until.map { .string(QuietHoursWindow.isoString($0)) } ?? .null
+        return await patchQuietHours(.object(quiet))
+    }
+
+    /// Turns Do Not Disturb off (manual activation cleared). A scheduled
+    /// window is not touched — it is edited in Quiet Hours settings.
+    func clearDoNotDisturb() async -> Bool {
+        await patchQuietHours(.object(["manualActive": .bool(false), "manualUntil": .null]))
+    }
+
+    /// PATCHes the canonical push-preferences store and, only on a
+    /// confirmed response, adopts it and refreshes the local mirror.
+    private func patchQuietHours(_ quietHours: JSONValue) async -> Bool {
+        guard let transport, !applying else { return false }
+        if preferences == nil { await load() }
+        guard let current = preferences else {
+            applyError = "Couldn\u{2019}t load your Quiet Hours. Check your connection and try again."
+            return false
+        }
+        applying = true
+        defer { applying = false }
+        let body: JSONValue = .object([
+            "quietHours": quietHours,
+            "expectedVersion": .number(Double(current.version)),
+        ])
+        do {
+            let value = try await transport("PATCH", PushAPI.preferences, body)
+            let decoded = try GreenfieldValueDecoder.decode(PushPreferences.self, from: value)
+            preferences = decoded
+            QuietHoursWindow.mirror(decoded.quietHours)
+            applyError = nil
+            return true
+        } catch {
+            applyError = "Couldn\u{2019}t update Do Not Disturb. Check your connection and try again."
+            return false
+        }
+    }
+
+    /// The confirmed reachability for display: the read-back's composed
+    /// status when one exists, else the pre-existing local truth.
+    var reachability: ModulaFocusKind {
+        ModulaFocus.reachabilityKind(for: focus?.effectiveStatus) ?? .online
+    }
+
+    /// Quiet truth for the DND check: the mirrored window's
+    /// time-evaluated `isQuiet`, evaluated at read time — never the
+    /// loaded preferences' `activeNow`, which the server composed at
+    /// load time and which goes stale the moment a timed activation
+    /// expires (or a scheduled window starts) while the app stays open.
+    /// The mirror is refreshed on every confirmed load/PATCH (`load` /
+    /// `patchQuietHours`), so this is the one truth the row check, the
+    /// dot, the status note and badge suppression share — the dot
+    /// never lies (DESIGN §2.4). When preferences were never loaded,
+    /// the mirror holds whatever was last confirmed, which is exactly
+    /// the pre-existing local fallback.
+    var quietActive: Bool { quietActive(now: Date()) }
+
+    /// The same truth at an explicit instant (testable without a reload).
+    func quietActive(now: Date) -> Bool {
+        ModulaFocus.quietActive(now: now)
+    }
 }
 
 // MARK: - Acting-as pill (DESIGN §§2.1, Decision 3)
@@ -241,11 +463,20 @@ struct ExpandableTabBar: View {
     @State private var showsSpaces = false
     @State private var showsIdentities = false
     @State private var scrubbedRow: Int?
+    @State private var focusSession = FocusSession()
+    @State private var dndOptionsOpen = false
     @Namespace private var glassMorph
 
     private var navigation: NavigationCoordinator { app.navigation }
     private var expanded: Bool { store.state == .panel || store.state == .menu }
-    private var effectiveFocus: ModulaFocusKind { ModulaFocus.effective() }
+    /// Reachability from the server-confirmed read-back (local fallback
+    /// until one lands), and quiet as an independent second check — the
+    /// dual-check rule (DESIGN SS2.4). The dot shows their unification.
+    private var reachability: ModulaFocusKind { focusSession.reachability }
+    private var quietActive: Bool { focusSession.quietActive }
+    private var effectiveFocus: ModulaFocusKind {
+        ModulaFocus.dotKind(reachability: reachability, quietActive: quietActive)
+    }
 
     var body: some View {
         ModulaGlassGroup(spacing: 8) {
@@ -278,6 +509,21 @@ struct ExpandableTabBar: View {
         .task {
             await app.identities.loadIfNeeded()
             await app.profileAssemblies.loadIfNeeded()
+            if app.auth.isSignedIn {
+                let client = app.client
+                focusSession.transport = { @MainActor (method, path, body) in
+                    try await client.authenticatedJSON(method, path: path, body: body)
+                }
+                await focusSession.load()
+            }
+        }
+        .onChange(of: store.state) { _, state in
+            // Opening the panel re-reads both canonical stores, so the
+            // menu's checks open on confirmed state, not on a stale cache.
+            if state == .panel, app.auth.isSignedIn, focusSession.transport != nil {
+                Task { await focusSession.load() }
+            }
+            if state == .resting { dndOptionsOpen = false }
         }
         .sheet(isPresented: $showsSpaces) {
             Group {
@@ -777,14 +1023,40 @@ struct ExpandableTabBar: View {
 
     // MARK: Focus menu (DESIGN §2.3)
 
-    /// Rows are the data-driven available set (see `ModulaFocus.rows()`):
-    /// exactly the Focus states that are real at build time. Every row is
-    /// a plain button; the drag-scrub is an accelerator over them, never
-    /// the only path (§4.3).
+    /// Rows are the data-driven set (see `ModulaFocus.rows()`): exactly
+    /// the Focus states whose wiring exists. Every row is a plain
+    /// button; the drag-scrub is an accelerator over them, never the
+    /// only path (SS4.3). Checks follow the dual-check rule: the
+    /// reachability rows check against the confirmed read-back, the
+    /// Do Not Disturb row checks against quiet — independently.
     private var focusMenu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            focusRows
+            if dndOptionsOpen {
+                dndDurationOptions
+            }
+            if quietActive, !dndOptionsOpen {
+                quietStatusNote
+            }
+            if let error = focusSession.applyError {
+                // Apply-failure rule (SS2.3): the menu stays open, the
+                // checks stay on the last confirmed state, and the
+                // failure is shown where the tap happened.
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .padding(.top, ModulaSpacing.xs)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Focus menu")
+    }
+
+    private var focusRows: some View {
         let rows = ModulaFocus.availableRows
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                let checked = ModulaFocus.rowIsChecked(row.kind, reachability: reachability, quietActive: quietActive)
                 Button {
                     selectFocus(row.kind)
                 } label: {
@@ -794,9 +1066,9 @@ struct ExpandableTabBar: View {
                             .foregroundStyle(row.kind.tint)
                             .frame(width: 22)
                         Text(row.kind.title)
-                            .font(.body.weight(effectiveFocus == row.kind ? .semibold : .regular))
+                            .font(.body.weight(checked ? .semibold : .regular))
                         Spacer()
-                        if effectiveFocus == row.kind {
+                        if checked {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(app.appearance.liveAccent)
@@ -809,25 +1081,15 @@ struct ExpandableTabBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(row.kind.title)
-                .accessibilityAddTraits(effectiveFocus == row.kind ? [.isSelected, .isButton] : .isButton)
-            }
-            if effectiveFocus == .doNotDisturb, let end = ModulaFocus.quietHoursEndLabel() {
-                // Effective DND comes from a scheduled Quiet Hours window:
-                // there is no manual override to offer until slice S2a
-                // lands, so the menu says where the state is edited
-                // instead of pretending the Online row can clear it.
-                HStack(spacing: ModulaSpacing.sm) {
-                    Text("Quiet Hours is on until \(end).")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Quiet Hours") {
-                        store.collapse()
-                        navigation.open(.settings(.notifications(.quietHours)))
+                .accessibilityAddTraits(checked ? [.isSelected, .isButton] : .isButton)
+                .onLongPressGesture(minimumDuration: 0.4) {
+                    // The DND row's secondary UI: a long-press opens the
+                    // timed variants before anything is applied.
+                    if row.kind == .doNotDisturb, !quietActive {
+                        dndOptionsOpen = true
+                        HapticEngine.shared.play(.selection)
                     }
-                    .font(.footnote.weight(.semibold))
                 }
-                .padding(.top, ModulaSpacing.xs)
             }
         }
         .simultaneousGesture(
@@ -846,22 +1108,104 @@ struct ExpandableTabBar: View {
                     if rows.indices.contains(index) { selectFocus(rows[index].kind) }
                 }
         )
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Focus menu")
+    }
+
+    /// The Do Not Disturb timed variants (SS2.4): each writes a real end
+    /// time as `manualUntil` on the canonical store.
+    private var dndDurationOptions: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(ModulaFocus.DoNotDisturbDuration.allCases, id: \.title) { duration in
+                Button {
+                    applyDoNotDisturb(duration)
+                } label: {
+                    HStack(spacing: ModulaSpacing.sm) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22)
+                        Text(duration.title)
+                            .font(.body)
+                        Spacer()
+                    }
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Do Not Disturb, \(duration.title)")
+            }
+        }
+        .padding(.leading, ModulaSpacing.md)
+    }
+
+    @ViewBuilder
+    private var quietStatusNote: some View {
+        if QuietHoursWindow.stored().manualActiveNow(Date()) {
+            // Manual DND: its end, and the way to a timed end instead.
+            HStack(spacing: ModulaSpacing.sm) {
+                Text("Do Not Disturb is on \(ModulaFocus.manualEndLabel() ?? "until you turn it off").")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Duration") { dndOptionsOpen = true }
+                    .font(.footnote.weight(.semibold))
+            }
+            .padding(.top, ModulaSpacing.xs)
+        } else if let end = ModulaFocus.quietHoursEndLabel() {
+            // Scheduled Quiet Hours: the menu cannot clear a window, so
+            // it says where the window is edited instead of pretending
+            // the Online Focus row clears it.
+            HStack(spacing: ModulaSpacing.sm) {
+                Text("Quiet Hours is on until \(end).")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Quiet Hours") {
+                    store.collapse()
+                    navigation.open(.settings(.notifications(.quietHours)))
+                }
+                .font(.footnote.weight(.semibold))
+            }
+            .padding(.top, ModulaSpacing.xs)
+        }
     }
 
     private func selectFocus(_ kind: ModulaFocusKind) {
-        // Online Focus is the presence channel's default state — nothing
-        // to write. When the effective state is Do Not Disturb from a
-        // scheduled Quiet Hours window, selecting Online cannot clear it
-        // (no manual-activation API exists yet), so the menu stays open
-        // and its note says where the window is edited; the dot only ever
-        // reflects confirmed state (§2.3).
-        guard kind != effectiveFocus else {
+        focusSession.applyError = nil
+        if kind == .doNotDisturb {
+            // The DND row is the quiet toggle, independent of
+            // reachability: on (indefinite by default — the timed
+            // variants live in its secondary rows) or off. A scheduled
+            // window alone is not the row's to clear.
+            if QuietHoursWindow.stored().manualActiveNow(Date()) || (focusSession.preferences?.quietHours.manualActive ?? false) {
+                Task { if await focusSession.clearDoNotDisturb() { store.collapse() } }
+            } else if quietActive {
+                return // Scheduled window only: the note names its editor.
+            } else {
+                applyDoNotDisturb(.untilTurnedOff)
+            }
+            return
+        }
+        // Reachability rows: selecting the already-checked row just
+        // closes the menu; anything else is applied and confirmed by the
+        // server before the check (and the dot) may move.
+        guard kind != reachability else {
             store.collapse()
             return
         }
-        if kind == .online, effectiveFocus == .doNotDisturb { return }
-        store.collapse()
+        Task {
+            if await focusSession.applyReachability(kind) { store.collapse() }
+        }
+    }
+
+    private func applyDoNotDisturb(_ duration: ModulaFocus.DoNotDisturbDuration) {
+        focusSession.applyError = nil
+        let until = ModulaFocus.manualUntil(for: duration)
+        Task {
+            if await focusSession.applyDoNotDisturb(until: until) {
+                dndOptionsOpen = false
+                store.collapse()
+            }
+        }
     }
 }
