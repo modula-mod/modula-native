@@ -120,6 +120,12 @@ final class NodusChatViewModel {
     private(set) var activeMission: NodusMissionDetail?
     private(set) var missionError: String?
     private(set) var missionBusy = false
+    /// Presence S5 (§4.3): governed-tool chips are promises — they may
+    /// exist only when a mission client is configured to run them.
+    var canRunTools: Bool { missionClient != nil }
+    /// Presence S5 (§4.2): a server approval is waiting on the user —
+    /// the Governor's real signal, from the mission detail itself.
+    var hasPendingApproval: Bool { activeMission?.pendingApprovals.isEmpty == false }
     private var missionClient: NodusMissionClient?
     private var missionPollTask: Task<Void, Never>?
     private var generationTask: Task<Void, Never>?
