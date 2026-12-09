@@ -1,0 +1,323 @@
+import XCTest
+@testable import Modula
+
+/// Moliboo Presence S3 (DESIGN §2, §7 row S3): modes, not personas —
+/// the mode state model (per-conversation + home default), palette-
+/// bounded accent derivation, wardrobe accessory gating on ownership,
+/// the suggestion rules (once per conversation, never self-switch),
+/// stage pre-selection (visible, reversible, visit-only), and the
+/// Focus suppression flags S4/S6 will consume.
+///
+/// UNEXECUTED: written on the VPS, which has no Xcode. They are owed a
+/// run in the Thu/Fri Mac session together with the compile-check.
+final class MolibooPresenceS3Tests: XCTestCase {
+
+    // MARK: - Fixtures
+
+    private func dna(primary: String? = "#FFD45C",
+                     secondary: String? = "#FF9E7A",
+                     accent: String? = "#7A5CFF",
+                     energy: Int? = 41,
+                     sociability: Int? = 58,
+                     patience: String? = "high",
+                     communication: String? = "warm") -> MolibooGenesisDNA {
+        MolibooGenesisDNA(body: "puff", silhouette: "round", eyes: "sparkle",
+                          paletteName: "dawn", palettePrimary: primary,
+                          paletteSecondary: secondary, paletteAccent: accent,
+                          curiosity: 72, energy: energy, sociability: sociability,
+                          humour: "playful", patience: patience, communication: communication,
+                          aptitudes: ["research"], lineageFamily: "Dreamers",
+                          lineageOrigin: "Modula Genesis", generation: 1)
+    }
+
+    private func store() throws -> MolibooModeStore {
+        let suite = try XCTUnwrap(UserDefaults(suiteName: "MolibooPresenceS3Tests.\(UUID().uuidString)"))
+        return MolibooModeStore(defaults: suite)
+    }
+
+    private func glasses() -> MascotWardrobeItem {
+        // The catalogue's round glasses: face slot, common (free) unlock.
+        try! XCTUnwrap(MascotWardrobeCatalog.item(id: "face.roundglasses"))
+    }
+
+    // MARK: - The mode set (§2.1, DECIDED §8.1)
+
+    func testTheStarterSetIsExactlyCompanionPlannerCoachFocus() {
+        XCTAssertEqual(MolibooMode.allCases, [.companion, .planner, .coach, .focus],
+                       "No Saver: there is no finance module to stand behind it.")
+    }
+
+    func testEveryModeAnnouncesTheSameMolibooShiftingPosture() {
+        for mode in MolibooMode.allCases {
+            XCTAssertTrue(mode.postureLine.hasPrefix("Same me"),
+                          "\(mode.title) must be announced as the same Moliboo shifting posture, never a replacement arriving.")
+        }
+    }
+
+    // MARK: - Home default + per-conversation model (§2.4.4)
+
+    func testHomeDefaultIsCompanionUntilAModeIsUsed() throws {
+        let store = try store()
+        XCTAssertEqual(store.homeDefault, .companion)
+    }
+
+    func testAUserChoiceSticksPerConversationAndBecomesTheHomeDefault() throws {
+        let store = try store()
+        store.userChose(.planner, forConversation: "thread-a")
+        XCTAssertEqual(store.mode(forConversation: "thread-a"), .planner)
+        XCTAssertNil(store.mode(forConversation: "thread-b"),
+                     "A choice in one conversation never leaks into another.")
+        XCTAssertEqual(store.homeDefault, .planner, "The home default is the last mode used.")
+    }
+
+    func testAUserChoiceIsNeverSilentlyOverridden() throws {
+        let store = try store()
+        store.userChose(.coach, forConversation: "thread-a")
+        // A stage pre-selection arriving later must not rewrite it.
+        store.requestStagePreSelection(MolibooStagePreSelection(mode: .planner, referringSourceDescription: "your Lisbon goal"))
+        XCTAssertEqual(store.mode(forConversation: "thread-a"), .coach)
+        XCTAssertEqual(MolibooModeStore.visitStartingMode(preSelection: nil,
+                                                          conversationMode: store.mode(forConversation: "thread-a"),
+                                                          homeDefault: store.homeDefault), .coach)
+    }
+
+    func testConversationEndClearsOnlyThatConversationsMode() throws {
+        let store = try store()
+        store.userChose(.focus, forConversation: "thread-a")
+        store.userChose(.planner, forConversation: "thread-b")
+        store.conversationEnded("thread-a")
+        XCTAssertNil(store.mode(forConversation: "thread-a"))
+        XCTAssertEqual(store.mode(forConversation: "thread-b"), .planner)
+    }
+
+    func testAnUnknownStoredHomeDefaultFallsBackToCompanion() throws {
+        let suite = try XCTUnwrap(UserDefaults(suiteName: "MolibooPresenceS3Tests.\(UUID().uuidString)"))
+        suite.set("saver", forKey: MolibooModeStore.homeDefaultKey)
+        XCTAssertEqual(MolibooModeStore(defaults: suite).homeDefault, .companion,
+                       "A mode that does not exist (e.g. written by another build) resolves to Companion, never a crash or a costume.")
+    }
+
+    // MARK: - Accent derivation — within the DNA palette only (§2.2)
+
+    func testCompanionAccentIsTheDNAAccentItself() {
+        let fx = MolibooModeEffects.resolve(mode: .companion, dna: dna(), equippedFaceItem: nil, owns: { _ in false })
+        XCTAssertEqual(fx.accent, MolibooRGB(hex: "#7A5CFF"))
+    }
+
+    func testPlannerAccentDeepensTowardTheDNASecondary() {
+        let fx = MolibooModeEffects.resolve(mode: .planner, dna: dna(), equippedFaceItem: nil, owns: { _ in false })
+        let accent = MolibooRGB(hex: "#7A5CFF")!
+        let secondary = MolibooRGB(hex: "#FF9E7A")!
+        XCTAssertEqual(fx.accent, accent.blended(toward: secondary, amount: 0.55))
+    }
+
+    func testCoachAccentIsTheDNAEnergeticColour() {
+        let fx = MolibooModeEffects.resolve(mode: .coach, dna: dna(), equippedFaceItem: nil, owns: { _ in false })
+        XCTAssertEqual(fx.accent, MolibooRGB(hex: "#7A5CFF"), "The energetic colour is the DNA accent itself.")
+    }
+
+    func testEveryModeAccentStaysWithinThePaletteBounds() {
+        // Palette-bounded: each channel of every mode accent lies within
+        // the range spanned by the DNA palette's own colours — a mode
+        // can blend the palette, never leave it.
+        let palette = ["#FFD45C", "#FF9E7A", "#7A5CFF"].compactMap { MolibooRGB(hex: $0) }
+        let lo = MolibooRGB(red: palette.map(\.red).min()!, green: palette.map(\.green).min()!, blue: palette.map(\.blue).min()!)
+        let hi = MolibooRGB(red: palette.map(\.red).max()!, green: palette.map(\.green).max()!, blue: palette.map(\.blue).max()!)
+        for mode in MolibooMode.allCases {
+            let fx = MolibooModeEffects.resolve(mode: mode, dna: dna(), equippedFaceItem: nil, owns: { _ in false })
+            let a = try! XCTUnwrap(fx.accent)
+            XCTAssertTrue(a.red >= lo.red && a.red <= hi.red, "\(mode) red left the palette")
+            XCTAssertTrue(a.green >= lo.green && a.green <= hi.green, "\(mode) green left the palette")
+            XCTAssertTrue(a.blue >= lo.blue && a.blue <= hi.blue, "\(mode) blue left the palette")
+        }
+    }
+
+    func testNoDNAPaletteMeansNoModeAccent() {
+        for mode in MolibooMode.allCases {
+            let fx = MolibooModeEffects.resolve(mode: mode, dna: dna(primary: nil, secondary: nil, accent: nil),
+                                                equippedFaceItem: nil, owns: { _ in false })
+            XCTAssertNil(fx.accent, "No DNA palette → no accent is invented for \(mode).")
+        }
+        let noDNA = MolibooModeEffects.resolve(mode: .planner, dna: nil, equippedFaceItem: nil, owns: { _ in false })
+        XCTAssertNil(noDNA.accent)
+    }
+
+    // MARK: - Accessory gating (§2.1/§2.2 — owned AND equipped, Planner only)
+
+    func testPlannerWearsEquippedGlassesOnlyWhenOwned() {
+        let item = glasses()
+        let owned = MolibooModeEffects.resolve(mode: .planner, dna: dna(), equippedFaceItem: item, owns: { _ in true })
+        XCTAssertEqual(owned.accessoryItemID, "face.roundglasses")
+        let unowned = MolibooModeEffects.resolve(mode: .planner, dna: dna(), equippedFaceItem: item, owns: { _ in false })
+        XCTAssertNil(unowned.accessoryItemID, "An accessory the user does not own never appears — mode code grants nothing.")
+    }
+
+    func testNoAccessoryWhenNothingIsEquippedOrInOtherModes() {
+        let item = glasses()
+        XCTAssertNil(MolibooModeEffects.resolve(mode: .planner, dna: dna(), equippedFaceItem: nil, owns: { _ in true }).accessoryItemID,
+                     "Owned but not equipped in Studio → not worn. Modes never equip.")
+        for mode in [MolibooMode.companion, .coach, .focus] {
+            XCTAssertNil(MolibooModeEffects.resolve(mode: mode, dna: dna(), equippedFaceItem: item, owns: { _ in true }).accessoryItemID,
+                         "The accessory is Planner's posture only.")
+        }
+    }
+
+    // MARK: - Focus suppression flags (§2.1 — consumed by S4/S6)
+
+    func testFocusSuppressesGreetingsCelebrationsAndInitiationAndDimsTheStage() {
+        let fx = MolibooModeEffects.resolve(mode: .focus, dna: dna(), equippedFaceItem: nil, owns: { _ in false })
+        XCTAssertTrue(fx.suppressesProactiveGreeting)
+        XCTAssertTrue(fx.suppressesCelebrations)
+        XCTAssertFalse(fx.allowsAmbientInitiation)
+        XCTAssertGreaterThan(fx.stageDimAmount, 0)
+    }
+
+    func testOtherModesSuppressNothingAndDoNotDim() {
+        for mode in [MolibooMode.companion, .planner, .coach] {
+            let fx = MolibooModeEffects.resolve(mode: mode, dna: dna(), equippedFaceItem: nil, owns: { _ in false })
+            XCTAssertFalse(fx.suppressesProactiveGreeting, "\(mode)")
+            XCTAssertFalse(fx.suppressesCelebrations, "\(mode)")
+            XCTAssertTrue(fx.allowsAmbientInitiation, "\(mode)")
+            XCTAssertEqual(fx.stageDimAmount, 0, "\(mode)")
+        }
+    }
+
+    // MARK: - Tone bounds (§2.2 — DNA temperament bounds the posture)
+
+    func testAGentleMoliboosCoachIsStillGentle() {
+        let gentle = MolibooToneProfile.resolve(mode: .coach, dna: dna(energy: 100, patience: "high", communication: "warm"))
+        XCTAssertLessThanOrEqual(gentle.directness, 0.7,
+                                 "High patience + warm communication caps Coach directness — the temperament wins.")
+        let bold = MolibooToneProfile.resolve(mode: .coach, dna: dna(energy: 100, patience: "low", communication: "blunt"))
+        XCTAssertGreaterThan(bold.directness, gentle.directness)
+    }
+
+    func testFocusIsAlwaysTerseAndOnlyCoachMayUseImperatives() {
+        for energy in [0, 50, 100] {
+            let focus = MolibooToneProfile.resolve(mode: .focus, dna: dna(energy: energy))
+            XCTAssertLessThanOrEqual(focus.verbosity, 0.25)
+            XCTAssertFalse(focus.mayUseImperativesAboutUserCommitments)
+        }
+        XCTAssertTrue(MolibooToneProfile.resolve(mode: .coach, dna: dna()).mayUseImperativesAboutUserCommitments)
+        for mode in [MolibooMode.companion, .planner, .focus] {
+            XCTAssertFalse(MolibooToneProfile.resolve(mode: mode, dna: dna()).mayUseImperativesAboutUserCommitments, "\(mode)")
+        }
+    }
+
+    func testToneProfilesStayInBoundsWithoutDNA() {
+        for mode in MolibooMode.allCases {
+            let p = MolibooToneProfile.resolve(mode: mode, dna: nil)
+            for v in [p.directness, p.warmth, p.verbosity] {
+                XCTAssertTrue((0...1).contains(v), "\(mode) profile out of bounds without DNA")
+            }
+        }
+    }
+
+    // MARK: - Expression weighting (§2.2)
+
+    func testCompanionLeavesTheRestingExpressionUntouched() {
+        for e in MolibooEmotion.allCases {
+            XCTAssertEqual(MolibooModeEffects.weightedRestingEmotion(mode: .companion, resting: e), e,
+                           "Companion is the S1/S2 behaviour exactly — non-regression.")
+        }
+    }
+
+    func testPlannerLeansThoughtfulCoachLeansAlertFocusLeansCalm() {
+        XCTAssertEqual(MolibooModeEffects.weightedRestingEmotion(mode: .planner, resting: .calm), .curious)
+        XCTAssertEqual(MolibooModeEffects.weightedRestingEmotion(mode: .coach, resting: .calm), .happy)
+        XCTAssertEqual(MolibooModeEffects.weightedRestingEmotion(mode: .focus, resting: .excited), .calm)
+        XCTAssertEqual(MolibooModeEffects.weightedRestingEmotion(mode: .focus, resting: .sleepy), .sleepy,
+                       "Focus never wakes a dozing companion.")
+    }
+
+    // MARK: - Suggestion mechanics (§2.4.3)
+
+    func testASuggestionIsOfferedAtMostOncePerConversation() {
+        var s = MolibooModeSuggestionState()
+        XCTAssertTrue(s.offer(mode: .coach, conversationID: "thread-a"))
+        s.dismiss()
+        XCTAssertFalse(s.offer(mode: .planner, conversationID: "thread-a"),
+                       "Dismissed or ignored, it never re-asks in the same conversation.")
+        XCTAssertTrue(s.offer(mode: .planner, conversationID: "thread-b"),
+                      "A different conversation has its own one offer.")
+    }
+
+    func testAnOfferNeverSwitchesTheModeItself() throws {
+        let store = try store()
+        store.userChose(.companion, forConversation: "thread-a")
+        var s = MolibooModeSuggestionState()
+        XCTAssertTrue(s.offer(mode: .coach, conversationID: "thread-a"))
+        XCTAssertEqual(store.mode(forConversation: "thread-a"), .companion,
+                       "The Moliboo NEVER self-switches: an offer changes nothing.")
+        // Only the user's accept hands a mode back, applied as a user choice.
+        let accepted = s.accept()
+        XCTAssertEqual(accepted, .coach)
+        if let accepted { store.userChose(accepted, forConversation: "thread-a") }
+        XCTAssertEqual(store.mode(forConversation: "thread-a"), .coach)
+    }
+
+    func testASecondOfferCannotDisplaceAPendingOne() {
+        var s = MolibooModeSuggestionState()
+        XCTAssertTrue(s.offer(mode: .coach, conversationID: "thread-a"))
+        XCTAssertFalse(s.offer(mode: .planner, conversationID: "thread-b"))
+        XCTAssertEqual(s.pending?.mode, .coach)
+    }
+
+    func testConversationEndResetsItsOfferBudget() {
+        var s = MolibooModeSuggestionState()
+        XCTAssertTrue(s.offer(mode: .coach, conversationID: "thread-a"))
+        s.conversationEnded("thread-a")
+        XCTAssertNil(s.pending)
+        XCTAssertTrue(s.offer(mode: .planner, conversationID: "thread-a"),
+                      "A new conversation (same id reused by a fresh thread) may be offered once in its own turn.")
+    }
+
+    // MARK: - Stage pre-selection (§2.4.2)
+
+    func testPreSelectionReasonCitesTheRealReferringSource() {
+        let pre = MolibooStagePreSelection(mode: .planner, referringSourceDescription: "your Lisbon goal")
+        XCTAssertEqual(pre.reasonLine, "Planner — because you opened your Lisbon goal")
+    }
+
+    func testPreSelectionStartsTheVisitButWritesNoChoice() throws {
+        let store = try store()
+        store.userChose(.companion, forConversation: "world")
+        let pre = MolibooStagePreSelection(mode: .planner, referringSourceDescription: "your Lisbon goal")
+        store.requestStagePreSelection(pre)
+        XCTAssertEqual(store.pendingStagePreSelection(), pre)
+        XCTAssertEqual(MolibooModeStore.visitStartingMode(preSelection: pre,
+                                                          conversationMode: store.mode(forConversation: "world"),
+                                                          homeDefault: store.homeDefault), .planner,
+                       "The visit starts in Planner, visibly.")
+        store.consumeStagePreSelection()
+        XCTAssertNil(store.pendingStagePreSelection())
+        XCTAssertEqual(store.mode(forConversation: "world"), .companion,
+                       "Pre-selection is visit-only: the stored user choice is untouched, so reverting is one tap back to it.")
+        XCTAssertEqual(store.homeDefault, .companion)
+    }
+
+    func testVisitStartingModeFallsBackConversationThenHomeDefault() {
+        XCTAssertEqual(MolibooModeStore.visitStartingMode(preSelection: nil, conversationMode: .coach, homeDefault: .planner), .coach)
+        XCTAssertEqual(MolibooModeStore.visitStartingMode(preSelection: nil, conversationMode: nil, homeDefault: .planner), .planner)
+        XCTAssertEqual(MolibooModeStore.visitStartingMode(preSelection: nil, conversationMode: nil, homeDefault: .companion), .companion)
+    }
+
+    // MARK: - The rail (§2.3)
+
+    func testRailOrderCentresTheSelectedModeAndKeepsEveryMode() {
+        for selected in MolibooMode.allCases {
+            let ordered = MolibooModeRailOrder.orderedModes(selected: selected)
+            XCTAssertEqual(ordered.count, MolibooMode.allCases.count)
+            XCTAssertEqual(Set(ordered), Set(MolibooMode.allCases), "No mode ever leaves the rail.")
+            XCTAssertEqual(ordered[1], selected, "The selected mode sits centred (second of four).")
+        }
+    }
+
+    func testModeCycleVisitsEveryModeAndReturns() {
+        var mode = MolibooMode.companion
+        var seen: [MolibooMode] = [mode]
+        for _ in 0..<MolibooMode.allCases.count { mode = mode.next; seen.append(mode) }
+        XCTAssertEqual(seen.last, .companion)
+        XCTAssertEqual(Set(seen.dropLast()), Set(MolibooMode.allCases))
+    }
+}
