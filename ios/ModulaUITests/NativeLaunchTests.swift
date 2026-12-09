@@ -142,8 +142,8 @@ final class N2ShellUITests: XCTestCase {
         selectTab(app, "Activity")
         XCTAssertTrue(app.navigationBars["Activity"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.descendants(matching: .any)["shell.edge-loop"].exists)
-        selectTab(app, "Profile")
-        assertNativeProfileVisible(app)
+        selectTab(app, "Identity")
+        assertNativeIdentityVisible(app)
         XCTAssertTrue(app.buttons["profile.tab.posts"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.descendants(matching: .any)["shell.edge-loop"].exists)
 
@@ -171,11 +171,13 @@ final class N2PolishAccessibilityUITests: XCTestCase {
         ])
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.exists)
-        for title in ["Home", "Discover", "Modules", "Activity", "Profile"] {
+        for title in ["Home", "Discover", "Modules", "Activity"] {
             let element = tabBar.buttons[title]
             XCTAssertTrue(element.exists, "Missing native tab \(title)")
             XCTAssertTrue(element.isHittable, "Unreachable native tab \(title)")
         }
+        XCTAssertTrue(app.descendants(matching: .any)["tabbar.identityCapsule"].exists,
+                      "Missing identity capsule (Identity left the tab strip for the capsule)")
         showAccessoryToolsPage(app)
         for identifier in ["accessory.feeds", "accessory.summary", "accessory.refresh"] {
             let element = app.descendants(matching: .any)[identifier]
@@ -241,9 +243,8 @@ final class NativeLaunchTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Product Hub"].waitForExistence(timeout: 5)
             || app.descendants(matching: .any)["product-hub"].waitForExistence(timeout: 5))
         selectTab(app, "Home")
-        selectTab(app, "Profile")
-        XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 5)
-            || app.descendants(matching: .any)["profile.overview"].waitForExistence(timeout: 5))
+        selectTab(app, "Identity")
+        assertNativeIdentityVisible(app)
         selectTab(app, "Home")
         openSettingsFromShell(app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5)
@@ -670,8 +671,8 @@ final class VaultRuntimeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["N1 Fixture 1"].waitForExistence(timeout: 10))
         XCTAssertFalse(edited.exists)
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        selectTab(app, "Profile")
-        assertNativeProfileVisible(app)
+        selectTab(app, "Identity")
+        assertNativeIdentityVisible(app)
         selectTab(app, "Modules")
         openVault(app)
         XCTAssertTrue(host.waitForExistence(timeout: 20))
@@ -1009,7 +1010,7 @@ final class ReleaseVaultUITests: XCTestCase {
         XCTAssertFalse(app.buttons[edited].exists)
 
         app.buttons["Open my native Profile"].tap()
-        XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 8))
+        assertNativeIdentityVisible(app)
     }
 
     private func input(_ app: XCUIApplication, _ label: String, _ id: String) -> XCUIElement {
@@ -1036,9 +1037,8 @@ final class VaultNetworkFailureUITests: XCTestCase {
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Vault Notes"].waitForExistence(timeout: 8))
         selectTab(app, "Home")
-        selectTab(app, "Profile")
-        XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 8)
-            || app.descendants(matching: .any)["profile.overview"].waitForExistence(timeout: 8))
+        selectTab(app, "Identity")
+        assertNativeIdentityVisible(app)
     }
 }
 
@@ -1088,7 +1088,7 @@ final class PhysicalN1AcceptanceTests: XCTestCase {
         app.activate()
         XCTAssertTrue(app.staticTexts["Notes loaded"].waitForExistence(timeout: 20))
         app.buttons["Open my native Profile"].tap()
-        assertNativeProfileVisible(app)
+        assertNativeIdentityVisible(app)
         selectTab(app, "Modules")
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Product Hub"].waitForExistence(timeout: 10)
@@ -1661,18 +1661,29 @@ private func openProductHubFromShell(_ app: XCUIApplication) {
     )
 }
 
-/// The own profile is a full-bleed tab root (no "Profile" navigation bar since the
-/// shell redesign); accept either the legacy bar or the profile's own controls.
+/// The own identity surface is full-bleed (no "Profile" navigation bar since
+/// the shell redesign, and the surface is now the identity surface); accept
+/// the spatial identity sheet or the surface's own share controls.
 @MainActor
-private func assertNativeProfileVisible(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-    let shown = app.navigationBars["Profile"].waitForExistence(timeout: 8)
+private func assertNativeIdentityVisible(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    let shown = app.descendants(matching: .any)["spatial.profile.sheet"].waitForExistence(timeout: 8)
         || app.descendants(matching: .any)["profile.share"].waitForExistence(timeout: 4)
         || app.descendants(matching: .any)["accessory.share"].waitForExistence(timeout: 2)
-    XCTAssertTrue(shown, "Native Profile did not open", file: file, line: line)
+    XCTAssertTrue(shown, "Native identity surface did not open", file: file, line: line)
 }
 
 @MainActor
 private func selectTab(_ app: XCUIApplication, _ title: String) {
+    if title == "Identity" {
+        // Identity is no longer a tab (tab-bar DESIGN §1.3): the
+        // bar's identity capsule is its entry, and a plain tap on it
+        // opens the identity surface.
+        let capsule = app.descendants(matching: .any)["tabbar.identityCapsule"].firstMatch
+        if capsule.waitForExistence(timeout: 4) {
+            capsule.tap()
+            return
+        }
+    }
     let tab = app.tabBars.buttons[title].firstMatch
     if tab.waitForExistence(timeout: 4) {
         tab.tap()
@@ -1717,7 +1728,7 @@ final class ModuleRuntimeUITests: XCTestCase {
         app.buttons["Retry"].tap()
         XCTAssertTrue(app.staticTexts["Module runtime ready"].waitForExistence(timeout: 10))
         app.buttons["Open native Profile"].tap()
-        XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 5))
+        assertNativeIdentityVisible(app)
     }
 }
 
@@ -1802,8 +1813,8 @@ final class N3BDiscoverUITests: XCTestCase {
         let person = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "discover.person")).firstMatch
         if person.waitForExistence(timeout: 8) {
             person.tap()
-            XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 6)
-                || app.descendants(matching: .any)["profile.overview"].waitForExistence(timeout: 6))
+            XCTAssertTrue(app.descendants(matching: .any)["profile.more"].waitForExistence(timeout: 6)
+                || app.descendants(matching: .any)["profile.banner"].waitForExistence(timeout: 6))
             if app.navigationBars.buttons.element(boundBy: 0).waitForExistence(timeout: 2) {
                 app.navigationBars.buttons.element(boundBy: 0).tap()
             } else {
@@ -2123,7 +2134,7 @@ final class N3CHomeUITests: XCTestCase {
 final class N3DProfileUITests: XCTestCase {
     func testProfileHeroKeepsIdentityAndMetricsInFirstViewport() throws {
         let app = try launchThroughAppGate(arguments: ["--runtime-unavailable", "--reset-appearance", "--ui-light"])
-        selectTab(app, "Profile")
+        selectTab(app, "Identity")
         let identity = app.descendants(matching: .any)["profile.identity"].firstMatch
         XCTAssertTrue(identity.waitForExistence(timeout: 10))
         let avatar = app.buttons["profile.avatar"].firstMatch
@@ -2140,7 +2151,7 @@ final class N3DProfileUITests: XCTestCase {
     func testOwnProfileRailAndEditEntry() throws {
         let app = try launchThroughAppGate(arguments: ["--runtime-unavailable", "--reset-appearance"])
 
-        selectTab(app, "Profile")
+        selectTab(app, "Identity")
         XCTAssertTrue(app.descendants(matching: .any)["profile.overview"].waitForExistence(timeout: 10))
 
         if app.descendants(matching: .any)["rail.posts"].firstMatch.waitForExistence(timeout: 4) {

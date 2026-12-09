@@ -12,11 +12,9 @@ struct RootView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var routeTransitions
     // Device preferences that change the shell itself (re-render on change).
     @AppStorage(ModulaPreferences.Key.labsDebugOverlays) private var debugOverlays = false
-    @AppStorage(ModulaPreferences.Key.labsExperimentalChrome) private var experimentalChrome = false
     @AppStorage(ModulaPreferences.Key.focusFilterActive) private var focusFilterActive = false
     @AppStorage(ModulaPreferences.Key.focusHideBadges) private var focusHideBadges = false
     @AppStorage(ModulaPreferences.Key.focusAllowMentions) private var focusAllowMentions = true
@@ -309,15 +307,6 @@ struct RootView: View {
         // Identity left the tab bar for the capsule: keep a direct VoiceOver route to it (also: right-edge swipe, sidebar).
         .accessibilityAction(named: Text("Open Identity")) {
             navigation.select(.profile)
-        }
-        .overlay {
-            TabBarIconMotionApplicator(
-                selectedTab: navigation.selectedTab,
-                reduceMotion: reduceMotion
-            )
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
     }
 

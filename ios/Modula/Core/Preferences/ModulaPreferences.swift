@@ -202,7 +202,11 @@ enum ModulaPreferences {
     // MARK: Labs
 
     static var debugOverlays: Bool { bool(Key.labsDebugOverlays, false) }
-    static var experimentalChrome: Bool { bool(Key.labsExperimentalChrome, false) }
+    // No `experimentalChrome` accessor: the Labs toggle that was its
+    // only reader is retired — the expandable tab bar is the chrome on
+    // every path now, with its two render backends chosen by OS
+    // version, not by a Settings switch. The key itself stays so
+    // `resetInertLabsTogglesIfNeeded` can still clean stale values.
     static var verboseLogging: Bool { bool(Key.labsVerboseLogging, false) }
 
     /// The Labs toggles were inert storage from 2026-09-23 until they were wired to real
