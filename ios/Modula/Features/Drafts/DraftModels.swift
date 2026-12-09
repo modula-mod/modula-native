@@ -56,6 +56,60 @@ struct DraftSyncConflict: Codable, Equatable, Hashable, Sendable {
     var detectedAt: Date
 }
 
+/// Drafts Sync (DESIGN.md §1.1): the In-Mail draft wire DTO. Mirrors
+/// `GreenfieldPostDraft`'s shape — integer `version` revision counter,
+/// idempotency-key create, `state`/`sentMessageID` terminal invariant.
+/// The native model carries no reply/thread linkage, so the DTO's
+/// threadId/replyToMessageId fields are dropped rather than invented
+/// (DESIGN.md §1.1 build-time rule).
+struct GreenfieldInMailDraftAttachment: Codable, Equatable, Hashable, Sendable {
+    var attachmentID: String
+    var position: Int
+}
+
+struct GreenfieldInMailDraft: Codable, Equatable, Hashable, Sendable, Identifiable {
+    var id: String
+    var idempotencyKey: String?
+    var recipients: [String]
+    var subject: String?
+    var body: String
+    var attachments: [GreenfieldInMailDraftAttachment]
+    var state: String
+    var sentMessageID: String?
+    var version: Int
+    var createdAt: Date
+    var updatedAt: Date
+}
+
+struct InMailDraftSyncConflict: Codable, Equatable, Hashable, Sendable {
+    var server: GreenfieldInMailDraft
+    var detectedAt: Date
+}
+
+/// Drafts Sync (DESIGN.md §1.2): the Story draft wire DTO. Exactly one
+/// primary media item (an attachments-service reference, never bytes);
+/// the overlay state travels as one versioned JSON document — v1 of the
+/// overlay document carries the native model's caption + visibility.
+struct GreenfieldStoryDraft: Codable, Equatable, Hashable, Sendable, Identifiable {
+    var id: String
+    var idempotencyKey: String?
+    var mediaAttachmentID: String
+    var mediaKind: String
+    var overlaySchemaVersion: Int
+    var overlayCaption: String?
+    var overlayVisibility: String?
+    var state: String
+    var publishedStoryID: String?
+    var version: Int
+    var createdAt: Date
+    var updatedAt: Date
+}
+
+struct StoryDraftSyncConflict: Codable, Equatable, Hashable, Sendable {
+    var server: GreenfieldStoryDraft
+    var detectedAt: Date
+}
+
 protocol DraftRecord: Identifiable, Sendable {
     var id: String { get }
     var kind: DraftKind { get }
@@ -281,6 +335,79 @@ struct PersistedInMailDraft: Codable, Equatable, Hashable, DraftRecord {
     var isExternal: Bool = false
     var toEmailText: String = ""
     var ccEmailText: String = ""
+    /// Drafts Sync bookkeeping (DESIGN.md §4.1), mirroring `PostDraft`:
+    /// server attachment references (position = array order), the server
+    /// identity + last acknowledged revision, and the conflict slot the
+    /// DraftsView resolution UI reads. Defaulted, and decoded with
+    /// `decodeIfPresent` below, so pre-sync draft files still load.
+    var attachmentIDs: [String] = []
+    var serverID: String? = nil
+    var serverVersion: Int? = nil
+    var serverUpdatedAt: Date? = nil
+    var state: String = "editing"
+    var sentMessageID: String? = nil
+    var idempotencyKey: String = UUID().uuidString
+    var syncState: DraftSyncState = .localOnly
+    var syncConflict: InMailDraftSyncConflict? = nil
+
+    init(
+        id: String,
+        toHandle: String,
+        subject: String,
+        body: String,
+        lastEdited: Date,
+        isExternal: Bool = false,
+        toEmailText: String = "",
+        ccEmailText: String = "",
+        attachmentIDs: [String] = [],
+        serverID: String? = nil,
+        serverVersion: Int? = nil,
+        serverUpdatedAt: Date? = nil,
+        state: String = "editing",
+        sentMessageID: String? = nil,
+        idempotencyKey: String = UUID().uuidString,
+        syncState: DraftSyncState = .localOnly,
+        syncConflict: InMailDraftSyncConflict? = nil
+    ) {
+        self.id = id
+        self.toHandle = toHandle
+        self.subject = subject
+        self.body = body
+        self.lastEdited = lastEdited
+        self.isExternal = isExternal
+        self.toEmailText = toEmailText
+        self.ccEmailText = ccEmailText
+        self.attachmentIDs = attachmentIDs
+        self.serverID = serverID
+        self.serverVersion = serverVersion
+        self.serverUpdatedAt = serverUpdatedAt
+        self.state = state
+        self.sentMessageID = sentMessageID
+        self.idempotencyKey = idempotencyKey
+        self.syncState = syncState
+        self.syncConflict = syncConflict
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        toHandle = try c.decode(String.self, forKey: .toHandle)
+        subject = try c.decode(String.self, forKey: .subject)
+        body = try c.decode(String.self, forKey: .body)
+        lastEdited = try c.decode(Date.self, forKey: .lastEdited)
+        isExternal = try c.decodeIfPresent(Bool.self, forKey: .isExternal) ?? false
+        toEmailText = try c.decodeIfPresent(String.self, forKey: .toEmailText) ?? ""
+        ccEmailText = try c.decodeIfPresent(String.self, forKey: .ccEmailText) ?? ""
+        attachmentIDs = try c.decodeIfPresent([String].self, forKey: .attachmentIDs) ?? []
+        serverID = try c.decodeIfPresent(String.self, forKey: .serverID)
+        serverVersion = try c.decodeIfPresent(Int.self, forKey: .serverVersion)
+        serverUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .serverUpdatedAt)
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? "editing"
+        sentMessageID = try c.decodeIfPresent(String.self, forKey: .sentMessageID)
+        idempotencyKey = try c.decodeIfPresent(String.self, forKey: .idempotencyKey) ?? UUID().uuidString
+        syncState = try c.decodeIfPresent(DraftSyncState.self, forKey: .syncState) ?? .localOnly
+        syncConflict = try c.decodeIfPresent(InMailDraftSyncConflict.self, forKey: .syncConflict)
+    }
 
     var preview: String {
         let subjectTrim = subject.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -314,6 +441,69 @@ struct StoryDraft: Codable, Equatable, Hashable, DraftRecord {
     var lastEdited: Date
     var media: CreationMedia? = nil
     var visibility: String? = nil
+    /// Drafts Sync bookkeeping (DESIGN.md §4.1), mirroring `PostDraft`.
+    /// The server binding for the media lives on `media.remoteAttachmentID`
+    /// (upload-then-bind, §4.2); these fields carry the draft's own server
+    /// identity + last acknowledged revision. Defaulted, and decoded with
+    /// `decodeIfPresent` below, so pre-sync draft files still load.
+    var serverID: String? = nil
+    var serverVersion: Int? = nil
+    var serverUpdatedAt: Date? = nil
+    var state: String = "editing"
+    var publishedStoryID: String? = nil
+    var idempotencyKey: String = UUID().uuidString
+    var syncState: DraftSyncState = .localOnly
+    var syncConflict: StoryDraftSyncConflict? = nil
+
+    init(
+        id: String,
+        mediaAssetIDs: [String],
+        caption: String,
+        lastEdited: Date,
+        media: CreationMedia? = nil,
+        visibility: String? = nil,
+        serverID: String? = nil,
+        serverVersion: Int? = nil,
+        serverUpdatedAt: Date? = nil,
+        state: String = "editing",
+        publishedStoryID: String? = nil,
+        idempotencyKey: String = UUID().uuidString,
+        syncState: DraftSyncState = .localOnly,
+        syncConflict: StoryDraftSyncConflict? = nil
+    ) {
+        self.id = id
+        self.mediaAssetIDs = mediaAssetIDs
+        self.caption = caption
+        self.lastEdited = lastEdited
+        self.media = media
+        self.visibility = visibility
+        self.serverID = serverID
+        self.serverVersion = serverVersion
+        self.serverUpdatedAt = serverUpdatedAt
+        self.state = state
+        self.publishedStoryID = publishedStoryID
+        self.idempotencyKey = idempotencyKey
+        self.syncState = syncState
+        self.syncConflict = syncConflict
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        mediaAssetIDs = try c.decode([String].self, forKey: .mediaAssetIDs)
+        caption = try c.decode(String.self, forKey: .caption)
+        lastEdited = try c.decode(Date.self, forKey: .lastEdited)
+        media = try c.decodeIfPresent(CreationMedia.self, forKey: .media)
+        visibility = try c.decodeIfPresent(String.self, forKey: .visibility)
+        serverID = try c.decodeIfPresent(String.self, forKey: .serverID)
+        serverVersion = try c.decodeIfPresent(Int.self, forKey: .serverVersion)
+        serverUpdatedAt = try c.decodeIfPresent(Date.self, forKey: .serverUpdatedAt)
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? "editing"
+        publishedStoryID = try c.decodeIfPresent(String.self, forKey: .publishedStoryID)
+        idempotencyKey = try c.decodeIfPresent(String.self, forKey: .idempotencyKey) ?? UUID().uuidString
+        syncState = try c.decodeIfPresent(DraftSyncState.self, forKey: .syncState) ?? .localOnly
+        syncConflict = try c.decodeIfPresent(StoryDraftSyncConflict.self, forKey: .syncConflict)
+    }
 
     var preview: String {
         let captionTrim = caption.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -334,12 +524,21 @@ struct DraftIndex: Codable, Sendable, Equatable {
 
 struct DraftBackendCapabilities: Sendable, Equatable {
     var serverPostDrafts = false
+    /// Drafts Sync (DESIGN.md §1.1/§1.2): the two families that were
+    /// local-only until their server contracts landed. Same feature flag
+    /// as post drafts — one drafts-sync surface, one mental model.
+    var serverInMailDrafts = false
+    var serverStoryDrafts = false
     var localCache = true
     var offlineReplay = true
+
+    var anyServerDraftSync: Bool { serverPostDrafts || serverInMailDrafts || serverStoryDrafts }
 
     static var production: DraftBackendCapabilities {
         var value = DraftBackendCapabilities()
         value.serverPostDrafts = CollectionDraftSyncFeatureFlags.isEnabled
+        value.serverInMailDrafts = CollectionDraftSyncFeatureFlags.isEnabled
+        value.serverStoryDrafts = CollectionDraftSyncFeatureFlags.isEnabled
         return value
     }
 }

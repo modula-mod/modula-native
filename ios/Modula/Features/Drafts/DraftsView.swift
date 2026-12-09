@@ -156,13 +156,29 @@ struct DraftsView: View {
                             } onDelete: {
                                 pendingDiscard = (item.kind, item.id)
                             }
-                            if app.drafts.capabilities.serverPostDrafts, item.kind == .post, item.syncState == .conflict {
+                            if syncEnabled(for: item.kind), item.syncState == .conflict {
                                 Text("This draft changed on another device. Both versions are preserved until you choose.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                                 HStack {
-                                    Button("Use Server") { app.drafts.resolveConflictUsingServer(id: item.id) }
-                                    Button("Keep Both") { app.drafts.resolveConflictKeepingLocal(id: item.id) }
+                                    Button("Use Server") { resolveConflictUsingServer(item) }
+                                    Button("Keep Both") { resolveConflictKeepingLocal(item) }
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            if item.kind == .inMail, app.drafts.capabilities.serverInMailDrafts, item.syncState == .synced {
+                                HStack {
+                                    Button("Send") {
+                                        Task { _ = await app.drafts.sendInMailDraft(id: item.id) }
+                                    }
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                            if item.kind == .story, app.drafts.capabilities.serverStoryDrafts, item.syncState == .synced {
+                                HStack {
+                                    Button("Publish") {
+                                        Task { _ = await app.drafts.publishStoryDraft(id: item.id) }
+                                    }
                                 }
                                 .buttonStyle(.bordered)
                             }
@@ -174,17 +190,17 @@ struct DraftsView: View {
                 if let saved = app.drafts.lastSavedAt {
                     ModulaAutosaveIndicator(savedAt: saved)
                 }
-                Text(app.drafts.capabilities.serverPostDrafts
-                     ? "Post drafts sync with your account and keep a private offline cache. Story and In-Mail drafts remain device-only because their server contracts are separate."
+                Text(app.drafts.capabilities.anyServerDraftSync
+                     ? "Drafts sync with your account and keep a private offline cache on this device. A draft that hasn’t synced yet — for example an offline edit — lives only on this device until it syncs."
                      : "Drafts are saved automatically. They’re stored on this device for now — sync follows you across devices once the server draft service is ready.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
         }
         .modulaSoftScrollEdge()
-        .refreshableIf(app.drafts.capabilities.serverPostDrafts) { await app.drafts.refresh() }
+        .refreshableIf(app.drafts.capabilities.anyServerDraftSync) { await app.drafts.refresh() }
         .task {
-            if app.drafts.capabilities.serverPostDrafts {
+            if app.drafts.capabilities.anyServerDraftSync {
                 await app.drafts.refresh()
             }
             if app.creationCapabilities.scheduledPublish {
@@ -252,6 +268,30 @@ struct DraftsView: View {
                     onCancel: { rescheduleTarget = nil }
                 )
             }
+        }
+    }
+
+    private func syncEnabled(for kind: DraftKind) -> Bool {
+        switch kind {
+        case .post: app.drafts.capabilities.serverPostDrafts
+        case .inMail: app.drafts.capabilities.serverInMailDrafts
+        case .story: app.drafts.capabilities.serverStoryDrafts
+        }
+    }
+
+    private func resolveConflictUsingServer(_ item: DraftLibraryItem) {
+        switch item.kind {
+        case .post: app.drafts.resolveConflictUsingServer(id: item.id)
+        case .inMail: app.drafts.resolveInMailConflictUsingServer(id: item.id)
+        case .story: app.drafts.resolveStoryConflictUsingServer(id: item.id)
+        }
+    }
+
+    private func resolveConflictKeepingLocal(_ item: DraftLibraryItem) {
+        switch item.kind {
+        case .post: app.drafts.resolveConflictKeepingLocal(id: item.id)
+        case .inMail: app.drafts.resolveInMailConflictKeepingLocal(id: item.id)
+        case .story: app.drafts.resolveStoryConflictKeepingLocal(id: item.id)
         }
     }
 
@@ -364,7 +404,7 @@ struct DraftRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     }
-                    if app.drafts.capabilities.serverPostDrafts, item.kind == .post {
+                    if syncLabelVisible {
                         Label(syncLabel, systemImage: syncSymbol)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
@@ -407,6 +447,14 @@ struct DraftRow: View {
         case .post: "square.and.pencil"
         case .inMail: "envelope"
         case .story: "circle.dashed"
+        }
+    }
+
+    private var syncLabelVisible: Bool {
+        switch item.kind {
+        case .post: app.drafts.capabilities.serverPostDrafts
+        case .inMail: app.drafts.capabilities.serverInMailDrafts
+        case .story: app.drafts.capabilities.serverStoryDrafts
         }
     }
 

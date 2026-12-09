@@ -6,6 +6,18 @@ struct DraftPublishOutcome: Sendable {
     let postID: String
 }
 
+/// Result of an atomic send/publish-from-draft attempt (DESIGN.md §1.3).
+/// `.notApplicable` means the draft has no server-side send path (sync
+/// off, send-as external mail, or no such draft) and the caller falls
+/// back to the direct composer path; `.failed` means the atomic path was
+/// attempted and failed — the caller must NOT fall back, or a send whose
+/// response was lost could duplicate.
+enum DraftAtomicSendOutcome: Sendable {
+    case sent(String)
+    case notApplicable
+    case failed
+}
+
 actor GreenfieldDraftRepository {
     private let client: GreenfieldClient
 
@@ -161,6 +173,259 @@ actor GreenfieldDraftRepository {
     }
 }
 
+/// The remote surface the Drafts Sync families need (DESIGN.md §1.1/§1.2),
+/// plus the attachments-service upload used by upload-then-bind (§4.2).
+/// A protocol so the sync engine's isolation behaviour is testable with an
+/// in-memory server; production uses `GreenfieldFamilyDraftRepository`.
+protocol DraftFamilyRemote: Sendable {
+    func allInMailDrafts() async throws -> [GreenfieldInMailDraft]
+    func inMailDraft(id: String) async throws -> GreenfieldInMailDraft
+    func createInMail(_ draft: PersistedInMailDraft) async throws -> GreenfieldInMailDraft
+    func updateInMail(_ draft: PersistedInMailDraft) async throws -> GreenfieldInMailDraft
+    func deleteInMail(id: String, expectedVersion: Int) async throws
+    func sendInMail(id: String, expectedVersion: Int) async throws -> GreenfieldInMailDraft
+    func allStoryDrafts() async throws -> [GreenfieldStoryDraft]
+    func storyDraft(id: String) async throws -> GreenfieldStoryDraft
+    func createStory(_ draft: StoryDraft) async throws -> GreenfieldStoryDraft
+    func updateStory(_ draft: StoryDraft) async throws -> GreenfieldStoryDraft
+    func deleteStory(id: String, expectedVersion: Int) async throws
+    func publishStory(id: String, expectedVersion: Int) async throws -> GreenfieldStoryDraft
+    func uploadAttachment(media: CreationMedia, fileURL: URL) async throws -> String
+}
+
+/// API client for the In-Mail and Story draft families, mirroring
+/// `GreenfieldDraftRepository` (the post-draft client): same envelope,
+/// same cursor pagination, same `expectedVersion` optimistic concurrency,
+/// same idempotency-key create. A version mismatch surfaces as the
+/// client's 409 rejection; the current server DTO is then fetched and
+/// carried on the local conflict (DESIGN.md §1.4).
+actor GreenfieldFamilyDraftRepository: DraftFamilyRemote {
+    private let client: GreenfieldClient
+
+    init(client: GreenfieldClient) { self.client = client }
+
+    // MARK: In-Mail
+
+    func allInMailDrafts() async throws -> [GreenfieldInMailDraft] {
+        var result: [GreenfieldInMailDraft] = []
+        var cursor: String?
+        repeat {
+            var components = URLComponents()
+            components.queryItems = [URLQueryItem(name: "limit", value: "50"), URLQueryItem(name: "cursor", value: cursor)]
+                .filter { $0.value != nil }
+            let path = "/v1/me/inmail/drafts?\(components.percentEncodedQuery ?? "limit=50")"
+            let value = try await client.authenticatedJSON("GET", path: path)
+            result.append(contentsOf: try (value["items"]?.array ?? []).map(Self.decodeInMail))
+            cursor = value["nextCursor"]?.string
+        } while cursor != nil
+        return result
+    }
+
+    func inMailDraft(id: String) async throws -> GreenfieldInMailDraft {
+        let value = try await client.authenticatedJSON("GET", path: Self.inMailPath(id))
+        return try Self.decodeInMail(value["draft"] ?? value)
+    }
+
+    func createInMail(_ draft: PersistedInMailDraft) async throws -> GreenfieldInMailDraft {
+        var body = Self.inMailBodyObject(draft)
+        body["idempotencyKey"] = .string(draft.idempotencyKey)
+        let value = try await client.authenticatedJSON("POST", path: "/v1/me/inmail/drafts", body: .object(body))
+        return try Self.decodeInMail(value["draft"] ?? value)
+    }
+
+    func updateInMail(_ draft: PersistedInMailDraft) async throws -> GreenfieldInMailDraft {
+        guard let id = draft.serverID, let version = draft.serverVersion else { throw APIError.invalidResponse }
+        var body = Self.inMailBodyObject(draft)
+        body["expectedVersion"] = .number(Double(version))
+        let value = try await client.authenticatedJSON("PATCH", path: Self.inMailPath(id), body: .object(body))
+        return try Self.decodeInMail(value["draft"] ?? value)
+    }
+
+    func deleteInMail(id: String, expectedVersion: Int) async throws {
+        let _: JSONValue = try await client.authenticatedJSON(
+            "DELETE", path: "\(Self.inMailPath(id))?expectedVersion=\(expectedVersion)"
+        )
+    }
+
+    /// Atomic send-from-draft (DESIGN.md §1.3): the server hands the
+    /// draft's content to the In-Mail send service and flips the draft to
+    /// `sent` in one transaction — no client-side send-then-delete.
+    func sendInMail(id: String, expectedVersion: Int) async throws -> GreenfieldInMailDraft {
+        let value = try await client.authenticatedJSON("POST", path: "\(Self.inMailPath(id))/send", body: .object([
+            "expectedVersion": .number(Double(expectedVersion)),
+        ]))
+        return try Self.decodeInMail(value["draft"] ?? value)
+    }
+
+    // MARK: Story
+
+    func allStoryDrafts() async throws -> [GreenfieldStoryDraft] {
+        var result: [GreenfieldStoryDraft] = []
+        var cursor: String?
+        repeat {
+            var components = URLComponents()
+            components.queryItems = [URLQueryItem(name: "limit", value: "50"), URLQueryItem(name: "cursor", value: cursor)]
+                .filter { $0.value != nil }
+            let path = "/v1/me/story-drafts?\(components.percentEncodedQuery ?? "limit=50")"
+            let value = try await client.authenticatedJSON("GET", path: path)
+            result.append(contentsOf: try (value["items"]?.array ?? []).map(Self.decodeStory))
+            cursor = value["nextCursor"]?.string
+        } while cursor != nil
+        return result
+    }
+
+    func storyDraft(id: String) async throws -> GreenfieldStoryDraft {
+        let value = try await client.authenticatedJSON("GET", path: Self.storyPath(id))
+        return try Self.decodeStory(value["draft"] ?? value)
+    }
+
+    func createStory(_ draft: StoryDraft) async throws -> GreenfieldStoryDraft {
+        guard var body = Self.storyBodyObject(draft) else { throw APIError.invalidResponse }
+        body["idempotencyKey"] = .string(draft.idempotencyKey)
+        let value = try await client.authenticatedJSON("POST", path: "/v1/me/story-drafts", body: .object(body))
+        return try Self.decodeStory(value["draft"] ?? value)
+    }
+
+    func updateStory(_ draft: StoryDraft) async throws -> GreenfieldStoryDraft {
+        guard let id = draft.serverID, let version = draft.serverVersion,
+              var body = Self.storyBodyObject(draft) else { throw APIError.invalidResponse }
+        body["expectedVersion"] = .number(Double(version))
+        let value = try await client.authenticatedJSON("PATCH", path: Self.storyPath(id), body: .object(body))
+        return try Self.decodeStory(value["draft"] ?? value)
+    }
+
+    func deleteStory(id: String, expectedVersion: Int) async throws {
+        let _: JSONValue = try await client.authenticatedJSON(
+            "DELETE", path: "\(Self.storyPath(id))?expectedVersion=\(expectedVersion)"
+        )
+    }
+
+    /// Atomic publish-from-draft (DESIGN.md §1.3), the post-draft publish
+    /// treatment for stories.
+    func publishStory(id: String, expectedVersion: Int) async throws -> GreenfieldStoryDraft {
+        let value = try await client.authenticatedJSON("POST", path: "\(Self.storyPath(id))/publish", body: .object([
+            "expectedVersion": .number(Double(expectedVersion)),
+        ]))
+        return try Self.decodeStory(value["draft"] ?? value)
+    }
+
+    // MARK: Media upload-then-bind (§4.2)
+
+    /// Uploads local draft media through the existing attachments service
+    /// and returns the server `attachment_id` the draft then binds. The
+    /// caller replaces the local ref with the returned id before the
+    /// draft is marked synced — never a half-synced draft.
+    func uploadAttachment(media: CreationMedia, fileURL: URL) async throws -> String {
+        let uploader = GreenfieldMediaUploader(client: client)
+        let prepared = PreparedMedia(
+            id: media.id, kind: media.kind, fileURL: fileURL,
+            mimeType: media.mimeType ?? "application/octet-stream",
+            filename: media.originalFilename ?? URL(fileURLWithPath: media.filename).lastPathComponent,
+            altText: media.altText, byteCount: media.byteCount ?? 0, checksum: media.checksum,
+            width: media.pixelWidth, height: media.pixelHeight, duration: media.duration, pageCount: media.pageCount,
+            uploadSessionID: media.uploadSessionID, pendingAttachmentID: media.pendingAttachmentID
+        )
+        let uploaded = try await uploader.upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
+        return uploaded.remoteID
+    }
+
+    // MARK: Payloads
+
+    /// Recipients as the composer holds them (DESIGN.md §1.1): internal
+    /// drafts carry the single handle; send-as drafts carry the To then
+    /// Cc addresses in order (the v1 DTO has no separate Cc field, and
+    /// there is no BCC, exactly as in send v1).
+    nonisolated static func recipients(of draft: PersistedInMailDraft) -> [String] {
+        if draft.isExternal {
+            return InMailValidation.emailList(draft.toEmailText) + InMailValidation.emailList(draft.ccEmailText)
+        }
+        let handle = draft.toHandle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return handle.isEmpty ? [] : [handle]
+    }
+
+    nonisolated static func inMailBodyObject(_ draft: PersistedInMailDraft) -> [String: JSONValue] {
+        [
+            "recipients": .array(recipients(of: draft).map(JSONValue.string)),
+            "subject": draft.subject.isEmpty ? .null : .string(draft.subject),
+            "body": .string(draft.body),
+            "attachments": .array(draft.attachmentIDs.enumerated().map { index, attachmentID in
+                .object(["attachmentId": .string(attachmentID), "position": .number(Double(index))])
+            }),
+        ]
+    }
+
+    /// Nil until the draft's media is bound server-side (§4.2): a story
+    /// draft with only local media has no valid wire body yet.
+    nonisolated static func storyBodyObject(_ draft: StoryDraft) -> [String: JSONValue]? {
+        guard let attachmentID = draft.media?.remoteAttachmentID else { return nil }
+        var document: [String: JSONValue] = ["caption": .string(draft.caption)]
+        if let visibility = draft.visibility { document["visibility"] = .string(visibility) }
+        return [
+            "media": .object([
+                "attachmentId": .string(attachmentID),
+                "mediaKind": .string(draft.media?.kind == .video ? "video" : "image"),
+            ]),
+            "overlay": .object([
+                "schemaVersion": .number(1),
+                "document": .object(document),
+            ]),
+        ]
+    }
+
+    nonisolated static func decodeInMail(_ value: JSONValue) throws -> GreenfieldInMailDraft {
+        guard let id = value["id"]?.string, let body = value["body"]?.string,
+              let state = value["state"]?.string, let version = value["version"]?.int,
+              let createdAt = SocialPayloadDecoder.decodeDate(value["createdAt"]?.string),
+              let updatedAt = SocialPayloadDecoder.decodeDate(value["updatedAt"]?.string) else {
+            throw APIError.invalidResponse
+        }
+        let attachments = (value["attachments"]?.array ?? []).compactMap { item -> GreenfieldInMailDraftAttachment? in
+            guard let attachmentID = item["attachmentId"]?.string else { return nil }
+            return GreenfieldInMailDraftAttachment(attachmentID: attachmentID, position: item["position"]?.int ?? 0)
+        }.sorted { $0.position < $1.position }
+        return GreenfieldInMailDraft(
+            id: id, idempotencyKey: value["idempotencyKey"]?.string,
+            recipients: (value["recipients"]?.array ?? []).compactMap { $0.string },
+            subject: value["subject"]?.string, body: body, attachments: attachments,
+            state: state,
+            sentMessageID: value["sentMessageId"]?.string ?? value["sentMessageID"]?.string,
+            version: version, createdAt: createdAt, updatedAt: updatedAt
+        )
+    }
+
+    nonisolated static func decodeStory(_ value: JSONValue) throws -> GreenfieldStoryDraft {
+        guard let id = value["id"]?.string,
+              let attachmentID = value["media"]?["attachmentId"]?.string,
+              let mediaKind = value["media"]?["mediaKind"]?.string,
+              let state = value["state"]?.string, let version = value["version"]?.int,
+              let createdAt = SocialPayloadDecoder.decodeDate(value["createdAt"]?.string),
+              let updatedAt = SocialPayloadDecoder.decodeDate(value["updatedAt"]?.string) else {
+            throw APIError.invalidResponse
+        }
+        let document = value["overlay"]?["document"]
+        return GreenfieldStoryDraft(
+            id: id, idempotencyKey: value["idempotencyKey"]?.string,
+            mediaAttachmentID: attachmentID, mediaKind: mediaKind,
+            overlaySchemaVersion: value["overlay"]?["schemaVersion"]?.int ?? 1,
+            overlayCaption: document?["caption"]?.string,
+            overlayVisibility: document?["visibility"]?.string,
+            state: state,
+            publishedStoryID: value["publishedStoryId"]?.string ?? value["publishedStoryID"]?.string,
+            version: version, createdAt: createdAt, updatedAt: updatedAt
+        )
+    }
+
+    nonisolated private static func inMailPath(_ id: String) -> String {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return "/v1/me/inmail/drafts/\(escaped)"
+    }
+
+    nonisolated private static func storyPath(_ id: String) -> String {
+        let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return "/v1/me/story-drafts/\(escaped)"
+    }
+}
+
 struct DraftPayloadIdentity: Equatable, Sendable {
     let text: String
     let feed: String
@@ -168,6 +433,20 @@ struct DraftPayloadIdentity: Equatable, Sendable {
     let replyPermission: String
     let content: [GreenfieldDraftContent]
     let publishToATProto: Bool
+}
+
+struct InMailPayloadIdentity: Equatable, Sendable {
+    let recipients: [String]
+    let subject: String?
+    let body: String
+    let attachmentIDs: [String]
+}
+
+struct StoryPayloadIdentity: Equatable, Sendable {
+    let attachmentID: String
+    let mediaKind: String
+    let caption: String
+    let visibility: String?
 }
 
 private extension CreationMedia.Kind {
@@ -182,13 +461,34 @@ private extension CreationMedia.Kind {
     }
 }
 
-/// Private local cache plus GreenField synchronization for post drafts. In-Mail and Story
-/// drafts remain separate local models because PR #151 does not define contracts for them.
+/// Private local cache plus GreenField synchronization for all three
+/// draft families. Post drafts sync through `GreenfieldDraftRepository`;
+/// In-Mail and Story drafts — local-only until the Drafts Sync programme
+/// (DESIGN.md §1) gave them server contracts — sync through the family
+/// adapters below, inside this same engine and the same `draft-sync.json`
+/// state file (DESIGN.md §4.1). No second engine.
 @MainActor @Observable
 final class DraftStore {
     private struct DeleteMutation: Codable, Sendable, Equatable {
         var serverID: String
         var expectedVersion: Int
+        /// "post" | "inmail" | "story" — one pending-delete queue for all
+        /// three families (DESIGN.md §4.1). Defaulted in decoding so
+        /// pre-family `draft-sync.json` files still load as post deletes.
+        var family: String
+
+        init(serverID: String, expectedVersion: Int, family: String = "post") {
+            self.serverID = serverID
+            self.expectedVersion = expectedVersion
+            self.family = family
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            serverID = try c.decode(String.self, forKey: .serverID)
+            expectedVersion = try c.decode(Int.self, forKey: .expectedVersion)
+            family = try c.decodeIfPresent(String.self, forKey: .family) ?? "post"
+        }
     }
     private struct SyncCache: Codable { var deletes: [DeleteMutation] }
 
@@ -196,6 +496,8 @@ final class DraftStore {
     private let mediaStore: DraftMediaStore
     private let defaults: UserDefaults
     private let repository: GreenfieldDraftRepository?
+    private let familyRemote: (any DraftFamilyRemote)?
+    private var lastPullAt: Date?
     private var autosaveTasks: [String: Task<Void, Never>] = [:]
     private var pendingWrites: [String: @MainActor () -> Void] = [:]
     private var pendingPosts: [String: PostDraft] = [:]
@@ -206,6 +508,8 @@ final class DraftStore {
     private let configuredCapabilities: DraftBackendCapabilities?
     var capabilities: DraftBackendCapabilities { configuredCapabilities ?? .production }
     private var syncEnabled: Bool { capabilities.serverPostDrafts }
+    private var inMailSyncEnabled: Bool { capabilities.serverInMailDrafts && familyRemote != nil }
+    private var storySyncEnabled: Bool { capabilities.serverStoryDrafts && familyRemote != nil }
     private(set) var accountID: String?
     private(set) var posts: [PostDraft] = []
     private(set) var inMails: [PersistedInMailDraft] = []
@@ -223,9 +527,11 @@ final class DraftStore {
         fileStore: PrivateFileStore = PrivateFileStore(domain: .drafts),
         mediaStore: DraftMediaStore = DraftMediaStore(),
         autosaveMilliseconds: UInt64 = 600,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        familyRemote: (any DraftFamilyRemote)? = nil
     ) {
         repository = client.map { GreenfieldDraftRepository(client: $0) }
+        self.familyRemote = familyRemote ?? client.map { GreenfieldFamilyDraftRepository(client: $0) }
         self.configuredCapabilities = capabilities
         self.fileStore = fileStore
         self.mediaStore = mediaStore
@@ -250,13 +556,17 @@ final class DraftStore {
             )
         }
         let mailItems = inMails.map {
-            DraftLibraryItem(id: $0.id, kind: .inMail, preview: $0.preview, lastEdited: $0.lastEdited, mediaCount: 0, audienceTitle: nil)
+            DraftLibraryItem(
+                id: $0.id, kind: .inMail, preview: $0.preview, lastEdited: $0.lastEdited,
+                mediaCount: $0.attachmentIDs.count, audienceTitle: nil, syncState: $0.syncState
+            )
         }
         let storyItems = stories.map {
             DraftLibraryItem(
                 id: $0.id, kind: .story, preview: $0.preview, lastEdited: $0.lastEdited,
                 mediaCount: max($0.mediaAssetIDs.count, $0.media == nil ? 0 : 1),
-                audienceTitle: DraftLibraryItem.audienceTitle(for: $0.visibility)
+                audienceTitle: DraftLibraryItem.audienceTitle(for: $0.visibility),
+                syncState: $0.syncState
             )
         }
         return (postItems + mailItems + storyItems).sorted { $0.lastEdited > $1.lastEdited }
@@ -275,7 +585,8 @@ final class DraftStore {
         let legacyStories = accountID == nil ? stories : []
         accountID = next
         load()
-        if next != nil, syncEnabled, repository != nil, posts.isEmpty, inMails.isEmpty, stories.isEmpty,
+        if next != nil, syncEnabled || inMailSyncEnabled || storySyncEnabled,
+           posts.isEmpty, inMails.isEmpty, stories.isEmpty,
            !legacyPosts.isEmpty || !legacyMail.isEmpty || !legacyStories.isEmpty {
             posts = legacyPosts.map { value in
                 var migrated = value
@@ -283,11 +594,21 @@ final class DraftStore {
                 migrated.syncState = .pending
                 return migrated
             }
-            inMails = legacyMail
-            stories = legacyStories
+            // Legacy signed-out drafts migrate as local drafts of the new
+            // account and push as creates on first sync (DESIGN.md §4.3).
+            inMails = legacyMail.map { value in
+                var migrated = value
+                migrated.syncState = inMailSyncEnabled ? .pending : .localOnly
+                return migrated
+            }
+            stories = legacyStories.map { value in
+                var migrated = value
+                migrated.syncState = storySyncEnabled ? .pending : .localOnly
+                return migrated
+            }
             _ = persist()
         }
-        guard next != nil, syncEnabled else { return }
+        guard next != nil, syncEnabled || inMailSyncEnabled || storySyncEnabled else { return }
         Task { [weak self] in await self?.refresh() }
     }
 
@@ -295,8 +616,9 @@ final class DraftStore {
     /// so the in-memory copies must go too — otherwise the next persist
     /// would resurrect them. Pending debounced writes are cancelled, NOT
     /// flushed. Server-synced drafts re-download on the next refresh;
-    /// local-only In-Mail/Story drafts are destroyed (the approved
-    /// trade-off recorded in `SignOutRetentionPolicy`).
+    /// a draft that never synced — an offline edit whose sign-out push
+    /// failed — is destroyed (the approved trade-off recorded in
+    /// `SignOutRetentionPolicy`; DESIGN.md §5 names this residual).
     func resetForAccountChange() {
         for task in autosaveTasks.values { task.cancel() }
         autosaveTasks.removeAll()
@@ -313,6 +635,7 @@ final class DraftStore {
         syncError = nil
         isRefreshing = false
         pendingResumeID = nil
+        lastPullAt = nil
     }
 
     func lastAudience() -> AudienceSelection {
@@ -467,17 +790,33 @@ final class DraftStore {
     }
 
     func refresh() async {
-        guard syncEnabled, let repository, accountID != nil, !isRefreshing else { return }
+        guard accountID != nil, !isRefreshing else { return }
+        guard syncEnabled || inMailSyncEnabled || storySyncEnabled else { return }
         isRefreshing = true
-        defer { isRefreshing = false }
+        defer { isRefreshing = false; lastPullAt = Date() }
         await replayDeletes()
+        if syncEnabled, repository != nil { await refreshPosts() }
+        if inMailSyncEnabled { await refreshInMails() }
+        if storySyncEnabled { await refreshStories() }
+    }
+
+    /// Foreground pull (DESIGN.md §4.2): list-reconcile when the last pull
+    /// is stale, so a draft changed on another device appears without the
+    /// user opening the Drafts library first.
+    func refreshIfStale(minimumInterval: TimeInterval = 120) async {
+        if let lastPullAt, Date().timeIntervalSince(lastPullAt) < minimumInterval { return }
+        await refresh()
+    }
+
+    private func refreshPosts() async {
+        guard let repository else { return }
         for id in posts.filter({ $0.syncState == .pending }).map(\.id) { _ = await syncPost(id: id) }
         do {
             let serverDrafts = try await repository.allDrafts()
             // Duplicate-tolerant (first wins): uniqueKeysWithValues traps if
             // the server ever repeats a draft id in one payload.
             let byID = Dictionary(serverDrafts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let suppressed = Set(pendingDeletes.map(\.serverID))
+            let suppressed = Set(pendingDeletes.filter { $0.family == "post" }.map(\.serverID))
             var merged: [PostDraft] = []
             var seen: Set<String> = []
             for local in posts {
@@ -511,13 +850,100 @@ final class DraftStore {
         }
     }
 
+    /// List-reconcile for In-Mail drafts (DESIGN.md §4.2/§4.3): new server
+    /// drafts materialise, clean local copies take the server state,
+    /// tombstoned ids are removed, dirty local copies are NOT overwritten
+    /// — they conflict on next push (§1.4).
+    private func refreshInMails() async {
+        guard let familyRemote else { return }
+        for id in inMails.filter({ $0.syncState == .pending || $0.syncState == .failed }).map(\.id) { _ = await syncInMail(id: id) }
+        do {
+            let serverDrafts = try await familyRemote.allInMailDrafts()
+            let byID = Dictionary(serverDrafts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let suppressed = Set(pendingDeletes.filter { $0.family == "inmail" }.map(\.serverID))
+            var merged: [PersistedInMailDraft] = []
+            var seen: Set<String> = []
+            for local in inMails {
+                guard let serverID = local.serverID else { merged.append(local); continue }
+                seen.insert(serverID)
+                guard let server = byID[serverID] else {
+                    if local.syncState != .synced { merged.append(local) }
+                    continue
+                }
+                if local.syncState == .conflict {
+                    merged.append(local)
+                } else if local.syncState == .pending || local.syncState == .failed, local.serverVersion != server.version {
+                    var conflict = local
+                    conflict.syncState = .conflict
+                    conflict.syncConflict = InMailDraftSyncConflict(server: server, detectedAt: Date())
+                    merged.append(conflict)
+                } else if local.syncState == .pending || local.syncState == .failed {
+                    merged.append(local)
+                } else {
+                    merged.append(localInMail(from: server, localID: local.id, preserving: local))
+                }
+            }
+            for server in serverDrafts where !seen.contains(server.id) && !suppressed.contains(server.id) {
+                merged.append(localInMail(from: server, localID: server.id, preserving: nil))
+            }
+            inMails = merged
+            _ = persist()
+        } catch {
+            syncError = (error as? APIError)?.userFacingMessage ?? "Drafts will refresh when the connection recovers."
+        }
+    }
+
+    private func refreshStories() async {
+        guard let familyRemote else { return }
+        for id in stories.filter({ $0.syncState == .pending || $0.syncState == .failed }).map(\.id) { _ = await syncStory(id: id) }
+        do {
+            let serverDrafts = try await familyRemote.allStoryDrafts()
+            let byID = Dictionary(serverDrafts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let suppressed = Set(pendingDeletes.filter { $0.family == "story" }.map(\.serverID))
+            var merged: [StoryDraft] = []
+            var seen: Set<String> = []
+            for local in stories {
+                guard let serverID = local.serverID else { merged.append(local); continue }
+                seen.insert(serverID)
+                guard let server = byID[serverID] else {
+                    if local.syncState != .synced { merged.append(local) }
+                    continue
+                }
+                if local.syncState == .conflict {
+                    merged.append(local)
+                } else if local.syncState == .pending || local.syncState == .failed, local.serverVersion != server.version {
+                    var conflict = local
+                    conflict.syncState = .conflict
+                    conflict.syncConflict = StoryDraftSyncConflict(server: server, detectedAt: Date())
+                    merged.append(conflict)
+                } else if local.syncState == .pending || local.syncState == .failed {
+                    merged.append(local)
+                } else {
+                    merged.append(localStory(from: server, localID: local.id, preserving: local))
+                }
+            }
+            for server in serverDrafts where !seen.contains(server.id) && !suppressed.contains(server.id) {
+                merged.append(localStory(from: server, localID: server.id, preserving: nil))
+            }
+            stories = merged
+            _ = persist()
+        } catch {
+            syncError = (error as? APIError)?.userFacingMessage ?? "Drafts will refresh when the connection recovers."
+        }
+    }
+
     // MARK: - In-Mail and Story
 
     func upsertInMail(_ draft: InMailDraft, id: String = "inmail-primary", debounce: Bool = true) {
-        let record = PersistedInMailDraft(
+        var record = PersistedInMailDraft(
             id: id, toHandle: draft.toHandle, subject: draft.subject, body: draft.body, lastEdited: Date(),
             isExternal: draft.isExternal, toEmailText: draft.toEmailText, ccEmailText: draft.ccEmailText
         )
+        // The composer model carries no attachment state; keep the draft's
+        // existing server attachment bindings across edits.
+        if let existing = inMails.first(where: { $0.id == id }) {
+            record.attachmentIDs = existing.attachmentIDs
+        }
         guard record.hasContent else { return }
         schedule(id: id, debounce: debounce) { [weak self] in self?.writeInMail(record) }
     }
@@ -526,9 +952,15 @@ final class DraftStore {
 
     func discardInMail(id: String = "inmail-primary") {
         cancelPending(id: id)
+        if inMailSyncEnabled, let existing = inMails.first(where: { $0.id == id }),
+           let serverID = existing.serverID, let version = existing.serverVersion {
+            pendingDeletes.removeAll { $0.serverID == serverID && $0.family == "inmail" }
+            pendingDeletes.append(DeleteMutation(serverID: serverID, expectedVersion: version, family: "inmail"))
+        }
         let previous = inMails
         inMails.removeAll { $0.id == id }
         guard persist() else { inMails = previous; return }
+        replayDeletesSoon()
     }
 
     func upsertStory(_ draft: StoryDraft, debounce: Bool = true) {
@@ -540,10 +972,16 @@ final class DraftStore {
 
     func discardStory(id: String) {
         cancelPending(id: id)
+        if storySyncEnabled, let existing = stories.first(where: { $0.id == id }),
+           let serverID = existing.serverID, let version = existing.serverVersion {
+            pendingDeletes.removeAll { $0.serverID == serverID && $0.family == "story" }
+            pendingDeletes.append(DeleteMutation(serverID: serverID, expectedVersion: version, family: "story"))
+        }
         let previous = stories
         stories.removeAll { $0.id == id }
         guard persist() else { stories = previous; return }
         if let media = previous.first(where: { $0.id == id })?.media { mediaStore.remove(media) }
+        replayDeletesSoon()
     }
 
     func discard(kind: DraftKind, id: String) {
@@ -641,15 +1079,25 @@ final class DraftStore {
     }
 
     private func replayDeletesSoon() {
-        guard syncEnabled, repository != nil, accountID != nil else { return }
+        guard syncEnabled || inMailSyncEnabled || storySyncEnabled, accountID != nil else { return }
         Task { [weak self] in await self?.replayDeletes() }
     }
 
     private func replayDeletes() async {
-        guard syncEnabled, let repository, accountID != nil else { return }
+        guard accountID != nil else { return }
         while let mutation = pendingDeletes.first {
             do {
-                try await repository.delete(id: mutation.serverID, expectedVersion: mutation.expectedVersion)
+                switch mutation.family {
+                case "inmail":
+                    guard inMailSyncEnabled, let familyRemote else { return }
+                    try await familyRemote.deleteInMail(id: mutation.serverID, expectedVersion: mutation.expectedVersion)
+                case "story":
+                    guard storySyncEnabled, let familyRemote else { return }
+                    try await familyRemote.deleteStory(id: mutation.serverID, expectedVersion: mutation.expectedVersion)
+                default:
+                    guard syncEnabled, let repository else { return }
+                    try await repository.delete(id: mutation.serverID, expectedVersion: mutation.expectedVersion)
+                }
                 pendingDeletes.removeFirst()
                 syncError = nil
                 _ = persist()
@@ -662,6 +1110,481 @@ final class DraftStore {
                 return
             }
         }
+    }
+
+    // MARK: - In-Mail / Story synchronization (Drafts Sync §4)
+
+    private static func inMailPayload(_ draft: PersistedInMailDraft) -> InMailPayloadIdentity {
+        InMailPayloadIdentity(
+            recipients: GreenfieldFamilyDraftRepository.recipients(of: draft),
+            subject: draft.subject.isEmpty ? nil : draft.subject,
+            body: draft.body,
+            attachmentIDs: draft.attachmentIDs
+        )
+    }
+
+    private static func inMailPayload(_ server: GreenfieldInMailDraft) -> InMailPayloadIdentity {
+        InMailPayloadIdentity(
+            recipients: server.recipients,
+            subject: server.subject,
+            body: server.body,
+            attachmentIDs: server.attachments.map(\.attachmentID)
+        )
+    }
+
+    private static func storyPayload(_ draft: StoryDraft) -> StoryPayloadIdentity? {
+        guard let attachmentID = draft.media?.remoteAttachmentID else { return nil }
+        return StoryPayloadIdentity(
+            attachmentID: attachmentID,
+            mediaKind: draft.media?.kind == .video ? "video" : "image",
+            caption: draft.caption,
+            visibility: draft.visibility
+        )
+    }
+
+    private static func storyPayload(_ server: GreenfieldStoryDraft) -> StoryPayloadIdentity {
+        StoryPayloadIdentity(
+            attachmentID: server.mediaAttachmentID,
+            mediaKind: server.mediaKind,
+            caption: server.overlayCaption ?? "",
+            visibility: server.overlayVisibility
+        )
+    }
+
+    /// Push one In-Mail draft, mirroring `syncPost`: create assigns the
+    /// server id via the idempotency key; updates chain `expectedVersion`
+    /// from the last acknowledged response, so a healthy single-device
+    /// flow never self-conflicts (DESIGN.md §1.4).
+    @discardableResult
+    private func syncInMail(id: String) async -> Bool {
+        guard inMailSyncEnabled, let familyRemote, accountID != nil else { return true }
+        let key = "inmail:\(id)"
+        guard !syncingIDs.contains(key), let snapshot = inMails.first(where: { $0.id == id }),
+              snapshot.syncState != .conflict else { return false }
+        let payload = Self.inMailPayload(snapshot)
+        syncingIDs.insert(key)
+        defer { syncingIDs.remove(key) }
+        do {
+            let server = snapshot.serverID == nil ? try await familyRemote.createInMail(snapshot) : try await familyRemote.updateInMail(snapshot)
+            guard let index = inMails.firstIndex(where: { $0.id == id }) else {
+                // Discarded while the write was in flight: remove the
+                // just-created server record through the replay queue.
+                pendingDeletes.removeAll { $0.serverID == server.id && $0.family == "inmail" }
+                pendingDeletes.append(DeleteMutation(serverID: server.id, expectedVersion: server.version, family: "inmail"))
+                _ = persist()
+                replayDeletesSoon()
+                return true
+            }
+            let currentPayload = Self.inMailPayload(inMails[index])
+            inMails[index].serverID = server.id
+            inMails[index].serverVersion = server.version
+            inMails[index].serverUpdatedAt = server.updatedAt
+            inMails[index].state = server.state
+            inMails[index].sentMessageID = server.sentMessageID
+            inMails[index].syncConflict = nil
+            inMails[index].syncState = currentPayload == payload ? .synced : .pending
+            syncError = nil
+            _ = persist()
+            if currentPayload != payload {
+                Task { [weak self] in _ = await self?.syncInMail(id: id) }
+            }
+            return currentPayload == payload
+        } catch let api as APIError where Self.isConflict(api) {
+            if snapshot.serverID == nil,
+               let recovered = (try? await familyRemote.allInMailDrafts())?.first(where: { $0.idempotencyKey == snapshot.idempotencyKey }),
+               let index = inMails.firstIndex(where: { $0.id == id }) {
+                inMails[index].serverID = recovered.id
+                inMails[index].serverVersion = recovered.version
+                inMails[index].serverUpdatedAt = recovered.updatedAt
+                inMails[index].syncState = .pending
+                _ = persist()
+                Task { [weak self] in _ = await self?.syncInMail(id: id) }
+                return false
+            }
+            if let serverID = snapshot.serverID, let server = try? await familyRemote.inMailDraft(id: serverID),
+               let index = inMails.firstIndex(where: { $0.id == id }) {
+                if server.state == "editing", Self.inMailPayload(server) == payload {
+                    inMails[index].serverVersion = server.version
+                    inMails[index].serverUpdatedAt = server.updatedAt
+                    inMails[index].syncConflict = nil
+                    inMails[index].syncState = .synced
+                    syncError = nil
+                    _ = persist()
+                    return true
+                }
+                inMails[index].syncState = .conflict
+                inMails[index].syncConflict = InMailDraftSyncConflict(server: server, detectedAt: Date())
+                syncError = "This draft has a newer server revision. Your local edit has been preserved."
+                _ = persist()
+            } else {
+                // Includes the per-account cap (200, DESIGN.md §3): the
+                // server's message names it and surfaces here honestly.
+                syncError = api.userFacingMessage
+            }
+            return false
+        } catch {
+            if let index = inMails.firstIndex(where: { $0.id == id }), inMails[index].syncState != .conflict {
+                inMails[index].syncState = .pending
+            }
+            syncError = (error as? APIError)?.userFacingMessage ?? "Drafts will sync when the connection recovers."
+            _ = persist()
+            return false
+        }
+    }
+
+    /// Push one Story draft. Media first (§4.2): local-only media uploads
+    /// through the attachments service and the local ref is replaced by
+    /// the returned attachment_id; only then is the draft pushed and
+    /// marked synced. An upload failure leaves the draft dirty with a
+    /// surfaced sync error — never a half-synced draft.
+    @discardableResult
+    private func syncStory(id: String) async -> Bool {
+        guard storySyncEnabled, let familyRemote, accountID != nil else { return true }
+        let key = "story:\(id)"
+        guard !syncingIDs.contains(key), let snapshot = stories.first(where: { $0.id == id }),
+              snapshot.syncState != .conflict else { return false }
+        syncingIDs.insert(key)
+        defer { syncingIDs.remove(key) }
+        var current = snapshot
+        if let media = current.media, media.remoteAttachmentID == nil {
+            do {
+                let attachmentID = try await familyRemote.uploadAttachment(media: media, fileURL: mediaStore.fileURL(media))
+                guard let index = stories.firstIndex(where: { $0.id == id }) else { return false }
+                var bound = media
+                bound.remoteAttachmentID = attachmentID
+                bound.uploadState = .ready
+                bound.uploadSessionID = nil
+                bound.pendingAttachmentID = nil
+                stories[index].media = bound
+                _ = persist()
+                current = stories[index]
+            } catch {
+                if let index = stories.firstIndex(where: { $0.id == id }), stories[index].syncState != .conflict {
+                    stories[index].syncState = .failed
+                }
+                syncError = "Story media couldn’t upload. The draft stays on this device and will retry."
+                _ = persist()
+                return false
+            }
+        }
+        guard let payload = Self.storyPayload(current) else {
+            // No media at all: the §1.2 contract requires exactly one
+            // media item, so a caption-only story draft has no server
+            // representation in v1 and stays local-only.
+            if current.serverID == nil, let index = stories.firstIndex(where: { $0.id == id }) {
+                stories[index].syncState = .localOnly
+                _ = persist()
+            }
+            return false
+        }
+        do {
+            let server = current.serverID == nil ? try await familyRemote.createStory(current) : try await familyRemote.updateStory(current)
+            guard let index = stories.firstIndex(where: { $0.id == id }) else {
+                pendingDeletes.removeAll { $0.serverID == server.id && $0.family == "story" }
+                pendingDeletes.append(DeleteMutation(serverID: server.id, expectedVersion: server.version, family: "story"))
+                _ = persist()
+                replayDeletesSoon()
+                return true
+            }
+            let currentPayload = Self.storyPayload(stories[index])
+            stories[index].serverID = server.id
+            stories[index].serverVersion = server.version
+            stories[index].serverUpdatedAt = server.updatedAt
+            stories[index].state = server.state
+            stories[index].publishedStoryID = server.publishedStoryID
+            stories[index].syncConflict = nil
+            stories[index].syncState = currentPayload == payload ? .synced : .pending
+            syncError = nil
+            _ = persist()
+            if currentPayload != payload {
+                Task { [weak self] in _ = await self?.syncStory(id: id) }
+            }
+            return currentPayload == payload
+        } catch let api as APIError where Self.isConflict(api) {
+            if current.serverID == nil,
+               let recovered = (try? await familyRemote.allStoryDrafts())?.first(where: { $0.idempotencyKey == current.idempotencyKey }),
+               let index = stories.firstIndex(where: { $0.id == id }) {
+                stories[index].serverID = recovered.id
+                stories[index].serverVersion = recovered.version
+                stories[index].serverUpdatedAt = recovered.updatedAt
+                stories[index].syncState = .pending
+                _ = persist()
+                Task { [weak self] in _ = await self?.syncStory(id: id) }
+                return false
+            }
+            if let serverID = current.serverID, let server = try? await familyRemote.storyDraft(id: serverID),
+               let index = stories.firstIndex(where: { $0.id == id }) {
+                if server.state == "editing", Self.storyPayload(server) == payload {
+                    stories[index].serverVersion = server.version
+                    stories[index].serverUpdatedAt = server.updatedAt
+                    stories[index].syncConflict = nil
+                    stories[index].syncState = .synced
+                    syncError = nil
+                    _ = persist()
+                    return true
+                }
+                stories[index].syncState = .conflict
+                stories[index].syncConflict = StoryDraftSyncConflict(server: server, detectedAt: Date())
+                syncError = "This draft has a newer server revision. Your local edit has been preserved."
+                _ = persist()
+            } else {
+                // Includes the per-account cap (100, DESIGN.md §3).
+                syncError = api.userFacingMessage
+            }
+            return false
+        } catch {
+            if let index = stories.firstIndex(where: { $0.id == id }), stories[index].syncState != .conflict {
+                stories[index].syncState = .pending
+            }
+            syncError = (error as? APIError)?.userFacingMessage ?? "Drafts will sync when the connection recovers."
+            _ = persist()
+            return false
+        }
+    }
+
+    // MARK: Conflict resolution (families)
+
+    func resolveInMailConflictUsingServer(id: String) {
+        guard let index = inMails.firstIndex(where: { $0.id == id }), let conflict = inMails[index].syncConflict else { return }
+        inMails[index] = localInMail(from: conflict.server, localID: id, preserving: inMails[index])
+        syncError = nil
+        _ = persist()
+    }
+
+    func resolveInMailConflictKeepingLocal(id: String) {
+        guard let index = inMails.firstIndex(where: { $0.id == id }), let conflict = inMails[index].syncConflict else { return }
+        let serverCopy = localInMail(from: conflict.server, localID: conflict.server.id, preserving: nil)
+        var local = inMails[index]
+        local.serverID = nil
+        local.serverVersion = nil
+        local.serverUpdatedAt = nil
+        local.state = "editing"
+        local.sentMessageID = nil
+        local.idempotencyKey = UUID().uuidString
+        local.syncConflict = nil
+        local.syncState = .pending
+        inMails[index] = local
+        if !inMails.contains(where: { $0.id == serverCopy.id || $0.serverID == serverCopy.serverID }) {
+            inMails.append(serverCopy)
+        }
+        syncError = nil
+        _ = persist()
+        Task { [weak self] in _ = await self?.syncInMail(id: id) }
+    }
+
+    func resolveStoryConflictUsingServer(id: String) {
+        guard let index = stories.firstIndex(where: { $0.id == id }), let conflict = stories[index].syncConflict else { return }
+        stories[index] = localStory(from: conflict.server, localID: id, preserving: stories[index])
+        syncError = nil
+        _ = persist()
+    }
+
+    func resolveStoryConflictKeepingLocal(id: String) {
+        guard let index = stories.firstIndex(where: { $0.id == id }), let conflict = stories[index].syncConflict else { return }
+        let serverCopy = localStory(from: conflict.server, localID: conflict.server.id, preserving: nil)
+        var local = stories[index]
+        local.serverID = nil
+        local.serverVersion = nil
+        local.serverUpdatedAt = nil
+        local.state = "editing"
+        local.publishedStoryID = nil
+        local.idempotencyKey = UUID().uuidString
+        local.syncConflict = nil
+        local.syncState = .pending
+        stories[index] = local
+        if !stories.contains(where: { $0.id == serverCopy.id || $0.serverID == serverCopy.serverID }) {
+            stories.append(serverCopy)
+        }
+        syncError = nil
+        _ = persist()
+        Task { [weak self] in _ = await self?.syncStory(id: id) }
+    }
+
+    // MARK: Atomic send / publish from draft (§1.3)
+
+    /// Sends a synced In-Mail draft through the server's atomic
+    /// send-from-draft endpoint — never send-then-delete. Send-as
+    /// (external) drafts return `.notApplicable`: they keep the existing
+    /// direct send path, whose mailbox-credential flow the draft contract
+    /// does not cover.
+    func sendInMailDraft(id: String) async -> DraftAtomicSendOutcome {
+        guard inMailSyncEnabled, let familyRemote, accountID != nil,
+              let draft = inMails.first(where: { $0.id == id }), !draft.isExternal else { return .notApplicable }
+        _ = flush()
+        for _ in 0..<3 {
+            if await syncInMail(id: id), inMails.first(where: { $0.id == id })?.syncState == .synced { break }
+            if inMails.first(where: { $0.id == id })?.syncState == .conflict { break }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        guard let local = inMails.first(where: { $0.id == id }) else { return .failed }
+        guard local.syncConflict == nil else {
+            syncError = DraftSyncError.conflict.errorDescription
+            return .failed
+        }
+        guard let serverID = local.serverID, let version = local.serverVersion, local.syncState == .synced else {
+            return .failed
+        }
+        do {
+            let sent = try await familyRemote.sendInMail(id: serverID, expectedVersion: version)
+            inMails.removeAll { $0.id == id }
+            syncError = nil
+            _ = persist()
+            return .sent(sent.sentMessageID ?? "")
+        } catch {
+            // The send endpoint is exactly-once: if its response was lost
+            // after commit, recover the terminal state instead of
+            // issuing a second send.
+            guard let recovered = try? await familyRemote.inMailDraft(id: serverID),
+                  recovered.state == "sent", let messageID = recovered.sentMessageID else {
+                syncError = (error as? APIError)?.userFacingMessage ?? "Couldn’t send the draft."
+                return .failed
+            }
+            inMails.removeAll { $0.id == id }
+            syncError = nil
+            _ = persist()
+            return .sent(messageID)
+        }
+    }
+
+    /// Publishes a synced Story draft through the server's atomic
+    /// publish-from-draft endpoint. (The story editor's own publish keeps
+    /// its baked-image path — overlays are rendered into the image
+    /// client-side and the draft model does not persist overlay layers;
+    /// this path publishes the draft exactly as synced.)
+    func publishStoryDraft(id: String) async -> DraftAtomicSendOutcome {
+        guard storySyncEnabled, let familyRemote, accountID != nil,
+              stories.contains(where: { $0.id == id }) else { return .notApplicable }
+        _ = flush()
+        for _ in 0..<3 {
+            if await syncStory(id: id), stories.first(where: { $0.id == id })?.syncState == .synced { break }
+            if stories.first(where: { $0.id == id })?.syncState == .conflict { break }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        guard let local = stories.first(where: { $0.id == id }) else { return .failed }
+        guard local.syncConflict == nil else {
+            syncError = DraftSyncError.conflict.errorDescription
+            return .failed
+        }
+        guard let serverID = local.serverID, let version = local.serverVersion, local.syncState == .synced else {
+            return .failed
+        }
+        do {
+            let published = try await familyRemote.publishStory(id: serverID, expectedVersion: version)
+            removeLocalStory(id: id)
+            syncError = nil
+            _ = persist()
+            return .sent(published.publishedStoryID ?? "")
+        } catch {
+            guard let recovered = try? await familyRemote.storyDraft(id: serverID),
+                  recovered.state == "published", let storyID = recovered.publishedStoryID else {
+                syncError = (error as? APIError)?.userFacingMessage ?? "Couldn’t publish the draft."
+                return .failed
+            }
+            removeLocalStory(id: id)
+            syncError = nil
+            _ = persist()
+            return .sent(storyID)
+        }
+    }
+
+    // MARK: Sign-out push (§5)
+
+    /// Pushes every dirty draft in all three families plus the pending
+    /// deletes. Used by the sign-out path's time-boxed flush; ordinary
+    /// sync stays opportunistic (§4.2).
+    func pushAllDirtyDrafts() async {
+        guard accountID != nil else { return }
+        await replayDeletes()
+        for id in posts.filter({ $0.syncState == .pending }).map(\.id) {
+            if Task.isCancelled { return }
+            _ = await syncPost(id: id)
+        }
+        for id in inMails.filter({ $0.syncState == .pending || $0.syncState == .failed }).map(\.id) {
+            if Task.isCancelled { return }
+            _ = await syncInMail(id: id)
+        }
+        for id in stories.filter({ $0.syncState == .pending || $0.syncState == .failed }).map(\.id) {
+            if Task.isCancelled { return }
+            _ = await syncStory(id: id)
+        }
+    }
+
+    /// The sign-out flush's new step (DESIGN.md §5): a time-boxed
+    /// best-effort push of dirty drafts ahead of the account-change
+    /// purge. Bounded, cancellable by the funnel's sequencing, silent on
+    /// failure — the purge itself is unchanged, and an edit that never
+    /// pushed is still lost there (the named §5 residual).
+    func pushDirtyDraftsBeforeSignOut(timeoutSeconds: TimeInterval = 5) async {
+        _ = flush()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { [weak self] in await self?.pushAllDirtyDrafts() }
+            group.addTask { try? await Task.sleep(for: .seconds(timeoutSeconds)) }
+            _ = await group.next()
+            group.cancelAll()
+        }
+    }
+
+    // MARK: Materialisation (§4.3)
+
+    private func localInMail(from server: GreenfieldInMailDraft, localID: String, preserving existing: PersistedInMailDraft?) -> PersistedInMailDraft {
+        var toHandle = ""
+        var isExternal = false
+        var toEmailText = ""
+        var ccEmailText = ""
+        if let existing, GreenfieldFamilyDraftRepository.recipients(of: existing) == server.recipients {
+            // The server holds the same addressing: keep the composer's
+            // own To/Cc split, which the flat recipients list cannot
+            // represent.
+            toHandle = existing.toHandle
+            isExternal = existing.isExternal
+            toEmailText = existing.toEmailText
+            ccEmailText = existing.ccEmailText
+        } else if server.recipients.count == 1, !server.recipients[0].contains("@") {
+            toHandle = server.recipients[0]
+        } else if !server.recipients.isEmpty {
+            isExternal = true
+            toEmailText = server.recipients.joined(separator: ", ")
+        }
+        return PersistedInMailDraft(
+            id: localID, toHandle: toHandle, subject: server.subject ?? "", body: server.body,
+            lastEdited: server.updatedAt, isExternal: isExternal, toEmailText: toEmailText, ccEmailText: ccEmailText,
+            attachmentIDs: server.attachments.map(\.attachmentID),
+            serverID: server.id, serverVersion: server.version, serverUpdatedAt: server.updatedAt,
+            state: server.state, sentMessageID: server.sentMessageID,
+            idempotencyKey: server.idempotencyKey ?? existing?.idempotencyKey ?? UUID().uuidString,
+            syncState: .synced
+        )
+    }
+
+    private func localStory(from server: GreenfieldStoryDraft, localID: String, preserving existing: StoryDraft?) -> StoryDraft {
+        let media: CreationMedia = {
+            if let cached = existing?.media, cached.remoteAttachmentID == server.mediaAttachmentID { return cached }
+            return CreationMedia(
+                id: server.mediaAttachmentID,
+                kind: server.mediaKind == "video" ? .video : .image,
+                filename: "greenfield-\(server.mediaAttachmentID)", altText: "",
+                pixelWidth: nil, pixelHeight: nil, byteCount: nil, duration: nil,
+                sensitive: false, remoteAttachmentID: server.mediaAttachmentID, uploadState: .ready
+            )
+        }()
+        return StoryDraft(
+            id: localID, mediaAssetIDs: [server.mediaAttachmentID],
+            caption: server.overlayCaption ?? "", lastEdited: server.updatedAt,
+            media: media, visibility: server.overlayVisibility,
+            serverID: server.id, serverVersion: server.version, serverUpdatedAt: server.updatedAt,
+            state: server.state, publishedStoryID: server.publishedStoryID,
+            idempotencyKey: server.idempotencyKey ?? existing?.idempotencyKey ?? UUID().uuidString,
+            syncState: .synced
+        )
+    }
+
+    private func removeLocalStory(id: String) {
+        if let existing = stories.first(where: { $0.id == id }), let media = existing.media,
+           !media.filename.hasPrefix("greenfield-") {
+            mediaStore.remove(media)
+        }
+        stories.removeAll { $0.id == id }
+        cleanupMedia()
     }
 
     private func localDraft(from server: GreenfieldPostDraft, localID: String, preserving existing: PostDraft?) -> PostDraft {
@@ -751,15 +1674,50 @@ final class DraftStore {
     private func writeInMail(_ draft: PersistedInMailDraft) {
         var next = draft
         next.lastEdited = Date()
+        if let existing = inMails.first(where: { $0.id == next.id }) {
+            next.serverID = existing.serverID
+            next.serverVersion = existing.serverVersion
+            next.serverUpdatedAt = existing.serverUpdatedAt
+            next.state = existing.state
+            next.sentMessageID = existing.sentMessageID
+            next.idempotencyKey = existing.idempotencyKey
+            next.syncConflict = existing.syncConflict
+            next.syncState = existing.syncState == .conflict ? .conflict : (accountID == nil || !inMailSyncEnabled ? .localOnly : .pending)
+        } else {
+            next.syncState = accountID == nil || !inMailSyncEnabled ? .localOnly : .pending
+        }
         if let index = inMails.firstIndex(where: { $0.id == next.id }) { inMails[index] = next } else { inMails.append(next) }
         if persist() { markSaved() }
+        if inMailSyncEnabled, next.syncState == .pending { Task { [weak self] in _ = await self?.syncInMail(id: next.id) } }
+        ModulaLog.app.info("draft.autosave kind=inmail count=\(self.inMails.count, privacy: .public)")
     }
 
     private func writeStory(_ draft: StoryDraft) {
         var next = draft
         next.lastEdited = Date()
+        if let existing = stories.first(where: { $0.id == next.id }) {
+            next.serverID = existing.serverID
+            next.serverVersion = existing.serverVersion
+            next.serverUpdatedAt = existing.serverUpdatedAt
+            next.state = existing.state
+            next.publishedStoryID = existing.publishedStoryID
+            next.idempotencyKey = existing.idempotencyKey
+            next.syncConflict = existing.syncConflict
+            // A restored draft's media binding lives on the server copy's
+            // CreationMedia; if the editor hands back media without the
+            // binding, carry it over so the draft stays pushable.
+            if next.media?.remoteAttachmentID == nil, let bound = existing.media?.remoteAttachmentID {
+                next.media?.remoteAttachmentID = bound
+                next.media?.uploadState = .ready
+            }
+            next.syncState = existing.syncState == .conflict ? .conflict : (accountID == nil || !storySyncEnabled ? .localOnly : .pending)
+        } else {
+            next.syncState = accountID == nil || !storySyncEnabled ? .localOnly : .pending
+        }
         if let index = stories.firstIndex(where: { $0.id == next.id }) { stories[index] = next } else { stories.append(next) }
         if persist() { markSaved() }
+        if storySyncEnabled, next.syncState == .pending { Task { [weak self] in _ = await self?.syncStory(id: next.id) } }
+        ModulaLog.app.info("draft.autosave kind=story count=\(self.stories.count, privacy: .public)")
     }
 
     private func markSaved() {
