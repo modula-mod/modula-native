@@ -79,6 +79,23 @@ final class ExpandableTabBarStore {
     }
 }
 
+/// The glass-effect identity behind the bar ↔ panel morph. Under
+/// Reduce Motion the identity is withheld (DESIGN §4.2): the two
+/// layouts then crossfade at fixed geometry instead of one surface
+/// travelling into the other — no travelling avatar, no growing menu.
+private struct ExpandableBarMorphID: ViewModifier {
+    let active: Bool
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if active {
+            content.modulaGlassID("expandable-tab-bar", in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - Focus (DESIGN §2.4)
 //
 // The product word is Focus; "presence" names only the underlying channel.
@@ -503,6 +520,8 @@ struct ExpandableTabBar: View {
     @State private var showsSpaces = false
     @State private var showsIdentities = false
     @State private var scrubbedRow: Int?
+    /// Measured height of the Focus rows stack (scrub geometry, §4.3).
+    @State private var focusRowsHeight: CGFloat = 0
     @State private var focusSession = FocusSession()
     @State private var dndOptionsOpen = false
     @Namespace private var glassMorph
@@ -532,7 +551,7 @@ struct ExpandableTabBar: View {
                 interactive: false,
                 specular: true
             )
-            .modulaGlassID("expandable-tab-bar", in: glassMorph)
+            .modifier(ExpandableBarMorphID(active: !reduceMotion, namespace: glassMorph))
         }
         .animation(
             reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.42, dampingFraction: 0.86),
@@ -569,7 +588,19 @@ struct ExpandableTabBar: View {
             store.actingIdentityName = app.actingActor.actingIdentityName
             store.actingIdentityAvatarURL = app.actingActor.actingAvatarURL
         }
-        .onChange(of: store.state) { _, state in
+        .onChange(of: store.state) { oldState, state in
+            // Haptics (DESIGN §4.1): a light impact on Panel open and
+            // on Panel close, centralised here so every door — swipe
+            // up, long-press, the VoiceOver action, the scrim, a
+            // confirmed switch — agrees. The only other bar haptics
+            // are the Focus ones: the scrub crossing and the confirmed
+            // Focus change, both `.selection` at their sites.
+            if oldState == .resting, state == .panel {
+                HapticEngine.shared.play(.lightImpact)
+            }
+            if (oldState == .panel || oldState == .menu), state == .resting {
+                HapticEngine.shared.play(.lightImpact)
+            }
             // Opening the panel re-reads both canonical stores, so the
             // menu's checks open on confirmed state, not on a stale cache.
             if state == .panel, app.auth.isSignedIn, focusSession.transport != nil {
@@ -685,7 +716,6 @@ struct ExpandableTabBar: View {
             Button {
                 store.collapse()
                 openDock()
-                if custom.haptics { HapticEngine.shared.play(.contextOpen) }
             } label: {
                 Image(systemName: custom.symbol(for: tab, selected: false))
                     .font(.system(size: 19, weight: .medium))
@@ -749,21 +779,20 @@ struct ExpandableTabBar: View {
     /// to top / refreshes per Settings › Custom navigation › Reselect.
     /// `.refresh` needs RootView's rebuild token, which this bar does not
     /// own; it falls back to scroll-to-top, as the previous custom bar did.
+    /// No haptics here: DESIGN §4.1 specifies no haptic on tab
+    /// interactions, selection and reselect included.
     private func select(_ tab: AppTab, custom: TabBarCustomization) {
         store.collapse()
         if navigation.selectedTab == tab {
             if !navigation.path(for: tab).isEmpty {
                 if custom.reselect != .nothing {
                     navigation.binding(for: tab).wrappedValue = []
-                    if custom.haptics { HapticEngine.shared.play(.selection) }
                 }
             } else if custom.reselect == .scrollToTop || custom.reselect == .refresh {
                 ModulaTabReselect.post(tab)
-                if custom.haptics { HapticEngine.shared.play(.selection) }
             }
         } else {
             navigation.select(tab)
-            if custom.haptics { HapticEngine.shared.play(.navigation) }
         }
     }
 
@@ -807,7 +836,6 @@ struct ExpandableTabBar: View {
         }
         .onLongPressGesture(minimumDuration: 0.4) {
             store.openPanel()
-            HapticEngine.shared.play(.contextOpen)
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 14)
@@ -816,7 +844,6 @@ struct ExpandableTabBar: View {
                     let dx = value.translation.width
                     guard dy < -20, abs(dy) > abs(dx) else { return }
                     store.openPanel()
-                    HapticEngine.shared.play(.contextOpen)
                 }
         )
         .accessibilityElement(children: .ignore)
@@ -891,6 +918,26 @@ struct ExpandableTabBar: View {
     // MARK: Switching panel (DESIGN §2.2)
 
     private var panelContent: some View {
+        Group {
+            if dynamicTypeSize >= .accessibility3 {
+                // AX3+ (DESIGN §4.3): the panel scrolls internally
+                // at a capped height instead of compressing its rows
+                // below their 44 pt target height.
+                ScrollView { panelStack }
+                    .frame(maxHeight: 460)
+            } else {
+                panelStack
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Identity panel")
+        // VoiceOver dismiss (DESIGN §4.3): the panel group carries
+        // an Escape action performing the same one-step dismiss as an
+        // outside tap — Menu to Panel, then Panel to Resting.
+        .accessibilityAction(.escape) { store.dismiss() }
+    }
+
+    private var panelStack: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             panelHeader
             if let acting = store.actingIdentityName {
@@ -900,14 +947,16 @@ struct ExpandableTabBar: View {
             switchList
             if store.state == .menu {
                 focusMenu
+                    // Reduce Motion (DESIGN §4.2): the menu
+                    // crossfades in place; it does not grow out of
+                    // the Focus row.
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
             Divider()
             panelFooter
         }
         .padding(ModulaSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Identity panel")
     }
 
     private var panelHeader: some View {
@@ -1128,7 +1177,10 @@ struct ExpandableTabBar: View {
     /// Rows are the data-driven set (see `ModulaFocus.rows()`): exactly
     /// the Focus states whose wiring exists. Every row is a plain
     /// button; the drag-scrub is an accelerator over them, never the
-    /// only path (SS4.3). Checks follow the dual-check rule: the
+    /// only path (SS4.3). Every row's hit area is at least 44 pt
+    /// tall: the rows' `minHeight` is `ModulaLayout.minimumTouch`,
+    /// which is `GeneratedDesignContract.Layout.minimumTouchTarget`
+    /// = 44. Checks follow the dual-check rule: the
     /// reachability rows check against the confirmed read-back, the
     /// Do Not Disturb row checks against quiet — independently.
     private var focusMenu: some View {
@@ -1189,27 +1241,53 @@ struct ExpandableTabBar: View {
                     // timed variants before anything is applied.
                     if row.kind == .doNotDisturb, !quietActive {
                         dndOptionsOpen = true
-                        HapticEngine.shared.play(.selection)
                     }
                 }
+            }
+        }
+        .background {
+            // The rows' real height, for the scrub geometry below:
+            // rows are 44 pt at standard type sizes but grow with
+            // Dynamic Type, so dividing the drag location by a fixed
+            // 44 would mis-map the finger to a row at accessibility
+            // sizes (DESIGN §4.3).
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { focusRowsHeight = proxy.size.height }
+                    .onChange(of: proxy.size.height) { _, height in focusRowsHeight = height }
             }
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { value in
-                    let index = Int(value.location.y / ModulaLayout.minimumTouch)
-                    guard rows.indices.contains(index) else { return }
+                    guard let index = scrubIndex(forY: value.location.y, rowCount: rows.count) else { return }
                     if scrubbedRow != index {
                         scrubbedRow = index
+                        // Selection haptic as the highlight crosses
+                        // into a new row (DESIGN §4.1). The
+                        // highlight itself is position, not
+                        // animation: it follows the finger with no
+                        // trailing effect, Reduce Motion included
+                        // (DESIGN §4.2).
                         HapticEngine.shared.play(.selection)
                     }
                 }
                 .onEnded { value in
-                    let index = Int(value.location.y / ModulaLayout.minimumTouch)
+                    let index = scrubIndex(forY: value.location.y, rowCount: rows.count)
                     scrubbedRow = nil
-                    if rows.indices.contains(index) { selectFocus(rows[index].kind) }
+                    if let index { selectFocus(rows[index].kind) }
                 }
         )
+    }
+
+    /// Maps a scrub drag's local Y to a row index using the rows'
+    /// measured height, falling back to the 44 pt minimum before the
+    /// first measurement lands.
+    private func scrubIndex(forY y: CGFloat, rowCount: Int) -> Int? {
+        guard rowCount > 0 else { return nil }
+        let rowHeight = focusRowsHeight > 0 ? focusRowsHeight / CGFloat(rowCount) : ModulaLayout.minimumTouch
+        let index = Int(y / rowHeight)
+        return (0..<rowCount).contains(index) ? index : nil
     }
 
     /// The Do Not Disturb timed variants (SS2.4): each writes a real end
@@ -1280,7 +1358,14 @@ struct ExpandableTabBar: View {
             // variants live in its secondary rows) or off. A scheduled
             // window alone is not the row's to clear.
             if QuietHoursWindow.stored().manualActiveNow(Date()) || (focusSession.preferences?.quietHours.manualActive ?? false) {
-                Task { if await focusSession.clearDoNotDisturb() { store.collapse() } }
+                Task {
+                    if await focusSession.clearDoNotDisturb() {
+                        // Selection haptic on the confirmed change
+                        // only (DESIGN §4.1) — never on the tap.
+                        HapticEngine.shared.play(.selection)
+                        store.collapse()
+                    }
+                }
             } else if quietActive {
                 return // Scheduled window only: the note names its editor.
             } else {
@@ -1296,7 +1381,13 @@ struct ExpandableTabBar: View {
             return
         }
         Task {
-            if await focusSession.applyReachability(kind) { store.collapse() }
+            if await focusSession.applyReachability(kind) {
+                // Selection haptic on the confirmed change only
+                // (DESIGN §4.1): after the server confirmed, so a
+                // failed apply — menu stays open — stays silent.
+                HapticEngine.shared.play(.selection)
+                store.collapse()
+            }
         }
     }
 
@@ -1305,6 +1396,8 @@ struct ExpandableTabBar: View {
         let until = ModulaFocus.manualUntil(for: duration)
         Task {
             if await focusSession.applyDoNotDisturb(until: until) {
+                // Selection haptic on the confirmed change only (§4.1).
+                HapticEngine.shared.play(.selection)
                 dndOptionsOpen = false
                 store.collapse()
             }
