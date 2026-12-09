@@ -89,16 +89,30 @@ actor NodusConversationEngine {
         }
 
         let retrievalStart = ContinuousClock.now
-        await progress(.checkingMemory)
-        let memories = conversation.memoryEnabled
-            ? await memory.retrieve(query: clean, conversationID: conversation.id, topK: 5) : []
+        // A gathering stage is emitted only when its retrieval actually
+        // runs (DESIGN §4.2): with memory off for this chat, no memory is
+        // read, so no "Reading your memory…" line may show; likewise the
+        // knowledge stage fires only when a collection will be searched.
+        // (The web stage already follows this pattern below, inside the
+        // searchEnabled branch after the provider guard.)
+        let memories: [NodusMemoryMatch]
+        if conversation.memoryEnabled {
+            await progress(.checkingMemory)
+            memories = await memory.retrieve(query: clean, conversationID: conversation.id, topK: 5)
+        } else {
+            memories = []
+        }
         try Task.checkCancellation()
 
-        await progress(.searchingKnowledge)
         var eligibleCollections = conversation.attachedKnowledgeCollectionIDs
         if Self.isModulaRelated(clean) { eligibleCollections.insert(NodusKnowledgeStore.modulaCoreCollectionID) }
-        let knowledgeMatches = eligibleCollections.isEmpty
-            ? [] : await knowledge.search(clean, collectionIDs: eligibleCollections, topK: 6)
+        let knowledgeMatches: [NodusKnowledgeMatch]
+        if eligibleCollections.isEmpty {
+            knowledgeMatches = []
+        } else {
+            await progress(.searchingKnowledge)
+            knowledgeMatches = await knowledge.search(clean, collectionIDs: eligibleCollections, topK: 6)
+        }
         let retrievalDuration = Self.seconds(since: retrievalStart)
         try Task.checkCancellation()
 

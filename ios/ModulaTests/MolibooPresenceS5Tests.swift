@@ -224,4 +224,99 @@ final class MolibooPresenceS5Tests: XCTestCase {
         XCTAssertLessThanOrEqual(focus.verbosity, 0.25, "Focus is terse (§2.1).")
         XCTAssertFalse(focus.mayUseImperativesAboutUserCommitments)
     }
+
+    // MARK: - Engine stage emission (§4.2 fix round — a stage fires only when its retrieval runs)
+
+    private actor StageRecorder {
+        private(set) var stages: [NodusReasoningStage] = []
+        func record(_ stage: NodusReasoningStage) { stages.append(stage) }
+    }
+
+    private func sendAndRecordStages(
+        memoryEnabled: Bool,
+        attachedCollections: Set<UUID> = [],
+        question: String
+    ) async throws -> [NodusReasoningStage] {
+        let conversationFiles = PrivateFileStore(domain: .nodusConversations)
+        let knowledgeFiles = PrivateFileStore(domain: .nodusKnowledge)
+        let memoryFiles = PrivateFileStore(domain: .nodusMemory)
+        let suffix = UUID().uuidString
+        defer {
+            try? conversationFiles.remove(filename: "\(suffix).json")
+            try? knowledgeFiles.remove(filename: "\(suffix).json")
+            try? memoryFiles.remove(filename: "\(suffix).json")
+        }
+        let conversations = NodusConversationStore(files: conversationFiles, filename: "\(suffix).json")
+        var conversation = try await conversations.create()
+        conversation.memoryEnabled = memoryEnabled
+        conversation.attachedKnowledgeCollectionIDs = attachedCollections
+        try await conversations.upsert(conversation)
+        let runtime = FakeNodusRuntime(text: "The Moon has phases because its sunlit half is seen from changing angles.")
+        let registry = try IntelligenceProviderRegistry(providers: [NodusIntelligenceProvider(runtime: runtime)])
+        let intelligence = ModulaIntelligence(providers: registry, registerDeterministicLocalProvider: false)
+        let engine = NodusConversationEngine(
+            conversations: conversations,
+            knowledge: NodusKnowledgeStore(files: knowledgeFiles, filename: "\(suffix).json"),
+            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json"),
+            intelligence: intelligence, searchProvider: nil
+        )
+        let recorder = StageRecorder()
+        _ = try await engine.send(question: question, conversationID: conversation.id) { stage in
+            await recorder.record(stage)
+        }
+        return await recorder.stages
+    }
+
+    func testMemoryOffEmitsNoCheckingMemoryStage() async throws {
+        // Memory is a per-chat toggle: with it off, nothing is read, so
+        // the "Reading your memory..." stage must never fire.
+        let stages = try await sendAndRecordStages(
+            memoryEnabled: false,
+            question: "Explain why the Moon has phases."
+        )
+        XCTAssertFalse(stages.contains(.checkingMemory),
+                       "Memory off: no memory retrieval runs, so no checkingMemory stage may be emitted.")
+    }
+
+    func testMemoryOnEmitsCheckingMemoryStage() async throws {
+        let stages = try await sendAndRecordStages(
+            memoryEnabled: true,
+            question: "Explain why the Moon has phases."
+        )
+        XCTAssertTrue(stages.contains(.checkingMemory),
+                      "Memory on: the retrieve runs, so the stage fires (positive case).")
+    }
+
+    func testNoCollectionsEmitsNoSearchingKnowledgeStage() async throws {
+        // No collections attached and a non-Modula question: the eligible
+        // set is empty, nothing is searched, so the "Searching your
+        // knowledge…" stage must never fire.
+        let stages = try await sendAndRecordStages(
+            memoryEnabled: true,
+            question: "Explain why the Moon has phases."
+        )
+        XCTAssertFalse(stages.contains(.searchingKnowledge),
+                       "No eligible collections: no knowledge search runs, so no searchingKnowledge stage may be emitted.")
+    }
+
+    func testAttachedCollectionEmitsSearchingKnowledgeStage() async throws {
+        let stages = try await sendAndRecordStages(
+            memoryEnabled: true,
+            attachedCollections: [UUID()],
+            question: "Explain why the Moon has phases."
+        )
+        XCTAssertTrue(stages.contains(.searchingKnowledge),
+                      "A collection is attached: the search runs, so the stage fires (positive case).")
+    }
+
+    func testModulaQuestionEmitsSearchingKnowledgeStage() async throws {
+        // A Modula question makes the core collection eligible even with
+        // nothing attached, so the search really runs and the stage fires.
+        let stages = try await sendAndRecordStages(
+            memoryEnabled: true,
+            question: "What is Modula?"
+        )
+        XCTAssertTrue(stages.contains(.searchingKnowledge),
+                      "Modula question: the core collection is searched, so the stage fires (positive case).")
+    }
 }
