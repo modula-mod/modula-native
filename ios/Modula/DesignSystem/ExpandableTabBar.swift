@@ -388,10 +388,22 @@ final class FocusSession {
         ModulaFocus.reachabilityKind(for: focus?.effectiveStatus) ?? .online
     }
 
-    /// Quiet truth for the DND check: the confirmed preferences'
-    /// server-composed `activeNow` when loaded, else the local mirror.
-    var quietActive: Bool {
-        preferences?.quietHours.activeNow ?? ModulaFocus.quietActive()
+    /// Quiet truth for the DND check: the mirrored window's
+    /// time-evaluated `isQuiet`, evaluated at read time — never the
+    /// loaded preferences' `activeNow`, which the server composed at
+    /// load time and which goes stale the moment a timed activation
+    /// expires (or a scheduled window starts) while the app stays open.
+    /// The mirror is refreshed on every confirmed load/PATCH (`load` /
+    /// `patchQuietHours`), so this is the one truth the row check, the
+    /// dot, the status note and badge suppression share — the dot
+    /// never lies (DESIGN §2.4). When preferences were never loaded,
+    /// the mirror holds whatever was last confirmed, which is exactly
+    /// the pre-existing local fallback.
+    var quietActive: Bool { quietActive(now: Date()) }
+
+    /// The same truth at an explicit instant (testable without a reload).
+    func quietActive(now: Date) -> Bool {
+        ModulaFocus.quietActive(now: now)
     }
 }
 

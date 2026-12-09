@@ -121,6 +121,67 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertFalse(QuietHoursWindow.stored(defaults).manualActiveNow(Date()), "An expired manual activation is not active")
     }
 
+    func testLoadedPreferencesWithExpiredManualUntilReadQuietInactive() async {
+        // Review blocker (PR #527): the session's quiet check must be
+        // the mirrored window's time-evaluated `isQuiet`, not the
+        // server-composed `activeNow` snapshot taken at load time. A
+        // timed DND whose `manualUntil` has passed reads quiet-inactive
+        // — row unchecked, no DND dot — with no reload, even
+        // though the loaded snapshot still says `activeNow: true`.
+        let defaults = UserDefaults.standard
+        let keys = [QuietHoursWindow.enabledKey, QuietHoursWindow.startKey, QuietHoursWindow.endKey,
+                    QuietHoursWindow.manualActiveKey, QuietHoursWindow.manualUntilKey,
+                    ModulaPreferences.Key.focusFilterActive]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+        }
+        defaults.set(false, forKey: ModulaPreferences.Key.focusFilterActive)
+
+        let session = FocusSession()
+        session.transport = { _, path, _ in
+            if path == FocusSession.focusPath {
+                return .object(["invisible": .bool(false), "idlePinned": .bool(false), "effectiveStatus": .string("online")])
+            }
+            return .object([
+                "enabled": .bool(true),
+                "categories": .object([:]),
+                "quietHours": .object([
+                    "enabled": .bool(false),
+                    "start": .string("22:00"),
+                    "end": .string("07:00"),
+                    "timezone": .string("UTC"),
+                    "manualActive": .bool(true),
+                    // The timed activation ("For 1 hour") already ended.
+                    "manualUntil": .string("2000-01-01T00:00:00.000Z"),
+                    // The stale load-time snapshot still claims active.
+                    "activeNow": .bool(true),
+                    "effectiveEndsAt": .null,
+                ]),
+                "version": .number(1),
+                "updatedAt": .string("2000-01-01T00:00:00.000Z"),
+            ])
+        }
+        await session.load()
+        XCTAssertNotNil(session.preferences, "Preferences were loaded and confirmed")
+        XCTAssertTrue(session.preferences?.quietHours.activeNow ?? false,
+                      "The load-time snapshot says active — the stale value the old check trusted")
+        XCTAssertFalse(session.quietActive, "An expired manual activation is quiet-inactive without any reload")
+        XCTAssertFalse(
+            ModulaFocus.rowIsChecked(.doNotDisturb, reachability: session.reachability, quietActive: session.quietActive),
+            "The Do Not Disturb row is unchecked after expiry"
+        )
+        XCTAssertEqual(
+            ModulaFocus.dotKind(reachability: session.reachability, quietActive: session.quietActive),
+            .online,
+            "No Do Not Disturb dot after expiry — the dot never lies"
+        )
+        // And the mirror the badge reads agrees: one shared truth.
+        XCTAssertFalse(QuietHoursWindow.stored().isQuiet(at: Date()))
+    }
+
     // MARK: Apply failure (DESIGN SS2.3)
 
     func testApplyFailureKeepsUnconfirmedState() async {
