@@ -47,7 +47,8 @@ final class CreationStudioStore {
         publisher: PublishingRepository,
         uploader: MediaUploading,
         capabilities: CreationCapabilities,
-        client: GreenfieldClient? = nil
+        client: GreenfieldClient? = nil,
+        actingActorId: String? = nil
     ) {
         self.drafts = drafts
         self.mediaStore = mediaStore
@@ -56,7 +57,12 @@ final class CreationStudioStore {
         self.capabilities = capabilities
         self.client = client
         let audience = drafts.lastAudience()
-        self.draft = CreationDraft.fresh(kind: kind, accountID: accountID, audience: audience, originPath: originPath)
+        var fresh = CreationDraft.fresh(kind: kind, accountID: accountID, audience: audience, originPath: originPath)
+        // Company Pages §3.3: a fresh draft is composed under the
+        // acting actor in force when the composer opens, and stays
+        // keyed to it.
+        fresh.actingActorId = actingActorId
+        self.draft = fresh
     }
 
     var validation: CreationValidation? {
@@ -109,12 +115,14 @@ final class CreationStudioStore {
         }
         restoreCandidate = nil
         showRestorePrompt = false
-        draft = CreationDraft.fresh(
+        var fresh = CreationDraft.fresh(
             kind: draft.kind,
             accountID: draft.accountID,
             audience: drafts.lastAudience(),
             originPath: draft.originPath
         )
+        fresh.actingActorId = draft.actingActorId
+        draft = fresh
     }
 
     func textChanged(_ value: String) {

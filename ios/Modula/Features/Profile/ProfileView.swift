@@ -805,6 +805,17 @@ struct ProfileView: View {
                 .padding(.leading, leadingInteractionInset)
                 .padding(.trailing, trailingInteractionInset)
                 .padding(.top, 10)
+            // Company Pages §5: the page extras (category, verified-
+            // organisation marker, About, links, People, page-owned
+            // communities/channels) and the "Affiliated with" line —
+            // rendered only from the DTO's page/affiliations blocks.
+            if profile.page != nil || !profile.affiliations.isEmpty {
+                PageProfileSections(profile: profile)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.leading, leadingInteractionInset)
+                    .padding(.trailing, trailingInteractionInset)
+                    .padding(.top, 12)
+            }
         }
         .padding(.top, 0)
         .accessibilitySortPriority(100)

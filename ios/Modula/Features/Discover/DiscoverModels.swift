@@ -24,6 +24,14 @@ struct DiscoverPerson: Identifiable, Hashable, Sendable {
     let isVerified: Bool
     var verification: VerificationBadge = .unverified
     let joinedAt: Date?
+    /// Company Pages (DESIGN §§1.3, 2.4, 5): additive — decoded only
+    /// when the payload carries them (profile-sourced lists do; the
+    /// search index result does not, so search rows render the badge /
+    /// page marker only when a future contract supplies them — never
+    /// invented). `page` drives the truthful "Page" kind marker in
+    /// people rows.
+    var page: ProfilePageBlock? = nil
+    var affiliations: [AffiliationByline] = []
 
     /// The badge to render. The server's `verification` object wins; a legacy
     /// `isVerified: true` person falls back to the standard blue seal.
@@ -706,7 +714,9 @@ enum DiscoverPayloadDecoder {
             followsViewer: value["followsViewer"]?.bool ?? false,
             isVerified: badge.isVerified || verified,
             verification: badge,
-            joinedAt: decodeDate(value["joinedAt"]?.string ?? value["joined_at"]?.string)
+            joinedAt: decodeDate(value["joinedAt"]?.string ?? value["joined_at"]?.string),
+            page: ProfilePageBlock.from(value["page"]),
+            affiliations: AffiliationByline.decodeList(value["affiliations"])
         )
     }
 

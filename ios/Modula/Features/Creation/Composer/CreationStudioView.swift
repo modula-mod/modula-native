@@ -718,18 +718,46 @@ struct CreationStudioView: View {
     }
 
     /// Thread-style row: avatar on the left, name + auto-growing text inline beside it.
+    /// Company Pages §3.2: while acting as a saved identity the row
+    /// carries THAT identity's image and name, with the persistent
+    /// "Acting as ..." label — nothing is ever posted under an identity
+    /// the composer isn't showing.
     private func threadRow(_ store: CreationStudioStore) -> some View {
-        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
-            ModulaAvatar(
-                initials: String((app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "M").prefix(2)).uppercased(),
-                size: 40,
-                name: app.auth.account?.displayName
-            )
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                Text(app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                writingCanvas(store)
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                if let acting = app.actingActor.actingProfile {
+                    ModulaAvatar(
+                        initials: acting.initials,
+                        url: acting.avatarURL,
+                        size: 40,
+                        name: acting.displayName
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                } else {
+                    ModulaAvatar(
+                        initials: String((app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "M").prefix(2)).uppercased(),
+                        size: 40,
+                        name: app.auth.account?.displayName
+                    )
+                }
+                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                    Text(app.actingActor.actingProfile?.displayName ?? app.auth.account?.displayName ?? app.auth.account?.primaryHandle ?? "You")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                    writingCanvas(store)
+                }
+            }
+            if let actingName = app.actingActor.actingIdentityName {
+                ActingAsPill(name: actingName)
+            }
+            if let notice = app.actingActor.fallbackNotice {
+                // §8 rule 3: an acting-as refusal dropped the context
+                // back to the primary actor — the composer says so
+                // where the next post would be written.
+                Label(notice, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.top, 6)
@@ -1014,7 +1042,8 @@ struct CreationStudioView: View {
             publisher: app.publishing,
             uploader: app.mediaUploader,
             capabilities: app.creationCapabilities,
-            client: app.client
+            client: app.client,
+            actingActorId: app.actingActor.actingActorId
         )
         if accountID.isEmpty {
             created.publishError = "Sign in to compose. Drafts stay with your account."

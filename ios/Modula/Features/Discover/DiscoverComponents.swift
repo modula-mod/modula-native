@@ -191,6 +191,21 @@ struct DiscoverPersonRow: View {
                             if person.effectiveBadge.isVerified {
                                 VerificationBadgeView(badge: person.effectiveBadge, size: 12)
                             }
+                            // Company Pages §2.4: the affiliation badge
+                            // in search/people rows, only from DTO data.
+                            AffiliationBylineBadge(affiliations: person.affiliations, size: 15)
+                            if let page = person.page {
+                                // §5: the truthful page kind marker —
+                                // category + "Page", only from the DTO
+                                // page block.
+                                Text("\(PageCategory.label(for: page.category)) · Page")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
+                                    .accessibilityLabel("\(PageCategory.label(for: page.category)) page")
+                            }
                         }
                         Text("@\(person.handle)")
                             .font(.caption)

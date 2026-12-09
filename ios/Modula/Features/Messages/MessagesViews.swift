@@ -1645,6 +1645,12 @@ struct ConversationRow: View {
                         Image(systemName: "person.2.fill").font(.caption2).foregroundStyle(.tertiary)
                             .accessibilityHidden(true)
                     }
+                    if !isGroup, let other = conversation.participants.first {
+                        // Company Pages §2.4: the affiliation badge in
+                        // the message header, only from the participant
+                        // DTO's affiliations.
+                        AffiliationBylineBadge(affiliations: other.affiliations, size: 15)
+                    }
                     if conversation.isMuted {
                         Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.tertiary)
                             .accessibilityHidden(true)

@@ -51,7 +51,12 @@ final class PostCommentsStore {
     private var hashtagTask: Task<Void, Never>?
     /// Handle of the post's author (pinning is theirs).
     private(set) var postAuthorHandle: String?
-    private var draftKey: String { "comments.draft.\(postID)" }
+    /// The acting actor this sheet was opened under (company-pages
+    /// §3.3): comment drafts are per-actor client state, keyed by actor
+    /// id — a draft composed as a page never surfaces in the personal
+    /// composer, or vice versa.
+    private let actingActorId: String?
+    private var draftKey: String { "comments.draft.\(actingActorId ?? "primary").\(postID)" }
     /// Photos/videos (uploading or uploaded) and GIFs queued for the next comment.
     private(set) var pendingMedia: [PendingCommentMedia] = []
     private(set) var mentionSuggestions: [ModulaComposerMention] = []
@@ -63,12 +68,13 @@ final class PostCommentsStore {
     /// Top-level comments on the server's first page that this sheet hasn't shown yet.
     private(set) var newCommentCount = 0
 
-    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production) {
+    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production, actingActorId: String? = nil) {
         self.repository = GreenfieldPostRepository(client: client, capabilities: capabilities)
         self.client = client
         self.postState = postState
         self.postID = postID
-        self.draft = UserDefaults.standard.string(forKey: "comments.draft.\(postID)") ?? ""
+        self.actingActorId = actingActorId
+        self.draft = UserDefaults.standard.string(forKey: "comments.draft.\(actingActorId ?? "primary").\(postID)") ?? ""
     }
 
     /// Last first page per post (memory only) so reopening a sheet paints instantly,
@@ -759,7 +765,8 @@ struct PostCommentsView: View {
                 client: app.client,
                 postState: app.posts,
                 postID: postID,
-                capabilities: app.postActions.capabilities
+                capabilities: app.postActions.capabilities,
+                actingActorId: app.actingActor.actingActorId
             )
             store = created
             restoredDraft = created.draft.isEmpty ? nil : created.draft
@@ -1326,6 +1333,10 @@ struct PostCommentsView: View {
                             )
                             if let author = comment.author {
                                 ProfileBadgeBylineIcon(badges: author.badges, size: 11)
+                                // Company Pages §2.4: the affiliation
+                                // badge in the comment byline, only from
+                                // the comment DTO's author affiliations.
+                                AffiliationBylineBadge(affiliations: author.affiliations, size: 14)
                             }
                         }
                         if isOP(comment) || comment.pinned {
@@ -1664,9 +1675,13 @@ struct PostCommentsView: View {
                         set: { composerFocused = $0 }
                     ),
                     avatar: app.auth.account.map { account in
+                        // Company Pages §3.2: while acting as a page the
+                        // comment composer carries that identity's image
+                        // and initials, not the person's.
                         ModulaComposerAvatar(
-                            initials: String(account.displayName?.prefix(2) ?? account.primaryHandle.prefix(2)).uppercased(),
-                            url: app.profile.ownProfile?.avatarURL
+                            initials: app.actingActor.actingProfile.map { String($0.displayName.prefix(2)).uppercased() }
+                                ?? String(account.displayName?.prefix(2) ?? account.primaryHandle.prefix(2)).uppercased(),
+                            url: app.actingActor.actingProfile?.avatarURL ?? app.profile.ownProfile?.avatarURL
                         )
                     },
                     reply: store?.replyingTo.map { ModulaComposerReply(title: Self.composerContext("Replying to", author: $0.author), excerpt: $0.text) }

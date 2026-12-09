@@ -326,7 +326,9 @@ final class ArticleEditorStore {
         do {
             try await uploadPendingImages()
             let body = publishBody()
-            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body)
+            // Company Pages §3: article/long-post create is a post
+            // create — it carries the current acting actor like one.
+            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body, actingActorId: nil)
             guard let post = SocialPayloadDecoder.post(value["post"] ?? value) else {
                 throw APIError.invalidResponse
             }

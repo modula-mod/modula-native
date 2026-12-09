@@ -25,7 +25,12 @@ struct GreenfieldPublishingRepository: PublishingRepository {
         // after the post exists (the server takes polls on a separate endpoint).
         case .post, .photo, .video, .carousel, .audio, .poll:
             let body = CreationPayloadEncoder.postBody(from: draft)
-            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body)
+            // Company Pages §3: post create is one of the two routes
+            // that resolve `X-Acting-Actor` server-side. The draft's
+            // recorded acting actor wins; a nil one falls back to the
+            // client's current acting context (nil again = primary,
+            // no header sent).
+            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body, actingActorId: draft.actingActorId)
             let payload = value["post"] ?? value
             guard let post = SocialPayloadDecoder.post(payload) else {
                 throw APIError.invalidResponse

@@ -48,6 +48,13 @@ final class AppEnvironment {
     /// Identity ownership transfer + badges (identity-transfer DESIGN §8):
     /// the account's identities and their transfers.
     let identities: IdentityStore
+    /// Company Pages (company-pages DESIGN §3): the acting-as actor
+    /// context within this account — pages the caller can act on, the
+    /// current acting identity, and the visible fallback notice.
+    let actingActor: ActingActorStore
+    /// Company Pages management (DESIGN §§1–2, §7): page fields, team
+    /// roles, affiliation invites and rosters.
+    let companyPages: CompanyPagesStore
     /// Board edit mode, shared with the shell so `ShellChromePolicy` can
     /// suppress the tab bar while the Board is being edited (DESIGN §3/Q5).
     let boardEdit = BoardEditState()
@@ -159,6 +166,8 @@ final class AppEnvironment {
         profileAssemblies = ProfileAssemblyStore(client: client)
         profileTabs = ProfileTabStore(client: client)
         identities = IdentityStore(client: client)
+        actingActor = ActingActorStore(client: client)
+        companyPages = CompanyPagesStore(client: client)
         draftMedia = DraftMediaStore()
         drafts = DraftStore(client: client, mediaStore: draftMedia)
         scheduledPosts = ScheduledPostsStore(repository: GreenfieldScheduledPostRepository(client: client))
@@ -608,6 +617,8 @@ final class AppEnvironment {
         profileAssemblies.resetForAccountChange()
         profileTabs.resetForAccountChange()
         identities.resetForAccountChange()
+        actingActor.resetForAccountChange()
+        companyPages.resetForAccountChange()
         molibooOwnership.resetForAccountChange()
         // P14 E2E: an account switch destroys E2E keys, sessions and trust
         // records, so nothing encrypted for the previous account survives.

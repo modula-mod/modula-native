@@ -249,6 +249,14 @@ struct CreationDraft: Identifiable, Codable, Equatable, Hashable, Sendable {
     var idempotencyKey: String
     var publishError: String?
     var originPath: String?
+    /// Company Pages §3.3: the acting actor this draft was composed
+    /// under — per-actor client state keyed by actor id. Nil means the
+    /// account's primary actor. A draft composed as a page publishes
+    /// as that page (direct post create, which resolves the acting
+    /// header server-side) and never silently as the primary actor.
+    /// Optional + defaulted so drafts persisted before this field
+    /// decode as primary drafts.
+    var actingActorId: String? = nil
 
     static func fresh(
         kind: CreationKind,

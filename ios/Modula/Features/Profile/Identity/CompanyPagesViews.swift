@@ -1,0 +1,706 @@
+import SwiftUI
+
+/// Company Pages management (company-pages DESIGN §7), inside the
+/// PR #525 identity detail, on the canonical Settings design system.
+/// Every control wires to the shipped contract through
+/// `CompanyPagesStore` — no placeholder actions, no surfaces without
+/// endpoints (§8 rule 1). Step-up follows the identity-transfer
+/// pattern: a `STEP_UP_REQUIRED` error opens `PasswordStepUpSheet`
+/// and the action retries once confirmed.
+
+// MARK: - Page fields (create / edit / delete)
+
+/// The page fields form for one owned identity: category picker fed
+/// ONLY by the server enum, About, and the links editor (≤8, matching
+/// the server cap). When the identity has no page yet this is the
+/// create flow; deleting the page runs the step-up for `page_delete`.
+struct PageManagementView: View {
+    let identity: OwnedIdentity
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var category = PageCategory.company.rawValue
+    @State private var about = ""
+    @State private var links: [PageLinkItem] = []
+    @State private var working = false
+    @State private var loaded = false
+    @State private var confirmsDelete = false
+    @State private var stepUpRetry: IdentityStepUpRetry?
+
+    private var store: CompanyPagesStore { app.companyPages }
+    private var existingPage: ProfilePageBlock? { store.pageBlock(actorId: identity.actorId) }
+    private var hasPage: Bool { existingPage != nil }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: hasPage ? "Page" : "Create Page",
+                subtitle: hasPage
+                    ? "How \(identity.displayName) presents itself as a page: category, About and public links."
+                    : "Give \(identity.displayName) a page: a category, an About section and public links. The identity keeps its own handle, followers and posts.",
+                symbol: "building.2"
+            )
+
+            if !loaded {
+                SettingsGroup(title: "Page") {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                }
+            } else {
+                SettingsGroup(title: "Category") {
+                    Picker("Category", selection: $category) {
+                        ForEach(PageCategory.allCases) { item in
+                            Text(item.label).tag(item.rawValue)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .padding(.vertical, 8)
+                }
+
+                SettingsGroup(title: "About", subtitle: "The long-form About section on the page's identity. The short bio stays on the identity itself.") {
+                    TextField("About (optional)", text: $about, axis: .vertical)
+                        .lineLimit(3...8)
+                        .padding(.vertical, 8)
+                }
+
+                SettingsGroup(title: "Links", subtitle: "Public links the page chooses to publish — at most 8, http or https.") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(links.indices, id: \.self) { index in
+                            VStack(alignment: .leading, spacing: 6) {
+                                TextField("Label, e.g. Website", text: $links[index].label)
+                                HStack(spacing: 8) {
+                                    TextField("https://…", text: $links[index].url)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                        .keyboardType(.URL)
+                                    Button(role: .destructive) {
+                                        links.remove(at: index)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .accessibilityLabel("Remove link")
+                                }
+                            }
+                            if index != links.indices.last { Divider() }
+                        }
+                        if links.count < 8 {
+                            Button {
+                                links.append(PageLinkItem(label: "", url: ""))
+                            } label: {
+                                Label("Add Link", systemImage: "plus.circle")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+
+                if let error = store.actionError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                }
+
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button {
+                            Task { await save() }
+                        } label: {
+                            Text(working ? "Saving…" : (hasPage ? "Save Page" : "Create Page"))
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        .disabled(working || !formIsValid)
+                    }
+                }
+
+                if hasPage {
+                    SettingsGroup(title: "Danger zone", subtitle: "Deleting the page removes its category, About, links, team roles and affiliations. The identity itself stays, as a plain identity.") {
+                        SettingsToggleCard {
+                            Button(role: .destructive) { confirmsDelete = true } label: {
+                                Label(working ? "Deleting…" : "Delete Page", systemImage: "trash")
+                            }
+                            .disabled(working)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(hasPage ? "Page" : "Create Page")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+        }
+        .task { await load() }
+        .onAppear { store.clearActionError() }
+        .identityStepUpSheet($stepUpRetry)
+        .confirmationDialog("Delete this page?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("Delete Page", role: .destructive) {
+                Task { await delete() }
+            }
+        } message: {
+            Text("The page record, its team roles and its affiliations are removed. The identity \(identity.displayName) stays.")
+        }
+    }
+
+    private var formIsValid: Bool {
+        PageCategory(rawValue: category) != nil
+            && links.allSatisfy { link in
+                !link.label.trimmingCharacters(in: .whitespaces).isEmpty
+                    && (link.url.hasPrefix("https://") || link.url.hasPrefix("http://"))
+            }
+    }
+
+    private func load() async {
+        if !store.hasLoadedPageBlock(actorId: identity.actorId) {
+            await store.loadPageBlock(actorId: identity.actorId, handle: identity.handle)
+        }
+        if let page = store.pageBlock(actorId: identity.actorId) {
+            category = page.category
+            about = page.about ?? ""
+            links = page.links
+        }
+        loaded = true
+    }
+
+    private func save() async {
+        working = true
+        defer { working = false }
+        let trimmedAbout = about.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanLinks = links.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }
+        let ok: Bool
+        if hasPage {
+            ok = await store.updatePage(
+                actorId: identity.actorId, category: category,
+                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks
+            )
+        } else {
+            ok = await store.createPage(
+                actorId: identity.actorId, category: category,
+                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks
+            )
+        }
+        if ok {
+            HapticEngine.shared.play(.success)
+            await app.actingActor.loadPages()
+            dismiss()
+        } else {
+            HapticEngine.shared.play(.failure)
+        }
+    }
+
+    private func delete() async {
+        working = true
+        defer { working = false }
+        do {
+            try await store.deletePage(actorId: identity.actorId)
+            HapticEngine.shared.play(.success)
+            await app.actingActor.loadPages()
+            dismiss()
+        } catch {
+            if APIError.requiresStepUp(error) != nil {
+                stepUpRetry = IdentityStepUpRetry(
+                    reason: "Confirm it's you to delete this page. It's valid for a short window."
+                ) {
+                    await delete()
+                }
+            } else {
+                HapticEngine.shared.play(.failure)
+            }
+        }
+    }
+}
+
+// MARK: - Team (roles)
+
+/// The Team screen: the page's role rows, grant by handle, revoke per
+/// §2.1's rules, and self-resign. Granting an Admin runs the step-up
+/// for `page_admin_grant`; granting an Editor does not. The caller's
+/// own standing (`access`) comes from `GET /v1/me/pages` / ownership
+/// and only shapes which controls render — the server enforces.
+struct PageTeamView: View {
+    let pageActorId: String
+    let pageName: String
+    /// owner | admin | editor — the caller's standing on this page.
+    let access: String
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var grantHandle = ""
+    @State private var grantRole = "editor"
+    @State private var working = false
+    @State private var stepUpRetry: IdentityStepUpRetry?
+
+    private var store: CompanyPagesStore { app.companyPages }
+    private var team: PageTeam? { store.teams[pageActorId] }
+    private var canManage: Bool { access == "owner" || access == "admin" }
+    private var myPersonActorId: String? {
+        app.identities.primaryIdentity?.actorId
+    }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Team",
+                subtitle: "Who can act as \(pageName). A role is a permission — it never puts anything on anyone's identity by itself.",
+                symbol: "person.2.badge.gearshape"
+            )
+
+            SettingsGroup(title: "Roles") {
+                if let team {
+                    if team.roles.isEmpty {
+                        Text("No one holds a role on this page yet. You, the owner, can do everything.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                    }
+                    ForEach(team.roles) { role in
+                        HStack(spacing: 12) {
+                            SettingsIconTile(symbol: role.role == "admin" ? "key.fill" : "pencil")
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(role.personDisplayName).foregroundStyle(.primary)
+                                Text("@\(role.personHandle) · \(role.role == "admin" ? "Admin" : "Editor")")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 8)
+                            if canRevoke(role) {
+                                Button(role.personActorId == myPersonActorId ? "Resign" : "Revoke", role: .destructive) {
+                                    Task { await store.revokeRole(pageActorId: pageActorId, personActorId: role.personActorId) }
+                                }
+                                .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        .frame(minHeight: 52)
+                        if role.personActorId != team.roles.last?.personActorId { SettingsDivider() }
+                    }
+                } else if store.lastError != nil {
+                    Text(store.lastError ?? "Unable to load the team.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                        Task { await store.loadTeam(pageActorId: pageActorId) }
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading team…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+
+            if canManage {
+                SettingsGroup(title: "Grant a role", subtitle: "By handle — roles attach to a person's own identity, never to another page. Granting an Admin asks you to confirm it's you first.") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("Handle, e.g. alex", text: $grantHandle)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Picker("Role", selection: $grantRole) {
+                            Text("Editor").tag("editor")
+                            if access == "owner" { Text("Admin").tag("admin") }
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    .padding(.vertical, 8)
+                }
+                if let error = store.actionError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button {
+                            Task { await grant() }
+                        } label: {
+                            Text(working ? "Granting…" : "Grant Role")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        .disabled(working || grantHandle.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Team")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+        }
+        .task { await store.loadTeam(pageActorId: pageActorId) }
+        .onAppear { store.clearActionError() }
+        .identityStepUpSheet($stepUpRetry)
+    }
+
+    /// §2.1 revoke rules, mirrored for control visibility only: anyone
+    /// may resign their own role; only the owner revokes an Admin; the
+    /// owner or an Admin revokes an Editor.
+    private func canRevoke(_ role: PageTeamRole) -> Bool {
+        if role.personActorId == myPersonActorId { return true }
+        if role.role == "admin" { return access == "owner" }
+        return canManage
+    }
+
+    private func grant() async {
+        working = true
+        defer { working = false }
+        do {
+            try await store.grantRole(
+                pageActorId: pageActorId,
+                personHandle: grantHandle.trimmingCharacters(in: .whitespaces).lowercased(),
+                role: grantRole
+            )
+            grantHandle = ""
+            HapticEngine.shared.play(.success)
+        } catch {
+            if APIError.requiresStepUp(error) != nil {
+                stepUpRetry = IdentityStepUpRetry(
+                    reason: "Confirm it's you to grant an Admin role on this page. It's valid for a short window."
+                ) {
+                    await grant()
+                }
+            } else {
+                HapticEngine.shared.play(.failure)
+            }
+        }
+    }
+}
+
+// MARK: - People / Affiliations (page side)
+
+/// The People screen: the page's affiliation roster in every state
+/// (pending, active, hidden, closed), invite by handle + title, and
+/// the page-side hide/revoke. An affiliation is a display fact, not a
+/// permission — it confers no access (§2).
+struct PagePeopleView: View {
+    let pageActorId: String
+    let pageName: String
+    let access: String
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var inviteHandle = ""
+    @State private var inviteTitle = ""
+    @State private var working = false
+
+    private var store: CompanyPagesStore { app.companyPages }
+    private var team: PageTeam? { store.teams[pageActorId] }
+    private var canManage: Bool { access == "owner" || access == "admin" }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "People",
+                subtitle: "Who is shown as affiliated with \(pageName), and as what. An affiliation is a public display fact agreed by both sides — it gives no access to the page.",
+                symbol: "person.2"
+            )
+
+            SettingsGroup(title: "Affiliations") {
+                if let team {
+                    if team.affiliations.isEmpty {
+                        Text("No affiliations yet — none pending, none active.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                    }
+                    ForEach(team.affiliations) { affiliation in
+                        affiliationRow(affiliation)
+                        if affiliation.affiliationId != team.affiliations.last?.affiliationId { SettingsDivider() }
+                    }
+                } else if store.lastError != nil {
+                    Text(store.lastError ?? "Unable to load affiliations.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                        Task { await store.loadTeam(pageActorId: pageActorId) }
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading…").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+
+            if canManage {
+                SettingsGroup(title: "Invite", subtitle: "Propose a person and their title. Nothing is displayed until they accept the title as written.") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("Handle, e.g. alex", text: $inviteHandle)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Title, e.g. Designer", text: $inviteTitle)
+                    }
+                    .padding(.vertical, 8)
+                }
+                if let error = store.actionError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button {
+                            Task { await invite() }
+                        } label: {
+                            Text(working ? "Sending…" : "Send Invite")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        .disabled(working || inviteHandle.trimmingCharacters(in: .whitespaces).isEmpty || inviteTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+        }
+        .navigationTitle("People")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+        }
+        .task { await store.loadTeam(pageActorId: pageActorId) }
+        .onAppear { store.clearActionError() }
+    }
+
+    @ViewBuilder
+    private func affiliationRow(_ affiliation: PageAffiliation) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                SettingsIconTile(symbol: "person.crop.circle")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(affiliation.personDisplayName ?? affiliation.personHandle ?? "Member")
+                        .foregroundStyle(.primary)
+                    Text("\(affiliation.title) · \(stateLabel(affiliation))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+            }
+            if canManage, affiliation.isActive || affiliation.isInvited {
+                HStack(spacing: 16) {
+                    if affiliation.isActive {
+                        Button(affiliation.pageHidden ? "Show on page" : "Hide from page") {
+                            Task {
+                                await store.setPageHidden(
+                                    affiliationId: affiliation.affiliationId,
+                                    pageActorId: pageActorId,
+                                    hidden: !affiliation.pageHidden
+                                )
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    Button("Revoke", role: .destructive) {
+                        Task { await store.revokeAffiliation(affiliationId: affiliation.affiliationId, pageActorId: pageActorId) }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                }
+                .padding(.leading, 42)
+                .padding(.bottom, 4)
+            }
+        }
+        .frame(minHeight: 52)
+    }
+
+    private func stateLabel(_ affiliation: PageAffiliation) -> String {
+        switch affiliation.state {
+        case "invited": return affiliation.invitedBy == "page" ? "Invited — waiting for them" : "Requested — waiting for the page"
+        case "active": return affiliation.pageHidden ? "Active — hidden from this page" : "Active"
+        case "declined": return "Declined"
+        case "revoked": return "Revoked"
+        default: return affiliation.state.capitalized
+        }
+    }
+
+    private func invite() async {
+        working = true
+        defer { working = false }
+        let ok = await store.inviteAffiliation(
+            pageActorId: pageActorId,
+            personHandle: inviteHandle.trimmingCharacters(in: .whitespaces).lowercased(),
+            title: inviteTitle.trimmingCharacters(in: .whitespaces)
+        )
+        if ok {
+            inviteHandle = ""
+            inviteTitle = ""
+            HapticEngine.shared.play(.success)
+        } else {
+            HapticEngine.shared.play(.failure)
+        }
+    }
+}
+
+// MARK: - Page invites inbox + person-side request
+
+/// The Page invites section, beside the transfer inbox in the
+/// Identities surface: affiliation invites awaiting the caller's
+/// decision in both directions — pages inviting the person, and people
+/// requesting affiliation with pages the caller owns or admins. The
+/// non-initiating side decides (§2.2).
+struct PageInvitesSection: View {
+    @Environment(AppEnvironment.self) private var app
+    @State private var showsRequest = false
+
+    private var store: CompanyPagesStore { app.companyPages }
+
+    var body: some View {
+        SettingsGroup(title: "Page invites", subtitle: "Affiliation invites waiting for a decision — yours, or a page you manage. Accepting shows the affiliation under the title as written.") {
+            if store.invites.isEmpty {
+                Text("No page invites waiting.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            }
+            ForEach(store.invites) { invite in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "envelope.open")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(inviteTitle(invite)).foregroundStyle(.primary)
+                            Text(inviteSubtitle(invite))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                    }
+                    HStack(spacing: 16) {
+                        Button("Accept") {
+                            Task { await store.acceptInvite(affiliationId: invite.affiliationId) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        Button("Decline", role: .destructive) {
+                            Task { await store.declineInvite(affiliationId: invite.affiliationId) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    }
+                    .padding(.leading, 42)
+                    .padding(.bottom, 4)
+                }
+                .frame(minHeight: 52)
+                if invite.affiliationId != store.invites.last?.affiliationId { SettingsDivider() }
+            }
+            SettingsDivider()
+            SettingsTileRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus") {
+                showsRequest = true
+            }
+        }
+        .task { await store.loadInvites() }
+        .sheet(isPresented: $showsRequest) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        RequestAffiliationView()
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+    }
+
+    private func inviteTitle(_ invite: PageAffiliation) -> String {
+        if invite.invitedBy == "page" {
+            return "\(invite.pageDisplayName) invites you"
+        }
+        return "\(invite.personDisplayName ?? invite.personHandle ?? "Someone") requests"
+    }
+
+    private func inviteSubtitle(_ invite: PageAffiliation) -> String {
+        if invite.invitedBy == "page" {
+            return "As \(invite.title) — @\(invite.pageHandle)"
+        }
+        return "As \(invite.title) at \(invite.pageDisplayName) — @\(invite.pageHandle)"
+    }
+}
+
+/// Person-side affiliation request (§2.2): the caller proposes their
+/// own title to a page, by the page's handle. The page's managers
+/// decide; nothing displays until they accept and the page passes the
+/// public display rule.
+struct RequestAffiliationView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var pageHandle = ""
+    @State private var title = ""
+    @State private var working = false
+    @State private var sent = false
+
+    private var store: CompanyPagesStore { app.companyPages }
+
+    var body: some View {
+        SettingsScrollCanvas {
+            SettingsHeroBanner(
+                title: "Request Affiliation",
+                subtitle: "Ask a page to show you as affiliated with it. The page decides; if it accepts, the affiliation shows under the title exactly as you write it here.",
+                symbol: "person.badge.plus"
+            )
+            if sent {
+                SettingsGroup(title: "Request sent") {
+                    Text("Your request is with the page's managers. It appears in their page invites; nothing is displayed unless they accept.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                }
+            } else {
+                SettingsGroup(title: "Page") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField("Page handle, e.g. milea-studio", text: $pageHandle)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        TextField("Your title, e.g. Designer", text: $title)
+                    }
+                    .padding(.vertical, 8)
+                }
+                if let error = store.actionError {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                }
+                SettingsGroup(title: "") {
+                    SettingsToggleCard {
+                        Button {
+                            Task { await send() }
+                        } label: {
+                            Text(working ? "Sending…" : "Send Request")
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                        }
+                        .buttonStyle(.plain)
+                        .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                        .disabled(working || pageHandle.trimmingCharacters(in: .whitespaces).isEmpty || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Request Affiliation")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } }
+        }
+        .onAppear { store.clearActionError() }
+    }
+
+    private func send() async {
+        working = true
+        defer { working = false }
+        let ok = await store.requestAffiliation(
+            pageHandle: pageHandle.trimmingCharacters(in: .whitespaces).lowercased(),
+            title: title.trimmingCharacters(in: .whitespaces)
+        )
+        if ok {
+            sent = true
+            HapticEngine.shared.play(.success)
+        } else {
+            HapticEngine.shared.play(.failure)
+        }
+    }
+}
