@@ -693,11 +693,14 @@
 		N50100000000000000000004 /* MessagingRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = N40100000000000000000004 /* MessagingRepository.swift */; };
 		E2EE000000000000000011 /* E2EEKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000001 /* E2EEKeyStore.swift */; };
 		E2EE000000000000000012 /* E2EECrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000002 /* E2EECrypto.swift */; };
+		E2EE000000000000000016 /* E2EEKEM.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000006 /* E2EEKEM.swift */; };
+		CA1800000000000000000003 /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = CA1800000000000000000002 /* Crypto */; };
 		E2EE000000000000000013 /* E2EEService.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000003 /* E2EEService.swift */; };
 		E2EE000000000000000014 /* E2EEViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000004 /* E2EEViews.swift */; };
 		E2EE000000000000000015 /* E2EEComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000005 /* E2EEComposer.swift */; };
 		E2EE000000000000000001 /* E2EEKeyStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEKeyStore.swift; path = Features/Messages/E2EEKeyStore.swift; sourceTree = "<group>"; };
 		E2EE000000000000000002 /* E2EECrypto.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EECrypto.swift; path = Features/Messages/E2EECrypto.swift; sourceTree = "<group>"; };
+		E2EE000000000000000006 /* E2EEKEM.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEKEM.swift; path = Features/Messages/E2EEKEM.swift; sourceTree = "<group>"; };
 		E2EE000000000000000003 /* E2EEService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEService.swift; path = Features/Messages/E2EEService.swift; sourceTree = "<group>"; };
 		E2EE000000000000000004 /* E2EEViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEViews.swift; path = Features/Messages/E2EEViews.swift; sourceTree = "<group>"; };
 		E2EE000000000000000005 /* E2EEComposer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = E2EEComposer.swift; path = Features/Messages/E2EEComposer.swift; sourceTree = "<group>"; };
@@ -806,6 +809,8 @@
 		E181D2F76109BFD4CF391A0A /* Round11Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */; };
 		4A2E5CBF54275EBE24B6A623 /* P15CommunityNotesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 170E5AD0C61E0D35DA63A510 /* P15CommunityNotesTests.swift */; };
 		E2EE000000000000000021 /* P14E2EETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000022 /* P14E2EETests.swift */; };
+		E2EE000000000000000031 /* P14E2EEV2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000032 /* P14E2EEV2Tests.swift */; };
+		E2EE000000000000000041 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = E2EE000000000000000042 /* Fixtures */; };
 		14BC7A7128DE3D7DB8DFC045 /* Round14Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */; };
 		AA5E0D1000000000000000B1 /* AuthPendingSignupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */; };
 		V50100000000000000000003 /* ModuleVersionSwitchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = V40100000000000000000003 /* ModuleVersionSwitchTests.swift */; };
@@ -1672,6 +1677,8 @@
 		4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round11Tests.swift; path = Round11Tests.swift; sourceTree = "<group>"; };
 		170E5AD0C61E0D35DA63A510 /* P15CommunityNotesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = P15CommunityNotesTests.swift; path = P15CommunityNotesTests.swift; sourceTree = "<group>"; };
 		E2EE000000000000000022 /* P14E2EETests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = P14E2EETests.swift; path = P14E2EETests.swift; sourceTree = "<group>"; };
+		E2EE000000000000000032 /* P14E2EEV2Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = P14E2EEV2Tests.swift; path = P14E2EEV2Tests.swift; sourceTree = "<group>"; };
+		E2EE000000000000000042 /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = "<group>"; };
 		A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round14Tests.swift; path = Round14Tests.swift; sourceTree = "<group>"; };
 		AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AuthPendingSignupTests.swift; sourceTree = "<group>"; };
 		V40100000000000000000003 /* ModuleVersionSwitchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModuleVersionSwitchTests.swift; sourceTree = "<group>"; };
@@ -1749,6 +1756,7 @@
 				0D960245240024C1142077ED /* Foundation.framework in Frameworks */,
 				1175B13D8406B4BE1358B31A /* libPods-Modula.a in Frameworks */,
 				A80100000000000000000001 /* MLXLLM in Frameworks */,
+				CA1800000000000000000003 /* Crypto in Frameworks */,
 				A80100000000000000000002 /* MLXLMCommon in Frameworks */,
 				A80100000000000000000003 /* MLXHuggingFace in Frameworks */,
 				A80100000000000000000004 /* HuggingFace in Frameworks */,
@@ -1879,6 +1887,8 @@
 				4E47AFA7E181D2F76109BFD4 /* Round11Tests.swift */,
 				170E5AD0C61E0D35DA63A510 /* P15CommunityNotesTests.swift */,
 				E2EE000000000000000022 /* P14E2EETests.swift */,
+				E2EE000000000000000032 /* P14E2EEV2Tests.swift */,
+				E2EE000000000000000042 /* Fixtures */,
 				A7F1FED414BC7A7128DE3D7D /* Round14Tests.swift */,
 				AA5E0D1000000000000000B2 /* AuthPendingSignupTests.swift */,
 				CA1100000000000000000100 /* CallTests.swift */,
@@ -2104,6 +2114,7 @@
 				N40100000000000000000005 /* MessagingStore.swift */,
 				E2EE000000000000000001 /* E2EEKeyStore.swift */,
 				E2EE000000000000000002 /* E2EECrypto.swift */,
+				E2EE000000000000000006 /* E2EEKEM.swift */,
 				E2EE000000000000000003 /* E2EEService.swift */,
 				E2EE000000000000000004 /* E2EEViews.swift */,
 				E2EE000000000000000005 /* E2EEComposer.swift */,
@@ -2742,6 +2753,7 @@
 			name = Modula;
 			packageProductDependencies = (
 				A90100000000000000000001 /* MLXLLM */,
+				CA1800000000000000000002 /* Crypto */,
 				A90100000000000000000002 /* MLXLMCommon */,
 				A90100000000000000000003 /* MLXHuggingFace */,
 				A90100000000000000000004 /* HuggingFace */,
@@ -2800,6 +2812,7 @@
 				CA1600000000000000000001 /* XCRemoteSwiftPackageReference "WebRTC" */,
 				D10300000000000000000001 /* XCRemoteSwiftPackageReference "stripe-ios-spm" */,
 				CA1700000000000000000001 /* XCRemoteSwiftPackageReference "LiveKit" */,
+				CA1800000000000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */,
 			);
 			productRefGroup = 388B9B4ACD3E9E4C0F090FA8 /* Products */;
 			projectDirPath = "";
@@ -2818,6 +2831,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BA0200000000000000000011 /* GameFixtures in Resources */,
+				E2EE000000000000000041 /* Fixtures in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -3135,6 +3149,7 @@
 				E181D2F76109BFD4CF391A0A /* Round11Tests.swift in Sources */,
 				4A2E5CBF54275EBE24B6A623 /* P15CommunityNotesTests.swift in Sources */,
 				E2EE000000000000000021 /* P14E2EETests.swift in Sources */,
+				E2EE000000000000000031 /* P14E2EEV2Tests.swift in Sources */,
 				14BC7A7128DE3D7DB8DFC045 /* Round14Tests.swift in Sources */,
 				AA5E0D1000000000000000B1 /* AuthPendingSignupTests.swift in Sources */,
 				CA1200000000000000000100 /* CallTests.swift in Sources */,
@@ -3280,6 +3295,7 @@
 				N50100000000000000000005 /* MessagingStore.swift in Sources */,
 				E2EE000000000000000011 /* E2EEKeyStore.swift in Sources */,
 				E2EE000000000000000012 /* E2EECrypto.swift in Sources */,
+				E2EE000000000000000016 /* E2EEKEM.swift in Sources */,
 				E2EE000000000000000013 /* E2EEService.swift in Sources */,
 				E2EE000000000000000014 /* E2EEViews.swift in Sources */,
 				E2EE000000000000000015 /* E2EEComposer.swift in Sources */,
@@ -4210,6 +4226,14 @@
 				version = 2.20.1;
 			};
 		};
+		CA1800000000000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-crypto.git";
+			requirement = {
+				kind = exactVersion;
+				version = 4.5.2;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -4257,6 +4281,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = CA1700000000000000000001 /* XCRemoteSwiftPackageReference "LiveKit" */;
 			productName = LiveKit;
+		};
+		CA1800000000000000000002 /* Crypto */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CA1800000000000000000001 /* XCRemoteSwiftPackageReference "swift-crypto" */;
+			productName = Crypto;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

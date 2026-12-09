@@ -27,13 +27,19 @@ final class E2EEService {
     /// Upload this device's public bundle. Private keys stay in the
     /// Keychain; only public material is sent.
     func enrol() async throws {
+        // PQXDH S2: first v2 enrolment runs the KEM self-test and
+        // generates the device KEM keypair (design section 5.1). This
+        // only PUBLISHES a key — no session uses PQ until S3/S4; all
+        // sessions established by this service remain v1.
+        _ = E2EEKeyStore.loadOrGenerate()
+        E2EEKeyStore.enrolKEMIfNeeded()
         let identity = E2EEKeyStore.loadOrGenerate()
         var oneTime: [[String: JSONValue]] = []
         for (id, keyData) in identity.oneTimePrekeys.sorted(by: { $0.key < $1.key }) {
             let pub = (try Curve25519KeyAgreementPublic(from: keyData)).base64EncodedString()
             oneTime.append(["keyId": .number(Double(id)), "publicKey": .string(pub)])
         }
-        let body: [String: JSONValue] = [
+        var body: [String: JSONValue] = [
             "deviceId": .string(identity.deviceID),
             "identityKeyPublic": .string(identity.agreementPublicKey.base64EncodedString()),
             "identitySigningPublic": .string(identity.signingPublicKey.base64EncodedString()),
@@ -44,7 +50,27 @@ final class E2EEService {
             ]),
             "oneTimePrekeys": .array(oneTime),
         ]
+        for (field, value) in Self.kemUploadFields(for: identity) { body[field] = value }
         _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys", body: .object(body))
+    }
+
+    /// The S1 payload fields for the KEM prekey (PQXDH design
+    /// section 3.2): kemKeyId / kemSignature / kemPublicKey, flat on
+    /// the upload and rotate bodies beside the existing fields.
+    /// Empty when the device holds no KEM keypair (v1-only device).
+    /// NOTE (S2, held-for-S1): the server side of these fields is
+    /// slice S1, building in parallel; the shapes are re-verified
+    /// against landed S1 before this PR merges.
+    static func kemUploadFields(for identity: E2EEIdentity) -> [String: JSONValue] {
+        guard identity.kemPrivateRepresentation != nil,
+              let provider = E2EEKEM.activeProvider,
+              let publicKey = try? identity.kemPublicKey(provider: provider),
+              let signature = try? identity.kemSignature(provider: provider) else { return [:] }
+        return [
+            "kemKeyId": .number(Double(identity.kemKeyID)),
+            "kemSignature": .string(signature.base64EncodedString()),
+            "kemPublicKey": .string(publicKey.base64EncodedString()),
+        ]
     }
 
     func oneTimePrekeysRemaining() async -> Int? {
@@ -54,13 +80,16 @@ final class E2EEService {
 
     /// Top up the pool server-side after a rotation (section 5.3).
     func rotateAndUpload() async throws {
-        guard let identity = E2EEKeyStore.rotateSignedPrekey() else { return }
+        // PQXDH S2: the SPK rotation IS the bundle rotation — one
+        // atomic rotation producing a new SPK and a new KEM keypair,
+        // uploaded in this single call (design section 3.3).
+        guard let identity = E2EEKeyStore.rotateBundle() else { return }
         var oneTime: [[String: JSONValue]] = []
         for (id, keyData) in identity.oneTimePrekeys.sorted(by: { $0.key < $1.key }) {
             let pub = (try Curve25519KeyAgreementPublic(from: keyData)).base64EncodedString()
             oneTime.append(["keyId": .number(Double(id)), "publicKey": .string(pub)])
         }
-        let body: [String: JSONValue] = [
+        var body: [String: JSONValue] = [
             "deviceId": .string(identity.deviceID),
             "signedPrekey": .object([
                 "keyId": .number(Double(identity.signedPrekeyID)),
@@ -69,6 +98,7 @@ final class E2EEService {
             ]),
             "oneTimePrekeys": .array(oneTime),
         ]
+        for (field, value) in Self.kemUploadFields(for: identity) { body[field] = value }
         _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys/rotate", body: .object(body))
     }
 
@@ -261,6 +291,15 @@ final class E2EEService {
             oneTimePrekey: nil,
             kemPublicKey: device["kemPublicKey"]?.string.flatMap { Data(base64Encoded: $0) }
         )
+        // PQXDH S2: the structured kemPrekey (design section 3.2)
+        // when the server sends it; the legacy flat kemPublicKey
+        // above remains the transition-cycle fallback.
+        if let kem = device["kemPrekey"], case .object = kem,
+           let keyID = kem["keyId"]?.int,
+           let publicKey = kem["publicKey"]?.string.flatMap({ Data(base64Encoded: $0) }),
+           let signature = kem["signature"]?.string.flatMap({ Data(base64Encoded: $0) }) {
+            bundle.kemPrekey = E2EEKEMPrekey(keyID: keyID, publicKey: publicKey, signature: signature)
+        }
         if let opk = device["oneTimePrekey"], case .object = opk {
             bundle.oneTimePrekeyID = opk["keyId"]?.int
             bundle.oneTimePrekey = opk["publicKey"]?.string.flatMap { Data(base64Encoded: $0) }

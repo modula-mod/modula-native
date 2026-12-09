@@ -8,6 +8,18 @@ import Foundation
 /// design section 14 floor). Private keys never leave the device and are never backed up
 /// to the server — there is no server-side key backup, by design (section
 /// 5.5): lose the phone, lose the keys, and contacts see a key change.
+/// A rotated-out KEM private key, retained for the 30-day grace
+/// period (PQXDH design section 3.3) so a handshake fetched before
+/// rotation can still decapsulate. Stored inside E2EEIdentity, which
+/// lives only in the Keychain through the post-R10 KeychainStore
+/// (WhenUnlockedThisDeviceOnly) — all KEM private material goes
+/// through that helper, keyed by key id, exactly as the design
+/// requires.
+struct E2EERetiredKEMKey: Codable, Sendable {
+    var privateRepresentation: Data
+    var retiredAt: Date
+}
+
 struct E2EEIdentity: Codable, Sendable {
     /// Ed25519 signing key: signs the signed prekey (section 5.1).
     var signingPrivateKey: Data
@@ -29,6 +41,20 @@ struct E2EEIdentity: Codable, Sendable {
     /// existed; nil is treated as "rotation due".
     var signedPrekeyRotatedAt: Date? = nil
     var oneTimePrekeys: [Int: Data]
+    /// PQXDH v2 KEM prekey (design section 3.3): the active key id and
+    /// its private representation (seed form, see E2EEKEM.swift).
+    /// Nil representation = this device has no KEM prekey (v1-only
+    /// until enrolKEMIfNeeded succeeds). Additive fields: identities
+    /// stored before S2 decode with the defaults.
+    var kemKeyID: Int = 0
+    var kemPrivateRepresentation: Data? = nil
+    var kemRotatedAt: Date? = nil
+    /// Retired KEM private keys by key id (grace retention, section 3.3).
+    var retiredKEMKeys: [Int: E2EERetiredKEMKey] = [:]
+    /// Key-store-local log of early retired-key deletions (section 3.3:
+    /// a third rotation before the oldest grace expires deletes the
+    /// oldest early and logs the event in the key store).
+    var kemRetentionLog: [String] = []
     var deviceID: String
     var createdAt: Date
 
@@ -58,6 +84,32 @@ struct E2EEIdentity: Codable, Sendable {
     func signedPrekeySignature() throws -> Data {
         try signingKey().signature(for: signedPrekeyPublicKey)
     }
+
+    // MARK: PQXDH KEM prekey (design section 3.3)
+
+    /// The active KEM public key, derived from the stored private
+    /// representation on whichever provider this device uses.
+    func kemPublicKey(provider: E2EEKEMProvider) throws -> Data {
+        guard let representation = kemPrivateRepresentation else { throw E2EEKEMError.providerUnavailable }
+        return try provider.publicKey(privateRepresentation: representation)
+    }
+
+    /// Ed25519 signature over the design section 3.3 input:
+    /// "ModulaE2EE-KEM-v1" || kemKeyId (decimal) || publicKey (base64).
+    func kemSignature(provider: E2EEKEMProvider) throws -> Data {
+        let publicKey = try kemPublicKey(provider: provider)
+        return try signingKey().signature(for: E2EEKEM.signatureInput(kemKeyID: kemKeyID, publicKey: publicKey))
+    }
+
+    /// The KEM private representation for a specific key id: the
+    /// active key when the id matches, otherwise a retained retired
+    /// key. Nil when that key is gone — responders must fail honestly
+    /// rather than substitute the current key (design section 3.3,
+    /// the R4 lesson applied to the new key type from birth).
+    func kemPrivateRepresentation(forID keyID: Int) -> Data? {
+        if keyID == kemKeyID { return kemPrivateRepresentation }
+        return retiredKEMKeys[keyID]?.privateRepresentation
+    }
 }
 
 enum E2EEKeyStore {
@@ -71,6 +123,10 @@ enum E2EEKeyStore {
     /// days or every 100 sessions, whichever first; the session-count
     /// trigger is not tracked, so the time trigger governs).
     static let signedPrekeyMaxAge: TimeInterval = 7 * 24 * 60 * 60
+    /// PQXDH KEM retention (design section 3.3): retired KEM private
+    /// keys are kept 30 days, at most two of them.
+    static let kemRetiredGrace: TimeInterval = 30 * 24 * 60 * 60
+    static let maxRetainedKEMKeys = 2
 
     static func load() -> E2EEIdentity? {
         guard let data = try? KeychainStore(namespace: namespace).load(),
@@ -180,6 +236,81 @@ enum E2EEKeyStore {
     static func signedPrekeyRotationDue(_ identity: E2EEIdentity, now: Date = Date()) -> Bool {
         guard let rotatedAt = identity.signedPrekeyRotatedAt else { return true }
         return now.timeIntervalSince(rotatedAt) >= signedPrekeyMaxAge
+    }
+
+    // MARK: PQXDH KEM lifecycle (design sections 3.3 and 5.1)
+
+    /// First v2 enrolment: run the provider self-test, and only on
+    /// success generate and store the device's first KEM keypair.
+    /// Failure = the path is treated as absent (fail closed to v1);
+    /// no KEM material is stored. Returns true when this device holds
+    /// an active KEM keypair afterwards.
+    @discardableResult
+    static func enrolKEMIfNeeded(provider: E2EEKEMProvider? = E2EEKEM.activeProvider) -> Bool {
+        guard var identity = load() else { return false }
+        if identity.kemPrivateRepresentation != nil { return true }
+        guard let provider, E2EEKEM.selfTest(provider: provider) else { return false }
+        guard let representation = try? provider.generatePrivateRepresentation() else { return false }
+        identity.kemPrivateRepresentation = representation
+        identity.kemKeyID = 1
+        identity.kemRotatedAt = Date()
+        save(identity)
+        return true
+    }
+
+    /// Prune retired KEM keys: drop any past the 30-day grace, then
+    /// enforce the at-most-two bound by deleting the oldest early.
+    /// Every early deletion is logged in the key store (the identity's
+    /// kemRetentionLog). Grace expiries are the designed schedule and
+    /// are not logged as anomalies.
+    static func pruneRetiredKEMKeys(in identity: inout E2EEIdentity, now: Date = Date()) {
+        for (id, retired) in identity.retiredKEMKeys where now.timeIntervalSince(retired.retiredAt) >= kemRetiredGrace {
+            identity.retiredKEMKeys[id] = nil
+        }
+        if identity.retiredKEMKeys.count > maxRetainedKEMKeys {
+            for staleID in identity.retiredKEMKeys.keys.sorted().prefix(identity.retiredKEMKeys.count - maxRetainedKEMKeys) {
+                identity.retiredKEMKeys[staleID] = nil
+                identity.kemRetentionLog.append("early-delete retired KEM key \(staleID) at \(now.timeIntervalSince1970)")
+            }
+        }
+    }
+
+    /// One atomic bundle rotation (design section 3.3): new SPK + new
+    /// KEM keypair, new ids, one save — the upload side (E2EEService)
+    /// sends both in a single rotate call using the S1 payload fields.
+    /// The outgoing KEM private key is NEVER overwritten: it moves to
+    /// the retired store under its key id, pruned per the grace rules.
+    /// When the device holds no KEM keypair and the provider self-test
+    /// fails, the SPK rotation still happens and the device stays
+    /// v1-only for KEM (fail closed, never broken v2).
+    static func rotateBundle(provider: E2EEKEMProvider? = E2EEKEM.activeProvider) -> E2EEIdentity? {
+        guard var identity = load() else { return nil }
+        // SPK half: identical steps to rotateSignedPrekey.
+        var retained = identity.previousSignedPrekeys
+        retained[identity.signedPrekeyID] = identity.signedPrekeyPrivateKey
+        if retained.count > maxRetainedSignedPrekeys {
+            for staleID in retained.keys.sorted().prefix(retained.count - maxRetainedSignedPrekeys) {
+                retained[staleID] = nil
+            }
+        }
+        identity.previousSignedPrekeys = retained
+        identity.signedPrekeyPrivateKey = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        identity.signedPrekeyID += 1
+        identity.signedPrekeyRotatedAt = Date()
+        topUpOneTimePrekeys(in: &identity)
+        // KEM half.
+        if let provider, E2EEKEM.selfTest(provider: provider),
+           let representation = try? provider.generatePrivateRepresentation() {
+            if let outgoing = identity.kemPrivateRepresentation {
+                identity.retiredKEMKeys[identity.kemKeyID] = E2EERetiredKEMKey(privateRepresentation: outgoing, retiredAt: Date())
+            }
+            identity.kemPrivateRepresentation = representation
+            identity.kemKeyID += 1
+            identity.kemRotatedAt = Date()
+            pruneRetiredKEMKeys(in: &identity)
+        }
+        save(identity)
+        return identity
     }
 
     /// A used one-time prekey is deleted at once (section 5.2 step 3).
