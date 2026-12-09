@@ -359,11 +359,25 @@ struct MolibooIdleStateMachine: Equatable, Sendable {
 
     /// Advances the machine. Called on a low-frequency, coalescable tick
     /// (the World view ticks every few seconds) — never on a frame loop.
+    /// The S1 signature: Do Not Disturb (quiet active) is the only Focus
+    /// input. Kept so S1's callers and tests keep their meaning.
     mutating func tick(now: Date, period: MolibooTimeOfDay, quietActive: Bool) {
+        tick(now: now, period: period, focus: quietActive ? .doNotDisturb : .online, quietActive: quietActive)
+    }
+
+    /// S2: the full Focus reflection (§1.3 — sleep and calm follow the
+    /// user's Focus states, plural). Do Not Disturb (the kind, or the
+    /// independent quiet check) ⇒ calm and quiet, as in S1. Idle Focus ⇒
+    /// the companion settles with the user: calm at once, and it may doze
+    /// at the single inactivity threshold whatever the hour — the user
+    /// has said their attention is elsewhere. Invisible ⇒ quiet presence:
+    /// calm, no initiation. Online Focus ⇒ S1 behaviour unchanged.
+    mutating func tick(now: Date, period: MolibooTimeOfDay, focus: ModulaFocusKind, quietActive: Bool) {
         let idle = now.timeIntervalSince(lastInteractionAt)
-        if idle >= sleepAfterSeconds, period == .night || idle >= sleepAfterSeconds * 2 {
+        let dozeThreshold = (period == .night || focus == .idle) ? sleepAfterSeconds : sleepAfterSeconds * 2
+        if idle >= dozeThreshold {
             phase = .dozing
-        } else if quietActive {
+        } else if quietActive || focus != .online {
             phase = .calmQuiet
         } else {
             phase = .awake

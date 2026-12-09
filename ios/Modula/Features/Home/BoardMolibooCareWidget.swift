@@ -149,12 +149,17 @@ struct BoardMolibooCareFace: View {
     /// pays stage prices.
     @ViewBuilder
     private func molibooArt(size: CGFloat) -> some View {
+        // Day-mood wearing (§1.3): the still pose wears the day's mood,
+        // resolved from the same stores Home uses (local care state,
+        // streak, clock). This changes the POSE only — the S1 motion
+        // ceiling below (static render, at most the blink) is unchanged.
+        let dayMood = equippedKind.map { MolibooDayMood.resolve(now: Date(), kind: $0, streak: progress.streak) }
         TimelineView(.periodic(from: .now, by: 4.5)) { context in
             let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.5)
             let blinking = boardScenePhase == .active && !boardReduceMotion && phase < 0.15
             Group {
                 if let kind = equippedKind {
-                    ModulaMascotFigure(kind: kind, pose: .still(.happy), size: size)
+                    ModulaMascotFigure(kind: kind, pose: .still(dayMood?.mascotMood ?? .happy), size: size)
                 } else {
                     MolibooEmptyArt(mood: .happy, size: size * 1.6)
                 }
