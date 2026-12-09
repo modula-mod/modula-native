@@ -40,6 +40,7 @@ struct MolibooGenesisAPI: Sendable {
 
     enum Path {
         static let genesis = "/v1/me/moliboo/genesis"
+        static let reveal = "/v1/me/moliboo/genesis/reveal"
         static let name = "/v1/me/moliboo/genesis/name"
         static let certificates = "/v1/me/moliboo/certificates"
         static func certificate(_ id: String) -> String { "/v1/moliboos/certificates/\(id)" }
@@ -64,6 +65,22 @@ struct MolibooGenesisAPI: Sendable {
         } catch APIError.rejected(404, _) {
             return nil
         }
+    }
+
+    /// Stamps the reveal server-side (Presence S6): POST
+    /// /v1/me/moliboo/genesis/reveal records that the owner has seen
+    /// their companion — the server stamps `revealed_at` exactly once
+    /// and replays return the original stamp unchanged. The response
+    /// mirrors the GET genesis shape (with `reveal.revealedAt`); the
+    /// returned companion replaces local state when it decodes. The
+    /// reveal flow must never depend on the stamp having been written
+    /// before this call — this call IS the write.
+    func reveal() async throws -> MolibooGenesisCompanion? {
+        let value = try await client.authenticatedJSON("POST", path: Path.reveal, body: .object([:]))
+        if let inner = value["genesis"], inner != .null {
+            return MolibooGenesisCompanion(json: inner)
+        }
+        return MolibooGenesisCompanion(json: value)
     }
 
     /// Names (or renames) the Genesis companion. The server validates the

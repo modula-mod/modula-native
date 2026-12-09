@@ -1,0 +1,222 @@
+import XCTest
+@testable import Modula
+
+/// Moliboo Presence S6 (DESIGN §5, §7 row S6): celebrations — the
+/// milestone detectors (each pinned to its real source), the restraint
+/// engine (once-only against the server-recorded set, suppression
+/// under Focus mode / Do Not Disturb WITHOUT consumption, seam-only
+/// firing, collision ordering, offline deferral) and the anniversary
+/// window.
+///
+/// UNEXECUTED: written on the VPS, which has no Xcode. They are owed a
+/// run in the Thu/Fri Mac session together with the compile-check.
+/// NOTE for that session: the anniversary and bond cases are written
+/// against injected dates / fixture bonding states — the "aged
+/// fixtures" the DESIGN asks to plan ahead; a lived-in account is NOT
+/// required to run them.
+final class MolibooPresenceS6Tests: XCTestCase {
+
+    // MARK: - Fixtures
+
+    private var gregorian: Calendar { Calendar(identifier: .gregorian) }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        var components = DateComponents()
+        components.year = year; components.month = month; components.day = day
+        components.hour = 12
+        return gregorian.date(from: components)!
+    }
+
+    private func bonding(level: Int, careDays: Int) -> MolibooBondingState {
+        MolibooBondingState(instanceId: "instance-1", currentStreak: 3, longestStreak: 12,
+                            totalCareDays: careDays, totalCareActions: careDays * 2,
+                            lastCareDate: "2026-12-09", bondLevel: level)
+    }
+
+    private let anniversary = MolibooMilestone.genesisAnniversary(years: 1, anniversaryYear: 2026,
+                                                                  bornAt: Date(timeIntervalSince1970: 1_767_225_600),
+                                                                  registryID: "MLB-GEN-000001", companionName: "Pip")
+    private let bond3 = MolibooMilestone.bondLevelUp(level: 3, totalCareDays: 30, companionName: "Pip")
+    private let task = MolibooMilestone.firstDelegatedTask(objective: "Find my five most recently updated Vault Notes.", companionName: "Pip")
+
+    // MARK: - Anniversary detector truth (§5.1: born date, once per year)
+
+    func testAnniversaryFiresOnTheDay() {
+        let born = date(2025, 12, 9)
+        let found = MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2026, 12, 9), calendar: gregorian)
+        XCTAssertEqual(found?.years, 1)
+        XCTAssertEqual(found?.anniversaryYear, 2026)
+    }
+
+    func testAnniversaryDoesNotFireInTheBirthYear() {
+        let born = date(2026, 12, 9)
+        XCTAssertNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2026, 12, 9), calendar: gregorian),
+                     "The birth day itself is the reveal's moment, not an anniversary.")
+    }
+
+    func testAnniversaryWindowEdges() {
+        let born = date(2025, 12, 9)
+        XCTAssertNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2026, 12, 8), calendar: gregorian),
+                     "The day before is not the anniversary.")
+        XCTAssertNotNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2026, 12, 15), calendar: gregorian),
+                        "Six days after is still inside the grace window (celebrations wait for seams).")
+        XCTAssertNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2026, 12, 16), calendar: gregorian),
+                     "Seven days after, this year's window has closed — unrecorded, it lapses to next year.")
+    }
+
+    func testAnniversaryGraceWindowSpillsOverNewYear() {
+        let born = date(2025, 12, 30)
+        let found = MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2027, 1, 3), calendar: gregorian)
+        XCTAssertEqual(found?.years, 1)
+        XCTAssertEqual(found?.anniversaryYear, 2026, "The key belongs to the anniversary's year, not the viewing year.")
+    }
+
+    func testAnniversaryCountsWholeYears() {
+        let born = date(2023, 6, 1)
+        let found = MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2026, 6, 1), calendar: gregorian)
+        XCTAssertEqual(found?.years, 3)
+    }
+
+    func testLeapDayBirthCelebratesOn28FebruaryInNonLeapYears() {
+        let born = date(2028, 2, 29)
+        XCTAssertNotNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2029, 2, 28), calendar: gregorian))
+        XCTAssertNotNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2032, 2, 29), calendar: gregorian),
+                        "In a leap year the real day returns.")
+        XCTAssertNotNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2029, 3, 1), calendar: gregorian),
+                        "1 March 2029 is inside the six-day grace window after the 28 February celebration day.")
+        XCTAssertNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2029, 3, 7), calendar: gregorian),
+                     "Seven days after the 28 February celebration day, the grace window has closed.")
+    }
+
+    func testAnniversaryKeyCarriesTheYear() {
+        XCTAssertEqual(anniversary.idempotencyKey, "celebration:anniversary-2026")
+        XCTAssertTrue(anniversary.eventType.hasPrefix("celebration:"))
+    }
+
+    // MARK: - Bond detector truth (§5.1: server bonding state, levels 2–4 only)
+
+    func testBondLevelOneIsNotAMilestone() {
+        XCTAssertNil(MolibooBondDetector.candidate(bonding: bonding(level: 1, careDays: 6), companionName: "Pip"),
+                     "Level 1 is the starting bond — being born, not levelling up.")
+    }
+
+    func testBondDetectorReportsTheCurrentLevelAndItsCareDays() {
+        let found = MolibooBondDetector.candidate(bonding: bonding(level: 3, careDays: 30), companionName: "Pip")
+        XCTAssertEqual(found, .bondLevelUp(level: 3, totalCareDays: 30, companionName: "Pip"))
+        XCTAssertEqual(found?.idempotencyKey, "celebration:bond-level-3")
+    }
+
+    func testBondDetectorCoversExactlyLevelsTwoToFour() {
+        for level in 2...4 {
+            XCTAssertNotNil(MolibooBondDetector.candidate(bonding: bonding(level: level, careDays: 90), companionName: "Pip"))
+        }
+        XCTAssertEqual(MolibooBondDetector.candidate(bonding: bonding(level: 4, careDays: 90), companionName: "Pip")?.idempotencyKey,
+                       "celebration:bond-level-4", "At most three bond celebrations exist in a lifetime: levels 2, 3 and 4.")
+    }
+
+    // MARK: - Delegated-task detector truth (§5.1: completed + executed)
+
+    func testOnlyCompletedMissionsAreTaskCandidates() {
+        let summaries = [
+            MolibooMissionSummary(id: "m1", objective: "a", status: "completed"),
+            MolibooMissionSummary(id: "m2", objective: "b", status: "running"),
+            MolibooMissionSummary(id: "m3", objective: "c", status: "failed"),
+            MolibooMissionSummary(id: "m4", objective: "d", status: "blocked"),
+        ]
+        XCTAssertEqual(MolibooDelegatedTaskDetector.completedSummaries(summaries).map(\.id), ["m1"])
+    }
+
+    func testACompletedMissionWithoutAnExecutionIsNotATaskDone() {
+        XCTAssertNil(MolibooDelegatedTaskDetector.candidate(objective: "x", hasCompletedExecution: false, companionName: "Pip"),
+                     "Status alone is not enough: the task must have actually executed, end to end.")
+        XCTAssertEqual(MolibooDelegatedTaskDetector.candidate(objective: "x", hasCompletedExecution: true, companionName: "Pip"),
+                       .firstDelegatedTask(objective: "x", companionName: "Pip"))
+        XCTAssertEqual(task.idempotencyKey, "celebration:first-delegated-task")
+    }
+
+    // MARK: - Once-only against the recorded set (§5.2)
+
+    func testARecordedMilestoneIsNeverShownAgain() {
+        let outcome = MolibooCelebrationEngine.evaluate(candidates: [bond3],
+                                                        recordedKeys: ["celebration:bond-level-3"],
+                                                        suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(outcome, .none)
+    }
+
+    func testAnUnrecordedMilestoneIsPresented() {
+        let outcome = MolibooCelebrationEngine.evaluate(candidates: [bond3],
+                                                        recordedKeys: [],
+                                                        suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(outcome, .present(bond3, waiting: []))
+    }
+
+    // MARK: - Suppression waits, never consumes (§5.2)
+
+    func testSuppressionUnderFocusOrDoNotDisturbWaitsWithoutConsuming() {
+        let suppressed = MolibooCelebrationEngine.evaluate(candidates: [bond3],
+                                                           recordedKeys: [],
+                                                           suppressed: true, seam: .worldArrival)
+        XCTAssertEqual(suppressed, .suppressed(pendingCount: 1))
+        // The same evaluation with suppression lifted presents the very
+        // same milestone: suppression recorded nothing, consumed nothing.
+        let lifted = MolibooCelebrationEngine.evaluate(candidates: [bond3],
+                                                       recordedKeys: [],
+                                                       suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(lifted, .present(bond3, waiting: []))
+    }
+
+    // MARK: - Seam-only firing (§5.2)
+
+    func testCelebrationsNeverFireAwayFromTheWorldArrivalSeam() {
+        let outcome = MolibooCelebrationEngine.evaluate(candidates: [anniversary, bond3, task],
+                                                        recordedKeys: [],
+                                                        suppressed: false, seam: .otherSurface)
+        XCTAssertEqual(outcome, .notAtSeam)
+    }
+
+    // MARK: - Collision ordering (§5.2: one at a time, the bigger wins)
+
+    func testOnCollisionTheBiggerMilestoneWinsAndTheOtherWaits() {
+        let outcome = MolibooCelebrationEngine.evaluate(candidates: [task, bond3, anniversary],
+                                                        recordedKeys: [],
+                                                        suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(outcome, .present(anniversary, waiting: [bond3, task]),
+                       "Anniversary (certificate, once a year) beats bond, which beats the first task; both losers wait for the next seam.")
+        // Next seam, with the winner now recorded, the next in line presents.
+        let next = MolibooCelebrationEngine.evaluate(candidates: [task, bond3, anniversary],
+                                                     recordedKeys: [anniversary.idempotencyKey],
+                                                     suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(next, .present(bond3, waiting: [task]))
+    }
+
+    // MARK: - Offline deferral (§5.2: never show-and-lose)
+
+    func testWhenTheLedgerIsUnreachableTheCelebrationDefers() {
+        let outcome = MolibooCelebrationEngine.evaluate(candidates: [bond3],
+                                                        recordedKeys: nil,
+                                                        suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(outcome, .deferredEventsUnavailable,
+                       "No ledger read, no celebration: a milestone we cannot record is never shown.")
+    }
+
+    // MARK: - Copy truthfulness (§5.2: the consequence states only what is true)
+
+    func testConsequenceSentencesStateOnlyVerifiedFacts() {
+        XCTAssertTrue(bond3.consequence.contains("level 3"))
+        XCTAssertTrue(bond3.consequence.contains("30 days of care"),
+                      "The bond consequence is the level and the care-days fact — bond levels unlock nothing concrete, and the copy must not invent an unlock.")
+        XCTAssertFalse(bond3.consequence.lowercased().contains("unlock"))
+        XCTAssertTrue(anniversary.consequence.contains("MLB-GEN-000001"),
+                      "The anniversary consequence names the unchanged registry ID from the certificate's own data.")
+        XCTAssertTrue(task.consequence.contains("Vault Notes"))
+        XCTAssertEqual(task.headline, "First task, done")
+    }
+
+    func testEveryMilestoneIsCelebrationFenced() {
+        for milestone in [anniversary, bond3, task] {
+            XCTAssertTrue(milestone.idempotencyKey.hasPrefix("celebration:"))
+            XCTAssertTrue(milestone.eventType.hasPrefix("celebration:"),
+                          "The server fence (PR #421) rejects anything outside the celebration: namespace.")
+        }
+    }
+}
