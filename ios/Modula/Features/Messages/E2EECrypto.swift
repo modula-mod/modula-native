@@ -28,6 +28,22 @@ struct E2EEPrekeyBundle: Sendable {
     var oneTimePrekeyID: Int?
     var oneTimePrekey: Data?
     var kemPublicKey: Data?
+    /// PQXDH v2: the structured signed KEM prekey (design section 3.2).
+    /// Nil = a v1-only device.
+    var kemPrekey: E2EEKEMPrekey? = nil
+
+    /// Design section 3.4 fetch-side verification of the KEM prekey:
+    /// exact ML-KEM-1024 length, 64-byte signature, and the Ed25519
+    /// signature over "ModulaE2EE-KEM-v1" || keyId || publicKey(base64)
+    /// against the bundle's identity signing key. A KEM signature
+    /// failure is a bundle failure (section 1.1 step 1): no trust is
+    /// recorded and there is no classical fallback.
+    func verifyKEMPrekey() -> Bool {
+        guard let kem = kemPrekey else { return false }
+        guard kem.publicKey.count == E2EEKEMParameters.publicKeyLength, kem.signature.count == 64 else { return false }
+        guard let signing = try? Curve25519.Signing.PublicKey(rawRepresentation: identitySigningKey) else { return false }
+        return signing.isValidSignature(kem.signature, for: E2EEKEM.signatureInput(kemKeyID: kem.keyID, publicKey: kem.publicKey))
+    }
 
     /// Section 5.2 step 1: a bundle whose signed prekey does not verify
     /// against the identity signing key is refused.
@@ -71,6 +87,15 @@ enum E2EECryptoError: Error {
     /// the current SPK would derive a different secret and fail later,
     /// less diagnosably.
     case signedPrekeyUnavailable
+    /// The handshake names a KEM key id this device never published or
+    /// no longer retains (PQXDH design section 3.3): decapsulation is
+    /// impossible and substituting the current key is forbidden.
+    case kemPrekeyUnavailable
+    /// A v2 handshake payload is malformed: missing or wrong-length
+    /// KEM ciphertext, or a version this build does not speak. The
+    /// responder rejects outright — no session, no classical
+    /// derivation (design section 1.2).
+    case invalidV2Handshake
 }
 
 /// Double Ratchet session state (section 5.6). Codable so the session store
@@ -90,6 +115,22 @@ struct E2EESession: Codable, Sendable {
     var initiatorEphemeralPublic: Data?
     var usedSignedPrekeyID: Int?
     var usedOneTimePrekeyID: Int?
+    /// PQXDH session versioning (design section 4.1): absent = 1
+    /// (every pre-S2 session blob), 2 = hybrid PQXDH. Fixed at
+    /// establishment and never changed in place.
+    var protocolVersion: Int? = nil
+    /// The KEM key id this v2 session was established against.
+    var usedKEMKeyID: Int? = nil
+    /// v2 first-message AD prefixes (design section 4.3): the bytes
+    /// IK_A || IK_B || kemKeyId || SHA-256(CT) that precede the
+    /// ratchet header term in the first message's associated data.
+    /// Each is consumed by exactly one message — the initiator's
+    /// first send, the responder's first receive — then cleared, so
+    /// subsequent messages use the v1 AD convention (header only).
+    var pendingFirstSendADPrefix: Data? = nil
+    var pendingFirstReceiveADPrefix: Data? = nil
+
+    var establishedVersion: Int { protocolVersion ?? 1 }
 
     static let maxSkippedKeys = 1_000 // section 6.4 bound
 
@@ -197,6 +238,126 @@ struct E2EESession: Codable, Sendable {
         )
     }
 
+    // MARK: PQXDH v2 handshake (design sections 1.1, 4.2, 4.3)
+
+    /// The pooled-input SK derivation, factored out so the golden
+    /// vectors pin exactly the code the handshake runs: one HKDF
+    /// call, IKM = 0xFF x 32 || DH1 || DH2 || DH3 || [DH4] || SS.
+    static func pqxdhSharedKey(dhOutputs: [Data], kemSharedSecret: Data) -> Data {
+        var ikm = Data(repeating: 0xFF, count: 32)
+        for output in dhOutputs { ikm.append(output) }
+        ikm.append(kemSharedSecret)
+        return hkdf(ikm: ikm, salt: Data(repeating: 0, count: 32), info: "ModulaE2EE-PQXDH_CURVE25519_SHA-256_ML-KEM-1024")
+    }
+
+    /// The design section 4.3 AD prefix: canonical base64 identity
+    /// agreement keys (initiator, then responder) || kemKeyId
+    /// (decimal) || SHA-256(CT). The ratchet header term is appended
+    /// by encrypt/decrypt, preserving the v1 per-message convention.
+    static func v2FirstMessageADPrefix(initiatorIdentityKey: Data, responderIdentityKey: Data, kemKeyID: Int, kemCiphertext: Data) -> Data {
+        var prefix = Data()
+        prefix.append(Data(initiatorIdentityKey.base64EncodedString().utf8))
+        prefix.append(Data(responderIdentityKey.base64EncodedString().utf8))
+        prefix.append(Data(String(kemKeyID).utf8))
+        prefix.append(SHA256.hash(data: kemCiphertext).withUnsafeBytes { Data($0) })
+        return prefix
+    }
+
+    /// PQXDH, initiating side. Verification order is the design's
+    /// (section 1.1 step 1): SPK signature, then KEM prekey signature,
+    /// both BEFORE any trust is recorded by the caller; a KEM
+    /// signature failure throws invalidBundle exactly like an SPK
+    /// failure — there is no ignore-the-KEM-key classical path.
+    static func initiateV2(myIdentity: E2EEIdentity, bundle: E2EEPrekeyBundle, kemProvider: E2EEKEMProvider) throws -> (session: E2EESession, ephemeralPublic: Data, kemCiphertext: Data) {
+        guard bundle.verifySignedPrekey() else { throw E2EECryptoError.invalidBundle }
+        guard let kem = bundle.kemPrekey, bundle.verifyKEMPrekey() else { throw E2EECryptoError.invalidBundle }
+        let ephemeral = Curve25519.KeyAgreement.PrivateKey()
+        let ik = try myIdentity.agreementKey()
+        func agree(_ priv: Curve25519.KeyAgreement.PrivateKey, _ pub: Data) throws -> Data {
+            let publicKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: pub)
+            let secret = try priv.sharedSecretFromKeyAgreement(with: publicKey)
+            return secret.withUnsafeBytes { Data($0) }
+        }
+        var dhOutputs: [Data] = []
+        dhOutputs.append(try agree(ik, bundle.signedPrekey))          // DH1
+        dhOutputs.append(try agree(ephemeral, bundle.identityKey))    // DH2
+        dhOutputs.append(try agree(ephemeral, bundle.signedPrekey))   // DH3
+        if let oneTime = bundle.oneTimePrekey {
+            dhOutputs.append(try agree(ephemeral, oneTime))           // DH4
+        }
+        let (kemSecret, kemCiphertext) = try kemProvider.encapsulate(to: kem.publicKey)
+        let shared = pqxdhSharedKey(dhOutputs: dhOutputs, kemSharedSecret: kemSecret)
+        let ratchet = Curve25519.KeyAgreement.PrivateKey()
+        let (root, sendingChain) = kdfRoot(rootKey: shared, dhOutput: try dh(ratchet.rawRepresentation, bundle.signedPrekey))
+        var session = E2EESession(
+            rootKey: root,
+            sendingChainKey: sendingChain,
+            receivingChainKey: nil,
+            sendingRatchetPrivate: ratchet.rawRepresentation,
+            receivingRatchetPublic: nil,
+            initiatorEphemeralPublic: ephemeral.publicKey.rawRepresentation,
+            usedSignedPrekeyID: bundle.signedPrekeyID,
+            usedOneTimePrekeyID: bundle.oneTimePrekeyID
+        )
+        session.protocolVersion = 2
+        session.usedKEMKeyID = kem.keyID
+        session.pendingFirstSendADPrefix = v2FirstMessageADPrefix(
+            initiatorIdentityKey: myIdentity.agreementPublicKey,
+            responderIdentityKey: bundle.identityKey,
+            kemKeyID: kem.keyID,
+            kemCiphertext: kemCiphertext
+        )
+        return (session, ephemeral.publicKey.rawRepresentation, kemCiphertext)
+    }
+
+    /// PQXDH, responding side. The KEM private key is selected by the
+    /// handshake's kemKeyId across {active} + {retained retired} —
+    /// never "the current key" (design section 3.3). A payload lacking
+    /// CT, with a wrong-length CT, or naming a never-published/gone
+    /// key id is rejected outright: no session, no classical
+    /// derivation (design section 1.2).
+    static func respondV2(myIdentity: E2EEIdentity, remoteIdentityKey: Data, ephemeralPublic: Data, usedOneTimePrekeyID: Int?, usedSignedPrekeyID: Int? = nil, kemKeyID: Int, kemCiphertext: Data, kemProvider: E2EEKEMProvider) throws -> E2EESession {
+        guard kemCiphertext.count == E2EEKEMParameters.ciphertextLength else { throw E2EECryptoError.invalidV2Handshake }
+        guard let kemPrivate = myIdentity.kemPrivateRepresentation(forID: kemKeyID) else { throw E2EECryptoError.kemPrekeyUnavailable }
+        guard let spkPrivate = myIdentity.signedPrekeyPrivateKey(forID: usedSignedPrekeyID) else {
+            throw E2EECryptoError.signedPrekeyUnavailable
+        }
+        let spk = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: spkPrivate)
+        let ik = try myIdentity.agreementKey()
+        func agree(_ priv: Curve25519.KeyAgreement.PrivateKey, _ pub: Data) throws -> Data {
+            let publicKey = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: pub)
+            let secret = try priv.sharedSecretFromKeyAgreement(with: publicKey)
+            return secret.withUnsafeBytes { Data($0) }
+        }
+        var dhOutputs: [Data] = []
+        dhOutputs.append(try agree(spk, remoteIdentityKey))   // DH1 mirror
+        dhOutputs.append(try agree(ik, ephemeralPublic))      // DH2 mirror
+        dhOutputs.append(try agree(spk, ephemeralPublic))     // DH3 mirror
+        if let opkID = usedOneTimePrekeyID, let opkData = myIdentity.oneTimePrekeys[opkID],
+           let opk = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: opkData) {
+            dhOutputs.append(try agree(opk, ephemeralPublic)) // DH4 mirror
+        }
+        let kemSecret = try kemProvider.decapsulate(ciphertext: kemCiphertext, privateRepresentation: kemPrivate)
+        let shared = pqxdhSharedKey(dhOutputs: dhOutputs, kemSharedSecret: kemSecret)
+        var session = E2EESession(
+            rootKey: shared,
+            sendingChainKey: nil,
+            receivingChainKey: nil,
+            sendingRatchetPrivate: spkPrivate,
+            receivingRatchetPublic: nil
+        )
+        session.protocolVersion = 2
+        session.usedKEMKeyID = kemKeyID
+        session.usedSignedPrekeyID = usedSignedPrekeyID
+        session.pendingFirstReceiveADPrefix = v2FirstMessageADPrefix(
+            initiatorIdentityKey: remoteIdentityKey,
+            responderIdentityKey: myIdentity.agreementPublicKey,
+            kemKeyID: kemKeyID,
+            kemCiphertext: kemCiphertext
+        )
+        return session
+    }
+
     mutating func encrypt(_ plaintext: Data) throws -> E2EESealedMessage {
         guard let chain = sendingChainKey else { throw E2EECryptoError.noSession }
         let (messageKey, nextChain) = Self.chainStep(chain)
@@ -205,7 +366,14 @@ struct E2EESession: Codable, Sendable {
         let header = E2EEHeader(ratchetPublic: ratchetPublic, previousCounter: previousSendCounter, counter: sendCounter)
         sendCounter += 1
         let headerData = (try? JSONEncoder().encode(header)) ?? Data()
-        let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: messageKey), authenticating: headerData)
+        var authenticating = headerData
+        if establishedVersion == 2, let prefix = pendingFirstSendADPrefix {
+            // Design section 4.3: the first v2 message binds both
+            // identity keys, the KEM key id and a hash of CT into AD.
+            authenticating = prefix + headerData
+            pendingFirstSendADPrefix = nil
+        }
+        let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: messageKey), authenticating: authenticating)
         return E2EESealedMessage(header: header, ciphertext: sealed.combined ?? Data())
     }
 
@@ -213,7 +381,7 @@ struct E2EESession: Codable, Sendable {
         let header = message.header
         let skippedKey = "\(header.ratchetPublic.base64EncodedString()):\(header.counter)"
         if let messageKey = skippedMessageKeys.removeValue(forKey: skippedKey) {
-            return try Self.open(message, messageKey: messageKey)
+            return try Self.open(message, messageKey: messageKey, adPrefix: nil)
         }
         if header.ratchetPublic != receivingRatchetPublic {
             try ratchetStep(newRemotePublic: header.ratchetPublic, previousCounter: header.previousCounter)
@@ -223,14 +391,22 @@ struct E2EESession: Codable, Sendable {
         let (messageKey, nextChain) = Self.chainStep(receivingChainKey!)
         receivingChainKey = nextChain
         receiveCounter += 1
-        return try Self.open(message, messageKey: messageKey)
+        let adPrefix = establishedVersion == 2 ? pendingFirstReceiveADPrefix : nil
+        let plaintext = try Self.open(message, messageKey: messageKey, adPrefix: adPrefix)
+        // The prefix binds exactly one message; it is cleared only on
+        // success, and callers persist the session only after a
+        // successful decrypt, so a failed first message leaves no
+        // half-established v2 session behind.
+        if adPrefix != nil { pendingFirstReceiveADPrefix = nil }
+        return plaintext
     }
 
-    private static func open(_ message: E2EESealedMessage, messageKey: Data) throws -> Data {
+    private static func open(_ message: E2EESealedMessage, messageKey: Data, adPrefix: Data?) throws -> Data {
         let headerData = (try? JSONEncoder().encode(message.header)) ?? Data()
+        let authenticating = adPrefix.map { $0 + headerData } ?? headerData
         do {
             let box = try AES.GCM.SealedBox(combined: message.ciphertext)
-            return try AES.GCM.open(box, using: SymmetricKey(data: messageKey), authenticating: headerData)
+            return try AES.GCM.open(box, using: SymmetricKey(data: messageKey), authenticating: authenticating)
         } catch {
             throw E2EECryptoError.decryptionFailed
         }
@@ -339,5 +515,49 @@ enum E2EEFileCrypto {
         } catch {
             throw E2EECryptoError.decryptionFailed
         }
+    }
+}
+
+/// The versioned handshake payload carried in the envelope's
+/// ephemeral_public field (design section 4.2). v1 keeps its shipped
+/// shape (the service's compact e/ik/opk/spk JSON); v2 is this
+/// structure: { v: 2, ik, ek, spkId, opkId?, kemKeyId, kemCt } with
+/// base64 field values. Nothing in S2 routes a real conversation
+/// through v2 — the payload is exercised by tests and fixtures only,
+/// selected by session protocolVersion; S3 wires the service paths.
+struct E2EEHandshakePayload: Codable, Sendable {
+    var v: Int
+    var ik: Data
+    var ek: Data
+    var spkId: Int
+    var opkId: Int?
+    var kemKeyId: Int?
+    var kemCt: Data?
+
+    enum CodingKeys: String, CodingKey {
+        case v, ik, ek, spkId, opkId, kemKeyId, kemCt
+    }
+
+    /// Build the v2 payload for a session established by initiateV2.
+    static func v2(identityKey: Data, ephemeralPublic: Data, signedPrekeyID: Int, oneTimePrekeyID: Int?, kemKeyID: Int, kemCiphertext: Data) -> E2EEHandshakePayload {
+        E2EEHandshakePayload(v: 2, ik: identityKey, ek: ephemeralPublic, spkId: signedPrekeyID, opkId: oneTimePrekeyID, kemKeyId: kemKeyID, kemCt: kemCiphertext)
+    }
+
+    func encoded() throws -> String {
+        try JSONEncoder().encode(self).base64EncodedString()
+    }
+
+    /// Parse a v2 payload. Rejects (design section 1.2): any version
+    /// other than 2 in this shape, a missing KEM key id, a missing
+    /// ciphertext, or a ciphertext that is not exactly 1,568 bytes.
+    static func decodeV2(_ base64: String) throws -> E2EEHandshakePayload {
+        guard let data = Data(base64Encoded: base64),
+              let payload = try? JSONDecoder().decode(E2EEHandshakePayload.self, from: data),
+              payload.v == 2,
+              let kemCt = payload.kemCt, kemCt.count == E2EEKEMParameters.ciphertextLength,
+              payload.kemKeyId != nil else {
+            throw E2EECryptoError.invalidV2Handshake
+        }
+        return payload
     }
 }
