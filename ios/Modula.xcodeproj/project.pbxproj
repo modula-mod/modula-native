@@ -121,9 +121,11 @@
 		B1PRESENCES1BUILD0000001 /* MolibooPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES1FILE00000001 /* MolibooPresence.swift */; };
 		B1PRESENCES2BUILD0000001 /* MolibooCareReflection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES2FILE00000001 /* MolibooCareReflection.swift */; };
 		B1PRESENCES3BUILD0000001 /* MolibooModes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES3FILE00000001 /* MolibooModes.swift */; };
+		B1PRESENCES5BUILD0000001 /* MolibooChatPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES5FILE00000001 /* MolibooChatPresence.swift */; };
 		B1PRESENCES1TESTBUILD001 /* MolibooPresenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */; };
 		B1PRESENCES2TESTBUILD001 /* MolibooPresenceS2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES2TESTFILE0001 /* MolibooPresenceS2Tests.swift */; };
 		B1PRESENCES3TESTBUILD001 /* MolibooPresenceS3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES3TESTFILE0001 /* MolibooPresenceS3Tests.swift */; };
+		B1PRESENCES5TESTBUILD001 /* MolibooPresenceS5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES5TESTFILE0001 /* MolibooPresenceS5Tests.swift */; };
 		D8FD802C3C171BADADA083A4 /* MolibooWorldModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3C4E9DB4815AD01B90DF74F /* MolibooWorldModel.swift */; };
 		164866914AF0CCC86877F8F8 /* ModulaWordmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC8AD5259BA1CC69A35AAEE4 /* ModulaWordmark.swift */; };
 		A1B2C3D4E5F60718293A4B5C /* MoliboosWordmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* MoliboosWordmark.swift */; };
@@ -999,9 +1001,11 @@
 		B1PRESENCES1FILE00000001 /* MolibooPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooPresence.swift; path = Features/MolibooWorld/MolibooPresence.swift; sourceTree = "<group>"; };
 		B1PRESENCES2FILE00000001 /* MolibooCareReflection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCareReflection.swift; path = Features/MolibooWorld/MolibooCareReflection.swift; sourceTree = "<group>"; };
 		B1PRESENCES3FILE00000001 /* MolibooModes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooModes.swift; path = Features/MolibooWorld/MolibooModes.swift; sourceTree = "<group>"; };
+		B1PRESENCES5FILE00000001 /* MolibooChatPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooChatPresence.swift; path = Features/Developer/MolibooChatPresence.swift; sourceTree = "<group>"; };
 		B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceTests.swift; sourceTree = "<group>"; };
 		B1PRESENCES2TESTFILE0001 /* MolibooPresenceS2Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceS2Tests.swift; sourceTree = "<group>"; };
 		B1PRESENCES3TESTFILE0001 /* MolibooPresenceS3Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceS3Tests.swift; sourceTree = "<group>"; };
+		B1PRESENCES5TESTFILE0001 /* MolibooPresenceS5Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceS5Tests.swift; sourceTree = "<group>"; };
 		C3C4E9DB4815AD01B90DF74F /* MolibooWorldModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldModel.swift; path = Features/MolibooWorld/MolibooWorldModel.swift; sourceTree = "<group>"; };
 		EC8AD5259BA1CC69A35AAEE4 /* ModulaWordmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ModulaWordmark.swift; path = DesignSystem/ModulaWordmark.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B5D /* MoliboosWordmark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MoliboosWordmark.swift; path = DesignSystem/MoliboosWordmark.swift; sourceTree = "<group>"; };
@@ -1959,6 +1963,7 @@
 				B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */,
 				B1PRESENCES2TESTFILE0001 /* MolibooPresenceS2Tests.swift */,
 				B1PRESENCES3TESTFILE0001 /* MolibooPresenceS3Tests.swift */,
+				B1PRESENCES5TESTFILE0001 /* MolibooPresenceS5Tests.swift */,
 				A5E2B1160215000000000003 /* MOL06MarketplaceTests.swift */,
 				834A240ED776595650758ACA /* LI02IntelligenceTests.swift */,
 				A40300000000000000000002 /* LI03AppleProviderTests.swift */,
@@ -2646,6 +2651,7 @@
 				00C3046A71D34C45B14E30AE /* IntelligenceDiagnosticsView.swift */,
 				C90100000000000000000001 /* NodusChatView.swift */,
 				C90100000000000000000002 /* NodusChatViewModel.swift */,
+				B1PRESENCES5FILE00000001 /* MolibooChatPresence.swift */,
 				C90100000000000000000021 /* NodusComposerStudio.swift */,
 				C90100000000000000000022 /* NodusLibraryBrowser.swift */,
 				M80100000000000000000008 /* ModuleProjectGenerator.swift */,
@@ -3176,6 +3182,7 @@
 				B1PRESENCES1TESTBUILD001 /* MolibooPresenceTests.swift in Sources */,
 				B1PRESENCES2TESTBUILD001 /* MolibooPresenceS2Tests.swift in Sources */,
 				B1PRESENCES3TESTBUILD001 /* MolibooPresenceS3Tests.swift in Sources */,
+				B1PRESENCES5TESTBUILD001 /* MolibooPresenceS5Tests.swift in Sources */,
 				A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */,
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				F7E100000000000000000004 /* ExpandableTabBarTests.swift in Sources */,
@@ -3789,6 +3796,7 @@
 				F55C4DEFC5031B25247EC2F9 /* IntelligenceDiagnosticsView.swift in Sources */,
 				C80100000000000000000001 /* NodusChatView.swift in Sources */,
 				C80100000000000000000002 /* NodusChatViewModel.swift in Sources */,
+				B1PRESENCES5BUILD0000001 /* MolibooChatPresence.swift in Sources */,
 				C80100000000000000000021 /* NodusComposerStudio.swift in Sources */,
 				C80100000000000000000022 /* NodusLibraryBrowser.swift in Sources */,
 				A70100000000000000000001 /* NodusAnswer.swift in Sources */,

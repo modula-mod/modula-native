@@ -22,6 +22,16 @@ struct NodusChatView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var model = NodusChatViewModel()
+    /// Presence S5 (§4.1): the acting identity's Genesis companion, loaded
+    /// the same way World loads it — the header sky and the mode accent
+    /// derive from its DNA. Nil DNA means no sky (S1's rule), never an
+    /// invented one.
+    @State private var genesisStore: MolibooGenesisStore?
+    /// Presence S5 (§2.3 secondary): this conversation's mode — the S3
+    /// per-conversation model, resolved when the conversation changes
+    /// and changed only by the user through the header control.
+    @State private var chatMode: MolibooMode = .companion
+    private let modeStore = MolibooModeStore()
     @FocusState private var composerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingConversations = false
@@ -75,6 +85,67 @@ struct NodusChatView: View {
 
     /// AppearanceStore accent (not the asset-catalog accent) so curated accents apply.
     private var accent: Color { app.appearance.liveAccent }
+
+    // MARK: Presence S5 — chat presence (§4)
+
+    /// The signals the working presence is bound to — every one a real
+    /// property of the view model (see `MolibooChatPresence`).
+    private var presenceState: MolibooChatWorkingState {
+        MolibooChatPresence.workingState(for: MolibooChatPresenceInputs(
+            isGenerating: model.isGenerating,
+            stage: model.progressStage,
+            missionBusy: model.missionBusy,
+            hasPendingApproval: model.hasPendingApproval,
+            errorMessage: model.errorMessage,
+            missionError: model.missionError))
+    }
+
+    /// The §4.2 line for the current state, when the state has one.
+    private var presenceLine: String? { MolibooChatPresence.statusLine(for: presenceState) }
+
+    private var presenceDNA: MolibooGenesisDNA? { genesisStore?.genesis?.dna }
+
+    /// This conversation's own DNA stage sky (S1 derivation), when the
+    /// server has returned DNA for the acting identity's companion.
+    private var presenceSky: MolibooStageSky? {
+        MolibooStageSky(dna: presenceDNA, period: MolibooTimeOfDay.at(Date()))
+    }
+
+    private var chatModeEffects: MolibooModeEffects {
+        MolibooModeEffects.resolve(mode: chatMode, dna: presenceDNA,
+                                   equippedFaceItem: model.molibooIdentity.flatMap { MolibooOutfit.equipped(for: $0.kind).item(for: .face) },
+                                   owns: { MascotWardrobeStore.shared.owns($0) })
+    }
+
+    /// The current mode's accent (§2.2 — within the DNA palette); falls
+    /// back to the appearance accent when the DNA carries no palette.
+    private var chatModeAccent: Color { chatModeEffects.accent?.color ?? accent }
+
+    /// The governed-tool chips that may exist right now (§4.3): the
+    /// pipeline must be able to run them, and Focus offers none.
+    private var visibleToolSuggestions: [NodusToolSuggestion] {
+        MolibooChatChipGate.visibleToolSuggestions(
+            canRunTools: model.canRunTools && app.auth.isSignedIn, mode: chatMode)
+    }
+
+    /// §2.4.4: a conversation starts in its own remembered mode, else
+    /// the home default. Resolved on configure and on every switch of
+    /// the active conversation — never a silent override of a choice.
+    private func resolveChatMode() {
+        let stored = model.activeConversation.flatMap { modeStore.mode(forConversation: $0.id.uuidString) }
+        chatMode = MolibooChatPresence.startingMode(conversationMode: stored, homeDefault: modeStore.homeDefault)
+    }
+
+    /// The user shifts their Moliboo's posture in this chat (§2.4.1):
+    /// the choice sticks for this conversation and becomes the home
+    /// default, through the same store path World uses.
+    private func userSelectedChatMode(_ mode: MolibooMode) {
+        guard mode != chatMode else { return }
+        chatMode = mode
+        if let id = model.activeConversation?.id {
+            modeStore.userChose(mode, forConversation: id.uuidString)
+        }
+    }
 
     /// All chat motion goes through ModulaMotion so the Motion personality and
     /// iOS Reduce Motion are respected.
@@ -130,6 +201,12 @@ struct NodusChatView: View {
         .task {
             pathMonitor.start()
             await model.configure(using: app)
+            if genesisStore == nil, let accountID = app.auth.account?.accountId {
+                let created = MolibooGenesisStore(client: app.client, accountID: accountID)
+                genesisStore = created
+                await created.load()
+            }
+            resolveChatMode()
             #if DEBUG
             // QA only (stripped from Release): `--uitest-nodus-tool <objective>`
             // runs one governed tool mission after launch, so simulator checks
@@ -141,6 +218,7 @@ struct NodusChatView: View {
             #endif
         }
         .onDisappear { model.cancel() }
+        .onChange(of: model.activeConversation?.id) { _, _ in resolveChatMode() }
         .confirmationDialog(
             "Delete this chat?",
             isPresented: $confirmingDelete,
@@ -350,16 +428,29 @@ struct NodusChatView: View {
 
     private var statusHeader: some View {
         HStack(spacing: ModulaSpacing.sm) {
-            ZStack {
-                if model.isGenerating {
-                    NodusThinkingOrb(stage: model.progressStage, reduceMotion: reduceMotion, size: 36)
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                } else {
-                    NodusStudioGlyph(symbol: presentation.showsDeveloperDiagnostics ? "brain" : "sparkles", size: 36)
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+            if let identity = model.molibooIdentity {
+                // Presence S5 (§4.1): the companion at header scale — the
+                // same stage figure, small, over a strip of its own DNA
+                // sky, wearing the current mode's accent at its edge,
+                // expression live from the working state. A still pose:
+                // no animation loop runs in the header (free at rest).
+                MolibooChatHeaderPresence(
+                    kind: identity.kind,
+                    sky: presenceSky,
+                    mood: MolibooChatPresence.mood(for: presenceState, mode: chatMode),
+                    accent: chatModeAccent)
+            } else {
+                ZStack {
+                    if model.isGenerating {
+                        NodusThinkingOrb(stage: model.progressStage, reduceMotion: reduceMotion, size: 36)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    } else {
+                        NodusStudioGlyph(symbol: presentation.showsDeveloperDiagnostics ? "brain" : "sparkles", size: 36)
+                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    }
                 }
+                .animation(motion(.morph), value: model.isGenerating)
             }
-            .animation(motion(.morph), value: model.isGenerating)
             VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                 Text(presentation.showsDeveloperDiagnostics ? (model.modelIdentity?.displayName ?? "Nodus R7 Experimental") : "Nodus")
                     .font(.headline)
@@ -370,13 +461,16 @@ struct NodusChatView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("nodus.chat.moliboo-identity")
                 }
-                Text(statusText)
+                Text(presenceLine ?? statusText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .contentTransition(.opacity)
                     .animation(.easeInOut(duration: 0.25), value: statusText)
             }
             Spacer()
+            if model.molibooIdentity != nil {
+                MolibooChatModeControl(current: chatMode, accent: chatModeAccent) { userSelectedChatMode($0) }
+            }
             if presentation.showsDeveloperDiagnostics {
                 VStack(alignment: .trailing, spacing: 3) {
                     Text("Experimental").foregroundStyle(.orange)
@@ -1372,14 +1466,16 @@ struct NodusChatView: View {
     /// Nodus's first tools: read-only governed missions. Tapping one sends
     /// the objective to the server, which plans, verifies and (for reads)
     /// runs it — the mission card below the chat shows what happened.
+    @ViewBuilder
     private var toolsSection: some View {
+        if !visibleToolSuggestions.isEmpty {
         VStack(alignment: .leading, spacing: 10) {
             Text("Tools")
                 .font(.headline)
             Text("Governed missions — Nodus asks for approval before anything changes.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            ForEach(NodusToolSuggestion.all) { suggestion in
+            ForEach(visibleToolSuggestions) { suggestion in
                 Button {
                     model.runTool(objective: suggestion.objective)
                 } label: {
@@ -1405,6 +1501,7 @@ struct NodusChatView: View {
                 .disabled(model.missionBusy)
                 .accessibilityIdentifier("nodus.tools.\(suggestion.id)")
             }
+        }
         }
     }
 
@@ -1462,6 +1559,9 @@ struct NodusChatView: View {
                     }
                 }
                 if let execution = mission.completedExecution {
+                    if let count = MolibooHeroNumber.recordCount(from: execution) {
+                        MolibooHeroNumberView(value: count, label: count == 1 ? "record found" : "records found")
+                    }
                     Text(execution.resultSummary)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
