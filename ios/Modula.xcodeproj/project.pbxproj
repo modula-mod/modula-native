@@ -300,6 +300,11 @@
 		F9A500000000000000000014 /* GreenfieldClient+Identities.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000004 /* GreenfieldClient+Identities.swift */; };
 		F9A500000000000000000015 /* IdentityStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000005 /* IdentityStore.swift */; };
 		F9A500000000000000000016 /* IdentitiesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000006 /* IdentitiesView.swift */; };
+		C9A700000000000000000011 /* GreenfieldClient+CompanyPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000001 /* GreenfieldClient+CompanyPages.swift */; };
+		C9A700000000000000000012 /* CompanyPagesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000002 /* CompanyPagesStore.swift */; };
+		C9A700000000000000000013 /* AffiliationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000003 /* AffiliationViews.swift */; };
+		C9A700000000000000000014 /* CompanyPagesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000004 /* CompanyPagesViews.swift */; };
+		C9A700000000000000000015 /* CompanyPagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000005 /* CompanyPagesTests.swift */; };
 		F9A500000000000000000017 /* ProfileBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000007 /* ProfileBadgeView.swift */; };
 		F9A500000000000000000012 /* ProfileAssemblyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000002 /* ProfileAssemblyStore.swift */; };
 		F9A500000000000000000013 /* ProfileProfilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000003 /* ProfileProfilesView.swift */; };
@@ -1177,6 +1182,11 @@
 		F9A500000000000000000004 /* GreenfieldClient+Identities.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Identities.swift"; path = "Core/Networking/GreenfieldClient+Identities.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000005 /* IdentityStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IdentityStore.swift; path = "Features/Profile/Identity/IdentityStore.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000006 /* IdentitiesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IdentitiesView.swift; path = "Features/Profile/Identity/IdentitiesView.swift"; sourceTree = "<group>"; };
+		C9A700000000000000000001 /* GreenfieldClient+CompanyPages.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+CompanyPages.swift"; path = "Core/Networking/GreenfieldClient+CompanyPages.swift"; sourceTree = "<group>"; };
+		C9A700000000000000000002 /* CompanyPagesStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "CompanyPagesStore.swift"; path = "Features/Profile/Identity/CompanyPagesStore.swift"; sourceTree = "<group>"; };
+		C9A700000000000000000003 /* AffiliationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "AffiliationViews.swift"; path = "Features/Profile/Identity/AffiliationViews.swift"; sourceTree = "<group>"; };
+		C9A700000000000000000004 /* CompanyPagesViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "CompanyPagesViews.swift"; path = "Features/Profile/Identity/CompanyPagesViews.swift"; sourceTree = "<group>"; };
+		C9A700000000000000000005 /* CompanyPagesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CompanyPagesTests.swift; sourceTree = "<group>"; };
 		F9A500000000000000000007 /* ProfileBadgeView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileBadgeView.swift; path = "Features/Verification/ProfileBadgeView.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000002 /* ProfileAssemblyStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileAssemblyStore.swift; path = "Features/Profile/Assembly/ProfileAssemblyStore.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000003 /* ProfileProfilesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileProfilesView.swift; path = "Features/Profile/Assembly/ProfileProfilesView.swift"; sourceTree = "<group>"; };
@@ -1869,6 +1879,7 @@
 				V40100000000000000000003 /* ModuleVersionSwitchTests.swift */,
 				D40100000000000000000018 /* N4DTests.swift */,
 				F7E100000000000000000003 /* ExpandableTabBarTests.swift */,
+				C9A700000000000000000005 /* CompanyPagesTests.swift */,
 				553B63B742BE664695A48D4F /* Round38Tests.swift */,
 				A40100000000000000000017 /* N4ETests.swift */,
 				8C1352784EA02469A98720F3 /* Round39Tests.swift */,
@@ -2491,6 +2502,10 @@
 				F9A500000000000000000004 /* GreenfieldClient+Identities.swift */,
 				F9A500000000000000000005 /* IdentityStore.swift */,
 				F9A500000000000000000006 /* IdentitiesView.swift */,
+				C9A700000000000000000001 /* GreenfieldClient+CompanyPages.swift */,
+				C9A700000000000000000002 /* CompanyPagesStore.swift */,
+				C9A700000000000000000003 /* AffiliationViews.swift */,
+				C9A700000000000000000004 /* CompanyPagesViews.swift */,
 				F9A500000000000000000007 /* ProfileBadgeView.swift */,
 				F9A500000000000000000002 /* ProfileAssemblyStore.swift */,
 				F9A500000000000000000003 /* ProfileProfilesView.swift */,
@@ -3124,6 +3139,7 @@
 				A5E2B1160215000000000004 /* MOL06MarketplaceTests.swift in Sources */,
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				F7E100000000000000000004 /* ExpandableTabBarTests.swift in Sources */,
+				C9A700000000000000000015 /* CompanyPagesTests.swift in Sources */,
 				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
 				A50100000000000000000017 /* N4ETests.swift in Sources */,
 				4EA02469A98720F385CDE57D /* Round39Tests.swift in Sources */,
@@ -3591,6 +3607,10 @@
 				F9A500000000000000000014 /* GreenfieldClient+Identities.swift in Sources */,
 				F9A500000000000000000015 /* IdentityStore.swift in Sources */,
 				F9A500000000000000000016 /* IdentitiesView.swift in Sources */,
+				C9A700000000000000000011 /* GreenfieldClient+CompanyPages.swift in Sources */,
+				C9A700000000000000000012 /* CompanyPagesStore.swift in Sources */,
+				C9A700000000000000000013 /* AffiliationViews.swift in Sources */,
+				C9A700000000000000000014 /* CompanyPagesViews.swift in Sources */,
 				F9A500000000000000000017 /* ProfileBadgeView.swift in Sources */,
 				F9A500000000000000000012 /* ProfileAssemblyStore.swift in Sources */,
 				F9A500000000000000000013 /* ProfileProfilesView.swift in Sources */,

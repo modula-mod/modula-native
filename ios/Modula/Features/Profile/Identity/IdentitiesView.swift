@@ -91,6 +91,11 @@ struct IdentitiesView: View {
                 }
             }
 
+            // Company Pages §7: the affiliation invites inbox sits
+            // beside the transfer inbox — same surface family, its own
+            // contract (GET /v1/me/affiliation-invites).
+            PageInvitesSection()
+
             SettingsGroup(title: "Transfer history", subtitle: "Completed transfers are the permanent record of the change of ownership — the deed — visible to both parties.") {
                 if store.transfers.isEmpty {
                     Text("No transfers yet.")
@@ -237,8 +242,16 @@ struct IdentityDetailView: View {
     @State private var summary: IdentitySummary?
     @State private var summaryFailed = false
     @State private var showsTransfer = false
+    @State private var showsPageManagement = false
+    @State private var showsTeam = false
+    @State private var showsPeople = false
 
     private var store: IdentityStore { app.identities }
+    private var pagesStore: CompanyPagesStore { app.companyPages }
+    /// Only organisation/team identities can have a page (§1.1, Q2).
+    private var canHavePage: Bool { identity.kind == "organisation" || identity.kind == "team" }
+    private var page: ProfilePageBlock? { pagesStore.pageBlock(actorId: identity.actorId) }
+    private var pageLoaded: Bool { pagesStore.hasLoadedPageBlock(actorId: identity.actorId) }
 
     var body: some View {
         SettingsScrollCanvas {
@@ -277,6 +290,44 @@ struct IdentityDetailView: View {
                 }
             }
 
+            if canHavePage {
+                // Company Pages §7: page management lives inside the
+                // identity detail. Rows exist only for what the
+                // contract supports: fields always (create or edit),
+                // Team/People only once a page exists.
+                SettingsGroup(title: "Page", subtitle: pageLoaded && page == nil
+                    ? "This identity has no page yet. A page adds a category, an About section, public links, a team and a public People roster."
+                    : "The page is this identity's public company face: category, About, links, team and affiliations.") {
+                    if !pageLoaded {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Loading…").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                    } else if let page {
+                        SettingsTileRow(
+                            title: "Page Fields",
+                            subtitle: "\(PageCategory.label(for: page.category)) · \(page.links.count) links",
+                            symbol: "building.2"
+                        ) {
+                            showsPageManagement = true
+                        }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
+                            showsTeam = true
+                        }
+                        SettingsDivider()
+                        SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
+                            showsPeople = true
+                        }
+                    } else {
+                        SettingsTileRow(title: "Create Page", subtitle: "Category, About and public links", symbol: "building.2") {
+                            showsPageManagement = true
+                        }
+                    }
+                }
+            }
+
             if identity.transferable && !identity.isPrimary {
                 SettingsGroup(title: "Ownership") {
                     SettingsTileRow(title: "Transfer Ownership", subtitle: "Give this identity to another account", symbol: "arrow.left.arrow.right") {
@@ -294,12 +345,47 @@ struct IdentityDetailView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
         }
-        .task { await reloadSummary() }
+        .task {
+            await reloadSummary()
+            if canHavePage, !pagesStore.hasLoadedPageBlock(actorId: identity.actorId) {
+                await pagesStore.loadPageBlock(actorId: identity.actorId, handle: identity.handle)
+            }
+        }
         .sheet(isPresented: $showsTransfer) {
             Group {
                 ModulaSheet(sizing: .full) {
                     NavigationStack {
                         TransferFlowView(identity: identity)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsPageManagement) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PageManagementView(identity: identity)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsTeam) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PageTeamView(pageActorId: identity.actorId, pageName: identity.displayName, access: "owner")
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsPeople) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PagePeopleView(pageActorId: identity.actorId, pageName: identity.displayName, access: "owner")
                     }
                 }
             }

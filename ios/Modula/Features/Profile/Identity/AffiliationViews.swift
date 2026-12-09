@@ -1,0 +1,320 @@
+import SwiftUI
+
+// MARK: - Affiliation byline badge (company-pages DESIGN §2.4)
+//
+// The X pattern, adopted at full strength: wherever an affiliated
+// person's name appears as an author or participant — post and comment
+// bylines, message headers, search results — the affiliation renders
+// beside it as the page's identity mark, tapping through to the page.
+//
+// Every surface renders this ONLY from DTO-provided affiliation data:
+// the server returns exclusively rows that pass the full display rule
+// (§2.3 — active, not hidden on that side, page owner's organisation
+// verification gate met), so a row's presence is the permission to
+// render and an empty list renders nothing. The shipped row carries no
+// page image URL, so the mark is the page's initials tile built from
+// the DTO's `pageDisplayName` — DTO data, not an invention.
+
+/// The first affiliation's badge alone, for bylines. Renders nothing
+/// when the author has no displayable affiliations.
+struct AffiliationBylineBadge: View {
+    let affiliations: [AffiliationByline]
+    var size: CGFloat = 16
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        if let affiliation = affiliations.first {
+            Button {
+                app.navigation.open(.profile(affiliation.pageHandle, .overview))
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                ModulaAvatar(initials: affiliation.pageInitials, size: size, name: affiliation.pageDisplayName)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Affiliated with \(affiliation.pageDisplayName)")
+            .accessibilityHint("Opens the page")
+        }
+    }
+}
+
+/// The "Affiliated with" line for an identity (DESIGN §2.4): page mark +
+/// the person's title + the page name, one row per displayable
+/// affiliation, each tapping through to the page. Renders nothing when
+/// the DTO carried no affiliations — no placeholder (§8 rule 6).
+struct AffiliationsLineSection: View {
+    let affiliations: [AffiliationByline]
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        if !affiliations.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Affiliated with")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                ForEach(affiliations) { affiliation in
+                    Button {
+                        app.navigation.open(.profile(affiliation.pageHandle, .overview))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        HStack(spacing: 10) {
+                            ModulaAvatar(initials: affiliation.pageInitials, size: 32, name: affiliation.pageDisplayName)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(affiliation.pageDisplayName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                if !affiliation.title.isEmpty {
+                                    Text(affiliation.title)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(affiliation.title.isEmpty ? "Affiliated with" : affiliation.title), \(affiliation.pageDisplayName)")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("profile.affiliations")
+        }
+    }
+}
+
+// MARK: - Page identity sections (DESIGN §5)
+//
+// A page renders as an identity — same route, same tab strip — with the
+// page extras, all from the DTO `page` block: category chip, the
+// verified-organisation marker (only from the DTO's derived field,
+// §8 rule 4), About, links, the People roster and the page-owned
+// communities/channels section. Empty parts render nothing (§8 rule 6).
+
+struct PageProfileSections: View {
+    let profile: ModulaProfile
+    @Environment(AppEnvironment.self) private var app
+    @State private var ownedSections: PageOwnedSections?
+
+    private var page: ProfilePageBlock? { profile.page }
+    private var pageActorId: String? { profile.actorID }
+
+    /// Whether the viewer manages this page (owner/Admin per
+    /// `GET /v1/me/pages`): only managers can read the team endpoint,
+    /// so the roster loads only for them. The shipped profile DTO
+    /// carries `teamCount` but no public roster rows, so for other
+    /// viewers there are no displayable rows to render and the People
+    /// section honestly does not appear.
+    private var viewerManagesPage: Bool {
+        guard let pageActorId, let access = app.actingActor.pageAccess(actorId: pageActorId) else { return false }
+        return access.access == "owner" || access.access == "admin"
+    }
+
+    private var roster: [PageAffiliation] {
+        guard let pageActorId, let team = app.companyPages.teams[pageActorId] else { return [] }
+        return team.affiliations.filter(\.showsOnPageRoster)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let page {
+                pageHeader(page)
+                if let about = page.about, !about.isEmpty {
+                    section(title: "About") {
+                        Text(about)
+                            .font(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                if !page.links.isEmpty {
+                    section(title: "Links") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(page.links) { link in
+                                if let url = URL(string: link.url) {
+                                    Link(destination: url) {
+                                        HStack(spacing: 8) {
+                                            Image(systemName: "link")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(.secondary)
+                                            Text(link.label)
+                                                .font(.subheadline.weight(.medium))
+                                                .lineLimit(1)
+                                            Spacer(minLength: 0)
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .accessibilityLabel("Link: \(link.label)")
+                                }
+                            }
+                        }
+                    }
+                }
+                if viewerManagesPage, !roster.isEmpty {
+                    section(title: "People") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(roster) { affiliation in
+                                rosterRow(affiliation)
+                            }
+                        }
+                    }
+                }
+                if let ownedSections, !ownedSections.isEmpty {
+                    ownedSectionsView(ownedSections)
+                }
+            }
+            AffiliationsLineSection(affiliations: profile.affiliations)
+        }
+        .task(id: profile.id) {
+            guard page != nil, let pageActorId else { return }
+            ownedSections = await app.companyPages.loadOwnedSections(pageActorId: pageActorId)
+            if viewerManagesPage, app.companyPages.teams[pageActorId] == nil {
+                await app.companyPages.loadTeam(pageActorId: pageActorId)
+            }
+            if app.actingActor.pages.isEmpty {
+                await app.actingActor.loadPagesIfNeeded()
+                if viewerManagesPage, app.companyPages.teams[pageActorId] == nil {
+                    await app.companyPages.loadTeam(pageActorId: pageActorId)
+                }
+            }
+        }
+    }
+
+    /// Category chip + the "Page" kind label + the verified-organisation
+    /// marker. The kind label and marker exist only because the DTO
+    /// carries a page block / the derived field (§5, §8 rule 4).
+    private func pageHeader(_ page: ProfilePageBlock) -> some View {
+        HStack(spacing: 6) {
+            Label(PageCategory.label(for: page.category), systemImage: "building.2")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.08), in: Capsule())
+            Text("Page")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.primary.opacity(0.05), in: Capsule())
+            if page.verifiedOrganisation {
+                Label("Verified organisation", systemImage: "checkmark.seal.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(app.appearance.liveAccent)
+                    .accessibilityLabel("Verified organisation")
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.pageHeader")
+    }
+
+    private func rosterRow(_ affiliation: PageAffiliation) -> some View {
+        let name = affiliation.personDisplayName ?? affiliation.personHandle ?? "Member"
+        let initials: String = {
+            let parts = name.split(separator: " ")
+            if parts.count >= 2 { return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased() }
+            return String(name.prefix(2)).uppercased()
+        }()
+        return Button {
+            if let handle = affiliation.personHandle {
+                app.navigation.open(.profile(handle, .overview))
+                HapticEngine.shared.play(.navigation)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                ModulaAvatar(initials: initials, size: 32, name: name)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if !affiliation.title.isEmpty {
+                        Text(affiliation.title)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(name), \(affiliation.title)")
+    }
+
+    private func ownedSectionsView(_ sections: PageOwnedSections) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if !sections.communities.isEmpty {
+                section(title: "Communities") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(sections.communities) { community in
+                            HStack(spacing: 10) {
+                                Image(systemName: "person.3.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 32)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(community.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                    if let description = community.description, !description.isEmpty {
+                                        Text(description)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
+            }
+            if !sections.broadcastChannels.isEmpty {
+                section(title: "Channels") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(sections.broadcastChannels) { channel in
+                            HStack(spacing: 10) {
+                                Image(systemName: "megaphone.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 32)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(channel.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                    if let description = channel.description, !description.isEmpty {
+                                        Text(description)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
