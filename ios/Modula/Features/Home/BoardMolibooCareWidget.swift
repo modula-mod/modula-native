@@ -26,6 +26,10 @@ struct BoardMolibooCareFace: View {
 
     private var progress: MascotProgressStore { MascotProgressStore.shared }
 
+    /// The Moliboo's current posture (Presence S3): the home default —
+    /// the last mode the user used, or Companion. Read-only here (§2.3).
+    private var boardMode: MolibooMode { MolibooModeStore().homeDefault }
+
     /// First achievement not yet unlocked (nil when all are unlocked).
     private var nextAchievement: MascotAchievement? {
         MascotAchievement.all.first { !progress.isUnlocked($0) }
@@ -87,6 +91,17 @@ struct BoardMolibooCareFace: View {
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityLabel("\(progress.streak) day streak, \(progress.coins) coins")
+                // Presence S3 (§2.3): the current mode as a small
+                // READ-ONLY mark — the doorstep tells the truth, but
+                // changing mode happens in World or chat, never here.
+                HStack(spacing: ModulaSpacing.xxs) {
+                    Image(systemName: boardMode.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(boardMode.title)
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Mode: \(boardMode.title)")
                 Spacer(minLength: 0)
                 nextAchievementRow
             }

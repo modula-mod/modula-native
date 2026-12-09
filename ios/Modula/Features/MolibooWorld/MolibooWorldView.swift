@@ -52,6 +52,24 @@ struct MolibooWorldView: View {
     /// state. Same `FocusSession` type the tab bar uses; the bar's own
     /// instance is private to it, so World loads its own read-back.
     @State private var focusSession = FocusSession()
+    // Presence S3 (§2): this visit's mode — a posture of this Moliboo,
+    // resolved in the appear task (pre-selection → conversation → home
+    // default) and changed only by the user: the rail, the composer
+    // mode mark, or an accepted suggestion. Presentation state only.
+    @State private var currentMode: MolibooMode = .companion
+    @State private var activePreSelection: MolibooStagePreSelection?
+    @State private var modeSuggestion = MolibooModeSuggestionState()
+    private let modeStore = MolibooModeStore()
+    /// The World conversation's stable id for per-conversation mode.
+    private var worldConversationID: String { "world.\(characterID)" }
+    /// What the current mode is allowed to change (§2.2), resolved from
+    /// the DNA palette and the wardrobe truth (owned + equipped).
+    private var modeEffects: MolibooModeEffects {
+        MolibooModeEffects.resolve(mode: currentMode, dna: presenceDNA,
+                                   equippedFaceItem: kind.flatMap { MolibooOutfit.equipped(for: $0).item(for: .face) },
+                                   owns: { MascotWardrobeStore.shared.owns($0) })
+    }
+    private var modeAccent: Color { modeEffects.accent?.color ?? stageAccent }
     @State private var gazeFollow: Double?
     @State private var gazeFollowAt: Date = .distantPast
     @State private var gazeDrift: Double = 0
@@ -152,7 +170,11 @@ struct MolibooWorldView: View {
         // the same local care state, plus the streak and the clock — is
         // the figure's resting expression. Characters with no mascot kind
         // keep the plain care emotion, exactly as before.
-        return kind != nil ? dayMood.emotion : careState.emotion
+        let resting = kind != nil ? dayMood.emotion : careState.emotion
+        // Presence S3 (§2.2): the mode's expression weighting leans the
+        // RESTING expression only — every live state above is untouched,
+        // and Companion returns the resting emotion exactly as before.
+        return MolibooModeEffects.weightedRestingEmotion(mode: currentMode, resting: resting)
     }
 
     var body: some View {
@@ -186,6 +208,7 @@ struct MolibooWorldView: View {
                 VStack(spacing: ModulaSpacing.xl) {
                     if shows("stage") {
                         navBar.padding(.top, 6)
+                        if let activePreSelection { preSelectionBanner(activePreSelection) }
                         stageArea.padding(.top, ModulaSpacing.sm)
                     }
                     if shows("identity") || shows("stage") { heroDashboardCard }
@@ -318,9 +341,21 @@ struct MolibooWorldView: View {
                 await focusSession.load()
             }
             if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
+            // Presence S3 (§2.4): resolve this visit's starting mode —
+            // a pending stage pre-selection (visible, visit-only) wins,
+            // then this conversation's remembered mode, then the home
+            // default. Nothing here overwrites a stored user choice.
+            let preSelection = modeStore.pendingStagePreSelection()
+            if let preSelection {
+                activePreSelection = preSelection
+                modeStore.consumeStagePreSelection()
+            }
+            currentMode = MolibooModeStore.visitStartingMode(preSelection: preSelection,
+                                                             conversationMode: modeStore.mode(forConversation: worldConversationID),
+                                                             homeDefault: modeStore.homeDefault)
             care.refresh(characterID)
             stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
-            stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient }
+            stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
             // Prefetch static roster thumbs so family grids never ImageRenderer mid-scroll.
             let ids = MolibooFamily.allCases.filter { !$0.isDraft }.flatMap { $0.kinds.map(\.rawValue) }
             Task(priority: .utility) { MolibooPortrait.warmThumbs(ids: ids) }
@@ -470,6 +505,19 @@ struct MolibooWorldView: View {
                     }
                 }
             }
+            .overlay(alignment: .trailing) {
+                // Presence S3 (§2.3): the modes rail — this Moliboo's own
+                // posture portraits on the stage's right edge, selected
+                // mode centred. Stage only: never the tab bar, never the
+                // Board. Re-ordering animates only when motion is allowed.
+                if !showWelcome {
+                    MolibooModeRail(kind: kind, outfit: kind.map { MolibooOutfit.equipped(for: $0) } ?? .empty,
+                                    selected: currentMode, accent: modeAccent,
+                                    animates: motionAllowed) { userSelectedMode($0) }
+                        .padding(.trailing, 2)
+                        .accessibilityIdentifier("world.mode.rail")
+                }
+            }
             .padding(.vertical, ModulaSpacing.md)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stageWidth = $0 }
             // Gaze follows a finger or tap near the figure (§1.3); a touch is
@@ -493,7 +541,10 @@ struct MolibooWorldView: View {
     /// still applies exactly as today, either way.
     private var stageBackdropColors: [Color] {
         if let dnaSky { return dnaSky.gradientColors }
-        return [stageAccent.opacity(0.24), stageAccent.opacity(0.08)]
+        // No DNA sky: the fallback stage wears the mode accent, which is
+        // itself the DNA accent when a palette exists and the character
+        // accent otherwise — never a themed colour (§2.2).
+        return [modeAccent.opacity(0.24), modeAccent.opacity(0.08)]
     }
 
     /// Static gradient stage (no blur, no animation): cheap to draw and calm behind the 2D rig.
@@ -519,6 +570,13 @@ struct MolibooWorldView: View {
                 // points of black, never a grey punishment world.
                 if careProfile.stageDimAmount > 0 {
                     shape.fill(Color.black.opacity(careProfile.stageDimAmount))
+                }
+            }
+            .overlay {
+                // Presence S3 (§2.1): Focus dims the stage a step, on top
+                // of any care dimming — the two truths compose.
+                if modeEffects.stageDimAmount > 0 {
+                    shape.fill(Color.black.opacity(modeEffects.stageDimAmount))
                 }
             }
             .overlay { shape.strokeBorder(stageAccent.opacity(0.18), lineWidth: 0.75) }
@@ -648,9 +706,32 @@ struct MolibooWorldView: View {
     @ViewBuilder private var composer: some View {
         if let chat {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                if let pending = modeSuggestion.pending, pending.conversationID == worldConversationID {
+                    // Presence S3 (§2.4.3): the one suggestion this
+                    // conversation may get — a chip, never a self-switch.
+                    // Offers are raised through `modeSuggestion` by S5's
+                    // work-type detection; S3 ships the state + the chip.
+                    MolibooModeSuggestionChip(mode: pending.mode,
+                                              onAccept: { if let m = modeSuggestion.accept() { userSelectedMode(m) } },
+                                              onDismiss: { modeSuggestion.dismiss() })
+                }
                 if chat.phase != .composing { chatStatus(chat) }
                 ModulaGlassGroup(spacing: 8) {
                     HStack(spacing: 10) {
+                        // Presence S3 (§2.3): the chat surface's mode
+                        // control — the current mode's mark; tap cycles.
+                        // Changing mode here is a user choice, like the rail.
+                        Button { userSelectedMode(currentMode.next) } label: {
+                            Image(systemName: currentMode.symbol)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(modeAccent)
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Mode: \(currentMode.title)")
+                        .accessibilityHint("Tap to change mode")
+                        .accessibilityIdentifier("world.composer.mode")
                         Image(systemName: "sparkles")
                             .font(.headline.weight(.semibold))
                             .foregroundStyle(.white)
@@ -699,6 +780,50 @@ struct MolibooWorldView: View {
                 }
             }
         }
+    }
+
+    // MARK: Presence S3 — mode selection (§2.4)
+
+    /// The user shifts their Moliboo's posture (§2.4.1): the choice
+    /// sticks for this conversation, becomes the home default, clears
+    /// any pre-selection, and is announced by the Moliboo as itself
+    /// shifting posture — never as a replacement arriving. Switching
+    /// never resets the conversation, memory or knowledge.
+    private func userSelectedMode(_ mode: MolibooMode) {
+        guard mode != currentMode || activePreSelection != nil else { return }
+        currentMode = mode
+        activePreSelection = nil
+        modeStore.userChose(mode, forConversation: worldConversationID)
+        say(mode.postureLine)
+    }
+
+    /// One-tap reversal of a stage pre-selection (§2.4.2): back to this
+    /// conversation's own remembered mode, or the home default.
+    private func revertPreSelection() {
+        activePreSelection = nil
+        currentMode = modeStore.mode(forConversation: worldConversationID) ?? modeStore.homeDefault
+    }
+
+    /// The visible stage pre-selection (§2.4.2): the visit arrived
+    /// already shifted, with the one-line reason — built from the real
+    /// referring source by whoever requested it — and a one-tap way back.
+    private func preSelectionBanner(_ pre: MolibooStagePreSelection) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: pre.mode.symbol)
+                .font(.footnote.weight(.semibold))
+            Text(pre.reasonLine)
+                .font(.footnote.weight(.medium))
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Button("Not now") { revertPreSelection() }
+                .font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("world.mode.preselection.revert")
+        }
+        .padding(.horizontal, ModulaSpacing.sm)
+        .padding(.vertical, 8)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium), interactive: false)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("world.mode.preselection")
     }
 
     @ViewBuilder private func chatStatus(_ chat: MolibooChatModel) -> some View {
