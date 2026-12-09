@@ -574,6 +574,9 @@ final class AppEnvironment {
             appLock.evaluateForeground()
             refreshLaunchState()
             resumePendingSignupIfNeeded()
+            // Drafts Sync §4.2: pull on foreground when the last pull is
+            // stale, so cross-device draft changes reconcile.
+            Task { await drafts.refreshIfStale() }
         @unknown default:
             break
         }
@@ -713,6 +716,11 @@ final class AppEnvironment {
 
     func performSignOut() async {
         drafts.flush()
+        // Drafts Sync §5: a time-boxed best-effort push of dirty drafts
+        // (all three families) ahead of the account-change purge that
+        // `auth.signOut()` triggers. Silent on failure; the purge and
+        // the reset funnel are unchanged.
+        await drafts.pushDirtyDraftsBeforeSignOut()
         runtime.revokeAll()
         await auth.signOut()
         drafts.setAccountID(nil)

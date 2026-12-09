@@ -1416,7 +1416,7 @@ struct InMailPreferencesView: View {
                     identifier: { "inmail.prefs.density.\($0.rawValue)" }
                 )
             }
-            SettingsAPIFootnote(text: "Trash is emptied automatically after 30 days. Drafts are stored on this device. Mail you move to Spam stays out of the inbox.")
+            SettingsAPIFootnote(text: "Trash is emptied automatically after 30 days. Drafts sync with your account and keep a private offline cache on this device. Mail you move to Spam stays out of the inbox.")
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Mail Preferences")
@@ -1490,9 +1490,23 @@ struct InMailComposer: View {
                 }
                 Button {
                     Task {
-                        if let thread = await app.inMail.sendDraft() {
-                            app.drafts.discardInMail()
-                            app.navigation.replaceTop(with: .messages(.inMail(.thread(thread.id))))
+                        // A synced In-Mail draft sends through the server's
+                        // atomic send-from-draft endpoint (DESIGN.md §1.3) —
+                        // no send-then-delete race. `.notApplicable`
+                        // (send-as external mail, or sync off) keeps the
+                        // direct send path; `.failed` must NOT fall back,
+                        // or a send whose response was lost could duplicate.
+                        switch await app.drafts.sendInMailDraft(id: "inmail-primary") {
+                        case .sent:
+                            app.inMail.completeServerDraftSend()
+                            app.navigation.replaceTop(with: .messages(.inMail(.inbox)))
+                        case .notApplicable:
+                            if let thread = await app.inMail.sendDraft() {
+                                app.drafts.discardInMail()
+                                app.navigation.replaceTop(with: .messages(.inMail(.thread(thread.id))))
+                            }
+                        case .failed:
+                            app.navigation.flash("Couldn’t send this draft. Open Drafts to review its sync state.", symbol: "exclamationmark.icloud")
                         }
                     }
                 } label: {

@@ -659,6 +659,15 @@ final class InMailStore {
         }
     }
 
+    /// The synced draft was sent through the server's atomic
+    /// send-from-draft endpoint (DESIGN.md §1.3); the composer copy is
+    /// simply cleared — the server already holds the sent message.
+    func completeServerDraftSend() {
+        draft = InMailDraft()
+        sendState = .sent
+        sendError = nil
+    }
+
     func sendDraft() async -> InMailThread? {
         if draft.isExternal {
             if let error = InMailValidation.externalRecipients(draft) {
