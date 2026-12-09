@@ -25,6 +25,10 @@ struct ConversationParticipant: Hashable, Sendable, Identifiable {
     let handle: String
     let displayName: String
     let avatarURL: URL?
+    /// Company Pages affiliations (DESIGN §2.4): the messaging
+    /// ParticipantDto carries only displayable rows (server-applied
+    /// §2.3 rule); message headers render the badge only from this.
+    var affiliations: [AffiliationByline] = []
 
     var initials: String {
         let parts = displayName.split(separator: " ")
@@ -35,7 +39,7 @@ struct ConversationParticipant: Hashable, Sendable, Identifiable {
     }
 
     var asAuthor: SocialAuthor {
-        SocialAuthor(id: id, handle: handle, displayName: displayName, avatarURL: avatarURL)
+        SocialAuthor(id: id, handle: handle, displayName: displayName, avatarURL: avatarURL, affiliations: affiliations)
     }
 }
 
@@ -457,7 +461,8 @@ enum MessagingPayloadDecoder {
             id: id,
             handle: handle,
             displayName: display,
-            avatarURL: (value["avatarUrl"]?.string ?? value["avatarUri"]?.string).flatMap(URL.init(string:))
+            avatarURL: (value["avatarUrl"]?.string ?? value["avatarUri"]?.string).flatMap(URL.init(string:)),
+            affiliations: AffiliationByline.decodeList(value["affiliations"])
         )
     }
 

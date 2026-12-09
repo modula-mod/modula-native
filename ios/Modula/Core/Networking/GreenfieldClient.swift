@@ -354,6 +354,30 @@ actor GreenfieldClient {
     /// carrying a dead token (prod: POST /v1/stories → 401 after the session was revoked).
     func setSessionInvalidationHandler(_ handler: (@Sendable () -> Void)?) { sessionInvalidated = handler }
 
+    // MARK: Acting-as (Company Pages §3)
+
+    /// The acting actor the client currently writes as, when it is not
+    /// the account's primary actor. Set only by `ActingActorStore`;
+    /// client state is a convenience — the server authorises the
+    /// `X-Acting-Actor` header per request and fails closed.
+    private var actingActorId: String?
+    private var actingActorRejectionHandler: (@Sendable () -> Void)?
+
+    func setActingActorId(_ actorId: String?) { actingActorId = actorId }
+
+    /// The current acting actor, for stores that key per-actor state
+    /// (composer/comment drafts) by it.
+    func currentActingActorId() -> String? { actingActorId }
+
+    /// Called when a write carrying `X-Acting-Actor` is refused with
+    /// FORBIDDEN — the acting context is stale (role revoked, identity
+    /// transferred away). The handler drops the client back to the
+    /// primary actor VISIBLY (DESIGN §8 rule 3); it never retries the
+    /// write under another name.
+    func setActingActorRejectionHandler(_ handler: (@Sendable () -> Void)?) {
+        actingActorRejectionHandler = handler
+    }
+
     /// Non-secret origin label for diagnostics (fixture vs production host).
     var apiOriginHost: String? { baseURL?.host }
     var apiOriginIdentifier: String? {
@@ -912,6 +936,34 @@ actor GreenfieldClient {
         return try await authenticated(method, path: path, body: body, headers: ["Idempotency-Key": idempotencyKey])
     }
 
+    /// Authenticated JSON for an acting-as write (Company Pages §3):
+    /// post create and comment create/reply only — the routes whose
+    /// server handlers resolve `X-Acting-Actor`. `explicitActorId` (a
+    /// draft's recorded author context) wins over the client's current
+    /// acting actor; when both are nil the request is a plain primary
+    /// write and no header is sent. A FORBIDDEN rejection while a header
+    /// was sent means the acting context is stale: the rejection
+    /// handler fires (visible fallback to the primary actor) and the
+    /// error still throws — the write is never silently re-issued
+    /// under the primary's name.
+    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, actingActorId explicitActorId: String?) async throws -> JSONValue {
+        let target = explicitActorId ?? actingActorId
+        guard let target else {
+            return try await authenticated(method, path: path, body: body)
+        }
+        do {
+            let value: JSONValue = try await authenticated(
+                method, path: path, body: body, headers: ["X-Acting-Actor": target]
+            )
+            return value
+        } catch {
+            if case APIError.rejected(403, _) = error {
+                actingActorRejectionHandler?()
+            }
+            throw error
+        }
+    }
+
     nonisolated static func isSafeIdempotencyKey(_ key: String) -> Bool {
         key.range(of: "^[A-Za-z0-9._:-]{8,200}$", options: .regularExpression) != nil
     }
@@ -1220,7 +1272,7 @@ actor GreenfieldClient {
         request.httpShouldHandleCookies = false
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
-        for (field, value) in headers where field == "Idempotency-Key" { request.setValue(value, forHTTPHeaderField: field) }
+        for (field, value) in headers where field == "Idempotency-Key" || field == "X-Acting-Actor" { request.setValue(value, forHTTPHeaderField: field) }
         request.httpBody = try body.map { try JSONEncoder().encode($0) }
         let (data, response) = try await transport.data(for: request)
         guard let http = response as? HTTPURLResponse, data.count < 8_000_000 else { throw APIError.invalidResponse }
@@ -1333,7 +1385,7 @@ actor GreenfieldClient {
         request.httpShouldHandleCookies = false
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
-        for (field, value) in headers where field == "Idempotency-Key" { request.setValue(value, forHTTPHeaderField: field) }
+        for (field, value) in headers where field == "Idempotency-Key" || field == "X-Acting-Actor" { request.setValue(value, forHTTPHeaderField: field) }
         request.httpBody = try body.map { try JSONEncoder().encode($0) }
         let started = Date()
         let safeSignpostPath = path.split(separator: "?", maxSplits: 1).first.map(String.init) ?? path

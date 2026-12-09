@@ -136,6 +136,16 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
     /// Profile badges (identity-transfer DESIGN §7): additive — empty when
     /// the server is too old to send them; renders nothing when empty.
     let badges: [ProfileBadge]
+    /// Company Pages page block (company-pages DESIGN §1.3): additive —
+    /// present only when this identity has a page record. The category
+    /// chip, verified-organisation marker, About and links render only
+    /// from this block; there is no other page-kind signal (§8 rule 1).
+    let page: ProfilePageBlock?
+    /// Company Pages affiliations (DESIGN §2.4): additive — only the
+    /// rows that pass the full public display rule (§2.3), applied
+    /// server-side. Renders the "Affiliated with" line; empty renders
+    /// nothing.
+    let affiliations: [AffiliationByline]
     var isFollowing: Bool
     var followsViewer: Bool
     let version: Int?
@@ -170,6 +180,8 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         featuredModuleIds: [String],
         tabs: [ProfileTabDto]? = nil,
         badges: [ProfileBadge] = [],
+        page: ProfilePageBlock? = nil,
+        affiliations: [AffiliationByline] = [],
         isFollowing: Bool,
         followsViewer: Bool,
         version: Int?,
@@ -203,6 +215,8 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
         self.featuredModuleIds = featuredModuleIds
         self.tabs = tabs
         self.badges = badges
+        self.page = page
+        self.affiliations = affiliations
         self.isFollowing = isFollowing
         self.followsViewer = followsViewer
         self.version = version
@@ -268,6 +282,8 @@ struct ModulaProfile: Identifiable, Hashable, Sendable {
             featuredModuleIds: featuredModuleIds,
             tabs: tabs,
             badges: badges,
+            page: page,
+            affiliations: affiliations,
             isFollowing: isFollowing,
             followsViewer: followsViewer,
             version: version,
@@ -408,6 +424,8 @@ enum ProfilePayloadDecoder {
                 .compactMap(\.string),
             tabs: payload["tabs"].map { ProfileTabDto.decodeList($0) },
             badges: ProfileBadge.decodeList(payload["badges"]),
+            page: ProfilePageBlock.from(payload["page"]),
+            affiliations: AffiliationByline.decodeList(payload["affiliations"]),
             isFollowing: payload["isFollowing"]?.bool ?? payload["is_following"]?.bool ?? false,
             followsViewer: payload["followsViewer"]?.bool ?? payload["follows_viewer"]?.bool ?? false,
             version: payload["version"]?.int,

@@ -97,6 +97,16 @@ struct SocialAuthor: Identifiable, Hashable, Sendable {
     /// Profile badges (identity-transfer DESIGN §7): additive, empty on
     /// older payloads; bylines render the first badge's icon.
     var badges: [ProfileBadge] = []
+    /// Company Pages affiliations (DESIGN §2.4): additive — post authors
+    /// carry them via the full profile DTO, comment authors via the
+    /// comment DTO's author object. Only displayable rows are ever sent
+    /// (server-applied §2.3 rule); bylines render the badge only from
+    /// this array.
+    var affiliations: [AffiliationByline] = []
+    /// Company Pages page block (DESIGN §1.3), present on post authors
+    /// because the author payload is the full profile DTO: a post by a
+    /// page is marked as a page only from this block.
+    var page: ProfilePageBlock? = nil
 
     /// The badge to render. The server's `verification` object wins; a legacy
     /// `isVerified: true` author falls back to the standard blue seal.
@@ -670,7 +680,9 @@ enum SocialPayloadDecoder {
             avatarURL: (value["avatarUri"]?.string ?? value["avatarUrl"]?.string ?? value["avatar"]?.string).flatMap(URL.init(string:)),
             isVerified: badge.isVerified,
             verification: badge,
-            badges: ProfileBadge.decodeList(value["badges"])
+            badges: ProfileBadge.decodeList(value["badges"]),
+            affiliations: AffiliationByline.decodeList(value["affiliations"]),
+            page: ProfilePageBlock.from(value["page"])
         )
     }
 
