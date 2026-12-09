@@ -485,8 +485,7 @@ struct ProfileCustomTabContent: View {
                 if let raw = tab.target.url, let url = URL(string: raw) {
                     Text(raw).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     Button("Open Link") { openURL(url) }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.primary)
+                        .buttonStyle(.modulaPrimary)
                 } else {
                     Text("This link tab has no valid URL.")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -655,13 +654,12 @@ struct ProfileTabCreateView: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(title: "New Tab", subtitle: "A custom tab on your profile, backed by one of your own collections, feeds, modules or a link.", symbol: "rectangle.stack.badge.plus")
                 SettingsGroup(title: "Type") {
-                    Picker("Type", selection: $kind) {
-                        Text("Collection").tag("collection")
-                        Text("Feed").tag("feed")
-                        Text("Module").tag("module")
-                        Text("Link").tag("link")
-                    }
-                    .pickerStyle(.segmented)
+                    ModulaSegmentedControl("Type", selection: $kind, segments: [
+                        ("collection", "Collection"),
+                        ("feed", "Feed"),
+                        ("module", "Module"),
+                        ("link", "Link"),
+                    ])
                     .padding(.vertical, 6)
                 }
                 SettingsGroup(title: "Title") {

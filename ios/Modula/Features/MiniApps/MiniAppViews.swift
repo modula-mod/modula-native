@@ -88,7 +88,7 @@ private struct MiniAppRow: View {
                 Spacer()
                 if app.miniApps.isInstalled(item.id) {
                     Button("Open") { presented = item }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.modulaPrimary)
                 } else {
                     Button("Install") { Task { await app.miniApps.install(item) } }
                         .buttonStyle(.bordered)
@@ -146,7 +146,7 @@ struct MiniAppCardView: View {
                             Task { await app.miniApps.install(item) }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.modulaPrimary)
                 }
                 .padding(12)
             } else {

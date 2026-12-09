@@ -965,12 +965,7 @@ struct ProductUINode: View {
                 Text(text).font(.subheadline.weight(.semibold))
             }
             if options.count <= 4 {
-                Picker(label, selection: $runtime.filter) {
-                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                        Text(option.label).tag(option.value)
-                    }
-                }
-                .pickerStyle(.segmented)
+                ModulaSegmentedControl(label, selection: $runtime.filter, segments: options.map { ($0.value, $0.label) })
             } else {
                 Picker(label, selection: $runtime.filter) {
                     ForEach(Array(options.enumerated()), id: \.offset) { _, option in
