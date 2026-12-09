@@ -239,6 +239,12 @@ struct PageTeamView: View {
     private var store: CompanyPagesStore { app.companyPages }
     private var team: PageTeam? { store.teams[pageActorId] }
     private var canManage: Bool { access == "owner" || access == "admin" }
+    /// The grantable roles for this caller: Admin is owner-only (see the
+    /// segmented Picker this replaces, which rendered the Admin segment
+    /// only for owners).
+    private var roleOptions: [(String, String)] {
+        access == "owner" ? [("editor", "Editor"), ("admin", "Admin")] : [("editor", "Editor")]
+    }
     private var myPersonActorId: String? {
         app.identities.primaryIdentity?.actorId
     }
@@ -301,11 +307,7 @@ struct PageTeamView: View {
                         TextField("Handle, e.g. alex", text: $grantHandle)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
-                        Picker("Role", selection: $grantRole) {
-                            Text("Editor").tag("editor")
-                            if access == "owner" { Text("Admin").tag("admin") }
-                        }
-                        .pickerStyle(.segmented)
+                        ModulaSegmentedControl("Role", selection: $grantRole, segments: roleOptions)
                     }
                     .padding(.vertical, 8)
                 }

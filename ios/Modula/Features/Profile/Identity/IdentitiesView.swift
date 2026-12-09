@@ -498,11 +498,7 @@ struct CreateIdentityView: View {
                 symbol: "building.2"
             )
             SettingsGroup(title: "Kind") {
-                Picker("Kind", selection: $kind) {
-                    Text("Organisation").tag("organisation")
-                    Text("Team").tag("team")
-                }
-                .pickerStyle(.segmented)
+                ModulaSegmentedControl("Kind", selection: $kind, segments: [("organisation", "Organisation"), ("team", "Team")])
                 .padding(.vertical, 8)
             }
             SettingsGroup(title: "Identity") {
