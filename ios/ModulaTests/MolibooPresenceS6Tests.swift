@@ -82,8 +82,10 @@ final class MolibooPresenceS6Tests: XCTestCase {
         XCTAssertNotNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2029, 2, 28), calendar: gregorian))
         XCTAssertNotNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2032, 2, 29), calendar: gregorian),
                         "In a leap year the real day returns.")
-        XCTAssertNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2029, 3, 1), calendar: gregorian),
-                     "The substitute day is 28 February, not 1 March.")
+        XCTAssertNotNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2029, 3, 1), calendar: gregorian),
+                        "1 March 2029 is inside the six-day grace window after the 28 February celebration day.")
+        XCTAssertNil(MolibooAnniversaryDetector.candidate(bornAt: born, now: date(2029, 3, 7), calendar: gregorian),
+                     "Seven days after the 28 February celebration day, the grace window has closed.")
     }
 
     func testAnniversaryKeyCarriesTheYear() {
