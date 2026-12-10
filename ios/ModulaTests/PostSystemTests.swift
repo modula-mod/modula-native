@@ -388,3 +388,142 @@ final class PostSystemTests: XCTestCase {
         )
     }
 }
+
+// MARK: - I06 article / long-post publish identity
+
+final class ArticlePublishIdentityTests: XCTestCase {
+    private func body(title: String = "Once", audience: String = "public") -> JSONValue {
+        .object([
+            "text": .string(""),
+            "audience": .string(audience),
+            "article": .object([
+                "title": .string(title),
+                "body": .array([
+                    .object([
+                        "type": .string("paragraph"),
+                        "spans": .array([.object(["text": .string("Hello")])])
+                    ])
+                ])
+            ])
+        ])
+    }
+
+    private func fingerprint(
+        _ value: JSONValue, account: String? = "account-1", acting: String? = nil
+    ) -> String {
+        let result = ArticlePublishIdentity.fingerprint(
+            body: value, accountID: account, actingActorID: acting
+        )
+        XCTAssertNotNil(result)
+        return result ?? ""
+    }
+
+    func testSamePayloadReusesKeyAndChangedPayloadMintsFresh() {
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        var minted = 0
+        func mint() -> String { minted += 1; return "key-\(minted)" }
+        let first = draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: mint)
+        XCTAssertEqual(draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: mint), first)
+        // A title-only change must not reuse the key: the server compares
+        // only body text on a replay and would silently return the
+        // original post, dropping the new title.
+        let changed = draft.publishAttemptKey(
+            fingerprint: fingerprint(body(title: "Twice")), mint: mint
+        )
+        XCTAssertNotEqual(changed, first)
+        // Editing back reuses the earlier key, because that publish may
+        // still have committed unseen.
+        XCTAssertEqual(draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: mint), first)
+        XCTAssertEqual(draft.publishAttempts?.count, 2)
+    }
+
+    func testFingerprintCoversAudienceAccountAndActingIdentity() {
+        let base = fingerprint(body())
+        XCTAssertNotEqual(fingerprint(body(audience: "private")), base)
+        XCTAssertNotEqual(fingerprint(body(), account: "account-2"), base)
+        XCTAssertNotEqual(fingerprint(body(), account: nil), base)
+        XCTAssertNotEqual(fingerprint(body(), acting: "page-1"), base)
+        XCTAssertNotEqual(
+            fingerprint(body(), acting: "page-1"), fingerprint(body(), acting: "page-2")
+        )
+    }
+
+    func testAttemptStartsUnknownAndResendingARefusedAttemptIsUnknownAgain() {
+        var draft = SocialArticleDraft.fresh(mode: .longPost)
+        let payloadPrint = fingerprint(body())
+        let key = draft.publishAttemptKey(fingerprint: payloadPrint, mint: { "key-1" })
+        XCTAssertTrue(draft.hasUnknownPublishAttempt)
+        draft.settlePublishAttempt(key: key, outcomeUnknown: false)
+        XCTAssertFalse(draft.hasUnknownPublishAttempt)
+        XCTAssertEqual(draft.publishAttemptKey(fingerprint: payloadPrint, mint: { "key-2" }), key)
+        XCTAssertTrue(draft.hasUnknownPublishAttempt)
+    }
+
+    /// The lost-response case end to end on the client: the attempt is
+    /// saved before the request, the outcome stays unknown, and a draft
+    /// restored after a restart retries with the identical key — the one
+    /// the server dedupes on, so one post exists.
+    func testLostResponseRetryAfterRestartReusesPersistedKey() throws {
+        let suite = "article-publish-identity-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Once"
+        let payloadPrint = fingerprint(body())
+        let key = draft.publishAttemptKey(fingerprint: payloadPrint, mint: { "persisted-key" })
+        ArticleDraftStore.save(draft, defaults: defaults)
+        draft.settlePublishAttempt(
+            key: key,
+            outcomeUnknown: ArticlePublishIdentity.outcomeIsUnknown(APIError.invalidResponse)
+        )
+        ArticleDraftStore.save(draft, defaults: defaults)
+
+        var restored = try XCTUnwrap(ArticleDraftStore.loadAll(defaults: defaults).first)
+        XCTAssertTrue(restored.hasUnknownPublishAttempt)
+        XCTAssertEqual(
+            restored.publishAttemptKey(fingerprint: payloadPrint, mint: { "a-new-key" }), "persisted-key"
+        )
+    }
+
+    func testDraftSavedBeforeAttemptsExistedStillDecodes() throws {
+        let json = """
+        {"id":"d1","mode":"article","longPostText":"","title":"Old","subtitle":"",
+         "blocks":[{"id":"b1","kind":"paragraph","text":"Hello"}],
+         "audience":"public","updatedAt":0}
+        """
+        let draft = try JSONDecoder().decode(SocialArticleDraft.self, from: Data(json.utf8))
+        XCTAssertEqual(draft.title, "Old")
+        XCTAssertNil(draft.publishAttempts)
+        XCTAssertFalse(draft.hasUnknownPublishAttempt)
+    }
+
+    func testOutcomeUnknownCoversTransportAccountChangedAndServerFailures() {
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(URLError(.timedOut)))
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(URLError(.networkConnectionLost)))
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(CancellationError()))
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(APIError.invalidResponse))
+        // Thrown after the request itself succeeded: the post may be live.
+        XCTAssertTrue(ArticlePublishIdentity.outcomeIsUnknown(APIError.accountChanged))
+        for status in [500, 502, 503, 599, 408, 409] {
+            XCTAssertTrue(
+                ArticlePublishIdentity.outcomeIsUnknown(APIError.rejected(status, "X")),
+                "status \(status)"
+            )
+        }
+    }
+
+    func testConfirmedRefusalsAreNotUnknown() {
+        for status in [400, 401, 403, 404, 413, 422, 429] {
+            XCTAssertFalse(
+                ArticlePublishIdentity.outcomeIsUnknown(APIError.rejected(status, "X")),
+                "status \(status)"
+            )
+        }
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(APIError.unauthenticated))
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(APIError.unconfigured))
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(APIError.secureStorage))
+        XCTAssertFalse(ArticlePublishIdentity.outcomeIsUnknown(
+            APIError.stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil))
+        ))
+    }
+}

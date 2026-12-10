@@ -536,6 +536,13 @@ struct SocialArticleDraft: Codable, Hashable, Sendable, Identifiable {
     var blocks: [ArticleDraftBlock]
     var audience: String
     var updatedAt: Date
+    /// Publish attempts already made (or possibly made) for this draft,
+    /// I06. Optional so drafts saved before this field existed still
+    /// decode. See ArticlePublishAttempt for the rules; the attempts live
+    /// in the draft itself so they survive the app dying, and they go
+    /// wherever the draft goes — including the account purge, which
+    /// already removes the whole article-drafts key.
+    var publishAttempts: [ArticlePublishAttempt]? = nil
 
     struct ArticleDraftImage: Codable, Hashable, Sendable {
         var id: String
@@ -582,6 +589,83 @@ struct SocialArticleDraft: Codable, Hashable, Sendable, Identifiable {
         }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "Untitled article" : trimmed
+    }
+}
+
+/// One publish attempt for an article or long-post draft: the
+/// idempotency key sent to POST /v1/posts, bound to a fingerprint of
+/// exactly what was sent (I06).
+///
+/// The server dedupes a post create on (author actor, idempotencyKey)
+/// and, on a replay, compares only the derived body text: a different
+/// text is a CONFLICT, but the same text under a changed title, audience,
+/// formatting or header image silently returns the original post. That
+/// contract decides every rule here, following the share-attempt
+/// ledger from the same audit:
+///
+/// - The key is recorded in the draft and saved BEFORE the request, so a
+///   response lost to a timeout, a 5xx, an undecodable body or the app
+///   dying mid-request is still recognised on retry, across restarts.
+/// - A key is only ever reused for the identical wire payload from the
+///   identical identity scope (the fingerprint covers the whole body
+///   without the key, plus the account and the acting identity). Reusing
+///   it for anything else could be answered with the earlier post and
+///   silently drop the edit — or keep an audience the person has since
+///   narrowed.
+/// - Changed content is a different attempt with a fresh key, and editing
+///   back to an earlier version reuses that version's key, because that
+///   earlier publish may still have committed unseen.
+/// - An attempt starts outcome-unknown: it is written before the request
+///   leaves, so until a confirmed refusal says otherwise it may have
+///   landed. Only a refusal the server definitely did not act on clears
+///   the flag. The flag is what lets the editor say plainly that a
+///   changed version may leave an earlier one live too, instead of
+///   pretending the first publish simply failed.
+///
+/// A confirmed success deletes the draft, attempts and all, so nothing
+/// here can swallow a later deliberate post: a new draft mints new keys.
+struct ArticlePublishAttempt: Codable, Hashable, Sendable {
+    var key: String
+    /// SHA-256 of the canonical wire body and identity scope. A hash, not
+    /// the body: the draft already holds the words, and no second copy of
+    /// an unpublished article (or the account id) needs to exist.
+    var fingerprint: String
+    var outcomeUnknown: Bool
+}
+
+extension SocialArticleDraft {
+    var hasUnknownPublishAttempt: Bool {
+        (publishAttempts ?? []).contains { $0.outcomeUnknown }
+    }
+
+    /// The idempotency key for this exact payload, minted and recorded on
+    /// first use. The caller must save the draft before sending: a key
+    /// that exists only in memory cannot dedupe a retry after a crash.
+    /// Mint is a test seam; production keys are UUIDs, inside the
+    /// server's 200-character idempotencyKey limit.
+    mutating func publishAttemptKey(
+        fingerprint: String,
+        mint: () -> String = { UUID().uuidString }
+    ) -> String {
+        if let existing = (publishAttempts ?? []).first(where: { $0.fingerprint == fingerprint }) {
+            // Sending it again: until this request is answered, its
+            // outcome is unknown again, even if an earlier try was a
+            // confirmed refusal.
+            settlePublishAttempt(key: existing.key, outcomeUnknown: true)
+            return existing.key
+        }
+        let minted = mint()
+        publishAttempts = (publishAttempts ?? []) + [
+            ArticlePublishAttempt(key: minted, fingerprint: fingerprint, outcomeUnknown: true)
+        ]
+        return minted
+    }
+
+    mutating func settlePublishAttempt(key: String, outcomeUnknown: Bool) {
+        guard var attempts = publishAttempts,
+              let index = attempts.firstIndex(where: { $0.key == key }) else { return }
+        attempts[index].outcomeUnknown = outcomeUnknown
+        publishAttempts = attempts
     }
 }
 

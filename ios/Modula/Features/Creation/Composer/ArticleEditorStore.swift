@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 
@@ -35,6 +36,12 @@ final class ArticleEditorStore {
         self.capabilities = capabilities
         self.onPublished = onPublished
         loadDraftImages()
+        // A draft restored with an unconfirmed attempt (the app died, or
+        // the response was lost last time) says so before anyone edits
+        // it, not only after the next publish.
+        if draft.hasUnknownPublishAttempt {
+            publishError = ArticlePublishIdentity.unconfirmedMessage
+        }
     }
 
     // MARK: Derived state
@@ -311,6 +318,7 @@ final class ArticleEditorStore {
     // MARK: Publish
 
     func publish() async {
+        guard !isPublishing else { return }
         publishError = nil
         if let problem = validationMessage {
             publishError = problem
@@ -323,12 +331,45 @@ final class ArticleEditorStore {
         }
         isPublishing = true
         defer { isPublishing = false }
+        // Uploads first, before any publish attempt exists: a failed
+        // upload published nothing, and the attempt fingerprint must
+        // cover the remote attachment ids actually sent.
         do {
             try await uploadPendingImages()
-            let body = publishBody()
-            // Company Pages §3: article/long-post create is a post
-            // create — it carries the current acting actor like one.
-            let value: JSONValue = try await client.authenticatedJSON("POST", path: "/v1/posts", body: body, actingActorId: nil)
+        } catch {
+            publishError = (error as? APIError)?.userFacingMessage
+                ?? "Couldn't publish. Your draft is saved."
+            // Never re-save after the account changed: the purge has
+            // already removed this account's drafts, and saving here
+            // would resurrect one under whoever is signed in now.
+            if (error as? APIError) != .accountChanged { saveDraft() }
+            return
+        }
+        let accountID = await client.currentAccountID()
+        let actingActorID = await client.currentActingActorId()
+        let payload = publishPayload()
+        guard let fingerprint = ArticlePublishIdentity.fingerprint(
+            body: .object(payload), accountID: accountID, actingActorID: actingActorID
+        ) else {
+            publishError = "Couldn't prepare this publish. Your draft is saved."
+            saveDraft()
+            return
+        }
+        // I06: one persisted key per exact payload and identity, recorded
+        // and saved BEFORE the request, so a lost response — or the app
+        // dying mid-request — is recognised by the server on retry
+        // instead of creating a second post.
+        let attemptKey = draft.publishAttemptKey(fingerprint: fingerprint)
+        saveDraft()
+        var body = payload
+        body["idempotencyKey"] = .string(attemptKey)
+        do {
+            // Company Pages section 3: article/long-post create is a post
+            // create — it carries the acting identity captured above, the
+            // same one the fingerprint was bound to.
+            let value: JSONValue = try await client.authenticatedJSON(
+                "POST", path: "/v1/posts", body: .object(body), actingActorId: actingActorID
+            )
             guard let post = SocialPayloadDecoder.post(value["post"] ?? value) else {
                 throw APIError.invalidResponse
             }
@@ -336,32 +377,43 @@ final class ArticleEditorStore {
             publishedPost = post
             onPublished?(post)
         } catch {
-            publishError = (error as? APIError)?.userFacingMessage
-                ?? "Couldn't publish. Your draft is saved."
+            if (error as? APIError) == .accountChanged {
+                // The request itself succeeded and the client only then
+                // noticed the switch, so this may well be live under the
+                // previous account. Nothing is saved under the new one.
+                publishError = "The account changed while publishing, so this may already be live under the previous account. It has not been saved here."
+                return
+            }
+            let unknown = ArticlePublishIdentity.outcomeIsUnknown(error)
+            draft.settlePublishAttempt(key: attemptKey, outcomeUnknown: unknown)
+            publishError = unknown
+                ? ArticlePublishIdentity.unconfirmedMessage
+                : (error as? APIError)?.userFacingMessage
+                    ?? "Couldn't publish. Your draft is saved."
             saveDraft()
         }
     }
 
-    private func publishBody() -> JSONValue {
+    /// The wire body without the idempotency key: exactly what the
+    /// attempt fingerprint is taken over.
+    private func publishPayload() -> [String: JSONValue] {
         let audienceValue = draft.audience
         if mode == .longPost {
             // The server accepts only kind "long" (10,000-char cap).
-            return .object([
+            return [
                 "text": .string(draft.longPostText),
                 "kind": .string("long"),
-                "audience": .string(audienceValue),
-                "idempotencyKey": .string(UUID().uuidString)
-            ])
+                "audience": .string(audienceValue)
+            ]
         }
         // Article create: NO kind (the server derives "article" from the
         // payload) and the post text must be empty — the article body is
         // the content.
-        return .object([
+        return [
             "text": .string(""),
             "audience": .string(audienceValue),
-            "idempotencyKey": .string(UUID().uuidString),
             "article": previewArticle.jsonValue()
-        ])
+        ]
     }
 
     /// Uploads header + inline images that have no remote attachment yet, via
@@ -402,6 +454,59 @@ final class ArticleEditorStore {
         for index in draft.blocks.indices where draft.blocks[index].image?.id == id {
             draft.blocks[index].image?.remoteAttachmentID = attachmentID
             draft.blocks[index].image?.remoteURLString = url?.absoluteString
+        }
+    }
+}
+
+// MARK: - Publish identity (I06)
+
+/// Fingerprinting and outcome classification for article / long-post
+/// publish attempts. Pure functions so the rules are testable without a
+/// client; ArticlePublishAttempt in SocialArticle carries the reasoning.
+enum ArticlePublishIdentity {
+    static let unconfirmedMessage =
+        "Couldn't confirm this publish — it may already be live. Publishing the same version again won't duplicate it; publishing a changed version may leave the earlier one live too."
+
+    /// SHA-256 of the canonical (sorted-key) wire body plus the identity
+    /// scope it is sent from. The server dedupes per author actor, so the
+    /// same words from the primary identity and from a page are different
+    /// attempts, and a draft that somehow outlives an account switch can
+    /// never reuse the previous account's key. Nil only if the body cannot
+    /// be serialised, in which case the caller must not publish at all:
+    /// sending without a stable identity is the bug this exists to fix.
+    static func fingerprint(body: JSONValue, accountID: String?, actingActorID: String?) -> String? {
+        let scoped = JSONValue.object([
+            "account": accountID.map { JSONValue.string($0) } ?? .null,
+            "actingIdentity": actingActorID.map { JSONValue.string($0) } ?? .null,
+            "body": body
+        ])
+        guard JSONSerialization.isValidJSONObject(scoped.foundation),
+              let data = try? JSONSerialization.data(
+                  withJSONObject: scoped.foundation, options: [.sortedKeys]
+              ) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Whether a failed publish may still have created the post.
+    ///
+    /// Unknown: anything that is not an APIError (a URLError timeout or
+    /// lost connection, cancellation), an undecodable or unexpected
+    /// response, accountChanged (thrown by the client after the request
+    /// itself succeeded), 5xx (a proxy 502 or a 500 after the insert can
+    /// mean the row exists), 408, and 409 (the post-create CONFLICT means
+    /// the key is already bound to a post, so something is live).
+    /// Confirmed not published: local pre-flight (unconfigured,
+    /// unauthenticated, secure storage, step-up) and the remaining 4xx
+    /// refusals, which the server answered without acting.
+    static func outcomeIsUnknown(_ error: Error) -> Bool {
+        guard let api = error as? APIError else { return true }
+        switch api {
+        case .invalidResponse, .accountChanged:
+            return true
+        case .rejected(let status, _), .dependencyRejected(let status, _, _):
+            return status >= 500 || status == 408 || status == 409
+        case .unconfigured, .unauthenticated, .secureStorage, .stepUpRequired:
+            return false
         }
     }
 }
