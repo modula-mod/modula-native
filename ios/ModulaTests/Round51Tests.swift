@@ -115,3 +115,326 @@ final class AuditHonestyTests: XCTestCase {
         XCTAssertEqual(SavedPageFooter.resolve(hasMore: true, pageError: "x", searching: true), .none)
     }
 }
+
+/// Review 6286400890: an account reset must not be resurrected when the
+/// next account recreates the same session key or list, the Saved footer
+/// must ask again after a refresh it waited through, and "hasMore" without
+/// a cursor is a malformed page, never a complete list. The races are
+/// driven deterministically: the fetch itself performs the reset and
+/// recreate while the first request is still out, then returns (or throws)
+/// the previous account's result. No sleeps, no gates.
+private struct AuditHonestyStubFailure: Error {}
+
+@MainActor
+final class AuditHonestyRaceTests: XCTestCase {
+    // MARK: Fixtures
+
+    private func person(_ id: String) -> ModulaProfile {
+        ModulaProfile(
+            id: id, handle: id, displayName: id, kind: "person",
+            avatarURL: nil, coverURL: nil, coverColour: nil, bio: "",
+            pronouns: nil, location: nil, website: nil,
+            followerCount: 0, followingCount: 0, moduleCount: 0, postCount: 0,
+            joinedAt: nil, focusStatus: nil, identityClaims: [], links: [],
+            featuredModuleIds: [], isFollowing: false, followsViewer: false,
+            version: nil, visibility: .public
+        )
+    }
+
+    private func makeProfileStore() -> ProfileStore {
+        ProfileStore(client: GreenfieldClient(
+            baseURL: URL(string: "https://stub-audit-honesty.modula.invalid"),
+            transport: URLSession(configuration: .ephemeral)
+        ))
+    }
+
+    private func post(_ id: String) -> SocialPost {
+        SocialPost(
+            id: id, author: nil, createdAt: Date(), editedAt: nil, feed: nil,
+            text: id, kind: .text, visibility: .public, audience: nil,
+            media: [], link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(
+                liked: false, saved: true, reposted: false, viewerReaction: nil,
+                likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0
+            )
+        )
+    }
+
+    /// Scripted saved list: results are popped in request order, and
+    /// `duringRequest` runs once, after the result is claimed but before it
+    /// is returned — the moment a reset or a footer task lands mid-request.
+    @MainActor
+    private final class StubSavedRepository: SavedRepository {
+        let capabilities = SavedBackendCapabilities.production
+        var results: [Result<SavedPage, Error>] = []
+        var duringRequest: (() async -> Void)?
+        private(set) var cursors: [String?] = []
+        var keyDuringRequest: SavedPageFooterTaskKey?
+
+        func savedPosts(cursor: String?) async throws -> SavedPage {
+            cursors.append(cursor)
+            let result = results.removeFirst()
+            let hook = duringRequest
+            duringRequest = nil
+            await hook?()
+            return try result.get()
+        }
+
+        func unsave(postID: SocialPostID) async throws {}
+    }
+
+    private func makeSavedStore() -> (SavedStore, StubSavedRepository) {
+        let repository = StubSavedRepository()
+        return (SavedStore(repository: repository, state: PostStateStore()), repository)
+    }
+
+    // MARK: Profile — reset and recreate during the request
+
+    func testProfileRefreshFromPreviousAccountNeverWritesIntoRecreatedMe() async {
+        let store = makeProfileStore()
+        let previous = ProfilePeoplePage(items: [person("old")], nextCursor: "old-cursor", hasMore: true)
+        let current = ProfilePeoplePage(items: [person("new")], nextCursor: nil, hasMore: false)
+        await store.refreshPeople(\.followers, identity: .me, handle: "first") { _ in
+            await MainActor.run { store.resetForAccountChange() }
+            // The next account recreates the same "me" key before the
+            // previous account's page lands.
+            await store.refreshPeople(\.followers, identity: .me, handle: "second") { _ in current }
+            return previous
+        }
+        let followers = store.session(for: .me, handleHint: "second").followers
+        XCTAssertEqual(followers.items.map(\.id), ["new"])
+        XCTAssertNil(followers.nextCursor)
+        XCTAssertFalse(followers.hasMore)
+        XCTAssertEqual(followers.loadState, .loaded)
+        XCTAssertNil(followers.lastError)
+    }
+
+    func testProfileFailureFromPreviousAccountNeverWritesIntoRecreatedMe() async {
+        let store = makeProfileStore()
+        let current = ProfilePeoplePage(items: [person("new")], nextCursor: nil, hasMore: false)
+        await store.refreshPeople(\.followers, identity: .me, handle: "first") { _ in
+            await MainActor.run { store.resetForAccountChange() }
+            await store.refreshPeople(\.followers, identity: .me, handle: "second") { _ in current }
+            throw AuditHonestyStubFailure()
+        }
+        let followers = store.session(for: .me, handleHint: "second").followers
+        XCTAssertEqual(followers.items.map(\.id), ["new"])
+        XCTAssertEqual(followers.loadState, .loaded)
+        XCTAssertNil(followers.lastError)
+    }
+
+    func testProfilePageFromPreviousAccountNeverAppendsToRecreatedMe() async {
+        let store = makeProfileStore()
+        let first = ProfilePeoplePage(items: [person("old")], nextCursor: "c1", hasMore: true)
+        await store.refreshPeople(\.followers, identity: .me, handle: "first") { _ in first }
+        let stalePage = ProfilePeoplePage(items: [person("old-2")], nextCursor: "old-cursor", hasMore: true)
+        // Same cursor as the previous account's page, on purpose: the epoch,
+        // not the cursor, must be what discards it.
+        let current = ProfilePeoplePage(items: [person("new")], nextCursor: "c1", hasMore: true)
+        await store.loadMorePeople(\.followers, identity: .me, handle: "first") { _ in
+            await MainActor.run { store.resetForAccountChange() }
+            await store.refreshPeople(\.followers, identity: .me, handle: "second") { _ in current }
+            return stalePage
+        }
+        let followers = store.session(for: .me, handleHint: "second").followers
+        XCTAssertEqual(followers.items.map(\.id), ["new"])
+        XCTAssertEqual(followers.nextCursor, "c1")
+        XCTAssertNil(followers.pageError)
+        XCTAssertFalse(followers.isLoadingMore)
+    }
+
+    func testProfileRefreshOnTheSameCursorSupersedesThePageInFlight() async {
+        let store = makeProfileStore()
+        let first = ProfilePeoplePage(items: [person("a")], nextCursor: "c1", hasMore: true)
+        await store.refreshPeople(\.followers, identity: .me, handle: "me") { _ in first }
+        let stalePage = ProfilePeoplePage(items: [person("stale")], nextCursor: nil, hasMore: false)
+        let refreshed = ProfilePeoplePage(items: [person("b")], nextCursor: "c1", hasMore: true)
+        await store.loadMorePeople(\.followers, identity: .me, handle: "me") { _ in
+            await store.refreshPeople(\.followers, identity: .me, handle: "me") { _ in refreshed }
+            return stalePage
+        }
+        let followers = store.session(for: .me, handleHint: "me").followers
+        XCTAssertEqual(followers.items.map(\.id), ["b"])
+        XCTAssertEqual(followers.nextCursor, "c1")
+        XCTAssertTrue(followers.hasMore)
+    }
+
+    // MARK: Profile — malformed hasMore
+
+    func testProfileMalformedFirstPageIsPartialWithARetryNotComplete() async {
+        let store = makeProfileStore()
+        let malformed = ProfilePeoplePage(items: [person("a")], nextCursor: nil, hasMore: true)
+        await store.refreshPeople(\.followers, identity: .me, handle: "me") { _ in malformed }
+        let followers = store.session(for: .me, handleHint: "me").followers
+        XCTAssertEqual(followers.items.map(\.id), ["a"])
+        XCTAssertFalse(followers.hasMore, "no cursor to fetch with")
+        XCTAssertEqual(ProfileConnectionsPresentation.resolve([followers, followers]), .partial)
+        XCTAssertEqual(
+            ProfilePeopleFooter.resolve([followers]),
+            .retryRefresh("Some people couldn’t be loaded.")
+        )
+    }
+
+    func testProfileMalformedEmptyFirstPageFailsInsteadOfReadingEmpty() async {
+        let store = makeProfileStore()
+        let malformed = ProfilePeoplePage(items: [], nextCursor: nil, hasMore: true)
+        await store.refreshPeople(\.followers, identity: .me, handle: "me") { _ in malformed }
+        let followers = store.session(for: .me, handleHint: "me").followers
+        XCTAssertEqual(followers.loadState, .failed("Unable to load people."))
+        XCTAssertEqual(ProfileConnectionsPresentation.resolve([followers]), .failed)
+    }
+
+    func testProfileMalformedLaterPageKeepsItsCursorForTheRetry() async {
+        let store = makeProfileStore()
+        let first = ProfilePeoplePage(items: [person("a")], nextCursor: "c1", hasMore: true)
+        await store.refreshPeople(\.followers, identity: .me, handle: "me") { _ in first }
+        let malformed = ProfilePeoplePage(items: [person("b")], nextCursor: nil, hasMore: true)
+        await store.loadMorePeople(\.followers, identity: .me, handle: "me") { _ in malformed }
+        var followers = store.session(for: .me, handleHint: "me").followers
+        XCTAssertEqual(followers.items.map(\.id), ["a", "b"], "the rows that arrived stay")
+        XCTAssertEqual(followers.nextCursor, "c1", "the retry asks with the same cursor")
+        XCTAssertTrue(followers.hasMore)
+        XCTAssertEqual(
+            ProfilePeopleFooter.resolve([followers]),
+            .retryPage("Couldn’t load more people.")
+        )
+
+        let recovered = ProfilePeoplePage(items: [person("b"), person("c")], nextCursor: nil, hasMore: false)
+        await store.loadMorePeople(\.followers, identity: .me, handle: "me") { cursor in
+            XCTAssertEqual(cursor, "c1")
+            return recovered
+        }
+        followers = store.session(for: .me, handleHint: "me").followers
+        XCTAssertEqual(followers.items.map(\.id), ["a", "b", "c"], "the re-fetched page dedupes")
+        XCTAssertNil(followers.pageError)
+        XCTAssertEqual(ProfileConnectionsPresentation.resolve([followers]), .complete)
+    }
+
+    // MARK: Saved — reset and recreate during the request
+
+    func testSavedPageFromPreviousAccountNeverAppendsToRecreatedList() async {
+        let (store, repository) = makeSavedStore()
+        repository.results = [.success(SavedPage(posts: [post("old")], nextCursor: "c1", hasMore: true))]
+        await store.load()
+        repository.results = [
+            .success(SavedPage(posts: [post("old-2")], nextCursor: "old-cursor", hasMore: true)),
+            // The next account's first page, on the same cursor on purpose.
+            .success(SavedPage(posts: [post("new")], nextCursor: "c1", hasMore: true)),
+        ]
+        repository.duringRequest = {
+            await MainActor.run { store.resetForAccountChange() }
+            await store.load()
+        }
+        await store.loadMore()
+        XCTAssertEqual(store.posts.map(\.id), ["new"])
+        XCTAssertEqual(store.nextCursor, "c1")
+        XCTAssertTrue(store.hasMore)
+        XCTAssertNil(store.pageError)
+        XCTAssertFalse(store.loading)
+    }
+
+    func testSavedFailureFromPreviousAccountNeverWritesIntoRecreatedList() async {
+        let (store, repository) = makeSavedStore()
+        repository.results = [
+            .failure(AuditHonestyStubFailure()),
+            .success(SavedPage(posts: [post("new")], nextCursor: nil, hasMore: false)),
+        ]
+        repository.duringRequest = {
+            await MainActor.run { store.resetForAccountChange() }
+            await store.load()
+        }
+        await store.load()
+        XCTAssertEqual(store.posts.map(\.id), ["new"])
+        XCTAssertNil(store.error)
+        XCTAssertTrue(store.loaded)
+        XCTAssertFalse(store.loading)
+    }
+
+    // MARK: Saved — the footer that waited through a refresh
+
+    func testSavedFooterTaskKeyMovesWhenARefreshLandsOnTheSameCursor() async {
+        let (store, repository) = makeSavedStore()
+        repository.results = [.success(SavedPage(posts: [post("a")], nextCursor: "c1", hasMore: true))]
+        await store.load()
+        let keyBeforeRefresh = store.pageFooterTaskKey
+
+        // Pull-to-refresh, page one unchanged. The footer appears while it is
+        // in flight, so its task no-ops — no page is requested.
+        repository.results = [.success(SavedPage(posts: [post("a")], nextCursor: "c1", hasMore: true))]
+        repository.duringRequest = { await store.loadMore() }
+        await store.load(force: true)
+        XCTAssertEqual(repository.cursors, [nil, nil], "the footer task made no request mid-refresh")
+        XCTAssertEqual(store.nextCursor, "c1", "same cursor: a cursor-only key would never rerun")
+        XCTAssertNotEqual(store.pageFooterTaskKey, keyBeforeRefresh, "the task id moves, so SwiftUI reruns it")
+
+        // The rerun really fetches the page instead of spinning.
+        repository.results = [.success(SavedPage(posts: [post("b")], nextCursor: nil, hasMore: false))]
+        await store.loadMore()
+        XCTAssertEqual(store.posts.map(\.id), ["a", "b"])
+        XCTAssertFalse(store.hasMore)
+    }
+
+    func testSavedPageInFlightDoesNotMoveItsOwnFooterTaskKey() async {
+        let (store, repository) = makeSavedStore()
+        repository.results = [.success(SavedPage(posts: [post("a")], nextCursor: "c1", hasMore: true))]
+        await store.load()
+        let key = store.pageFooterTaskKey
+        // Starting the page sets `loading`; if that moved the task id,
+        // SwiftUI would cancel the request the task just started.
+        repository.results = [.success(SavedPage(posts: [post("b")], nextCursor: "c2", hasMore: true))]
+        repository.duringRequest = {
+            await MainActor.run { repository.keyDuringRequest = store.pageFooterTaskKey }
+        }
+        await store.loadMore()
+        XCTAssertEqual(repository.keyDuringRequest, key)
+        XCTAssertEqual(store.pageFooterTaskKey.cursor, "c2", "the landed page moves the key")
+    }
+
+    // MARK: Saved — malformed hasMore
+
+    func testSavedMalformedFirstPageOffersAWorkingRetry() async {
+        let (store, repository) = makeSavedStore()
+        repository.results = [.success(SavedPage(posts: [post("a")], nextCursor: nil, hasMore: true))]
+        await store.load()
+        XCTAssertEqual(store.posts.map(\.id), ["a"])
+        XCTAssertFalse(store.hasMore)
+        XCTAssertEqual(
+            SavedPageFooter.resolve(hasMore: store.hasMore, pageError: store.pageError, searching: false),
+            .retry("Some saved posts couldn’t be loaded.")
+        )
+        // No cursor to page with, so the retry loads the first page again
+        // instead of no-opping in loadMore.
+        repository.results = [.success(SavedPage(posts: [post("a")], nextCursor: "c1", hasMore: true))]
+        await store.retryPage()
+        XCTAssertEqual(repository.cursors, [nil, nil])
+        XCTAssertEqual(store.nextCursor, "c1")
+        XCTAssertNil(store.pageError)
+    }
+
+    func testSavedMalformedEmptyFirstPageIsAnErrorNotAnEmptyList() async {
+        let (store, repository) = makeSavedStore()
+        repository.results = [.success(SavedPage(posts: [], nextCursor: nil, hasMore: true))]
+        await store.load()
+        XCTAssertTrue(store.posts.isEmpty)
+        XCTAssertEqual(store.error, "Saved posts couldn’t be loaded.")
+    }
+
+    func testSavedMalformedLaterPageKeepsItsCursorForTheRetry() async {
+        let (store, repository) = makeSavedStore()
+        repository.results = [.success(SavedPage(posts: [post("a")], nextCursor: "c1", hasMore: true))]
+        await store.load()
+        repository.results = [.success(SavedPage(posts: [post("b")], nextCursor: nil, hasMore: true))]
+        await store.loadMore()
+        XCTAssertEqual(store.posts.map(\.id), ["a", "b"])
+        XCTAssertEqual(store.nextCursor, "c1")
+        XCTAssertTrue(store.hasMore)
+        XCTAssertEqual(store.pageError, "Couldn’t load more saved posts.")
+
+        repository.results = [.success(SavedPage(posts: [post("b"), post("c")], nextCursor: nil, hasMore: false))]
+        await store.retryPage()
+        XCTAssertEqual(repository.cursors, [nil, "c1", "c1"], "the retry asks with the same cursor")
+        XCTAssertEqual(store.posts.map(\.id), ["a", "b", "c"], "the re-fetched page dedupes")
+        XCTAssertNil(store.pageError)
+        XCTAssertFalse(store.hasMore)
+    }
+}

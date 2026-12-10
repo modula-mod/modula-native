@@ -8,6 +8,12 @@ final class ProfileStore {
     private let client: GreenfieldClient
     private let posts: PostStateStore?
     private(set) var sessions: [String: ProfileSessionState] = [:]
+    /// Bumped on every account reset and captured at people-request start.
+    /// Clearing `sessions` is not enough: the next account recreates the
+    /// same "me" (and handle) keys, so a request still out for the previous
+    /// account would find a session waiting and write into it. Existence is
+    /// not identity; the epoch is.
+    private var accountEpoch = 0
     private(set) var actionError: String?
     private(set) var editing = ProfileEditingState()
     private(set) var visitorPreviewActive = false
@@ -638,6 +644,7 @@ final class ProfileStore {
     /// Sign-out / account switch: drop the previous account's in-memory data so the next
     /// account never sees it while its own first page loads (stores outlive the session).
     func resetForAccountChange() {
+        accountEpoch += 1
         sessions = [:]
         actionError = nil
         visitorPreviewActive = false
@@ -710,7 +717,10 @@ final class ProfileStore {
 
     // MARK: - Private
 
-    private func refreshPeople(
+    /// Internal, not private, so the race tests can drive the fetch closure
+    /// deterministically; production callers use the followers/following
+    /// entry points above.
+    func refreshPeople(
         _ keyPath: WritableKeyPath<ProfileSessionState, ProfileCollectionState<ModulaProfile>>,
         identity: ProfileIdentity,
         handle: String,
@@ -722,29 +732,46 @@ final class ProfileStore {
         let hasContent = !collection.items.isEmpty
         collection.loadState = hasContent ? .refreshing : .loading
         collection.lastError = nil
-        // A refresh supersedes any page in flight: clearing the flag makes
-        // that page discard itself on completion (see loadMorePeople).
+        // A refresh supersedes any page in flight: the new generation makes
+        // that page discard itself on completion, even if this refresh
+        // lands on the same cursor (see loadMorePeople).
         collection.isLoadingMore = false
+        collection.requestGeneration += 1
+        let generation = collection.requestGeneration
+        let epoch = accountEpoch
         state[keyPath: keyPath] = collection
         sessions[key] = state
         do {
             let page = try await fetch(nil)
             // Re-read the session: the sibling list may have landed while this
-            // request was out, and an account reset must not be resurrected.
-            guard var current = sessions[key] else { return }
+            // request was out. The epoch and generation must still be the
+            // ones this request started with — an account reset recreates
+            // the same key for the next account, and a newer request for
+            // this list supersedes this one.
+            guard epoch == accountEpoch, var current = sessions[key],
+                  current[keyPath: keyPath].requestGeneration == generation
+            else { return }
             var updated = current[keyPath: keyPath]
             updated.items = page.items
             updated.nextCursor = page.nextCursor
-            // "More" without a cursor cannot be fetched; do not offer it.
+            // "More" without a cursor is a malformed page, not a complete
+            // list: the rows that arrived stay, but the list reads partial
+            // with a retry (failed outright when nothing arrived).
+            let malformed = page.hasMore && page.nextCursor == nil
             updated.hasMore = page.hasMore && page.nextCursor != nil
-            updated.loadState = .loaded
-            updated.lastError = nil
+            updated.loadState = malformed && page.items.isEmpty
+                ? .failed("Unable to load people.") : .loaded
+            updated.lastError = malformed
+                ? (page.items.isEmpty ? "Unable to load people." : "Some people couldn’t be loaded.")
+                : nil
             updated.pageError = nil
             updated.isLoadingMore = false
             current[keyPath: keyPath] = updated
             sessions[key] = current
         } catch {
-            guard var current = sessions[key] else { return }
+            guard epoch == accountEpoch, var current = sessions[key],
+                  current[keyPath: keyPath].requestGeneration == generation
+            else { return }
             var updated = current[keyPath: keyPath]
             // Rows already on screen stay, but the failure is recorded so the
             // list reads as partial with a retry, not as freshly loaded.
@@ -756,7 +783,7 @@ final class ProfileStore {
         }
     }
 
-    private func loadMorePeople(
+    func loadMorePeople(
         _ keyPath: WritableKeyPath<ProfileSessionState, ProfileCollectionState<ModulaProfile>>,
         identity: ProfileIdentity,
         handle: String,
@@ -771,27 +798,46 @@ final class ProfileStore {
         else { return }
         collection.isLoadingMore = true
         collection.pageError = nil
+        collection.requestGeneration += 1
+        let generation = collection.requestGeneration
+        let epoch = accountEpoch
         state[keyPath: keyPath] = collection
         sessions[key] = state
         do {
             let page = try await fetch(cursor)
-            guard var current = sessions[key] else { return }
+            guard epoch == accountEpoch, var current = sessions[key] else { return }
             var updated = current[keyPath: keyPath]
             // A refresh or reset while the page was out changed the list this
-            // cursor belonged to; appending it would mix two snapshots.
-            guard updated.isLoadingMore, updated.nextCursor == cursor else { return }
+            // cursor belonged to; appending it would mix two snapshots. The
+            // generation decides, not the cursor: a refresh can land on the
+            // same cursor with a new page already in flight.
+            guard updated.requestGeneration == generation,
+                  updated.isLoadingMore, updated.nextCursor == cursor else { return }
             let seen = Set(updated.items.map(\.id))
             updated.items.append(contentsOf: page.items.filter { !seen.contains($0.id) })
-            updated.nextCursor = page.nextCursor
-            updated.hasMore = page.hasMore && page.nextCursor != nil
             updated.isLoadingMore = false
-            updated.pageError = nil
+            if page.hasMore && page.nextCursor == nil {
+                // Malformed: more people exist but no cursor came with them.
+                // Keep the cursor this page was fetched with and read as a
+                // failed page, so the retry asks for it again instead of
+                // the list calling itself complete.
+                updated.pageError = "Couldn’t load more people."
+                if updated.items.isEmpty {
+                    updated.loadState = .failed("Unable to load people.")
+                    updated.lastError = "Unable to load people."
+                }
+            } else {
+                updated.nextCursor = page.nextCursor
+                updated.hasMore = page.hasMore && page.nextCursor != nil
+                updated.pageError = nil
+            }
             current[keyPath: keyPath] = updated
             sessions[key] = current
         } catch {
-            guard var current = sessions[key] else { return }
+            guard epoch == accountEpoch, var current = sessions[key] else { return }
             var updated = current[keyPath: keyPath]
-            guard updated.isLoadingMore, updated.nextCursor == cursor else { return }
+            guard updated.requestGeneration == generation,
+                  updated.isLoadingMore, updated.nextCursor == cursor else { return }
             // Cursor and hasMore stay put so the footer's retry asks for the
             // same page again.
             updated.isLoadingMore = false

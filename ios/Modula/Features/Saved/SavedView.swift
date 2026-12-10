@@ -221,14 +221,19 @@ struct SavedView: View {
                 case .loading:
                     ProgressView()
                         .frame(maxWidth: .infinity)
-                        // Keyed on the cursor: a retry that succeeds moves the
-                        // cursor, so the next page is asked for instead of the
-                        // spinner sitting on a task that already ran.
-                        .task(id: app.saved.nextCursor) { await app.saved.loadMore() }
+                        // Keyed on the cursor and the last finished
+                        // first-page load: a page that lands moves the
+                        // cursor, and a footer that appeared during a
+                        // pull-to-refresh (its task no-opped while the load
+                        // was in flight) asks again when the refresh lands,
+                        // even on the same cursor. Never keyed on `loading`
+                        // itself — that would cancel the request this task
+                        // just started.
+                        .task(id: app.saved.pageFooterTaskKey) { await app.saved.loadMore() }
                 case .retry(let message):
                     VStack(alignment: .leading, spacing: 8) {
                         Text(message).font(.footnote).foregroundStyle(.red)
-                        Button("Try again") { Task { await app.saved.loadMore() } }
+                        Button("Try again") { Task { await app.saved.retryPage() } }
                             .font(.subheadline.weight(.semibold))
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("saved.page.retry")

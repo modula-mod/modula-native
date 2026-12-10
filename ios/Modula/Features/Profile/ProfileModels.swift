@@ -369,6 +369,13 @@ struct ProfileCollectionState<Item: Equatable>: Equatable {
     /// The later page failed. Kept apart from `lastError` (first page / refresh)
     /// so the footer can retry the same cursor instead of starting over.
     var pageError: String?
+    /// Bumped by every people request for this list, and captured at request
+    /// start: a completion whose generation is no longer current was
+    /// superseded (a refresh, even one that lands on the same cursor) and
+    /// must not write. Per list, not per store, so followers and following
+    /// loading concurrently never invalidate each other. The store's account
+    /// epoch covers reset-and-recreate, where this counter starts over.
+    var requestGeneration = 0
 }
 
 /// Audit 7: what Connections may honestly claim about its two source lists.
