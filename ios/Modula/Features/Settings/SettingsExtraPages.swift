@@ -386,6 +386,37 @@ struct KeyboardSettingsHost: View {
 
 // MARK: - Migration (Settings Atlas v5.0 extension M-01, stage MX-00 "Explain")
 
+/// The settled migration facts, in one place so every page says the same thing.
+/// Source: server decentralisation atlas, policy positions (mailbox and module
+/// licences). Two of these are categorical and one is deliberately undecided:
+/// licences do not transfer, the @modula.digital address is guaranteed to stay,
+/// and repurchase versus reissue without charge is not established. Do not soften
+/// the first two into "may have limits", and do not resolve the third here.
+enum MigrationCopy {
+    static let addressContinuity = "Your @modula.digital address is guaranteed to stay the same. It is independent of your home node, so moving would not mean changing your email address."
+    static let mailbox = "Your mailbox is not part of an automatic move. Its contents and attachments could move only with your explicit, separate approval. Mail passwords, provider credentials and reusable tokens never transfer automatically."
+    static let moduleLicences = "Module licences do not transfer. Modules would be installed afresh at the destination from verified releases, with a fresh permission review. Whether a paid licence would need to be bought again or would be reissued without charge has not been decided yet, so neither is promised here."
+
+    static let dataRows: [(String, String)] = [
+        ("Home-node authority", "Moves only inside a supported, approved migration."),
+        ("Public identity & media", "Supported identity details, listed field by field."),
+        ("Public posts & replies", "Optional, when supported. Public copies elsewhere can persist."),
+        ("Follows & social graph", "Optional, when supported; some connections may not map."),
+        ("Blocks, mutes, drafts & preferences", "Reviewed per item before consent."),
+        ("Your @modula.digital address", addressContinuity),
+        ("Mailbox contents & attachments", mailbox),
+        ("Private messages", "Not included. Needs separate secure support."),
+        ("Private notes & Vault Notes", "Not included unless the module supports encrypted portability and you choose it."),
+        ("Moliboo identity & wardrobe", "Only module-supported items; keeps its native 2D look."),
+        ("Installed modules", "Installed afresh from verified releases, with a fresh permission review."),
+        ("Module licences", moduleLicences),
+        ("Agent memories & automations", "Not included by default; agents stay paused."),
+        ("Connected services & sessions", "Never copied. You reconnect after a move."),
+        ("Wallet keys & seed phrases", "Never part of account migration."),
+        ("Device-only settings", "Stay on this device."),
+    ]
+}
+
 /// Host-owned Settings destination. Explanation only: no discovery, transfer, import, export or
 /// recovery actions exist yet, and nothing here shows node names, counts or readiness that
 /// weren't genuinely verified. Copy follows MIGRATION-DESIGN-HANDOFF.md (MX-00).
@@ -456,9 +487,13 @@ private struct MigrationOverviewPage: View {
             }
             SettingsGroup(title: "Learn more") {
                 VStack(alignment: .leading, spacing: 0) {
-                    MigrationDisclosure(title: "What could move?", text: "Your plan would list supported identity and profile data, eligible social records and module data individually. Private messages and notes are excluded by default. Wallet keys and seed phrases are never included. Connected services would need to be authorised again.")
+                    MigrationDisclosure(title: "What could move?", text: "Your plan would list supported identity data, eligible social records and module data individually. Private messages and notes are excluded by default, and your mailbox is never part of an automatic move. Wallet keys and seed phrases are never included. Connected services would need to be authorised again.")
                     Divider()
-                    MigrationDisclosure(title: "What stays the same?", text: "A portable identity is intended to remain stable where the protocol guarantees it. Your local account ID may change, and your handle may need a new name or node qualification. Your iPhone is not your home node.")
+                    MigrationDisclosure(title: "What stays the same?", text: MigrationCopy.addressContinuity + " A portable identity is intended to remain stable where the protocol guarantees it. Your local account ID may change, and your handle may need a new name or node qualification. Your iPhone is not your home node.")
+                    Divider()
+                    MigrationDisclosure(title: "What about my mail?", text: MigrationCopy.mailbox)
+                    Divider()
+                    MigrationDisclosure(title: "What about module licences?", text: MigrationCopy.moduleLicences)
                 }
             }
             SettingsGroup(title: "Move My Account") {
@@ -545,21 +580,7 @@ private struct MigrationNodePage: View {
 }
 
 private struct MigrationDataPage: View {
-    private let rows: [(String, String)] = [
-        ("Home-node authority", "Moves only inside a supported, approved migration."),
-        ("Public profile & media", "Supported profile details, listed field by field."),
-        ("Public posts & replies", "Optional, when supported. Public copies elsewhere can persist."),
-        ("Follows & social graph", "Optional, when supported; some connections may not map."),
-        ("Blocks, mutes, drafts & preferences", "Reviewed per item before consent."),
-        ("Private messages", "Not included. Needs separate secure support."),
-        ("Private notes & Vault Notes", "Not included unless the module supports encrypted portability and you choose it."),
-        ("Moliboo identity & wardrobe", "Only module-supported items; keeps its native 2D look."),
-        ("Installed modules", "Reinstalled from verified releases, with a fresh permission review."),
-        ("Agent memories & automations", "Not included by default; agents stay paused."),
-        ("Connected services & sessions", "Never copied. You reconnect after a move."),
-        ("Wallet keys & seed phrases", "Never part of account migration."),
-        ("Device-only settings", "Stay on this device."),
-    ]
+    private let rows = MigrationCopy.dataRows
 
     var body: some View {
         SettingsScrollCanvas {
@@ -599,7 +620,7 @@ private struct MigrationIdentityPage: View {
         SettingsScrollCanvas {
             SettingsHeroBanner(title: "Identity & Recovery", subtitle: "Your portable principal identifies you across supported nodes.", symbol: "person.badge.shield.checkmark")
             SettingsGroup(title: "How identity would work") {
-                Text("A node’s local account ID can differ from your portable principal. Your handle may need to change. Private signing keys are never stored in profile data or shown here.")
+                Text("A node’s local account ID can differ from your portable principal, and your handle may need to change. " + MigrationCopy.addressContinuity + " Private signing keys are never stored in identity data or shown here.")
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, ModulaSpacing.xs)
@@ -625,8 +646,10 @@ private struct MigrationHelpPage: View {
     private let faqs: [(String, String)] = [
         ("What is a GreenField node?", "A GreenField node is a service instance run by an operator with its own controlled data store. Under supported federation rules, nodes can discover peers, verify identities and signed events, and exchange authorised records. Your home node is the node responsible for your account’s authoritative records. It is not your iPhone."),
         ("Is federation the same as full decentralisation?", "No. Independent operators can connect under shared rules without every part of the system being fully decentralised. Each operator can have different policies, capabilities and responsibilities. A verified signature identifies the signer of node information; it is not a recommendation or a guarantee of service quality."),
-        ("What would change when I move?", "Your account’s home-node operator would change. The move would include only the supported records shown in your reviewed plan. Your portable identity is intended to stay stable where the protocol guarantees it, but your local account ID can change. Your handle, modules, licences and social connections may have limits that must be reviewed first."),
+        ("What would change when I move?", "Your account’s home-node operator would change. The move would include only the supported records shown in your reviewed plan. Your portable identity is intended to stay stable where the protocol guarantees it, but your local account ID can change. Your handle and social connections may have limits that must be reviewed first, module licences do not transfer at all, and your @modula.digital address is guaranteed to stay the same."),
         ("Would my private messages and notes move?", "Private messages and private notes are excluded by default. They need their own independently supported secure portability design. Module data, including Vault Notes, can move only under that module’s supported encrypted contract and your explicit choice. Your plan must show exclusions before you approve."),
+        ("Would my mail move with me?", MigrationCopy.addressContinuity + " " + MigrationCopy.mailbox),
+        ("What happens to modules I have paid for?", MigrationCopy.moduleLicences),
         ("What happens to connected services and agents?", "Connected-service tokens and sessions are not copied to a new operator. Supported services need to be authorised again. Agents and automations must stay paused until you review and authorise their permissions for the destination."),
         ("Does a move erase old public content?", "Not necessarily. Your former operator may retain records under its policy, and other operators may already hold permitted public copies. A migration receipt records transfer operations; it does not prove that every peer erased historical content. Review each operator’s retention and deletion policy."),
         ("Is this for a new phone or a wallet?", "No. Setting up another phone belongs in Devices, Storage & Sync. Running your own node is a separate operator workflow. DIMON settlement and financial recovery are separate from account migration. Ordinary settings, chats and notes do not depend on settlement finality. Wallet keys and seed phrases are never included in this migration."),
