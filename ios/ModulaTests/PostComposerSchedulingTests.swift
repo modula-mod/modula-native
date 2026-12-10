@@ -182,6 +182,21 @@ final class PostComposerSchedulingTests: XCTestCase {
         var draft = scheduledDraft(at: Date().addingTimeInterval(3_600))
         draft.poll = validPoll()
         XCTAssertEqual(CreationValidator.problem(for: draft, capabilities: caps), .schedulingUnavailable)
+
+        // And it wins before the poll is filled in and before the empty
+        // check, not only for a valid draft: nobody should be sent away
+        // to finish a poll, or write the post, for a schedule that
+        // cannot happen at all.
+        draft.poll = PollDraft.blank(optionLimit: 4)
+        XCTAssertEqual(CreationValidator.problem(for: draft, capabilities: caps), .schedulingUnavailable)
+
+        var blankPollKind = CreationDraft.fresh(kind: .poll, accountID: "acct-1", audience: .everyone)
+        blankPollKind.scheduledAt = Date().addingTimeInterval(3_600)
+        XCTAssertEqual(CreationValidator.problem(for: blankPollKind, capabilities: caps), .schedulingUnavailable)
+
+        var empty = scheduledDraft(at: Date().addingTimeInterval(3_600))
+        empty.text = ""
+        XCTAssertEqual(CreationValidator.problem(for: empty, capabilities: caps), .schedulingUnavailable)
     }
 
     func testPollConflictCopyNamesThePollAndBothWaysOut() {
@@ -328,6 +343,72 @@ final class PostComposerSchedulingTests: XCTestCase {
             CreationStudioStore.scheduleFailureMessage(.accountChanged, requestReached: false),
             "The account changed before this was scheduled. Your draft is safe."
         )
+    }
+
+    @MainActor
+    func testTransportTimeoutAfterScheduleRequestIsUnknownOutcome() async {
+        // GreenfieldClient lets URLSession failures throw URLError
+        // unchanged, never wrapped in APIError, so a timeout after the
+        // schedule POST was sent lands in the generic catch. The server
+        // may have committed: the copy must be the unknown-outcome
+        // sentence, never the plain could-not-schedule failure.
+        let drafts = DraftStore(autosaveMilliseconds: 1)
+        drafts.setAccountID("acct-1")
+        var draft = scheduledDraft(at: Date().addingTimeInterval(3_600))
+        draft.id = "schedule-transport-timeout"
+        drafts.upsertCreation(draft, debounce: false)
+        let publishes = ScheduleCallCounter()
+        let store = makeStudio(
+            draft: draft,
+            drafts: drafts,
+            publisher: SpyPublishingRepository(counter: publishes, throwsTimedOut: true),
+            uploader: SpyMediaUploader(counter: ScheduleCallCounter())
+        )
+        let scheduled = await store.schedulePost()
+        XCTAssertNil(scheduled)
+        XCTAssertEqual(publishes.count, 1, "the schedule request must have been reached")
+        XCTAssertEqual(
+            store.publishError,
+            "We don’t know whether this was scheduled. Your draft is safe, and trying again with the same post won’t schedule it twice."
+        )
+        XCTAssertEqual(drafts.creationDraft(id: draft.id)?.text, draft.text)
+        XCTAssertEqual(store.draft.idempotencyKey, draft.idempotencyKey)
+        drafts.discardPost(id: draft.id)
+    }
+
+    @MainActor
+    func testUploadStageGenericErrorIsAKnownNotScheduled() async throws {
+        // The other side of the generic catch: MediaUploadError from a
+        // genuinely pending photo, before the schedule request is
+        // reached, is a known not-scheduled. It keeps the plain
+        // sentence, and the publisher is never touched.
+        let mediaStore = DraftMediaStore()
+        let photo = try mediaStore.importJPEG(
+            Data([0xFF, 0xD8, 0xFF]), accountID: "acct-1", id: "schedule-upload-failure", width: nil, height: nil
+        )
+        defer { mediaStore.remove(photo) }
+        let drafts = DraftStore(autosaveMilliseconds: 1)
+        drafts.setAccountID("acct-1")
+        var draft = scheduledDraft(at: Date().addingTimeInterval(3_600))
+        draft.id = "schedule-upload-generic"
+        draft.kind = .photo
+        draft.media = [photo]
+        drafts.upsertCreation(draft, debounce: false)
+        let uploads = ScheduleCallCounter()
+        let publishes = ScheduleCallCounter()
+        let store = makeStudio(
+            draft: draft,
+            drafts: drafts,
+            publisher: SpyPublishingRepository(counter: publishes),
+            uploader: SpyMediaUploader(counter: uploads)
+        )
+        let scheduled = await store.schedulePost()
+        XCTAssertNil(scheduled)
+        XCTAssertEqual(uploads.count, 1, "the pending photo must have reached the uploader")
+        XCTAssertEqual(publishes.count, 0, "the schedule request must not be reached")
+        XCTAssertEqual(store.publishError, "Couldn't schedule your post. Your draft is safe.")
+        XCTAssertEqual(drafts.creationDraft(id: draft.id)?.text, draft.text)
+        drafts.discardPost(id: draft.id)
     }
 
     // MARK: - Request body
@@ -710,18 +791,23 @@ private struct SpyMediaUploader: MediaUploading {
     }
 }
 
-/// Records every schedule attempt and answers with one chosen error.
+/// Records every schedule attempt and answers with one chosen error:
+/// an APIError, or the URLError a real transport failure throws
+/// unchanged (GreenfieldClient never wraps URLSession failures).
 private struct SpyPublishingRepository: PublishingRepository {
     let counter: ScheduleCallCounter
     var error: APIError = .rejected(500, "SERVER_ERROR")
+    var throwsTimedOut = false
 
     func publish(_ draft: CreationDraft) async throws -> SocialPost {
         counter.increment()
+        if throwsTimedOut { throw URLError(.timedOut) }
         throw error
     }
 
     func schedule(_ draft: CreationDraft) async throws -> ScheduledPost {
         counter.increment()
+        if throwsTimedOut { throw URLError(.timedOut) }
         throw error
     }
 }

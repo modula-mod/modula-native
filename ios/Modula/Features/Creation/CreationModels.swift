@@ -377,13 +377,19 @@ enum CreationValidator {
     static func problem(for draft: CreationDraft, capabilities: CreationCapabilities) -> CreationValidation? {
         if draft.accountID.isEmpty { return .missingAccount }
         if !capabilities.canPublish(draft.kind) { return .kindUnavailable(draft.kind) }
+        // Scheduling off is the plainer fact for any scheduled draft, so
+        // it wins here, before the poll conflict and before poll, media
+        // or empty-draft checks: a blank poll or an empty draft must not
+        // be sent away to fix that first when no schedule can happen.
+        if draft.scheduledAt != nil, !capabilities.scheduledPublish {
+            return .schedulingUnavailable
+        }
         // I11: refuse poll plus schedule synchronously, before the poll is
         // even filled in and long before schedulePost uploads any pending
         // media. The server cannot carry the poll (see the case above), so
         // letting the person finish the poll and the upload first would
-        // waste both and then blame a generic unavailable error. When
-        // scheduling itself is off, that plainer fact wins below.
-        if draft.scheduledAt != nil, capabilities.scheduledPublish, draft.poll != nil || draft.kind == .poll {
+        // waste both and then blame a generic unavailable error.
+        if draft.scheduledAt != nil, draft.poll != nil || draft.kind == .poll {
             return .pollCannotBeScheduled
         }
         if draft.kind == .link {
@@ -428,7 +434,7 @@ enum CreationValidator {
         // only in the picker) so a stale draft restored after its time passed
         // cannot be scheduled in the past.
         if let scheduledAt = draft.scheduledAt {
-            if !capabilities.scheduledPublish { return .schedulingUnavailable }
+            // Scheduling-off was already refused at the top.
             if scheduledAt < Date().addingTimeInterval(capabilities.schedulePolicy.minimumLeadSeconds) {
                 return .scheduledTooSoon
             }

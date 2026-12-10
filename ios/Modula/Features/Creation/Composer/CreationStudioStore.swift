@@ -800,7 +800,17 @@ final class CreationStudioStore {
             resetActiveUploads(to: .failed, message: "Upload failed")
             draft.state = .failed
             persist(debounce: false)
-            publishError = Self.scheduleKeptDraftMessage
+            // GreenfieldClient does not wrap URLSession failures in
+            // APIError, so a transport error (timeout, connection lost)
+            // lands here. After the schedule request was reached the
+            // server may still have committed, so it gets the same
+            // unknown-outcome sentence as a 5xx. Before it, an
+            // upload-stage error such as MediaUploadError is a known
+            // not-scheduled and keeps the plain sentence. Cancellation
+            // is caught above and never reaches this catch.
+            publishError = scheduleRequestReached
+                ? Self.scheduleUnknownOutcomeMessage
+                : Self.scheduleKeptDraftMessage
             ModulaLog.app.error("create.schedule.failed diagnostic=\(String(describing: error), privacy: .private)")
             HapticEngine.shared.play(.failure)
             return nil
@@ -930,6 +940,11 @@ final class CreationStudioStore {
     /// server, or the 50-pending cap was hit: the draft stays, nothing posts.
     private nonisolated static let scheduleKeptDraftMessage = "Couldn't schedule your post. Your draft is safe."
 
+    /// The one unknown-outcome sentence, shared by the APIError mapping
+    /// below and the generic catch in schedulePost, so a 5xx and a
+    /// transport timeout after the request can never drift apart.
+    private nonisolated static let scheduleUnknownOutcomeMessage = "We don’t know whether this was scheduled. Your draft is safe, and trying again with the same post won’t schedule it twice."
+
     nonisolated static func scheduleFailureMessage(_ error: APIError, requestReached: Bool) -> String {
         guard requestReached else {
             // Media upload, or anything before it: nothing was scheduled,
@@ -954,7 +969,7 @@ final class CreationStudioStore {
             return "The account changed, so we don’t know whether this was scheduled. Your draft is safe."
         }
         if error.isGenericServerFailure || error == .invalidResponse {
-            return "We don’t know whether this was scheduled. Your draft is safe, and trying again with the same post won’t schedule it twice."
+            return scheduleUnknownOutcomeMessage
         }
         return error.userFacingMessage
     }
