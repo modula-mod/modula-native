@@ -188,7 +188,9 @@ struct SubscribeSheet: View {
 
     private var subscribeLabel: String {
         guard let tier = selectedTier else { return "Subscribe" }
-        if selectedIsCurrent { return "You're subscribed" }
+        if selectedIsCurrent, let viewerSubscription {
+            return viewerSubscription.currentSubscriptionButtonLabel
+        }
         return "Subscribe for \(tier.formattedPrice) a month"
     }
 

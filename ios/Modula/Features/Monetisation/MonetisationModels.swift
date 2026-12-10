@@ -153,6 +153,14 @@ struct CreatorSubscription: Decodable, Sendable, Equatable, Identifiable {
         }
     }
 
+    /// Label for the disabled subscribe button when the selected tier is
+    /// this live row. Only an active row has settled, so only it may say
+    /// "You're subscribed"; pending, cancelling and past-due rows keep
+    /// their honest status label (audit 17).
+    var currentSubscriptionButtonLabel: String {
+        status == "active" ? "You're subscribed" : viewerStatusLabel
+    }
+
     var renewsDate: Date? {
         guard let currentPeriodEnd else { return nil }
         return SettingsISODate.parse(currentPeriodEnd)

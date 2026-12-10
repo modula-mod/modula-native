@@ -216,6 +216,12 @@ final class MonetisationTests: XCTestCase {
         XCTAssertEqual(try subscription("pending_payment").viewerStatusLabel, "Payment pending")
         XCTAssertEqual(try subscription("cancelling").viewerStatusLabel, "Cancelling")
         XCTAssertEqual(try subscription("past_due").viewerStatusLabel, "Past due")
+        // The disabled button for the current tier must not contradict
+        // the row above it: only a settled, active row is subscribed.
+        XCTAssertEqual(try subscription("active").currentSubscriptionButtonLabel, "You're subscribed")
+        XCTAssertEqual(try subscription("pending_payment").currentSubscriptionButtonLabel, "Payment pending")
+        XCTAssertEqual(try subscription("cancelling").currentSubscriptionButtonLabel, "Cancelling")
+        XCTAssertEqual(try subscription("past_due").currentSubscriptionButtonLabel, "Past due")
     }
 }
 
