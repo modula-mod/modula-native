@@ -662,7 +662,7 @@ struct AccountDataExportView: View {
             SettingsHeroBanner(title: "Export your data", subtitle: "A machine-readable copy of your Modula account.", symbol: "square.and.arrow.up.on.square")
             SettingsGroup(title: "What’s included") {
                 VStack(spacing: 0) {
-                    includedRow("Account & profile", "Handle, display name, settings", "person.text.rectangle")
+                    includedRow("Account & identity", "Handle, display name, settings", "person.text.rectangle")
                     SettingsDivider()
                     includedRow("Your content", "Posts and activity stored by Modula", "square.stack")
                     SettingsDivider()
@@ -674,7 +674,7 @@ struct AccountDataExportView: View {
                     switch model.state {
                     case .idle:
                         if app.auth.isSignedIn {
-                            Text("Modula prepares the export now and hands you a JSON file you can save to Files or share.")
+                            Text("Modula prepares the export now and hands you a JSON file you can save to Files or share. If you leave this page, the same export is here when you come back.")
                                 .font(.subheadline).foregroundStyle(.secondary)
                             ModulaButton(title: "Prepare Export", symbol: "arrow.down.doc") {
                                 HapticEngine.shared.play(.selection)
@@ -691,34 +691,67 @@ struct AccountDataExportView: View {
                             Text(step).font(.subheadline.weight(.medium)).contentTransition(.opacity)
                         }
                         .frame(minHeight: 48)
+                    case .waiting:
+                        Label("Still waiting for some parts", systemImage: "clock")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Modula has collected everything it can collect itself. The remaining parts belong to services that have not answered yet, and nothing keeps this running in the background — come back and check again. The same export continues; a second one is not started.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        ModulaButton(title: "Check Again", symbol: "arrow.clockwise") {
+                            Task { await model.checkAgain(client: app.client) }
+                        }
+                    case .available(let expires):
+                        Label("Your export is ready", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                            .font(.subheadline.weight(.semibold))
+                        Text("You can download it until \(expires.formatted(date: .abbreviated, time: .shortened)). Nothing is saved to this device until you download it.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        ModulaButton(title: "Download Export", symbol: "arrow.down.doc") {
+                            Task { await model.download(client: app.client) }
+                        }
+                        Button("Prepare a New Export") {
+                            Task { await model.start(client: app.client, replacingExisting: true) }
+                        }
+                        .font(.subheadline)
                     case .ready(let url, let count, let bytes):
                         Label("Ready · \(count) part\(count == 1 ? "" : "s") · \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                             .font(.subheadline.weight(.semibold))
                             .symbolEffect(.bounce, value: bytes)
-                        ShareLink(item: url) {
-                            Label("Save or Share", systemImage: "square.and.arrow.up")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 52)
+                        Text("This copy is temporary. It is deleted from this device as soon as you finish sharing it or leave this page, so save it somewhere of your own.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        ModulaButton(title: "Save or Share", symbol: "square.and.arrow.up") {
+                            PostSharing.presentSystemSheet(items: [url]) {
+                                Task { @MainActor in model.shareFinished() }
+                            }
                         }
-                        .buttonStyle(ModulaPrimaryButtonStyle(fullWidth: true))
-                        Button("Prepare Again") { model.reset() }
+                        Button("Delete This Copy") { model.discardTemporaryFile() }
                             .font(.subheadline)
                     case .failed(let message):
                         Label(message, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                             .font(.subheadline)
-                        Button("Try Again") { Task { await model.start(client: app.client) } }
+                        ModulaButton(title: "Check Again", symbol: "arrow.clockwise") {
+                            Task { await model.checkAgain(client: app.client) }
+                        }
+                        Button("Prepare a New Export") {
+                            Task { await model.start(client: app.client, replacingExisting: true) }
+                        }
+                        .font(.subheadline)
                     }
                 }
                 .animation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion), value: model.state)
                 .padding(.vertical, 4)
             }
-            SettingsAPIFootnote(text: "Exports are generated for your account only and expire after 7 days on the server. The file stays on this device until you share it.")
+            SettingsAPIFootnote(text: "Exports are generated for your account only, and Modula stops offering a download 7 days after you request one. A downloaded copy stays on this device only until you finish sharing it or leave this page.")
         }
         .navigationTitle("Export")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.data.export")
+        .task(id: app.auth.account?.accountId) {
+            guard app.auth.isSignedIn else { return }
+            await model.restore(client: app.client)
+        }
+        .onDisappear { model.discardTemporaryFile() }
     }
 
     private func includedRow(_ title: String, _ subtitle: String, _ symbol: String) -> some View {
