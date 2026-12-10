@@ -427,4 +427,58 @@ final class ChatPendingStickersTests: XCTestCase {
         store.resetForAccountChange()
         XCTAssertTrue(store.drafts.isEmpty)
     }
+
+    /// PR 569 review blocker, at the store seam the dock actually writes
+    /// through: a composer loaded under the previous account still holds
+    /// its words and sticker token in view state when the reset unmounts
+    /// it, and its parting or debounced write must be refused, not
+    /// resurrect the draft after the purge. The next account's own
+    /// generation writes normally, and a second reset refuses that one
+    /// in turn.
+    @MainActor
+    func testStaleAccountGenerationDraftWriteIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let previous = store.accountGeneration
+        let parting = "{{sticker:emoji:" + unicorn + "}}\nPrevious account words"
+        XCTAssertTrue(store.writeDraft(parting, for: "c-existing", generation: previous))
+        XCTAssertEqual(store.drafts["c-existing"], parting)
+
+        store.resetForAccountChange()
+        // Both lifecycle orderings the review traced: the full field plus
+        // tokens, and the token alone after the stored-draft change
+        // cleared only the text.
+        XCTAssertFalse(store.writeDraft(parting, for: "c-existing", generation: previous))
+        XCTAssertFalse(store.writeDraft("{{sticker:emoji:" + unicorn + "}}",
+                                        for: "c-existing", generation: previous))
+        XCTAssertTrue(store.drafts.isEmpty)
+
+        let current = store.accountGeneration
+        XCTAssertNotEqual(current, previous)
+        XCTAssertTrue(store.writeDraft("Next account words", for: "c-existing", generation: current))
+        XCTAssertEqual(store.drafts["c-existing"], "Next account words")
+        // A stale clear cannot erase the next account's draft either.
+        XCTAssertFalse(store.writeDraft("", for: "c-existing", generation: previous))
+        XCTAssertEqual(store.drafts["c-existing"], "Next account words")
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.writeDraft("Next account words", for: "c-existing", generation: current))
+        XCTAssertTrue(store.drafts.isEmpty)
+    }
+
+    /// The same parting-write family in the combined reset: a nickname
+    /// editor still mounted across the reset must not save the previous
+    /// account's nickname back on disappear.
+    @MainActor
+    func testStaleAccountGenerationNicknameWriteIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let previous = store.accountGeneration
+        store.setNickname("Old name", for: "c-existing", generation: previous)
+        XCTAssertEqual(store.nicknames["c-existing"], "Old name")
+        store.resetForAccountChange()
+        store.setNickname("Old name", for: "c-existing", generation: previous)
+        XCTAssertNil(store.nicknames["c-existing"])
+        store.setNickname("New name", for: "c-existing", generation: store.accountGeneration)
+        XCTAssertEqual(store.nicknames["c-existing"], "New name")
+        store.resetForAccountChange()
+    }
 }

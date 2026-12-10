@@ -89,6 +89,27 @@ final class MessagingStore {
     var drafts: [ConversationID: String] = MessagingDraftStore.load() {
         didSet { MessagingDraftStore.scheduleSave(drafts) }
     }
+    /// Bumped by every account reset. A view that holds the previous
+    /// account's words in its own state (the composer dock's field and
+    /// sticker strip, a nickname editor) captures this when it loads, and
+    /// its parting or debounced writes are refused once it no longer
+    /// matches: clearing the store alone cannot stop a still-mounted view
+    /// flushing the old account's draft back after the reset and the
+    /// defaults purge, because the reset is exactly what makes its
+    /// stored-versus-field comparison differ (PR 569 review blocker).
+    private(set) var accountGeneration = 0
+
+    /// The one draft write for view-owned composer state. Fail closed:
+    /// a write begun under a previous account generation never lands,
+    /// so it can neither restore that account's words or sticker tokens
+    /// for the next account nor schedule them back into
+    /// messages.drafts.v1. Returns whether the write landed.
+    @discardableResult
+    func writeDraft(_ value: String, for id: ConversationID, generation: Int) -> Bool {
+        guard generation == accountGeneration else { return false }
+        if drafts[id] ?? "" != value { drafts[id] = value }
+        return true
+    }
     /// Chats pinned to the top of the inbox. Device-only: Greenfield has no conversation pin route.
     private(set) var pinnedIDs: [ConversationID] = MessagingPinStore.load()
     /// Device-only archive list. The mute/archive route already exists; the client previously dropped
@@ -1190,7 +1211,11 @@ final class MessagingStore {
         return items[(index + 1)...].first(where: { !$0.isOwn && !$0.isDeleted })?.id
     }
 
-    func setNickname(_ name: String, for id: ConversationID) {
+    /// Generation is required from parting (onDisappear) callers, whose
+    /// field still holds the previous account's nickname after a reset;
+    /// a live user action under the current account passes nil.
+    func setNickname(_ name: String, for id: ConversationID, generation: Int? = nil) {
+        if let generation, generation != accountGeneration { return }
         let clean = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         nicknames[id] = clean.isEmpty ? nil : clean
         MessagingLocalStore.save(nicknames, "messages.nicknames.v1")
@@ -1953,6 +1978,10 @@ final class MessagingStore {
     /// Also closes the realtime socket / presence heartbeat, which nothing stopped before
     /// (it kept reconnecting with the revoked session after sign-out).
     func resetForAccountChange() {
+        // First, before anything is cleared: from here on, a still-mounted
+        // view's parting or debounced write under the old generation is
+        // refused, whatever order SwiftUI unmounts it in.
+        accountGeneration += 1
         livePostIDs = []
         pinnedMessages = [:]
         scheduledByConversation = [:]

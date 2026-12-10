@@ -3466,6 +3466,9 @@ struct ConversationComposerDock: View {
     @State private var mentionQuery: String?
     @State private var schedulingText: String?
     @State private var showsScheduled = false
+    /// The account generation this field and strip were loaded under.
+    /// Nil until the first load, so nothing is ever written unowned.
+    @State private var draftGeneration: Int?
 
     private var f4: MessagingFeatures4 { app.messaging.capabilities.features4 }
 
@@ -3496,7 +3499,9 @@ struct ConversationComposerDock: View {
                             if await app.messaging.schedule(draft.text, in: conversationID, at: date) {
                                 text = ""
                                 pendingStickers = []
-                                app.messaging.drafts[conversationID] = ""
+                                if let draftGeneration {
+                                    app.messaging.writeDraft("", for: conversationID, generation: draftGeneration)
+                                }
                             }
                         }
                     }
@@ -3773,6 +3778,10 @@ struct ConversationComposerDock: View {
     }
 
     private func loadDraftIntoComposer() {
+        // Adopt the current generation only together with the current
+        // account's stored draft: the field never carries one account's
+        // words under another account's generation.
+        draftGeneration = app.messaging.accountGeneration
         let (stickers, clean) = ChatPendingStickers.extractDraft(app.messaging.drafts[conversationID] ?? "")
         text = clean
         pendingStickers = stickers
@@ -3795,21 +3804,24 @@ struct ConversationComposerDock: View {
 
     private func scheduleDraft(_ value: String) {
         saveTask?.cancel()
+        // Captured now, checked by the store at the write: an account
+        // reset inside the 280 ms window refuses this save outright.
+        guard let generation = draftGeneration else { return }
         saveTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled else { return }
             let combined = ChatPendingStickers.combinedText(typed: value, stickers: pendingStickers)
-            if app.messaging.drafts[conversationID] ?? "" != combined {
-                app.messaging.drafts[conversationID] = combined
-            }
+            app.messaging.writeDraft(combined, for: conversationID, generation: generation)
         }
     }
 
     private func flushDraft() {
         saveTask?.cancel()
-        if app.messaging.drafts[conversationID] ?? "" != combinedDraft {
-            app.messaging.drafts[conversationID] = combinedDraft
-        }
+        // The parting flush is the dangerous one: after an account reset
+        // this field and strip are the previous account's, and the store
+        // refuses the write instead of resurrecting them.
+        guard let generation = draftGeneration else { return }
+        app.messaging.writeDraft(combinedDraft, for: conversationID, generation: generation)
     }
 
     private func flushAndSend() {
@@ -5739,6 +5751,7 @@ struct ChatInfoSheet: View {
     @State private var confirmBlock = false
     @State private var blocked = false
     @State private var showSchedule = false
+    @State private var nicknameGeneration: Int?
 
     private var conversation: Conversation? { app.messaging.conversation(id: conversationID) }
     private var messages: [Message] { app.messaging.messages(for: conversationID) }
@@ -5979,8 +5992,15 @@ struct ChatInfoSheet: View {
             }
             .modulaSheetStyle()
         }
-        .onAppear { nickname = app.messaging.nicknames[conversationID] ?? "" }
-        .onDisappear { app.messaging.setNickname(nickname, for: conversationID) }
+        .onAppear {
+            nicknameGeneration = app.messaging.accountGeneration
+            nickname = app.messaging.nicknames[conversationID] ?? ""
+        }
+        .onDisappear {
+            if let nicknameGeneration {
+                app.messaging.setNickname(nickname, for: conversationID, generation: nicknameGeneration)
+            }
+        }
         .accessibilityIdentifier("messages.info")
     }
 
@@ -7744,6 +7764,7 @@ struct FolderChatsPicker: View {
     let folder: ChatFolder
     @Environment(AppEnvironment.self) private var app
     @State private var chosen: Set<ConversationID> = []
+    @State private var accountGeneration: Int?
 
     var body: some View {
         List(app.messaging.visibleConversations) { conversation in
@@ -7766,8 +7787,14 @@ struct FolderChatsPicker: View {
         }
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { chosen = Set(folder.conversationIDs) }
+        .onAppear {
+            accountGeneration = app.messaging.accountGeneration
+            chosen = Set(folder.conversationIDs)
+        }
         .onDisappear {
+            // Never send the previous account's folder edit under the
+            // next account's session.
+            guard accountGeneration == app.messaging.accountGeneration else { return }
             let ids = Array(chosen)
             guard Set(ids) != Set(folder.conversationIDs) else { return }
             Task { await app.messaging.setFolderChats(folder, ids) }
