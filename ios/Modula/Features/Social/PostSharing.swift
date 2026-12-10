@@ -61,8 +61,16 @@ enum PostSharing {
         Task { await app.postActions.recordShare(post) }
     }
 
-    static func presentSystemSheet(items: [Any]) {
-        guard let presenter = topViewController() else { return }
+    /// Whether a system sheet could be presented right now. Callers whose
+    /// sheet follows a server mutation (Finance share links rotate on the
+    /// server first) check this before mutating anything.
+    static var canPresentSystemSheet: Bool { topViewController() != nil }
+
+    /// True only when a presenter existed and presentation was requested.
+    /// Presentation is not sharing: the person may still cancel the sheet.
+    @discardableResult
+    static func presentSystemSheet(items: [Any]) -> Bool {
+        guard let presenter = topViewController() else { return false }
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
         if let popover = controller.popoverPresentationController {
             popover.sourceView = presenter.view
@@ -70,6 +78,7 @@ enum PostSharing {
             popover.permittedArrowDirections = []
         }
         presenter.present(controller, animated: true)
+        return true
     }
 
     private static func topViewController() -> UIViewController? {

@@ -159,6 +159,10 @@ enum AccountScopedDefaultsPurge {
         // Board streak + per-day activity
         "board.streak.",
         "board.activity.",
+        // Finance device preferences, one slot per account ID (the key itself
+        // carries the previous account id plus its Face ID / hide-amounts
+        // choices, so account-keying alone is not a purge)
+        "finance.devicePreferences.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)

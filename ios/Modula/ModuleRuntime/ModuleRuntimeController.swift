@@ -462,6 +462,19 @@ enum ModulePolicy {
             granted = granted.filter { !FinanceBridge.isScoped($0) }
         }
         var withheld: Set<String> = []
+        // Bundled Finance code is not an installation. A nil descriptor is
+        // reachable (catalogue not loaded yet, an installation with no
+        // verified descriptor), and the server deliberately has no
+        // install gate of its own, so this is the mechanism that makes
+        // "not installable until a real published product exists" true in
+        // code: scoped capabilities are granted only under a descriptor
+        // that names the Finance module. They land in withheld, so the
+        // session blocks as permission-denied instead of opening broken.
+        let scoped = granted.filter(FinanceBridge.isScoped)
+        if !scoped.isEmpty, descriptor?.moduleId != FinanceBridge.moduleID {
+            withheld.formUnion(scoped)
+            granted.subtract(scoped)
+        }
         if let descriptor {
             let allowed = Set(descriptor.grantedPermissions)
             for capability in granted where !registryAllows(capability, granted: allowed) {
@@ -535,7 +548,9 @@ enum ModulePolicy {
     static func registryAllows(_ capability: String, granted: Set<String>) -> Bool {
         if capability.hasPrefix("finance.") {
             // Earnings and bookkeeping need their registry grant; device
-            // preferences and biometrics touch no account data.
+            // preferences and biometrics touch no account data. An action
+            // outside the closed vocabulary is never allowed.
+            guard FinanceBridge.actions.contains(capability) else { return false }
             guard let permission = FinanceBridge.registryPermission(for: capability) else { return true }
             return granted.contains(permission)
         }
