@@ -565,13 +565,11 @@ struct UsernameChangeView: View {
             guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
             switch UsernameChangeOutcome.resolve(response: response, submission: submission) {
             case .confirmed(let serverHandle):
-                await app.auth.refreshAccount()
+                let refresh = await app.auth.refreshAccount()
                 guard let current = app.auth.account, current.accountId == submission.accountID else {
                     resetAfterAccountChange(); return
                 }
-                let final = UsernameChangeOutcome.finalHandle(
-                    confirmed: serverHandle, submission: submission, refreshedHandle: current.primaryHandle
-                )
+                let final = UsernameChangeOutcome.finalHandle(confirmed: serverHandle, refresh: refresh)
                 if final != current.primaryHandle {
                     app.auth.applyConfirmedHandle(final, accountID: submission.accountID)
                 }
@@ -589,9 +587,11 @@ struct UsernameChangeView: View {
                 HapticEngine.shared.play(.failure)
             }
         } catch {
-            // A switch or sign-out during the flight (the client also throws
-            // accountChanged then): the departing account's submission is not
-            // shown to whoever is signed in now.
+            // A switch or sign-out during the flight: the departing account's
+            // submission is not shown to whoever is signed in now. Past this guard
+            // the same account is signed in, so even accountChanged (signed out and
+            // back in during the POST, which may have committed) is unconfirmed
+            // and refreshed below, never a definitive failure.
             guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
             if UsernameChangeOutcome.isUncertain(error) {
                 // The change may have landed before the answer was lost. Refresh
@@ -657,13 +657,15 @@ enum UsernameChangeOutcome: Equatable {
     }
 
     /// Which handle the page may call current after the refresh that follows a
-    /// confirmed change. A refresh that still reads the previous handle failed or
-    /// served the offline cached account (`restore()` falls back to it on a
-    /// connectivity failure), so the server's confirmed handle stands. A refresh
-    /// reading anything else is a newer read than the change itself — for example
-    /// another device changed it again — and wins.
-    nonisolated static func finalHandle(confirmed: String, submission: UsernameChangeSubmission, refreshedHandle: String) -> String {
-        refreshedHandle == submission.previousHandle ? confirmed : refreshedHandle
+    /// confirmed change. Only a proven network read may outrank the handle the
+    /// server confirmed — it is newer than the change itself, for example another
+    /// device changed it again. A failed or discarded refresh proves nothing: the
+    /// confirmed handle stands. (The refresh never serves the offline cache, so a
+    /// cache left at A by an earlier offline refresh cannot reappear as a supposed
+    /// newer read after B to C.)
+    nonisolated static func finalHandle(confirmed: String, refresh: AccountRefreshOutcome) -> String {
+        if case .network(let account) = refresh { return account.primaryHandle }
+        return confirmed
     }
 
     nonisolated static func unconfirmedMessage(submission: UsernameChangeSubmission) -> String {
@@ -677,13 +679,27 @@ enum UsernameChangeOutcome: Equatable {
         return code == "CONFLICT" || code == "HANDLE_TAKEN" || code == "HANDLE_UNAVAILABLE"
     }
 
-    /// No answer, an unreadable one, or a server failure: the change may have
-    /// landed, so neither success nor failure may be claimed for the handle.
+    /// The outcome is unknown, so neither success nor failure may be claimed for
+    /// the handle. Only reached once the submission's account is known to still be
+    /// signed in, which is what makes accountChanged uncertain rather than a
+    /// switch: the client can throw it after a successful response whose epoch moved
+    /// (signed out and back into the same account during the POST), so the change
+    /// may have committed. Every transport error counts, not just the connectivity
+    /// list — a badServerResponse or a cancellation also cannot prove the server
+    /// did not commit — as do an unreadable body, a 5xx, and any error this code
+    /// does not recognise. Definitive is only the server (or the client, before
+    /// sending) saying no: a 4xx rejection, step-up, unauthenticated, unconfigured.
     nonisolated static func isUncertain(_ error: Error) -> Bool {
-        if GreenfieldClient.isConnectivityFailure(error) { return true }
-        if case APIError.invalidResponse = error { return true }
-        if case APIError.rejected(let status, _) = error { return status >= 500 }
-        return false
+        if error is URLError || error is CancellationError { return true }
+        guard let api = error as? APIError else { return true }
+        switch api {
+        case .invalidResponse, .accountChanged, .secureStorage:
+            return true
+        case .rejected(let status, _), .dependencyRejected(let status, _, _):
+            return status >= 500
+        case .unconfigured, .unauthenticated, .stepUpRequired:
+            return false
+        }
     }
 
     nonisolated static func failureMessage(_ error: Error, submission: UsernameChangeSubmission) -> String {

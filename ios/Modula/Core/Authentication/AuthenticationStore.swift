@@ -1,6 +1,23 @@
 import Foundation
 import Observation
 
+/// Where an account refresh got its answer. There is deliberately no cached case:
+/// a caller deciding what the server now holds must be able to tell a proven
+/// network read from no answer at all, and the offline cache can be older than
+/// changes this device already confirmed in memory.
+enum AccountRefreshOutcome: Equatable {
+    /// `/v1/accounts/me` answered over the network for the captured account, and
+    /// that account was still the signed-in one, so the store adopted it.
+    case network(GreenfieldAccount)
+    /// No network answer. The in-memory account is untouched; the offline cache
+    /// is never served in its place.
+    case failed
+    /// Nobody was signed in when the refresh started, or the captured account was
+    /// no longer the signed-in one (sign-out, switch) or the answer named another
+    /// account by the time it landed. Nothing was adopted.
+    case discarded
+}
+
 @MainActor @Observable
 final class AuthenticationStore {
     private let client: GreenfieldClient
@@ -129,9 +146,45 @@ final class AuthenticationStore {
         }
     }
 
-    /// Re-reads `/v1/accounts/me` after an account change (for example a new username).
-    func refreshAccount() async {
-        if let fresh = try? await client.restore() { account = fresh }
+    /// Re-reads `/v1/accounts/me` after an account change (for example a new username),
+    /// over the network only, and reports where the answer came from.
+    ///
+    /// `restore()` is deliberately not used here: on a connectivity failure it serves
+    /// the offline cached account with no epoch guard and no provenance, so a cache
+    /// older than a change this device already confirmed could be mistaken for a
+    /// newer read (change A to B with the refresh offline, then B to C the same way,
+    /// and the cache still says A). `revalidateAccount()` either gets a network
+    /// answer — epoch-checked by the client, and it refreshes the offline cache on
+    /// success — or throws, leaving the in-memory account as the best known.
+    ///
+    /// Bound to the account captured at entry: the answer is adopted only while that
+    /// account is still the signed-in one and the answer names it. Sign-out sets
+    /// `account` to nil before the client spends its revocation attempts, so a
+    /// refresh landing in that window (or after a switch) can never resurrect the
+    /// departing account.
+    @discardableResult
+    func refreshAccount() async -> AccountRefreshOutcome {
+        guard let capturedID = account?.accountId else { return .discarded }
+        let fresh: GreenfieldAccount
+        do {
+            fresh = try await client.revalidateAccount()
+        } catch {
+            return account?.accountId == capturedID ? .failed : .discarded
+        }
+        guard Self.mayAdoptRefresh(capturedAccountID: capturedID,
+                                   currentAccountID: account?.accountId,
+                                   freshAccountID: fresh.accountId) else { return .discarded }
+        account = fresh
+        return .network(fresh)
+    }
+
+    /// The adoption rule for `refreshAccount()`, as a seam: only the account that
+    /// was captured when the refresh started, still signed in, and named by the
+    /// answer. A nil current account is sign-out; a different one is a switch.
+    nonisolated static func mayAdoptRefresh(capturedAccountID: String,
+                                            currentAccountID: String?,
+                                            freshAccountID: String) -> Bool {
+        currentAccountID == capturedAccountID && freshAccountID == capturedAccountID
     }
 
     /// Adopts a handle the server itself confirmed for this account (the username

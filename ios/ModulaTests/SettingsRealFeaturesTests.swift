@@ -194,17 +194,47 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertFalse(copy.contains("is now"), copy)
     }
 
-    func testUsernameFinalHandleSurvivesStaleRefreshButYieldsToNewerRead() {
-        let submission = usernameSubmission
-        // Refresh failed or served the offline cached account: still the previous
-        // handle, so the confirmed one stands and Current cannot contradict the message.
-        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "new.name", submission: submission,
-                                                         refreshedHandle: "old.name"), "new.name")
-        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "new.name", submission: submission,
-                                                         refreshedHandle: "new.name"), "new.name")
-        // A newer read naming a third handle (another device changed it again) wins.
-        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "new.name", submission: submission,
-                                                         refreshedHandle: "third.name"), "third.name")
+    func testUsernameFinalHandleOnlyYieldsToAProvenNetworkRead() {
+        func network(_ handle: String) -> AccountRefreshOutcome {
+            .network(GreenfieldAccount(accountId: "acct-a", primaryHandle: handle, status: "active"))
+        }
+        // The A to B to C regression: both post-change refreshes lose connectivity,
+        // so the offline cache still holds handle.a throughout. A failed refresh
+        // carries no handle at all, so the stale cache can never be mistaken for a
+        // newer third handle and the page can never say the username is now @handle.a.
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.b", refresh: .failed), "handle.b")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: .failed), "handle.c")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: .discarded), "handle.c")
+        // A proven network read is newer than the change itself and wins, whether it
+        // agrees, names a third handle (another device changed it again), or reads
+        // the earlier one back.
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: network("handle.c")), "handle.c")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: network("third.name")), "third.name")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "handle.c", refresh: network("handle.a")), "handle.a")
+    }
+
+    func testAccountRefreshAdoptionIsBoundToTheCapturedAccount() async {
+        // The captured account, still signed in, named by the answer: adopt.
+        XCTAssertTrue(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                          currentAccountID: "acct-a",
+                                                          freshAccountID: "acct-a"))
+        // Sign-out during the refresh (account nil while revocation is still being
+        // attempted): the departing account is never resurrected.
+        XCTAssertFalse(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                           currentAccountID: nil,
+                                                           freshAccountID: "acct-a"))
+        // Switched to another account, or the answer names another account.
+        XCTAssertFalse(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                           currentAccountID: "acct-b",
+                                                           freshAccountID: "acct-a"))
+        XCTAssertFalse(AuthenticationStore.mayAdoptRefresh(capturedAccountID: "acct-a",
+                                                           currentAccountID: "acct-a",
+                                                           freshAccountID: "acct-b"))
+        // Nobody signed in when the refresh starts: discarded, and nobody appears.
+        let store = AuthenticationStore(client: GreenfieldClient(baseURL: nil))
+        let outcome = await store.refreshAccount()
+        XCTAssertEqual(outcome, .discarded)
+        XCTAssertNil(store.account)
     }
 
     func testUsernameFailureNamesTheSubmissionAndNeverSaysTaken() {
@@ -223,15 +253,27 @@ final class SettingsRealFeaturesTests: XCTestCase {
     }
 
     func testUsernameLostAnswersAreUnconfirmedNotFailures() {
-        // The change may have landed before the answer was lost.
+        // The change may have landed before the answer was lost. Transport errors
+        // outside the connectivity list count too, as does accountChanged: this is
+        // only asked once the same account is known to be signed in, and the client
+        // can throw it after a successful response whose epoch moved (signed out and
+        // back in during the POST), so the change may have committed.
         for error: Error in [URLError(.timedOut), URLError(.networkConnectionLost),
-                             APIError.invalidResponse, APIError.rejected(500, "SERVER_UNAVAILABLE")] {
+                             URLError(.badServerResponse), URLError(.cancelled),
+                             URLError(.secureConnectionFailed), CancellationError(),
+                             APIError.invalidResponse, APIError.accountChanged,
+                             APIError.rejected(500, "SERVER_UNAVAILABLE"),
+                             NSError(domain: "unrecognised", code: 1)] {
             XCTAssertTrue(UsernameChangeOutcome.isUncertain(error), "\(error)")
             XCTAssertEqual(UsernameChangeOutcome.failureMessage(error, submission: usernameSubmission),
                            UsernameChangeOutcome.unconfirmedMessage(submission: usernameSubmission))
         }
+        // Definitive: the server, or the client before sending, said no.
         for error: Error in [APIError.rejected(409, "CONFLICT"), APIError.rejected(429, "RATE_LIMITED"),
-                             APIError.rejected(400, "VALIDATION_FAILED"), APIError.accountChanged] {
+                             APIError.rejected(400, "VALIDATION_FAILED"),
+                             APIError.rejected(401, "UNAUTHENTICATED"), APIError.unauthenticated,
+                             APIError.unconfigured,
+                             APIError.stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil))] {
             XCTAssertFalse(UsernameChangeOutcome.isUncertain(error), "\(error)")
         }
     }
