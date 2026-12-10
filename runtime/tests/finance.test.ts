@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   Intent, activitySourceLabel, confirmedMoment, countUpFrames, displayMoney, financeError,
   formatMoney, invoiceStatusLabel, keypadPress, parseAmount, parseQuantity, parseTaxBps,
-  paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals,
+  paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice,
   type ActivityItem, type CreatorSummary,
 } from '../src/modules/finance/model';
 
@@ -111,4 +111,14 @@ test('the Face ID lock fails closed: a preferences read failure never unlocks', 
   assert.equal(preferencesLoaded({hideAmounts: true, requireBiometrics: true}).unlocked, false);
   assert.deepEqual(preferencesLoaded({hideAmounts: false, requireBiometrics: false}),
     {prefs: {hideAmounts: false, requireBiometrics: false}, unlocked: true, error: null});
+});
+
+test('share reporting says presented or not, never shared', () => {
+  assert.equal(shareSheetNotice({presented: true, linkUpdated: true, expiresAt: '2027-01-01'}), null);
+  // Sheet refused before the request: any previous link is untouched.
+  assert.match(shareSheetNotice({presented: false, linkUpdated: false, expiresAt: null}) ?? '',
+    /no link was created or replaced/);
+  // Server rotated first, sheet could not open: the new link is named.
+  assert.match(shareSheetNotice({presented: false, linkUpdated: true, expiresAt: '2027-01-01'}) ?? '',
+    /new share link was created/);
 });

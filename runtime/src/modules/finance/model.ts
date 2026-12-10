@@ -238,3 +238,19 @@ export function preferencesLoadFailed(): PreferencesState {
   return {prefs: null, unlocked: false,
     error: 'Couldn’t check your Finance lock on this iPhone, so Finance stays locked.'};
 }
+
+/**
+ * What the host actually knows about invoice sharing: whether the system
+ * sheet was presented (the person may cancel it, so never "shared") and
+ * whether the server link was created or replaced. The server rotates the
+ * link before the host presents it, so a sheet that could not open after
+ * the request still left a new link behind; a sheet the host knew it could
+ * not present is refused before the request, leaving any link untouched.
+ */
+export type ShareSheetResult = {presented: boolean; linkUpdated: boolean; expiresAt: string | null};
+export function shareSheetNotice(result: ShareSheetResult): string | null {
+  if (result.presented) return null;
+  return result.linkUpdated
+    ? 'A new share link was created, but the share sheet couldn’t open. Share again to open it — that replaces this link.'
+    : 'The share sheet couldn’t open, so no link was created or replaced.';
+}

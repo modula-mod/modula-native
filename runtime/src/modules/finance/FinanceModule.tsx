@@ -10,8 +10,8 @@ import {
   DATE_ONLY, Intent, activitySourceLabel, addDays, amountText, confirmedMoment, countUpFrames,
   displayMoney, financeError, formatMoney, invoiceStatusLabel, keypadPress, localMonth,
   localTimeZone, localToday, parseAmount, parseQuantity, parseTaxBps, paymentsSwitchedOn,
-  preferencesLoadFailed, preferencesLoaded, previewTotals, type ActivityItem, type ConfirmedMoment, type CursorPage,
-  type DevicePreferences, type FinanceSettings, type Invoice, type Overview, type PaymentMethod,
+  preferencesLoadFailed, preferencesLoaded, previewTotals, shareSheetNotice, type ActivityItem, type ConfirmedMoment, type CursorPage,
+  type DevicePreferences, type FinanceSettings, type Invoice, type Overview, type PaymentMethod, type ShareSheetResult,
 } from './model';
 
 /**
@@ -383,6 +383,7 @@ function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [seed, setSeed] = useState(0);
   useEffect(() => {
     setError(null);
@@ -399,6 +400,21 @@ function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
       const value = await run() as Invoice;
       if (after) after(value); else setSeed(s => s + 1);
     } catch (e) { setError(financeError(e)); }
+    setBusy(false);
+  };
+  // Presentation is not sharing, and the server rotates the link before the
+  // host presents it: say exactly which of those happened, and reload so
+  // the active-link state below is the server's, even on error.
+  const share = async () => {
+    setBusy(true); setError(null); setShareNotice(null);
+    try {
+      const result = await host.request<ShareSheetResult>('finance.invoices.share', {invoiceId: invoice.id});
+      setShareNotice(shareSheetNotice(result));
+      if (result.linkUpdated) setSeed(s => s + 1);
+    } catch {
+      setShareNotice('Couldn’t open the share sheet. Check the link state below before trying again — sharing again replaces the link.');
+      setSeed(s => s + 1);
+    }
     setBusy(false);
   };
   const open = ['sent', 'partially_paid', 'overdue'].includes(invoice.status);
@@ -449,7 +465,8 @@ function InvoiceDetail({theme, host, go, id}: Props & {id: string}) {
     {open ? <ModuleButton theme={theme} title="Record payment" onPress={() => go({name: 'payment', invoice})}/> : null}
     {invoice.status !== 'draft' && invoice.status !== 'void' ? <>
       <ModuleButton theme={theme} title="Share invoice" variant="secondary" disabled={busy}
-        onPress={() => void act(() => host.request('finance.invoices.share', {invoiceId: invoice.id}))}/>
+        onPress={() => void share()}/>
+      {shareNotice ? <InlineNotice theme={theme} message={shareNotice}/> : null}
       {invoice.share.active ? <>
         <ThemedText theme={theme} role="caption" secondary>
           A share link is active{invoice.share.expiresAt ? ` until ${invoice.share.expiresAt.slice(0, 10)}` : ''}. Sharing again replaces it.</ThemedText>
