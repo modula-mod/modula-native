@@ -415,7 +415,7 @@ private struct SpatialDockLayer: View {
         }
         .onAppear { shown = spatial.isDockOpen }
         // A light tick as the dock opens or closes.
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: spatial.isDockOpen)
+        .modulaSensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: spatial.isDockOpen)
     }
 
     /// Leaves the panel mounted until the slide-down has finished (the settle

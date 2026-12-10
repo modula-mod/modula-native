@@ -55,3 +55,43 @@ final class AppearanceExperienceTests: XCTestCase {
         XCTAssertEqual(store.accentTitle, "Coral")
     }
 }
+
+/// M01: Haptics Off silences switches and sensory feedback; a switch tick
+/// needs a real user flip. Physical output still needs the device check.
+@MainActor
+final class HapticGateTests: XCTestCase {
+    func testOffBlocksEveryIntensityPath() {
+        XCTAssertFalse(HapticGate.allows(.off))
+        XCTAssertFalse(HapticGate.shouldPlay(intensity: .off, condition: true))
+        XCTAssertFalse(HapticGate.shouldPlay(intensity: .off, condition: false))
+        XCTAssertFalse(HapticGate.userToggleShouldTick(old: false, new: true, intensity: .off))
+        XCTAssertFalse(HapticGate.userToggleShouldTick(old: true, new: false, intensity: .off))
+    }
+
+    func testLightStandardStrongAllow() {
+        for intensity in [AppearanceStore.HapticIntensity.light, .standard, .strong] {
+            XCTAssertTrue(HapticGate.allows(intensity), "\(intensity)")
+            XCTAssertTrue(HapticGate.shouldPlay(intensity: intensity, condition: true), "\(intensity)")
+            XCTAssertTrue(HapticGate.userToggleShouldTick(old: false, new: true, intensity: intensity), "\(intensity)")
+            XCTAssertTrue(HapticGate.userToggleShouldTick(old: true, new: false, intensity: intensity), "\(intensity)")
+        }
+    }
+
+    func testCallerConditionStillApplies() {
+        // e.g. the Moliboo hub's own haptics toggle on top of the setting.
+        for intensity in AppearanceStore.HapticIntensity.allCases {
+            XCTAssertFalse(HapticGate.shouldPlay(intensity: intensity, condition: false), "\(intensity)")
+        }
+    }
+
+    func testNoChangeSetterNeverTicks() {
+        for intensity in AppearanceStore.HapticIntensity.allCases {
+            XCTAssertFalse(HapticGate.userToggleShouldTick(old: true, new: true, intensity: intensity), "\(intensity)")
+            XCTAssertFalse(HapticGate.userToggleShouldTick(old: false, new: false, intensity: intensity), "\(intensity)")
+        }
+    }
+
+    func testEveryIntensityIsCovered() {
+        XCTAssertEqual(Set(AppearanceStore.HapticIntensity.allCases), [.off, .light, .standard, .strong])
+    }
+}

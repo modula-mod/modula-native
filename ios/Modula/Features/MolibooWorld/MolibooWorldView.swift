@@ -1101,21 +1101,21 @@ struct MolibooWorldView: View {
             if let serverAction = MolibooServerCareAction.forLocalCareAction(a) {
                 recordServerCare(serverAction)
             }
-            UIImpactFeedbackGenerator(style: a == .dance || a == .play ? .medium : .soft).impactOccurred()
+            HapticEngine.shared.play(a == .dance || a == .play ? .mediumImpact : .drop)
             joyPulseTick += 1
             if a == .play || a == .dance || a == .feed { stage.bounce(allowed: motionAllowed) }
             stage.react(a == .nap ? (careState.asleep ? .sleepy : .happy) : a.reaction, allowed: motionAllowed)
             say(line)
             if a == .photo { openStudio(.photo(characterID)) }
         case .blocked(let why):
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            HapticEngine.shared.play(.warning)
             flash(why)
         }
     }
 
     private func checkIn() {
         if care.checkIn(characterID, name: displayName) {
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            HapticEngine.shared.play(.success)
             joyPulseTick += 1
             stage.react(.happy, allowed: motionAllowed)
             say("You came back! Day \(care.life(for: characterID).streak)")

@@ -1650,16 +1650,32 @@ struct SettingsHapticToggleStyle: ToggleStyle {
 }
 
 /// App-wide switch: the app accent colour (the root `.tint(.primary)` made every switch black/white)
-/// plus a selection tick on flip.
+/// plus a selection tick on a user flip. The tick lives in the control's own
+/// binding setter (M01): SwiftUI calls it only for user interaction, so a
+/// programmatic or server refresh of the bound value stays silent, and
+/// `HapticEngine` applies the Settings haptics setting -- Off included.
 struct SettingsAccentSwitch: View {
     let configuration: ToggleStyleConfiguration
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
 
+    private var userBinding: Binding<Bool> {
+        Binding(
+            get: { configuration.isOn },
+            set: { newValue in
+                let oldValue = configuration.isOn
+                configuration.$isOn.wrappedValue = newValue
+                if HapticGate.userToggleShouldTick(old: oldValue, new: newValue,
+                                                    intensity: HapticEngine.shared.intensityProvider()) {
+                    HapticEngine.shared.play(.selection)
+                }
+            }
+        )
+    }
+
     var body: some View {
-        Toggle(configuration)
+        Toggle(isOn: userBinding) { configuration.label }
             .toggleStyle(.switch)
             .tint(app?.appearance.liveAccent ?? .accentColor)
-            .sensoryFeedback(.selection, trigger: configuration.isOn)
     }
 }
 

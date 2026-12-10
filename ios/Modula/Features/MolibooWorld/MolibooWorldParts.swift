@@ -831,7 +831,6 @@ struct MolibooTreatCatchGame: View {
             .clipped()
         }
         .task(id: round) { await spawnLoop() }
-        .sensoryFeedback(.impact(weight: .light), trigger: score)
     }
 
     /// Reduce Motion: a fixed spot derived from the treat's x, so it pops in place.
@@ -843,7 +842,8 @@ struct MolibooTreatCatchGame: View {
     private func catchTreat(_ t: FallingTreat) {
         guard running, let i = treats.firstIndex(where: { $0.id == t.id }) else { return }
         treats.remove(at: i)
-        if t.golden { HapticEngine.shared.play(.success) }
+        // In the catch, not on `score`: restarting a round (score = 0) must not tick.
+        HapticEngine.shared.play(t.golden ? .success : .lightImpact)
         withAnimation(reduceMotion ? nil : .snappy) { score += t.points }
     }
 
@@ -918,7 +918,6 @@ struct MolibooMemoryGame: View {
             .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: faceUp)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: matched)
         }
-        .sensoryFeedback(.success, trigger: matched.count) { old, new in new > old }
     }
 
     private func flip(_ i: Int) {
@@ -928,7 +927,7 @@ struct MolibooMemoryGame: View {
         moves += 1
         let pair = Array(faceUp)
         if cards[pair[0]] == cards[pair[1]] {
-            matched.formUnion(pair); faceUp.removeAll()
+            matched.formUnion(pair); faceUp.removeAll(); HapticEngine.shared.play(.success)
             if done, bestMoves == 0 || moves < bestMoves { newBest = true; bestMoves = moves }
         } else {
             busy = true
