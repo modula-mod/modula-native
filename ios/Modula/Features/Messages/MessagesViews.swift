@@ -1896,6 +1896,27 @@ struct ConversationView: View {
     /// Sticker drawer open or a voice note recording: floating thread controls step aside.
     @State private var composerBusy = false
 
+    /// Explicitly typed titles, kept out of the long modifier chain
+    /// below: an inline ternary inside Text made the compiler give up
+    /// type-checking the whole body in reasonable time (CI 2026-12-10).
+    private var selectionTitle: String {
+        selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected"
+    }
+
+    private var conversationNavigationTitle: String {
+        selectingMessages ? selectionTitle : (conversation?.title ?? "Conversation")
+    }
+
+    @ViewBuilder private var principalToolbarContent: some View {
+        if selectingMessages {
+            Text(selectionTitle)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+        } else {
+            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+        }
+    }
+
     var body: some View {
         thread
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2152,22 +2173,12 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .modulaSoftScrollEdge()
-            .navigationTitle(selectingMessages
-                             ? (selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
-                             : (conversation?.title ?? "Conversation"))
+            .navigationTitle(conversationNavigationTitle)
             // t217u #21: no shared glass slab behind the avatar/name (it showed as a blank grey
             // capsule beside the back button while the push animated).
             // Round 60: the chat name sits on the LEFT beside Back (avatar, name, last seen); the
             // principal slot stays empty so no centred title competes with it.
-            .messagesPrincipalToolbar {
-                if selectingMessages {
-                    Text(selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected")
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                } else {
-                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-                }
-            }
+            .messagesPrincipalToolbar { principalToolbarContent }
             .messagesLeadingToolbar(isPresented: !selectingMessages) {
                 // One leading item: custom Back + avatar + name. A name sitting in a
                 // *second* leading item next to the system Back was clipped to nothing

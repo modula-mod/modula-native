@@ -1,6 +1,7 @@
 import ARKit
 import ModelIO
 import SceneKit
+import SwiftUI
 import UIKit
 
 // MARK: - P9 Stage 2: true AR effects (ARKit)
