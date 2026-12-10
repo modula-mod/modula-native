@@ -1772,7 +1772,10 @@ final class MessagingStore {
             visible = sorted
         }
         // Keep the long-press preview snapshot current whenever a thread is in memory.
-        if !visible.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: visible) }
+        // Hand over the UNFILTERED thread: the cache drops deleted/expired lines
+        // itself and records their ids, so an all-expired thread clears the preview
+        // (and suppresses the stale inbox snippet) instead of leaving it standing.
+        if !sorted.isEmpty { InboxChatPreviewCache.remember(conversationID: id, messages: sorted) }
         return visible
     }
 

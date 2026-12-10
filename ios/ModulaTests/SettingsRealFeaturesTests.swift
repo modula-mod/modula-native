@@ -378,7 +378,8 @@ final class DeviceSettingsBackupTests: XCTestCase {
                     "messages.hidden.v1", "messages.archived.v1", "messages.lastRead.v1",
                     "messages.outgoingColor.v1", "community.local.settings",
                     "composer.mascot.assistant.context", "composer.mascot.assistant.rules",
-                    "composer.mascot.assistant.autoSend", "moliboo.modes.conversations",
+                    "composer.mascot.assistant.autoSend", "composer.mascot.assistant.enabled",
+                    "composer.mascot.assistant.kind", "moliboo.modes.conversations",
                     "settings.quietHours.manualActive", "settings.quietHours.manualUntil",
                     "messages.inbox.previewLines.v1"] {
             XCTAssertTrue(keys.contains(key), "purge missing \(key)")
@@ -408,6 +409,130 @@ final class DeviceSettingsBackupTests: XCTestCase {
                                         lastMessage: nil, unreadCount: 0, updatedAt: Date(), titleOverride: nil)
         XCTAssertEqual(InboxChatPreviewCache.build(conversation: conversation, messages: [expired, live]).map(\.text),
                        ["still here"])
+        InboxChatPreviewCache.clear()
+    }
+    /// Review 6285738877 Blocking 1: the live singleton, not just its defaults.
+    /// With auto-send on it can post as the user, so nothing may survive.
+    func testAssistantSharedStoreDoesNotSurviveAccountChange() {
+        let store = MascotAssistantStore.shared
+        store.enabled = true
+        store.autoSend = true
+        store.kindRaw = "previous-account-kind"
+        store.rules = [.fresh(keywords: ["zebra-secret"])]
+        store.context = MascotUserContext(name: "Previous", bio: "private bio", notes: "private notes")
+        store.persistRules()
+        store.persistContext()
+
+        store.resetForAccountChange()
+
+        XCTAssertFalse(store.enabled)
+        XCTAssertFalse(store.autoSend)
+        XCTAssertEqual(store.kindRaw, ModulaMascotKind.pip.rawValue)
+        XCTAssertNil(store.match(in: "zebra-secret"))
+        XCTAssertTrue(store.context.isEmpty)
+        // The didSets wrote defaults on the way through; none may be left behind.
+        for key in [MascotAssistantSettings.enabledKey, MascotAssistantSettings.kindKey,
+                    MascotAssistantSettings.autoSendKey, MascotAssistantSettings.rulesKey,
+                    MascotAssistantSettings.contextKey] {
+            XCTAssertNil(UserDefaults.standard.object(forKey: key), "assistant key survived: \(key)")
+        }
+    }
+
+    func testEmptyExportIsExplainedAndVersionCopySplitsOlderFromNewer() {
+        XCTAssertThrowsError(try DeviceSettingsBackup.exportData(makeDefaults())) { error in
+            XCTAssertEqual(error as? DeviceSettingsBackup.BackupError, .nothingToExport)
+        }
+        XCTAssertTrue(DeviceSettingsBackup.BackupError.unsupportedVersion(1).userMessage.contains("older"))
+        XCTAssertTrue(DeviceSettingsBackup.BackupError.unsupportedVersion(99).userMessage.contains("newer"))
+        XCTAssertFalse(DeviceSettingsBackup.BackupError.unsupportedVersion(99).userMessage.contains("older"))
+    }
+
+    // MARK: Preview revalidation (review 6285738877 Blocking 3)
+
+    private func previewConversation(id: String, snippet: MessagePreview? = nil,
+                                     ttl: Int? = nil) -> Conversation {
+        Conversation(id: id, kind: .direct, participants: [MessagingFixtures.sophia],
+                     lastMessage: snippet, unreadCount: 0, updatedAt: Date(), titleOverride: nil,
+                     disappearingTtlSeconds: ttl)
+    }
+
+    private func previewMessage(_ id: String, _ chat: String, _ text: String, at: Date) -> Message {
+        Message(id: id, conversationID: chat, sender: MessagingFixtures.sophia,
+                body: .text(text), sentAt: at, delivery: .sent, isOwn: false)
+    }
+
+    /// A line remembered while live, read back after its deadline with no thread
+    /// loaded: neither the line nor the same message's snippet may show.
+    func testRememberedPreviewLineExpiresInMemoryAndSnippetDoesNotReviveIt() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var message = previewMessage("m-ttl", "chat-expiry", "disappearing", at: start)
+        message.expiresAt = start.addingTimeInterval(60)
+        InboxChatPreviewCache.remember(conversationID: "chat-expiry", messages: [message], now: start)
+        let conversation = previewConversation(
+            id: "chat-expiry",
+            snippet: MessagePreview(id: "m-ttl", body: "disappearing", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [], now: start).map(\.text),
+                       ["disappearing"])
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [],
+                                                   now: start.addingTimeInterval(61)), [])
+        InboxChatPreviewCache.clear()
+    }
+
+    /// All-expired and all-deleted loaded threads preview as empty, and the stale
+    /// snippet stays suppressed once the thread is no longer loaded.
+    func testAllExpiredOrDeletedThreadClearsPreviewAndSnippet() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for deleted in [false, true] {
+            InboxChatPreviewCache.clear()
+            let chat = deleted ? "chat-deleted" : "chat-all-expired"
+            var message = previewMessage("m-gone", chat, "gone", at: start)
+            if deleted { message.isDeleted = true } else { message.expiresAt = start.addingTimeInterval(-1) }
+            let conversation = previewConversation(
+                id: chat,
+                snippet: MessagePreview(id: "m-gone", body: "gone", sentAt: start, senderID: nil))
+            XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [message], now: start), [])
+            XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [], now: start), [])
+        }
+        InboxChatPreviewCache.clear()
+    }
+
+    /// A deletion inside a still-live thread changes the visible tail, so no
+    /// cache hit can return the pre-deletion lines.
+    func testPreviewCacheHitCannotReturnDeletedLine() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let keep = previewMessage("m-keep", "chat-hit", "keep", at: start)
+        var gone = previewMessage("m-gone", "chat-hit", "gone", at: start.addingTimeInterval(1))
+        let conversation = previewConversation(id: "chat-hit")
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [keep, gone], now: start).map(\.text),
+                       ["keep", "gone"])
+        gone.isDeleted = true
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: conversation, messages: [keep, gone], now: start).map(\.text),
+                       ["keep"])
+        InboxChatPreviewCache.clear()
+    }
+
+    /// Snippet-only chats: the disappearing timer and a server-blanked deleted
+    /// body both suppress the snippet (and any remembered line for it).
+    func testSnippetTimerAndBlankedDeletedBodyAreSuppressed() {
+        InboxChatPreviewCache.clear()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let timed = previewConversation(
+            id: "chat-snippet-ttl",
+            snippet: MessagePreview(id: "m1", body: "timed", sentAt: start, senderID: nil), ttl: 60)
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: timed, messages: [], now: start).map(\.text), ["timed"])
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: timed, messages: [],
+                                                   now: start.addingTimeInterval(61)), [])
+
+        let live = previewConversation(
+            id: "chat-snippet-deleted",
+            snippet: MessagePreview(id: "m2", body: "before", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: live, messages: [], now: start).map(\.text), ["before"])
+        let blanked = previewConversation(
+            id: "chat-snippet-deleted",
+            snippet: MessagePreview(id: "m2", body: "", sentAt: start, senderID: nil))
+        XCTAssertEqual(InboxChatPreviewCache.lines(for: blanked, messages: [], now: start), [])
         InboxChatPreviewCache.clear()
     }
 }

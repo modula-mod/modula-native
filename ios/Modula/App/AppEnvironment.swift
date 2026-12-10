@@ -460,6 +460,10 @@ final class AppEnvironment {
         Task(priority: .utility) { @MainActor [weak self] in
             await Task.yield()
             self?.refreshQuickActions()
+            // Settings audit S01: delete the legacy plaintext chat-preview cache
+            // on this deferred utility task, so a user who never opens Messages
+            // does not keep it on disk — and the first frame never waits on it.
+            InboxChatPreviewCache.purgeLegacyDiskCache()
             CallManager.shared.attach(client: client, signedIn: signedIn)
             ModulaImageDiskCache.trimInBackground()
         }
@@ -644,6 +648,10 @@ final class AppEnvironment {
         ReelRemixDraftStore.shared.resetForAccountChange()
         ReelSeriesStore.shared.resetForAccountChange()
         ReelRetentionStore.shared.resetForAccountChange()
+        // The assistant singleton can auto-send as the user: drop the previous
+        // account's enabled/kind/autoSend/rules/context in memory first, then
+        // the purge below removes the keys its didSets wrote.
+        MascotAssistantStore.shared.resetForAccountChange()
         SpatialRecents.clear()
         commandRecents.clear()
         AccountScopedDefaultsPurge.purge()

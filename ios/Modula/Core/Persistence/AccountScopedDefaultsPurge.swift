@@ -152,11 +152,15 @@ enum AccountScopedDefaultsPurge {
         "reels.retention.v1",
         // Community local settings carry the previous account's blocked words and names.
         "community.local.settings",
-        // Assistant context is personal notes (name, birthday, bio); rules and auto-send
-        // are the previous account's choices and must not act for the next one.
+        // Assistant context is personal notes (name, birthday, bio); enabled, kind,
+        // rules and auto-send are the previous account's choices and must not act
+        // for the next one. MascotAssistantStore.shared is also reset in memory
+        // before this purge, or the live singleton could still auto-send.
         "composer.mascot.assistant.context",
         "composer.mascot.assistant.rules",
         "composer.mascot.assistant.autoSend",
+        "composer.mascot.assistant.enabled",
+        "composer.mascot.assistant.kind",
         "moliboo.modes.conversations",
         // Manual Quiet Hours / DND mirror, alongside the scheduled window above.
         "settings.quietHours.manualActive",

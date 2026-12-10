@@ -1757,11 +1757,16 @@ enum DeviceSettingsBackup {
         case unknownKey(String)
         case invalidValue(String)
         case applyFailed
+        case nothingToExport
 
         var userMessage: String {
             switch self {
-            case .unsupportedVersion:
+            case .unsupportedVersion(let version) where version < DeviceSettingsBackup.currentVersion:
                 return "That file was made by an older Modula and isn’t restored — older exports could contain private activity. Export again from the other phone."
+            case .unsupportedVersion:
+                return "That file was made by a newer Modula than this one. Update Modula here, then restore it."
+            case .nothingToExport:
+                return "There are no stored device preferences to export yet — change a setting first."
             case .tooLarge, .malformed, .unknownKey, .invalidValue:
                 return "That file isn’t a valid Modula Settings export. Nothing was changed."
             case .applyFailed:
@@ -1866,6 +1871,8 @@ enum DeviceSettingsBackup {
 
     static func exportData(_ defaults: UserDefaults = .standard, now: Date = Date()) throws -> (data: Data, count: Int) {
         let items = snapshot(defaults)
+        // A zero-value file would be rejected by restore as malformed; say so here.
+        guard !items.isEmpty else { throw BackupError.nothingToExport }
         let values = Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0.value.plist) })
         let payload: [String: Any] = ["format": format, "version": currentVersion, "exportedAt": now, "values": values]
         return (try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0), items.count)
@@ -1978,7 +1985,7 @@ struct DeviceSettingsBackupGroup: View {
     var body: some View {
         SettingsGroup(title: "This device", subtitle: "Safe device preferences only — never messages, drafts, history, or account data. Stays on your phone unless you share the file.") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Export Device Settings", subtitle: "\(keyCount) preferences · .plist file", symbol: "square.and.arrow.up.on.square") {
+                SettingsNavigationRow(title: "Export Device Settings", subtitle: keyCount == 0 ? "No stored preferences yet" : "\(keyCount) preferences · .plist file", symbol: "square.and.arrow.up.on.square") {
                     do {
                         let file = try DeviceSettingsBackup.exportFile()
                         HapticEngine.shared.play(.success)
@@ -1986,6 +1993,9 @@ struct DeviceSettingsBackupGroup: View {
                             DeviceSettingsBackup.discardExport(at: file.url)
                         }
                         withAnimation(reduceMotion ? nil : .snappy) { status = "Exported \(file.count) preferences." }
+                    } catch let error as DeviceSettingsBackup.BackupError {
+                        HapticEngine.shared.play(.failure)
+                        withAnimation(reduceMotion ? nil : .snappy) { status = error.userMessage }
                     } catch {
                         HapticEngine.shared.play(.failure)
                         withAnimation(reduceMotion ? nil : .snappy) { status = "Couldn’t create the export." }
