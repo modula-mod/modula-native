@@ -639,6 +639,11 @@ final class AppEnvironment {
     private func purgeAccountScopedDefaults() {
         BoardStore.shared.reset()
         BoardStore.shared.flush()
+        // Settings audit S01: shared reel stores hold account content in memory; drop it
+        // before the defaults purge so a later save cannot resurrect it.
+        ReelRemixDraftStore.shared.resetForAccountChange()
+        ReelSeriesStore.shared.resetForAccountChange()
+        ReelRetentionStore.shared.resetForAccountChange()
         SpatialRecents.clear()
         commandRecents.clear()
         AccountScopedDefaultsPurge.purge()

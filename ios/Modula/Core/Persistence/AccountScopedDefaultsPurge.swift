@@ -138,6 +138,29 @@ enum AccountScopedDefaultsPurge {
         "browser.reader.autoDomains",
         "browser.extensions.installed",
         "browser.extensions.sites",
+
+        // Settings audit S01 (2026-12-10): account content the switch used to leave behind.
+        // The messaging, activity and reel stores also drop their in-memory copies in their
+        // account-change resets, so a later save cannot rewrite these.
+        "messages.hidden.v1",
+        "messages.archived.v1",
+        "messages.lastRead.v1",
+        "messages.outgoingColor.v1",
+        "activity.dismissed.v1",
+        "reels.remix.drafts.v1",
+        "reels.series.v1",
+        "reels.retention.v1",
+        // Community local settings carry the previous account's blocked words and names.
+        "community.local.settings",
+        // Assistant context is personal notes (name, birthday, bio); rules and auto-send
+        // are the previous account's choices and must not act for the next one.
+        "composer.mascot.assistant.context",
+        "composer.mascot.assistant.rules",
+        "composer.mascot.assistant.autoSend",
+        "moliboo.modes.conversations",
+        // Manual Quiet Hours / DND mirror, alongside the scheduled window above.
+        "settings.quietHours.manualActive",
+        "settings.quietHours.manualUntil",
     ]
 
     // MARK: Prefix families (scanned via dictionaryRepresentation)

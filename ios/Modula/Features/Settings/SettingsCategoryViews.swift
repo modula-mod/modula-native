@@ -1666,64 +1666,325 @@ struct SettingsAccentSwitch: View {
 
 // MARK: - Device settings backup (local only)
 
-/// Exports this device's own preferences (Board layout, widgets, saved folders, Moliboo care, gestures, Calls and
-/// browser choices…) as a .plist you can save to Files, and restores one. Allow-listed key prefixes only; anything
-/// that looks like a credential is never included. Nothing is uploaded.
+/// Exports a small, typed ALLOWLIST of safe device preferences as a versioned .plist you can
+/// save to Files, and restores one after showing exactly what will change.
+///
+/// Settings audit S01/S05 (2026-12-10): the previous version matched key PREFIXES against a
+/// credential denylist, which swept in private activity — plaintext chat preview lines
+/// (including decrypted E2EE text), message drafts, scheduled messages, browser history,
+/// search recents, assistant context/notes, mood/habits, blocked words, account ids in key
+/// names — and restore accepted any prefix-matching key, so a crafted file could inject
+/// scheduled messages, disable E2EE maintenance or protections, empty chat locks, or forge
+/// flags. That design is gone. There is now ONE schema, shared by export and restore:
+///
+/// - Only the fields named below can ever leave or enter the device. No prefixes, no denylist,
+///   no stale keys, no account data, no content of any kind. Because nothing account-scoped
+///   is in the file, restoring under a different account is safe by construction, and no
+///   account identifier is embedded (embedding one was itself a leak).
+/// - Privacy/security-affecting preferences are deliberately absent even though they are
+///   device settings: default audience (a restore must never widen it), chat link previews,
+///   keep-original-photo-data (location/camera metadata), include-handle-in-shares, and every
+///   lock, protection, E2EE, extension and feature flag.
+/// - Restore rejects, before writing anything: oversized files, anything but the current
+///   format version (version 1 files are refused outright — they may contain private
+///   activity), unknown top-level or value keys, wrong types (a plist integer is not a bool),
+///   strings outside each field's known values, and numbers outside range.
+/// - The user sees the full list of settings and values first. Applying captures the previous
+///   values, verifies the read-back, and rolls everything back on any mismatch.
+/// - Every field is read on demand through `ModulaPreferences` / `@AppStorage`, so there is no
+///   cached singleton to overwrite a restore; the two UIKit-mirrored gestures are re-applied.
 enum DeviceSettingsBackup {
-    static let prefixes = ["board.", "saved.", "moliboo.", "calls.", "chat.", "display.", "community.", "messages.",
-                           "browser.", "home.", "search.", "settings.", "reels.", "activity.", "composer."]
-    private static let forbidden = ["token", "secret", "password", "auth", "session", "credential", "cookie", "passcode", "pin.code"]
+    static let format = "modula.device-settings"
+    static let currentVersion = 2
+    /// The whole schema serialises to a few kilobytes; anything larger is not our file.
+    static let maxBytes = 64 * 1024
 
-    static func isAllowed(_ key: String) -> Bool {
-        let k = key.lowercased()
-        return prefixes.contains { k.hasPrefix($0) } && !forbidden.contains { k.contains($0) }
+    enum Kind: Sendable {
+        case bool
+        case choice(Set<String>)
+        case number(ClosedRange<Double>)
     }
 
-    static func snapshot(_ defaults: UserDefaults = .standard) -> [String: Any] {
-        defaults.dictionaryRepresentation().filter { isAllowed($0.key) }
+    struct Field: Sendable {
+        let key: String
+        let title: String
+        let kind: Kind
     }
 
+    enum Value: Equatable, Sendable {
+        case bool(Bool)
+        case string(String)
+        case number(Double)
+
+        var plist: Any {
+            switch self {
+            case .bool(let value): return value
+            case .string(let value): return value
+            case .number(let value): return value
+            }
+        }
+
+        var display: String {
+            switch self {
+            case .bool(let on): return on ? "On" : "Off"
+            case .number(let value): return value.formatted(.number.precision(.fractionLength(0...2))) + "×"
+            case .string(let raw):
+                let names = ["c": "Celsius", "f": "Fahrenheit", "heic": "HEIC", "jpeg": "JPEG",
+                             "for-you": "For You", "zh-Hans": "Chinese (Simplified)", "zh-Hant": "Chinese (Traditional)"]
+                return names[raw] ?? raw.replacingOccurrences(of: "-", with: " ").capitalized
+            }
+        }
+    }
+
+    struct Item: Identifiable, Equatable, Sendable {
+        let key: String
+        let title: String
+        let value: Value
+        var id: String { key }
+    }
+
+    /// A fully validated restore, shown to the user before anything is written.
+    struct Plan: Identifiable, Sendable {
+        let id = UUID()
+        let exportedAt: Date?
+        let items: [Item]
+    }
+
+    enum BackupError: Error, Equatable {
+        case tooLarge
+        case malformed
+        case unsupportedVersion(Int)
+        case unknownKey(String)
+        case invalidValue(String)
+        case applyFailed
+
+        var userMessage: String {
+            switch self {
+            case .unsupportedVersion:
+                return "That file was made by an older Modula and isn’t restored — older exports could contain private activity. Export again from the other phone."
+            case .tooLarge, .malformed, .unknownKey, .invalidValue:
+                return "That file isn’t a valid Modula Settings export. Nothing was changed."
+            case .applyFailed:
+                return "The restore didn’t take, so your settings were put back as they were."
+            }
+        }
+    }
+
+    private typealias K = ModulaPreferences.Key
+
+    /// The one schema. Adding a field here is a privacy decision: it must be a safe device
+    /// preference with a bounded set of values — never content, history, identity, a lock,
+    /// a protection, or a flag.
+    static let fields: [Field] = [
+        Field(key: K.batteryDataSaver, title: "Data Saver", kind: .bool),
+        Field(key: K.batteryPauseAutoplayOnLowPower, title: "Pause Autoplay in Low Power", kind: .bool),
+        Field(key: K.batteryReduceMotionExtra, title: "Extra Motion Reduction", kind: .bool),
+        Field(key: "settings.network.autoplayCellular", title: "Autoplay on Cellular", kind: .bool),
+        Field(key: K.networkPreferWiFiUploads, title: "Prefer Wi‑Fi for Uploads", kind: .bool),
+        Field(key: K.networkPreloadMedia, title: "Preload Media", kind: .bool),
+        Field(key: K.mediaVideoQuality, title: "Video Quality", kind: .choice(["auto", "saver", "high"])),
+        Field(key: K.mediaMuteStart, title: "Start Videos Muted", kind: .bool),
+        Field(key: K.mediaHighResUploads, title: "High‑Resolution Uploads", kind: .bool),
+        Field(key: K.audioAutoplayPreviews, title: "Autoplay Audio Previews", kind: .bool),
+        Field(key: K.audioHapticOnPlay, title: "Haptic on Play", kind: .bool),
+        Field(key: K.audioRaiseToListen, title: "Raise to Listen", kind: .bool),
+        Field(key: K.audioVoicePlaybackSpeed, title: "Voice Message Speed", kind: .number(0.75...2.0)),
+        Field(key: K.linksOpenInApp, title: "Open Links in App", kind: .bool),
+        Field(key: K.chatsPreviewMedia, title: "Inline Media in Chats", kind: .bool),
+        Field(key: K.chatsReadReceiptsDisplay, title: "Show Read Receipts", kind: .bool),
+        Field(key: K.feedDefaultMode, title: "Home Feed Default", kind: .choice(["following", "for-you", "modules"])),
+        Field(key: K.feedMediaOnly, title: "Media‑Only Feed", kind: .bool),
+        Field(key: K.feedHideModulePosts, title: "Hide Module Posts", kind: .bool),
+        Field(key: K.feedShowReplies, title: "Show Reply Threads", kind: .bool),
+        Field(key: K.finderIncludeModules, title: "Search Includes Modules", kind: .bool),
+        Field(key: K.finderPeopleFirst, title: "People First in Search", kind: .bool),
+        Field(key: K.focusHideBadges, title: "Hide Badges in Focus", kind: .bool),
+        Field(key: K.focusDimActivity, title: "Dim Activity in Focus", kind: .bool),
+        Field(key: K.focusAllowMentions, title: "Allow Mentions in Focus", kind: .bool),
+        Field(key: K.gesturesDoubleTapLike, title: "Double‑Tap to Like", kind: .bool),
+        Field(key: K.gesturesEdgeBack, title: "Edge Swipe to Go Back", kind: .bool),
+        Field(key: K.gesturesPostSwipeActions, title: "Swipe Posts to Save or Share", kind: .bool),
+        Field(key: K.gesturesShakeUndo, title: "Shake to Undo", kind: .bool),
+        Field(key: K.gesturesSwipeReply, title: "Swipe to Reply", kind: .bool),
+        Field(key: K.keyboardCapsLock, title: "Auto‑Capitalise", kind: .bool),
+        Field(key: K.keyboardPeriodShortcut, title: "Autocorrect", kind: .bool),
+        Field(key: K.languageTranslationHints, title: "Translation Hints", kind: .bool),
+        Field(key: K.translateShowButton, title: "Show Translate Button", kind: .bool),
+        Field(key: K.translateAutoDetect, title: "Detect Language", kind: .bool),
+        Field(key: K.translateTarget, title: "Translate To",
+              kind: .choice(["system", "original", "en", "fr", "de", "es", "it", "pt", "nl", "pl", "tr",
+                             "ru", "uk", "ar", "hi", "ja", "ko", "zh-Hans", "zh-Hant", "id", "th", "vi"])),
+        Field(key: K.personalisationCaptionSize, title: "Caption Size", kind: .choice(["compact", "standard", "comfortable"])),
+        Field(key: K.personalisationModuleSuggestions, title: "Module Suggestions", kind: .bool),
+        Field(key: K.personalisationSuggestedPeople, title: "Suggested People", kind: .bool),
+        Field(key: K.photosAutoSaveStories, title: "Offer to Save Stories", kind: .bool),
+        Field(key: K.photosLimitedLibraryHint, title: "Explain Limited Library", kind: .bool),
+        Field(key: K.cameraGrid, title: "Camera Grid", kind: .bool),
+        Field(key: K.cameraMirrorFront, title: "Mirror Front Camera", kind: .bool),
+        Field(key: K.cameraSaveCapture, title: "Save Captures to Photos", kind: .bool),
+        Field(key: K.cameraFormat, title: "Capture Format", kind: .choice(["heic", "jpeg"])),
+        Field(key: K.sharingCopyAsLink, title: "Copy as Link", kind: .bool),
+        Field(key: K.sharingPreferNativeSheet, title: "Use the System Share Sheet", kind: .bool),
+        Field(key: K.timeRelative, title: "Relative Timestamps", kind: .bool),
+        Field(key: K.timeUse24h, title: "24‑Hour Clock", kind: .bool),
+        Field(key: K.unitsDistance, title: "Distance Units", kind: .choice(["metric", "imperial"])),
+        Field(key: K.unitsTemperature, title: "Temperature Units", kind: .choice(["c", "f"])),
+        Field(key: K.creatorShowInsightsHint, title: "Insights Hint", kind: .bool),
+    ]
+
+    private static var fieldsByKey: [String: Field] {
+        Dictionary(uniqueKeysWithValues: fields.map { ($0.key, $0) })
+    }
+
+    /// Strict type check against the schema. A plist integer bridges to NSNumber just like a
+    /// bool does, so bools are identified by Core Foundation type, never by `as? Bool`.
+    static func validated(_ raw: Any, for field: Field) -> Value? {
+        switch field.kind {
+        case .bool:
+            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            return .bool(number.boolValue)
+        case .choice(let allowed):
+            guard let string = raw as? String, allowed.contains(string) else { return nil }
+            return .string(string)
+        case .number(let range):
+            guard let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            let value = number.doubleValue
+            guard value.isFinite, range.contains(value) else { return nil }
+            return .number(value)
+        }
+    }
+
+    /// Only schema fields that are actually stored and still valid. A corrupt stored value is
+    /// left out rather than exported.
+    static func snapshot(_ defaults: UserDefaults = .standard) -> [Item] {
+        fields.compactMap { field in
+            guard let raw = defaults.object(forKey: field.key),
+                  let value = validated(raw, for: field) else { return nil }
+            return Item(key: field.key, title: field.title, value: value)
+        }
+    }
+
+    static func exportData(_ defaults: UserDefaults = .standard, now: Date = Date()) throws -> (data: Data, count: Int) {
+        let items = snapshot(defaults)
+        let values = Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0.value.plist) })
+        let payload: [String: Any] = ["format": format, "version": currentVersion, "exportedAt": now, "values": values]
+        return (try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0), items.count)
+    }
+
+    /// Written with complete file protection into a one-off temporary directory; the caller
+    /// discards it as soon as the share sheet finishes, so no copy lingers in the container.
     static func exportFile() throws -> (url: URL, count: Int) {
-        let values = snapshot()
-        let payload: [String: Any] = ["format": "modula.device-settings", "version": 1, "exportedAt": Date(), "values": values]
-        let data = try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
+        let export = try exportData()
         let day = Date().formatted(.iso8601.year().month().day())
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Modula Settings \(day).plist")
-        try data.write(to: url, options: .atomic)
-        return (url, values.count)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("modula-settings-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appendingPathComponent("Modula Settings \(day).plist")
+        do {
+            try export.data.write(to: url, options: [.atomic, .completeFileProtection])
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        return (url, export.count)
     }
 
-    /// Restores allow-listed keys from a file made by `exportFile`. Returns how many values were applied.
-    static func restore(from url: URL, into defaults: UserDefaults = .standard) throws -> Int {
+    static func discardExport(at url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    /// Validates the WHOLE file before anything is written. Any problem rejects the file.
+    static func plan(from data: Data) throws -> Plan {
+        guard data.count <= maxBytes else { throw BackupError.tooLarge }
+        guard let parsed = try? PropertyListSerialization.propertyList(from: data, format: nil),
+              let root = parsed as? [String: Any],
+              root["format"] as? String == format else { throw BackupError.malformed }
+        guard Set(root.keys).isSubset(of: ["format", "version", "exportedAt", "values"]) else {
+            throw BackupError.malformed
+        }
+        guard let versionNumber = root["version"] as? NSNumber,
+              CFGetTypeID(versionNumber) != CFBooleanGetTypeID(),
+              versionNumber.doubleValue == Double(versionNumber.intValue) else { throw BackupError.malformed }
+        guard versionNumber.intValue == currentVersion else {
+            throw BackupError.unsupportedVersion(versionNumber.intValue)
+        }
+        if let exportedAt = root["exportedAt"], !(exportedAt is Date) { throw BackupError.malformed }
+        guard let values = root["values"] as? [String: Any], !values.isEmpty,
+              values.count <= fields.count else { throw BackupError.malformed }
+        let byKey = fieldsByKey
+        var items: [Item] = []
+        for key in values.keys.sorted() {
+            guard let field = byKey[key] else { throw BackupError.unknownKey(key) }
+            guard let raw = values[key], let value = validated(raw, for: field) else {
+                throw BackupError.invalidValue(key)
+            }
+            items.append(Item(key: field.key, title: field.title, value: value))
+        }
+        // Schema order, so the preview reads like Settings rather than alphabet soup.
+        let order = Dictionary(uniqueKeysWithValues: fields.enumerated().map { ($0.element.key, $0.offset) })
+        items.sort { (order[$0.key] ?? 0) < (order[$1.key] ?? 0) }
+        return Plan(exportedAt: root["exportedAt"] as? Date, items: items)
+    }
+
+    static func plan(from url: URL) throws -> Plan {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
-        guard let root = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              root["format"] as? String == "modula.device-settings",
-              let values = root["values"] as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
-        var applied = 0
-        for (key, value) in values where isAllowed(key) {
-            defaults.set(value, forKey: key); applied += 1
+        // Refuse on size before reading the file into memory where the size is known.
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
+            throw BackupError.tooLarge
         }
-        return applied
+        guard let data = try? Data(contentsOf: url) else { throw BackupError.malformed }
+        return try plan(from: data)
+    }
+
+    /// Applies a validated plan: only the listed settings change, everything else on this
+    /// phone stays. Previous values are captured first and put back if the read-back of any
+    /// field does not match, so a restore is all-or-nothing. `write` is a test seam for the
+    /// rollback path; production always writes through UserDefaults.
+    @MainActor
+    @discardableResult
+    static func apply(_ plan: Plan, into defaults: UserDefaults = .standard,
+                      write: ((UserDefaults, String, Any) -> Void)? = nil) throws -> Int {
+        let previous: [(key: String, raw: Any?)] = plan.items.map { ($0.key, defaults.object(forKey: $0.key)) }
+        for item in plan.items {
+            if let write { write(defaults, item.key, item.value.plist) }
+            else { defaults.set(item.value.plist, forKey: item.key) }
+        }
+        let byKey = fieldsByKey
+        let verified = plan.items.allSatisfy { item in
+            guard let field = byKey[item.key], let raw = defaults.object(forKey: item.key) else { return false }
+            return validated(raw, for: field) == item.value
+        }
+        guard verified else {
+            for entry in previous {
+                if let raw = entry.raw { defaults.set(raw, forKey: entry.key) }
+                else { defaults.removeObject(forKey: entry.key) }
+            }
+            throw BackupError.applyFailed
+        }
+        // The only cached mirrors of these fields are the two UIKit gestures.
+        if defaults === UserDefaults.standard { ModulaRuntimePreferences.apply() }
+        return plan.items.count
     }
 }
 
 struct DeviceSettingsBackupGroup: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var importing = false
-    @State private var pendingURL: URL?
+    @State private var pendingPlan: DeviceSettingsBackup.Plan?
     @State private var status: String?
     @State private var keyCount = DeviceSettingsBackup.snapshot().count
 
     var body: some View {
-        SettingsGroup(title: "This device", subtitle: "Your Board, widgets, folders, Moliboo care and gesture choices. Stays on your phone unless you share the file.") {
+        SettingsGroup(title: "This device", subtitle: "Safe device preferences only — never messages, drafts, history, or account data. Stays on your phone unless you share the file.") {
             VStack(spacing: 0) {
                 SettingsNavigationRow(title: "Export Device Settings", subtitle: "\(keyCount) preferences · .plist file", symbol: "square.and.arrow.up.on.square") {
                     do {
                         let file = try DeviceSettingsBackup.exportFile()
                         HapticEngine.shared.play(.success)
-                        PostSharing.presentSystemSheet(items: [file.url])
+                        PostSharing.presentSystemSheet(items: [file.url]) {
+                            DeviceSettingsBackup.discardExport(at: file.url)
+                        }
                         withAnimation(reduceMotion ? nil : .snappy) { status = "Exported \(file.count) preferences." }
                     } catch {
                         HapticEngine.shared.play(.failure)
@@ -1732,7 +1993,7 @@ struct DeviceSettingsBackupGroup: View {
                 }
                 .accessibilityIdentifier("settings.deviceBackup.export")
                 SettingsDivider()
-                SettingsNavigationRow(title: "Restore Device Settings", subtitle: "From a Modula Settings file", symbol: "square.and.arrow.down.on.square") {
+                SettingsNavigationRow(title: "Restore Device Settings", subtitle: "See exactly what will change first", symbol: "square.and.arrow.down.on.square") {
                     importing = true
                 }
                 .accessibilityIdentifier("settings.deviceBackup.restore")
@@ -1745,26 +2006,70 @@ struct DeviceSettingsBackupGroup: View {
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.propertyList, .xml]) { result in
-            if case .success(let url) = result { pendingURL = url }
+            guard case .success(let url) = result else { return }
+            do {
+                pendingPlan = try DeviceSettingsBackup.plan(from: url)
+            } catch let error as DeviceSettingsBackup.BackupError {
+                HapticEngine.shared.play(.failure)
+                withAnimation(reduceMotion ? nil : .snappy) { status = error.userMessage }
+            } catch {
+                HapticEngine.shared.play(.failure)
+                withAnimation(reduceMotion ? nil : .snappy) { status = "That file isn’t a valid Modula Settings export. Nothing was changed." }
+            }
         }
-        .confirmationDialog("Restore device settings?", isPresented: Binding(get: { pendingURL != nil }, set: { if !$0 { pendingURL = nil } }),
-                            titleVisibility: .visible) {
-            Button("Restore") {
-                guard let url = pendingURL else { return }
+        .sheet(item: $pendingPlan) { plan in
+            DeviceSettingsRestorePreview(plan: plan) {
                 do {
-                    let n = try DeviceSettingsBackup.restore(from: url)
+                    let count = try DeviceSettingsBackup.apply(plan)
                     HapticEngine.shared.play(.success)
-                    withAnimation(reduceMotion ? nil : .snappy) { status = "Restored \(n) preferences. Some changes show after reopening Modula." }
+                    withAnimation(reduceMotion ? nil : .snappy) { status = "Restored \(count) preferences." }
                     keyCount = DeviceSettingsBackup.snapshot().count
+                } catch let error as DeviceSettingsBackup.BackupError {
+                    HapticEngine.shared.play(.failure)
+                    withAnimation(reduceMotion ? nil : .snappy) { status = error.userMessage }
                 } catch {
                     HapticEngine.shared.play(.failure)
-                    withAnimation(reduceMotion ? nil : .snappy) { status = "That file isn’t a Modula Settings export." }
+                    withAnimation(reduceMotion ? nil : .snappy) { status = "The restore didn’t take, so your settings were put back as they were." }
                 }
-                pendingURL = nil
+                pendingPlan = nil
             }
-            Button("Cancel", role: .cancel) { pendingURL = nil }
-        } message: {
-            Text("Matching preferences on this phone are replaced. Your account, messages and posts aren’t affected.")
         }
+    }
+}
+
+/// The restore preview: every setting in the file and the value it will take, before any
+/// write happens. Only these change — account, messages, posts, locks and protections are
+/// not in the file at all.
+private struct DeviceSettingsRestorePreview: View {
+    let plan: DeviceSettingsBackup.Plan
+    let restore: @MainActor () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(plan.items) { item in
+                        LabeledContent(item.title, value: item.value.display)
+                    }
+                } header: {
+                    Text(plan.exportedAt.map { "Exported \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "In this file")
+                } footer: {
+                    Text("Only these \(plan.items.count) device preferences change. Your account, messages, posts, locks and privacy protections aren’t in the file and aren’t touched.")
+                }
+            }
+            .navigationTitle("Restore Device Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Restore") { restore() }
+                        .accessibilityIdentifier("settings.deviceBackup.confirmRestore")
+                }
+            }
+        }
+        .accessibilityIdentifier("settings.deviceBackup.preview")
     }
 }

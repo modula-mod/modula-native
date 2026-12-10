@@ -43,27 +43,37 @@ enum InboxChatPreviewLayout {
 enum InboxChatPreviewCache {
     static let maxLines = 15
     private static let capacity = 24
-    private static let persistKey = "messages.inbox.previewLines.v1"
     private static var entries: [ConversationID: (key: String, lines: [InboxChatPreviewLine])] = [:]
     private static var order: [ConversationID] = []
-    private static var disk: [ConversationID: [InboxChatPreviewLine]] = loadDisk()
+    private static var purgedLegacyDiskCache = false
 
-    /// Cached lines for a chat; rebuilt only when its newest message changes.
-    /// In-memory thread first, then a disk snapshot from the last time the thread was on
-    /// this device (so a long-press still shows recent messages after the thread is evicted),
-    /// then the inbox last-message snippet. A newer inbox snippet is appended onto a snapshot
-    /// so a message that arrived without opening the chat still appears.
+    /// Settings audit S01: this cache used to persist the last 15 lines of up to 24 chats as
+    /// plaintext JSON in UserDefaults — and because decrypted E2EE messages are merged into
+    /// the same thread model, decrypted (and disappearing) text landed on disk in the clear,
+    /// where the old device-settings export also picked it up. The cache is now memory-only:
+    /// the preview card already fetches the real thread when only the inbox snippet is loaded,
+    /// so nothing is lost but a plaintext copy. The legacy key is deleted on first use.
+    private static func purgeLegacyDiskCacheIfNeeded() {
+        guard !purgedLegacyDiskCache else { return }
+        purgedLegacyDiskCache = true
+        UserDefaults.standard.removeObject(forKey: "messages.inbox.previewLines.v1")
+    }
+
+    /// Cached lines for a chat; rebuilt only when its newest message changes. In-memory
+    /// thread first, then this session's remembered lines, then the inbox last-message
+    /// snippet. A newer inbox snippet is appended so a message that arrived without opening
+    /// the chat still appears.
     static func lines(for conversation: Conversation, messages: [Message]) -> [InboxChatPreviewLine] {
+        purgeLegacyDiskCacheIfNeeded()
         // Key includes the live count so a 1-line inbox snippet cannot shadow a later full thread
         // that ends on the same last-message id (the bug behind the "only Hey ya" preview).
         let key = Self.cacheKey(messages: messages, conversation: conversation)
         if let hit = entries[conversation.id], hit.key == key { return hit.lines }
         let lines = build(conversation: conversation, messages: messages)
-        remember(conversation.id, key: key, lines: lines, persist: !messages.isEmpty || disk[conversation.id] != nil)
+        remember(conversation.id, key: key, lines: lines)
         return lines
     }
 
-    /// Persist the latest thread so a later long-press can show more than the inbox snippet.
     static func cacheKey(messages: [Message], conversation: Conversation) -> String {
         let count = messages.filter { !$0.isDeleted }.count
         let last = messages.last?.id ?? conversation.lastMessage?.id ?? "empty"
@@ -71,18 +81,19 @@ enum InboxChatPreviewCache {
     }
 
     static func remember(conversationID: ConversationID, messages: [Message]) {
-        let recent = messages.filter { !$0.isDeleted }
+        purgeLegacyDiskCacheIfNeeded()
+        let recent = visible(messages)
         guard let last = recent.last else { return }
         let lines = recent.suffix(maxLines).map(line(from:))
-        remember(conversationID, key: "\(last.id)#\(recent.count)", lines: lines, persist: true)
+        remember(conversationID, key: "\(last.id)#\(recent.count)", lines: lines)
     }
 
     static func build(conversation: Conversation, messages: [Message]) -> [InboxChatPreviewLine] {
-        let recent = messages.filter { !$0.isDeleted }.suffix(maxLines)
+        let recent = visible(messages).suffix(maxLines)
         if !recent.isEmpty {
             return recent.map(line(from:))
         }
-        var stored = disk[conversation.id] ?? []
+        var stored = entries[conversation.id]?.lines ?? []
         if let last = conversation.lastMessage {
             let snippet = line(from: last)
             if stored.last?.id != last.id {
@@ -93,6 +104,11 @@ enum InboxChatPreviewCache {
             return stored
         }
         return stored
+    }
+
+    /// Deleted and expired disappearing messages never enter even the in-memory preview.
+    private static func visible(_ messages: [Message], now: Date = Date()) -> [Message] {
+        messages.filter { !$0.isDeleted && ($0.expiresAt.map { $0 > now } ?? true) }
     }
 
     private static func line(from message: Message) -> InboxChatPreviewLine {
@@ -112,7 +128,8 @@ enum InboxChatPreviewCache {
         return InboxChatPreviewLine(id: last.id, text: text, isOwn: false)
     }
 
-    private static func remember(_ id: ConversationID, key: String, lines: [InboxChatPreviewLine], persist: Bool) {
+    private static func remember(_ id: ConversationID, key: String, lines: [InboxChatPreviewLine]) {
+        guard !lines.isEmpty else { return }
         if let hit = entries[id], hit.key == key, hit.lines == lines { return }
         entries[id] = (key, lines)
         order.removeAll { $0 == id }
@@ -121,45 +138,20 @@ enum InboxChatPreviewCache {
             let evicted = order.removeFirst()
             entries[evicted] = nil
         }
-        guard persist, !lines.isEmpty else { return }
-        disk[id] = lines
-        if disk.count > capacity {
-            let extra = disk.keys.filter { !order.contains($0) }
-            for key in extra.prefix(disk.count - capacity) { disk[key] = nil }
-        }
-        saveDisk()
     }
 
     static func clear() {
         entries = [:]
         order = []
-        disk = [:]
-        UserDefaults.standard.removeObject(forKey: persistKey)
+        purgedLegacyDiskCache = true
+        UserDefaults.standard.removeObject(forKey: "messages.inbox.previewLines.v1")
     }
 
-    /// Drops the in-memory table only, so tests can prove the disk snapshot is what fills a later preview.
+    /// Drops the in-memory table, so tests can prove a later preview is rebuilt from the
+    /// loaded thread rather than a stored snapshot.
     static func clearMemoryForTests() {
         entries = [:]
         order = []
-    }
-
-    private static func loadDisk() -> [ConversationID: [InboxChatPreviewLine]] {
-        guard let data = UserDefaults.standard.data(forKey: persistKey),
-              let raw = try? JSONDecoder().decode([String: [LineDTO]].self, from: data) else { return [:] }
-        return raw.mapValues { $0.map(\.line) }
-    }
-
-    private static func saveDisk() {
-        let raw = Dictionary(uniqueKeysWithValues: disk.map { ($0.key, $0.value.map(LineDTO.init)) })
-        UserDefaults.standard.set(try? JSONEncoder().encode(raw), forKey: persistKey)
-    }
-
-    private struct LineDTO: Codable {
-        var id: String
-        var text: String
-        var isOwn: Bool
-        init(_ line: InboxChatPreviewLine) { id = line.id; text = line.text; isOwn = line.isOwn }
-        var line: InboxChatPreviewLine { InboxChatPreviewLine(id: id, text: text, isOwn: isOwn) }
     }
 }
 
