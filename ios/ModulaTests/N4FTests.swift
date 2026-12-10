@@ -611,3 +611,173 @@ final class CreationStartNewTests: XCTestCase {
         drafts.discardPost(id: store.draft.id)
     }
 }
+
+/// I12: inserts follow the caret, not the end. These cover the pure caret
+/// text and the real editor controller command the panels and suggestion
+/// lists go through. IME composition on a real keyboard, panel focus and
+/// scroll are device checks, not claimed here.
+final class ComposerCaretTests: XCTestCase {
+    private func caret(_ location: Int) -> NSRange { NSRange(location: location, length: 0) }
+
+    private func applying(_ edit: (range: NSRange, replacement: String, caret: NSRange), to text: String) -> String {
+        (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+    }
+
+    func testSuggestionTokenIsAtTheCaretAndWhole() {
+        let text = "hi @an there"
+        // Caret after the token, and inside it: the same whole token.
+        for location in [5, 6] {
+            let token = ModulaCaretText.mentionToken(in: text, selection: caret(location))
+            XCTAssertEqual(token?.query, "an")
+            XCTAssertEqual(token?.range, NSRange(location: 3, length: 3))
+            XCTAssertEqual(token?.source, text)
+        }
+        XCTAssertEqual(ModulaCaretText.hashtagToken(in: "go #mod now", selection: caret(7))?.query, "mod")
+        // A bare mention still queries, a bare hashtag still does not.
+        XCTAssertEqual(ModulaCaretText.mentionToken(in: "@", selection: caret(1))?.query, "")
+        XCTAssertNil(ModulaCaretText.hashtagToken(in: "#", selection: caret(1)))
+        // An email address is not a mention, a selection is not a caret,
+        // and a caret that has left the token has no token.
+        XCTAssertNil(ModulaCaretText.mentionToken(in: "mail a@b.co", selection: caret(11)))
+        XCTAssertNil(ModulaCaretText.mentionToken(in: text, selection: NSRange(location: 3, length: 3)))
+        XCTAssertNil(ModulaCaretText.mentionToken(in: text, selection: caret(7)))
+        XCTAssertNil(ModulaCaretText.mentionToken(in: text, selection: caret(0)))
+    }
+
+    func testApplyingASuggestionReplacesOnlyItsToken() throws {
+        let text = "hi @an there"
+        let token = try XCTUnwrap(ModulaCaretText.mentionToken(in: text, selection: caret(6)))
+        let edit = try XCTUnwrap(ModulaCaretText.replacing(token, with: "@andrei", in: text))
+        // No second space, and the caret steps over the one already there.
+        XCTAssertEqual(applying(edit, to: text), "hi @andrei there")
+        XCTAssertEqual(edit.caret, caret(11))
+
+        // At the end the word keeps the space typing continues after.
+        let endText = "hi @an"
+        let endToken = try XCTUnwrap(ModulaCaretText.mentionToken(in: endText, selection: caret(6)))
+        let endEdit = try XCTUnwrap(ModulaCaretText.replacing(endToken, with: "@andrei", in: endText))
+        XCTAssertEqual(applying(endEdit, to: endText), "hi @andrei ")
+        XCTAssertEqual(endEdit.caret, caret(11))
+
+        // A stale suggestion is dropped, never applied to the new draft.
+        XCTAssertNil(ModulaCaretText.replacing(token, with: "@andrei", in: "hi @an there!"))
+        XCTAssertNil(ModulaCaretText.replacing(token, with: "@andrei", in: "something else @an"))
+    }
+
+    func testInsertionLandsAtTheCaretOrReplacesTheSelection() {
+        // Verbatim emoji mid-sentence.
+        let emoji = ModulaCaretText.insertion(of: "😀", in: "hi there", selection: caret(3), separated: false)
+        XCTAssertEqual(applying(emoji, to: "hi there"), "hi 😀there")
+        XCTAssertEqual(emoji.caret, caret(5))
+
+        // A separated URL stays clear of the words on both sides.
+        let url = ModulaCaretText.insertion(of: "https://x", in: "hithere", selection: caret(2), separated: true)
+        XCTAssertEqual(applying(url, to: "hithere"), "hi https://x there")
+        XCTAssertEqual(url.caret, caret(12))
+
+        // No known caret is the end of an untouched draft, as before.
+        let end = ModulaCaretText.insertion(of: "😀", in: "hi", selection: nil, separated: true)
+        XCTAssertEqual(applying(end, to: "hi"), "hi 😀")
+
+        // A selection is replaced, not inserted beside.
+        let replaced = ModulaCaretText.insertion(of: "new", in: "hi old there", selection: NSRange(location: 3, length: 3), separated: false)
+        XCTAssertEqual(applying(replaced, to: "hi old there"), "hi new there")
+        XCTAssertEqual(replaced.caret, caret(6))
+
+        // A caret inside a grapheme stands before it; nothing splits it.
+        let grapheme = ModulaCaretText.insertion(of: "x", in: "a😀b", selection: caret(2), separated: false)
+        XCTAssertEqual(applying(grapheme, to: "a😀b"), "ax😀b")
+        // Out-of-range selections clamp to the text there is.
+        XCTAssertEqual(ModulaCaretText.clamped(NSRange(location: 99, length: 99), in: "hi"), caret(2))
+    }
+
+    func testExternalWritesPreserveTheSelection() {
+        // Append while editing in the middle: the place is kept.
+        XCTAssertEqual(ModulaCaretText.preservedSelection(from: "hello", to: "hello world", selection: caret(2)), caret(2))
+        // Append at the caret, and a restored draft: after the new words.
+        XCTAssertEqual(ModulaCaretText.preservedSelection(from: "hello", to: "hello world", selection: caret(5)), caret(11))
+        XCTAssertEqual(ModulaCaretText.preservedSelection(from: "", to: "draft", selection: caret(0)), caret(5))
+        // A deletion before the caret shifts it by the deletion.
+        XCTAssertEqual(ModulaCaretText.preservedSelection(from: "one two three", to: "two three", selection: caret(10)), caret(6))
+        // A selection before the change survives whole.
+        XCTAssertEqual(
+            ModulaCaretText.preservedSelection(from: "hello world", to: "hello there", selection: NSRange(location: 0, length: 5)),
+            NSRange(location: 0, length: 5))
+        // A change through the caret collapses to the end of that change,
+        // and clearing the draft is the start, not a stale offset.
+        XCTAssertEqual(ModulaCaretText.preservedSelection(from: "hello world", to: "hello there", selection: caret(8)), caret(11))
+        XCTAssertEqual(ModulaCaretText.preservedSelection(from: "hello", to: "", selection: caret(3)), caret(0))
+        // No change, no move, at the end included.
+        XCTAssertEqual(ModulaCaretText.preservedSelection(from: "hello", to: "hello", selection: caret(5)), caret(5))
+    }
+
+    @MainActor
+    func testControllerInsertsAtTheRememberedCaretAndCommits() {
+        let controller = ModulaRichEditorController()
+        let field = ModulaComposerTextView()
+        field.text = "hi there"
+        controller.textView = field
+        var committed: String?
+        controller.commit = { committed = $0 }
+
+        // The caret the panel opening resigned the field with.
+        controller.noteSelection(caret(3))
+        XCTAssertTrue(controller.insert("😀"))
+        XCTAssertEqual(field.text, "hi 😀there")
+        XCTAssertEqual(committed, "hi 😀there")
+        XCTAssertEqual(controller.knownSelection, caret(5))
+        // A second pick lands after the first, not back at the old caret.
+        XCTAssertTrue(controller.insert("🔥"))
+        XCTAssertEqual(field.text, "hi 😀🔥there")
+        XCTAssertEqual(controller.knownSelection, caret(7))
+
+        // A remembered selection is replaced.
+        controller.noteSelection((field.text as NSString).range(of: "there"))
+        XCTAssertTrue(controller.insert("you"))
+        XCTAssertEqual(field.text, "hi 😀🔥you")
+    }
+
+    @MainActor
+    func testControllerDropsAStaleSuggestion() throws {
+        let controller = ModulaRichEditorController()
+        let field = ModulaComposerTextView()
+        field.text = "hi @an there"
+        controller.textView = field
+        let token = try XCTUnwrap(ModulaCaretText.mentionToken(in: field.text, selection: caret(6)))
+
+        // The draft moved on while the list was showing.
+        field.text = "hi @an there, look"
+        XCTAssertFalse(controller.apply(token, word: "@andrei"))
+        XCTAssertEqual(field.text, "hi @an there, look")
+
+        // The same token against its own draft replaces only the token.
+        field.text = "hi @an there"
+        XCTAssertTrue(controller.apply(token, word: "@andrei"))
+        XCTAssertEqual(field.text, "hi @andrei there")
+        XCTAssertEqual(controller.knownSelection, caret(11))
+    }
+
+    @MainActor
+    func testControllerNeverInsertsOverMarkedText() throws {
+        let controller = ModulaRichEditorController()
+        let field = ModulaComposerTextView()
+        field.text = "hi "
+        controller.textView = field
+        field.setMarkedText("ka", selectedRange: NSRange(location: 2, length: 0))
+        // An offscreen field may refuse a composition; the real keyboard
+        // is the device check. When it holds one, the guard must hold.
+        try XCTSkipIf(field.markedTextRange == nil, "offscreen field holds no marked text")
+        XCTAssertTrue(controller.hasMarkedText)
+        XCTAssertFalse(controller.insert("😀"))
+        let token = ModulaComposerToken(query: "an", range: NSRange(location: 0, length: 3), source: field.text)
+        XCTAssertFalse(controller.apply(token, word: "@andrei"))
+    }
+
+    @MainActor
+    func testControllerWithoutAnEditorInsertsNothing() {
+        let controller = ModulaRichEditorController()
+        XCTAssertFalse(controller.insert("😀"))
+        XCTAssertFalse(controller.hasMarkedText)
+        XCTAssertNil(controller.knownSelection)
+    }
+}

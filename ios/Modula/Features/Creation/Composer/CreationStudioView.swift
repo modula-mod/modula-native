@@ -683,7 +683,13 @@ struct CreationStudioView: View {
     }
 
     private func insertText(_ value: String, _ store: CreationStudioStore) {
-        store.handlePaste(store.draft.text + value)
+        // Panel emoji and sticker emoji at the caret, verbatim (I12). The
+        // editor commit runs handlePaste through the binding; appending is
+        // only the no-editor fallback, never over an IME composition.
+        if !rich.insert(value) {
+            guard !rich.hasMarkedText else { return }
+            store.handlePaste(store.draft.text + value)
+        }
         HapticEngine.shared.play(.selection)
     }
 
@@ -962,7 +968,8 @@ struct CreationStudioView: View {
             controller: rich,
             spellCheck: ModulaPreferences.composerAutocorrect,
             autocapitalize: ModulaPreferences.composerAutoCapitalise,
-            maxLines: 40
+            maxLines: 40,
+            onSelectionChange: { store.refreshSuggestions(for: store.draft.text) }
         )
         .frame(minHeight: 66, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
@@ -1049,6 +1056,7 @@ struct CreationStudioView: View {
         if accountID.isEmpty {
             created.publishError = "Sign in to compose. Drafts stay with your account."
         }
+        created.editorController = rich
         created.start()
         // Reels → Create: Reels only lists public posts, so start the draft public.
         if postsToReels, created.draft.audience != .everyone, created.draft.media.isEmpty, created.draft.trimmedText.isEmpty {

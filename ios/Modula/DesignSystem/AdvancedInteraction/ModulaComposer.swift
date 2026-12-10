@@ -65,28 +65,6 @@ struct ModulaComposerState: Equatable, Sendable {
     var canSend: Bool {
         isEnabled && !isSending && !isOverLimit && attachmentsReady && (!trimmed.isEmpty || !attachments.isEmpty)
     }
-
-    /// The "@query" being typed at the end of the text, if any.
-    static func mentionQuery(in text: String) -> String? {
-        guard let range = text.range(of: #"(?:^|\s)@([A-Za-z0-9_.]{0,30})$"#, options: .regularExpression) else { return nil }
-        let token = text[range].trimmingCharacters(in: .whitespaces)
-        return String(token.dropFirst())
-    }
-
-    static func hashtagQuery(in text: String) -> String? {
-        guard let range = text.range(of: #"(?:^|\s)#([A-Za-z0-9_]{1,40})$"#, options: .regularExpression) else { return nil }
-        return String(text[range].trimmingCharacters(in: .whitespaces).dropFirst())
-    }
-
-    static func applying(hashtag tag: String, to text: String) -> String {
-        guard let range = text.range(of: #"#([A-Za-z0-9_]{1,40})$"#, options: .regularExpression) else { return text }
-        return text.replacingCharacters(in: range, with: "#\(tag) ")
-    }
-
-    static func applying(mention handle: String, to text: String) -> String {
-        guard let range = text.range(of: #"@([A-Za-z0-9_.]{0,30})$"#, options: .regularExpression) else { return text }
-        return text.replacingCharacters(in: range, with: "@\(handle) ")
-    }
 }
 
 struct ModulaComposerTextField: View {
@@ -203,11 +181,17 @@ struct ModulaComposer: View {
     var onSchedule: (() -> Void)? = nil
     /// Tells the host when a voice recording starts/stops (to hide rows and floating buttons).
     var onRecordingChange: ((Bool) -> Void)? = nil
+    /// A host that inserts into this field from outside it (an emoji, GIF
+    /// or sticker panel) owns the editor controller, so its picks go
+    /// through the caret instead of appending to the draft (I12). Nil
+    /// keeps the composer's own.
+    var editorController: ModulaRichEditorController? = nil
     var onSend: () -> Void
 
     @FocusState private var plainFocused: Bool
     @State private var richFocused = false
-    @State private var rich = ModulaRichEditorController()
+    @State private var ownRich = ModulaRichEditorController()
+    private var rich: ModulaRichEditorController { editorController ?? ownRich }
     @State private var linkSheet: ModulaLinkInsertSheet.Mode?
     /// The UIKit editor shows for formatting, and also for the plain field
     /// when Return sends: only its delegate can see Return as an event and
@@ -259,10 +243,20 @@ struct ModulaComposer: View {
     }
 
     /// Clearing is immediate (only if something was showing); lookups wait for a 250ms pause.
+    /// I12: the query is the token at the caret, kept with its range and the
+    /// draft it was read from, so a suggestion can only ever replace that
+    /// token. No query at all while an IME composition is active. The plain
+    /// SwiftUI field reports no caret and has no suggestion consumer today;
+    /// it keeps reading at the end rather than inventing a selection.
     private func scheduleQueries(_ value: String) {
         queries.task?.cancel()
-        let mention = ModulaComposerState.mentionQuery(in: value)
-        let hashtag = ModulaComposerState.hashtagQuery(in: value)
+        let selection = (usesEditorField ? rich.knownSelection : nil)
+            ?? NSRange(location: (value as NSString).length, length: 0)
+        let composing = usesEditorField && rich.hasMarkedText
+        queries.mentionToken = composing ? nil : ModulaCaretText.mentionToken(in: value, selection: selection)
+        queries.hashtagToken = composing ? nil : ModulaCaretText.hashtagToken(in: value, selection: selection)
+        let mention = queries.mentionToken?.query
+        let hashtag = queries.hashtagToken?.query
         if mention == nil, queries.mention != nil { onMentionQuery?(nil) }
         if hashtag == nil, queries.hashtag != nil { onHashtagQuery?(nil) }
         queries.mention = mention
@@ -274,6 +268,17 @@ struct ModulaComposer: View {
             if let mention { onMentionQuery?(mention) }
             if let hashtag { onHashtagQuery?(hashtag) }
         }
+    }
+
+    /// Apply a suggestion to its token, or drop it: a draft that moved on
+    /// while the list was showing is never rewritten at the end.
+    private func applySuggestion(_ token: ModulaComposerToken?, word: String) -> Bool {
+        guard let token else { return false }
+        if usesEditorField { return rich.apply(token, word: word) }
+        guard let edit = ModulaCaretText.replacing(token, with: word, in: text),
+              let range = Range(edit.range, in: text) else { return false }
+        text.replaceSubrange(range, with: edit.replacement)
+        return true
     }
 
     /// Quick ease, no bounce, for the card growing/shrinking around the formatting bar.
@@ -574,7 +579,8 @@ struct ModulaComposer: View {
                     autocapitalize: ModulaPreferences.composerAutoCapitalise,
                     returnSends: returnSends,
                     richText: showsFormatting,
-                    onReturn: send
+                    onReturn: send,
+                    onSelectionChange: { scheduleQueries(text) }
                 )
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -820,9 +826,12 @@ struct ModulaComposer: View {
             HStack(spacing: 6) {
                 ForEach(hashtagSuggestions.prefix(8), id: \.self) { tag in
                     Button {
-                        text = ModulaComposerState.applying(hashtag: tag, to: text)
+                        if applySuggestion(queries.hashtagToken, word: "#\(tag)") {
+                            HapticEngine.shared.play(.selection)
+                        }
+                        queries.hashtagToken = nil
+                        queries.hashtag = nil
                         onHashtagQuery?(nil)
-                        HapticEngine.shared.play(.selection)
                     } label: {
                         Text("#\(tag)").font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 34)
                     }
@@ -1116,9 +1125,12 @@ struct ModulaComposer: View {
         VStack(spacing: 0) {
             ForEach(mentionSuggestions.prefix(5)) { mention in
                 Button {
-                    text = ModulaComposerState.applying(mention: mention.handle, to: text)
+                    if applySuggestion(queries.mentionToken, word: "@\(mention.handle)") {
+                        HapticEngine.shared.play(.selection)
+                    }
+                    queries.mentionToken = nil
+                    queries.mention = nil
                     onMentionQuery?(nil)
-                    HapticEngine.shared.play(.selection)
                 } label: {
                     HStack(spacing: 10) {
                         ModulaAvatar(initials: String(mention.displayName.prefix(2)).uppercased(), url: mention.avatarURL, size: 30)
@@ -1158,6 +1170,9 @@ struct ModulaComposer: View {
 private final class ComposerQueryBox {
     var mention: String?
     var hashtag: String?
+    /// The tokens the showing suggestions were offered for (I12).
+    var mentionToken: ModulaComposerToken?
+    var hashtagToken: ModulaComposerToken?
     var task: Task<Void, Never>?
 }
 

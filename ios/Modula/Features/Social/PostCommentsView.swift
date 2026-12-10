@@ -555,6 +555,8 @@ struct PostCommentsView: View {
     @State private var store: PostCommentsStore?
     @FocusState private var composerFocused: Bool
     @State private var mediaPanelActive = false
+    /// Owned here so panel emoji insert at the caret, not the end (I12).
+    @State private var editor = ModulaRichEditorController()
     @State private var attachTrayOpen = false
     @State private var mediaPanelTab: ModulaComposerMediaPanel.Tab = .emoji
     @State private var showsPhotoPicker = false
@@ -1722,6 +1724,7 @@ struct PostCommentsView: View {
                         attachTrayOpen = open
                         if open { onExpand?() }
                     },
+                    editorController: editor,
                     onSend: {
                         // The send starts immediately; the island effect is decorative.
                         // Failures still surface through the composer error / island toast.
@@ -1773,7 +1776,11 @@ struct PostCommentsView: View {
                     client: app.client,
                     initialTab: mediaPanelTab,
                     initialStickerSection: stickerSection,
-                    onEmoji: { store?.draft.append($0) },
+                    onEmoji: { emoji in
+                        // At the caret, verbatim (I12); appending only when
+                        // there is no editor, never over an IME composition.
+                        if !editor.insert(emoji), !editor.hasMarkedText { store?.draft.append(emoji) }
+                    },
                     onGif: { gif in
                         store?.addGif(gif)
                         mediaPanelActive = false

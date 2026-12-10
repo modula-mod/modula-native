@@ -376,6 +376,164 @@ enum ModulaFormatTool: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Caret text (I12)
+//
+// Inserts used to follow the end of the draft, not the caret: suggestion
+// regexes were anchored to the end of the text, panel emoji and GIFs were
+// appended by each host, and an external write forced the selection to the
+// end. This is the one place that decides where a piece of text lands.
+// Everything here is pure and works in UTF-16 ranges, because that is what
+// UITextView selections are; graphemes are never split.
+
+/// A mention or hashtag token at the caret, with the exact draft it was
+/// read from. Applying a suggestion replaces this range only, and only
+/// while the draft is still that draft: a suggestion the person has typed
+/// past is dropped, never applied to whatever is at the end now.
+struct ModulaComposerToken: Equatable {
+    let query: String
+    let range: NSRange
+    let source: String
+}
+
+enum ModulaCaretText {
+    static func mentionToken(in text: String, selection: NSRange) -> ModulaComposerToken? {
+        token(in: text, selection: selection, sigil: "@", allowsDot: true, minimum: 0, maximum: 30)
+    }
+
+    static func hashtagToken(in text: String, selection: NSRange) -> ModulaComposerToken? {
+        token(in: text, selection: selection, sigil: "#", allowsDot: false, minimum: 1, maximum: 40)
+    }
+
+    /// The token the caret is in, whole: a caret in the middle of a mention
+    /// still names that mention, so replacing it leaves no tail behind. The
+    /// character sets and limits are the ones the end-anchored regexes had;
+    /// only the anchor moved. A selection is not a caret, and an email
+    /// address is not a mention.
+    private static func token(in text: String, selection: NSRange, sigil: Character, allowsDot: Bool, minimum: Int, maximum: Int) -> ModulaComposerToken? {
+        guard selection.length == 0, let caretRange = Range(clamped(selection, in: text), in: text) else { return nil }
+        let caret = caretRange.lowerBound
+        var bodyStart = caret
+        while bodyStart > text.startIndex {
+            let previous = text.index(before: bodyStart)
+            guard isTokenCharacter(text[previous], allowsDot: allowsDot) else { break }
+            bodyStart = previous
+        }
+        guard bodyStart > text.startIndex else { return nil }
+        let sigilIndex = text.index(before: bodyStart)
+        guard text[sigilIndex] == sigil else { return nil }
+        if sigilIndex > text.startIndex {
+            guard text[text.index(before: sigilIndex)].isWhitespace else { return nil }
+        }
+        var end = caret
+        while end < text.endIndex, isTokenCharacter(text[end], allowsDot: allowsDot) {
+            end = text.index(after: end)
+        }
+        let query = String(text[bodyStart..<end])
+        guard query.count >= minimum, query.count <= maximum else { return nil }
+        return ModulaComposerToken(query: query, range: NSRange(sigilIndex..<end, in: text), source: text)
+    }
+
+    private static func isTokenCharacter(_ character: Character, allowsDot: Bool) -> Bool {
+        guard character.isASCII else { return false }
+        return character.isLetter || character.isNumber || character == "_" || (allowsDot && character == ".")
+    }
+
+    /// One edit replacing a token with the chosen word, or nil when the
+    /// draft has moved on. At the end the word gets the space typing
+    /// continues after, as before; mid-draft no second space is added, and
+    /// the caret steps over the one that was already there.
+    static func replacing(_ token: ModulaComposerToken, with word: String, in text: String) -> (range: NSRange, replacement: String, caret: NSRange)? {
+        guard token.source == text, let range = Range(token.range, in: text) else { return nil }
+        let after: Character? = range.upperBound < text.endIndex ? text[range.upperBound] : nil
+        let replacement = word + (after == nil ? " " : "")
+        var caret = token.range.location + (replacement as NSString).length
+        if after == " " { caret += 1 }
+        return (token.range, replacement, NSRange(location: caret, length: 0))
+    }
+
+    /// One edit putting a piece at the selection, replacing it when there
+    /// is one. No known caret (the field was never focused) means the end,
+    /// which is where a panel pick into an untouched draft belongs.
+    /// Separated pieces (chat emoji, GIF URLs, sticker emoji) keep a space
+    /// between themselves and the words on either side, so a URL dropped
+    /// mid-sentence stays a URL; verbatim pieces (comment and post emoji)
+    /// land exactly as picked.
+    static func insertion(of piece: String, in text: String, selection: NSRange?, separated: Bool) -> (range: NSRange, replacement: String, caret: NSRange) {
+        let range = clamped(selection ?? NSRange(location: (text as NSString).length, length: 0), in: text)
+        var lead = ""
+        var trail = ""
+        if separated, let swiftRange = Range(range, in: text) {
+            if swiftRange.lowerBound > text.startIndex, !text[text.index(before: swiftRange.lowerBound)].isWhitespace { lead = " " }
+            if swiftRange.upperBound < text.endIndex, !text[swiftRange.upperBound].isWhitespace { trail = " " }
+        }
+        let caret = range.location + ((lead + piece) as NSString).length
+        return (range, lead + piece + trail, NSRange(location: caret, length: 0))
+    }
+
+    /// Where the selection belongs after an external write (draft restore,
+    /// dictation, translation): text around it unchanged keeps it exactly,
+    /// a change before it shifts it, and a change through it collapses to
+    /// the end of that change. A caret sitting on the change itself follows
+    /// it, so a restored draft and an append at the caret end up after the
+    /// new words rather than before them. Nothing is forced to the end of
+    /// the whole draft.
+    static func preservedSelection(from old: String, to new: String, selection: NSRange) -> NSRange {
+        let oldChars = Array(old)
+        let newChars = Array(new)
+        var prefix = 0
+        while prefix < oldChars.count, prefix < newChars.count, oldChars[prefix] == newChars[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < oldChars.count - prefix, suffix < newChars.count - prefix,
+              oldChars[oldChars.count - 1 - suffix] == newChars[newChars.count - 1 - suffix] { suffix += 1 }
+        let oldChangeEnd = oldChars.count - suffix
+        let newChangeEnd = newChars.count - suffix
+        let bounded = clamped(selection, in: old)
+        let start = characterOffset(bounded.location, in: oldChars)
+        let end = characterOffset(bounded.location + bounded.length, in: oldChars)
+        let result: (Int, Int)
+        if start == end, start == prefix, oldChangeEnd != prefix || newChangeEnd != prefix {
+            result = (newChangeEnd, newChangeEnd)
+        } else if end <= prefix {
+            result = (start, end)
+        } else if start >= oldChangeEnd {
+            let delta = newChangeEnd - oldChangeEnd
+            result = (start + delta, end + delta)
+        } else {
+            result = (newChangeEnd, newChangeEnd)
+        }
+        let location = utf16Offset(result.0, in: newChars)
+        return NSRange(location: location, length: utf16Offset(result.1, in: newChars) - location)
+    }
+
+    /// A range the text can actually hold, snapped out of any grapheme it
+    /// would split: a caret inside an emoji stands before it, a selection
+    /// covers whole characters.
+    static func clamped(_ range: NSRange, in text: String) -> NSRange {
+        let ns = text as NSString
+        guard ns.length > 0 else { return NSRange(location: 0, length: 0) }
+        let location = min(max(range.location, 0), ns.length)
+        let length = min(max(range.length, 0), ns.length - location)
+        if length == 0 {
+            guard location < ns.length else { return NSRange(location: location, length: 0) }
+            return NSRange(location: ns.rangeOfComposedCharacterSequence(at: location).location, length: 0)
+        }
+        return ns.rangeOfComposedCharacterSequences(for: NSRange(location: location, length: length))
+    }
+
+    private static func characterOffset(_ utf16: Int, in characters: [Character]) -> Int {
+        var total = 0
+        for (index, character) in characters.enumerated() {
+            if total >= utf16 { return index }
+            total += String(character).utf16.count
+        }
+        return characters.count
+    }
+
+    private static func utf16Offset(_ characters: Int, in all: [Character]) -> Int {
+        all.prefix(max(characters, 0)).reduce(0) { $0 + String($1).utf16.count }
+    }
+}
+
 // MARK: - Editor controller
 
 @MainActor @Observable
@@ -383,6 +541,46 @@ final class ModulaRichEditorController {
     @ObservationIgnored weak var textView: UITextView?
     @ObservationIgnored var commit: ((String) -> Void)?
     private(set) var active: Set<ModulaFormatTool> = []
+    /// The caret the person last left in this field. Opening a panel
+    /// resigns the field, so the text view alone cannot be asked where the
+    /// pick belongs; nil until the field has been edited, which insertion
+    /// reads as the end of an untouched draft.
+    @ObservationIgnored private(set) var lastSelection: NSRange?
+
+    /// The live selection while editing, the remembered one after.
+    var knownSelection: NSRange? {
+        if let textView, textView.isFirstResponder { return textView.selectedRange }
+        return lastSelection
+    }
+
+    /// An IME composition is on screen: it owns the field until it commits,
+    /// so nothing inserts, queries or rehighlights over it.
+    var hasMarkedText: Bool { textView?.markedTextRange != nil }
+
+    func noteSelection(_ range: NSRange) { lastSelection = range }
+
+    /// The one selection-aware insertion command (I12): emoji, GIF and
+    /// sticker text land at the caret, replace a selection, and leave the
+    /// caret after themselves, as one text-view edit. False when there is
+    /// no editor to insert into or a composition owns the field; a host
+    /// may only fall back to its own text in the first case, never over
+    /// marked text.
+    @discardableResult
+    func insert(_ piece: String, separated: Bool = false) -> Bool {
+        guard let tv = textView, tv.markedTextRange == nil, !piece.isEmpty else { return false }
+        let edit = ModulaCaretText.insertion(of: piece, in: tv.text, selection: knownSelection, separated: separated)
+        return replace(edit.range, with: edit.replacement, select: edit.caret)
+    }
+
+    /// Apply a suggestion to the token it was offered for. False, with the
+    /// draft untouched, when the draft has moved on since the token was
+    /// read or a composition is active.
+    @discardableResult
+    func apply(_ token: ModulaComposerToken, word: String) -> Bool {
+        guard let tv = textView, tv.markedTextRange == nil,
+              let edit = ModulaCaretText.replacing(token, with: word, in: tv.text) else { return false }
+        return replace(edit.range, with: edit.replacement, select: edit.caret)
+    }
 
     func refreshActive() {
         guard let tv = textView else { if !active.isEmpty { active = [] }; return }
@@ -402,13 +600,18 @@ final class ModulaRichEditorController {
         if set != active { active = set }
     }
 
-    private func replace(_ range: NSRange, with string: String, select: NSRange? = nil) {
+    @discardableResult
+    private func replace(_ range: NSRange, with string: String, select: NSRange? = nil) -> Bool {
         guard let tv = textView, let start = tv.position(from: tv.beginningOfDocument, offset: range.location),
-              let end = tv.position(from: start, offset: range.length), let r = tv.textRange(from: start, to: end) else { return }
+              let end = tv.position(from: start, offset: range.length), let r = tv.textRange(from: start, to: end) else { return false }
         tv.replace(r, withText: string)
         if let select { tv.selectedRange = select }
+        // The edit moves the caret whether or not the field is first
+        // responder, so a panel pick after this one lands after it.
+        lastSelection = tv.selectedRange
         commit?(tv.text)
         refreshActive()
+        return true
     }
 
     func apply(_ tool: ModulaFormatTool, value: String? = nil) {
@@ -621,6 +824,9 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     var richText = true
     var maxLines: CGFloat = 6
     var onReturn: () -> Void = {}
+    /// The caret moved while editing: suggestion queries are read at the
+    /// caret, so moving it into or out of a token matters as much as typing.
+    var onSelectionChange: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -658,9 +864,16 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         // composition owns the field until it commits, and textViewDidChange
         // then pushes what the person actually typed.
         if tv.text != text, tv.markedTextRange == nil {
+            // I12: an external write preserves the selection where the text
+            // around it is unchanged. This used to force the caret to the
+            // end, so a restore, a dictation update or a translation threw
+            // away the place the person was editing.
+            let preserved = ModulaCaretText.preservedSelection(
+                from: tv.text, to: text, selection: controller.knownSelection ?? tv.selectedRange)
             tv.text = text
             context.coordinator.rehighlight(tv)
-            tv.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+            tv.selectedRange = preserved
+            if controller.lastSelection != nil { controller.noteSelection(preserved) }
         }
         if isFocused && !tv.isFirstResponder && tv.window != nil {
             DispatchQueue.main.async { tv.becomeFirstResponder() }
@@ -725,8 +938,20 @@ struct ModulaRichTextEditor: UIViewRepresentable {
             // refreshActive runs from textViewDidChangeSelection, which follows every edit.
         }
 
-        func textViewDidChangeSelection(_ tv: UITextView) { parent.controller.refreshActive() }
-        func textViewDidBeginEditing(_ tv: UITextView) { if !parent.isFocused { parent.isFocused = true } }
+        func textViewDidChangeSelection(_ tv: UITextView) {
+            // Only the person's own caret is remembered. Programmatic
+            // selection writes on an unfocused field (rehighlight, an
+            // external update) must not invent one.
+            if tv.isFirstResponder {
+                parent.controller.noteSelection(tv.selectedRange)
+                parent.onSelectionChange?()
+            }
+            parent.controller.refreshActive()
+        }
+        func textViewDidBeginEditing(_ tv: UITextView) {
+            parent.controller.noteSelection(tv.selectedRange)
+            if !parent.isFocused { parent.isFocused = true }
+        }
         func textViewDidEndEditing(_ tv: UITextView) { if parent.isFocused { parent.isFocused = false } }
 
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
