@@ -104,6 +104,7 @@ struct MolibooCelebrationView: View {
         case .genesisAnniversary(_, _, _, _, let name): return name
         case .bondLevelUp(_, _, let name): return name
         case .firstDelegatedTask(_, let name): return name
+        case .goalCompleted(_, _, _, _, _, _, let name): return name
         }
     }
 
@@ -156,7 +157,40 @@ struct MolibooCelebrationView: View {
             bondCard(level: level, careDays: careDays)
         case .firstDelegatedTask(let objective, _):
             taskCard(objective: objective)
+        case .goalCompleted(_, let title, let current, let target, let unit, let completedAt, _):
+            goalCard(title: title, current: current, target: target, unit: unit, completedAt: completedAt)
         }
+    }
+
+    /// Goal card: the real goal card's facts, rendered from the
+    /// milestone's DTO-copied payload (modula-goals DESIGN §6.2) —
+    /// the goal's title, its final current/target in its own unit,
+    /// and its server-stamped completion date. Nothing else is shown,
+    /// because nothing else was verified.
+    private func goalCard(title: String, current: Double, target: Double, unit: String, completedAt: Date) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(spacing: ModulaSpacing.sm) {
+                Image(systemName: "flag.checkered")
+                    .foregroundStyle(.green)
+                Text(title)
+                    .font(.headline)
+                Spacer()
+                Text("Completed")
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.green.opacity(0.16), in: Capsule())
+            }
+            Text("\(GoalAmountText.format(current)) of \(GoalAmountText.format(target)) \(unit)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text("Completed on \(MolibooMilestone.dayString(completedAt))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .padding(ModulaSpacing.md)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .accessibilityIdentifier("celebration.card.goal")
     }
 
     /// Bond card: the level, and the server bonding facts behind it —
