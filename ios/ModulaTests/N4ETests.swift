@@ -130,7 +130,9 @@ final class SettingsRouteTests: XCTestCase {
         let monetisation = SettingsRegistry.search(query: "monetisation", includeDeveloper: false)
         XCTAssertTrue(monetisation.contains { $0.route == .monetisation(.root) && $0.availability == .capabilityUnavailable })
         let lowPower = SettingsRegistry.search(query: "low power", includeDeveloper: false)
-        XCTAssertTrue(lowPower.contains { $0.route == .battery(.root) && $0.anchor == "battery.lowPower" })
+        // S07: Battery has no static anchor; the typed words choose the control.
+        XCTAssertTrue(lowPower.contains { $0.route == .battery(.root) && $0.anchor == nil })
+        XCTAssertEqual(SettingsAnchorResolver.anchor(for: .battery(.root), registered: nil, query: "low power"), "battery.lowPower")
         let haptic = SettingsRegistry.search(query: "haptic", includeDeveloper: false)
         XCTAssertTrue(haptic.contains { $0.route == .audio(.haptics) && $0.anchor == "audio.haptics" })
     }

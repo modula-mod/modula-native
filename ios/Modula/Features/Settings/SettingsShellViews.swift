@@ -50,8 +50,8 @@ struct PersonalisationSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "", subtitle: "Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.") {
                     SettingsToggleCard {
-                        Toggle("Suggested people", isOn: $suggestedPeople)
-                        Toggle("Suggested modules", isOn: $moduleSuggestions)
+                        Toggle("Suggested people", isOn: $suggestedPeople).settingsAnchor("settings.personalisation.suggestedPeople")
+                        Toggle("Suggested modules", isOn: $moduleSuggestions).settingsAnchor("settings.personalisation.moduleSuggestions")
                 
                     }
                 }
@@ -80,7 +80,7 @@ struct PersonalisationSettingsHost: View {
                             Text("Standard").tag("standard")
                             Text("Comfortable").tag("comfortable")
                         }
-                        .pickerStyle(.inline)
+                        .pickerStyle(.inline).settingsAnchor("settings.personalisation.captionSize")
                 
                     }
                 }
@@ -124,7 +124,7 @@ struct LanguageSettingsHost: View {
                 }
                 SettingsGroup(title: "Posts in other languages", subtitle: "When on, posts written in a language other than yours show a small “Translated from …” hint so you know what you’re reading.") {
                     SettingsToggleCard {
-                        Toggle("Show translation hints", isOn: $translationHints)
+                        Toggle("Show translation hints", isOn: $translationHints).settingsAnchor("settings.language.translationHints")
                     }
                 }
                 SettingsGroup(title: "Region", subtitle: "Translation options and how times and measurements are shown on this device.") {
@@ -210,8 +210,8 @@ struct MediaSettingsHost: View {
                             Text("Auto").tag("auto")
                             Text("Data saver").tag("saver")
                             Text("High").tag("high")
-                        }
-                        Toggle("Start muted", isOn: $muteStart)
+                        }.settingsAnchor("settings.media.videoQuality")
+                        Toggle("Start muted", isOn: $muteStart).settingsAnchor("settings.media.muteStart")
                     }
                 }
                 if ModulaPiP.isSupported {
@@ -229,8 +229,8 @@ struct MediaSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "", subtitle: "High resolution uploads photos up to 4096 px (2048 px when off or with Data saver). Unless you keep original file data, photos are re-encoded so location and camera details stay on your iPhone.") {
                     SettingsToggleCard {
-                        Toggle("Prefer high-resolution uploads", isOn: $highResUploads)
-                        Toggle("Keep original file data", isOn: $saveOriginals)
+                        Toggle("Prefer high-resolution uploads", isOn: $highResUploads).settingsAnchor("settings.media.highResUploads")
+                        Toggle("Keep original file data", isOn: $saveOriginals).settingsAnchor("settings.media.saveOriginals")
                     }
                 }
             }
@@ -261,7 +261,7 @@ struct FeedSettingsHost: View {
                     symbol: "rectangle.stack"
                 )
                 FeedCompositionGraphic(mode: defaultMode)
-                SettingsGroup(title: "Default Home mode") {
+                SettingsGroup(title: "Default Home mode", anchor: "settings.feed.defaultMode") {
                     VStack(spacing: 0) {
                         feedMode("Following", "People you follow", "following", "person.2")
                         SettingsDivider()
@@ -271,9 +271,9 @@ struct FeedSettingsHost: View {
                     }
                 }
                 SettingsToggleCard {
-                    Toggle("Media only by default", isOn: $mediaOnly)
-                    Toggle("Hide module posts by default", isOn: $hideModulePosts)
-                    Toggle("Expand reply threads in posts", isOn: $showReplies)
+                    Toggle("Media only by default", isOn: $mediaOnly).settingsAnchor("settings.feed.mediaOnly")
+                    Toggle("Hide module posts by default", isOn: $hideModulePosts).settingsAnchor("settings.feed.hideModulePosts")
+                    Toggle("Expand reply threads in posts", isOn: $showReplies).settingsAnchor("settings.feed.showReplies")
                 }
                 SettingsAPIFootnote(text: "Home opens on your default feed next time Modula starts. Media only and Hide module posts apply to every Home feed until you change that feed’s own filter on Home. Reply threads open automatically for the first few comments on a post.")
             }
@@ -586,13 +586,13 @@ struct ChatsSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through Modula’s link preview service. Data saver turns link previews off.") {
                     SettingsToggleCard {
-                        Toggle("Preview media inline", isOn: $previewMedia)
-                        Toggle("Link previews", isOn: $linkPreviews)
+                        Toggle("Preview media inline", isOn: $previewMedia).settingsAnchor("settings.chats.previewMedia")
+                        Toggle("Link previews", isOn: $linkPreviews).settingsAnchor("settings.chats.linkPreviews")
                     }
                 }
                 SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari. Keep browsing data saves cookies and cached pages on this iPhone, so sites you visit again load faster; it takes effect the next time you open the browser. With it off, nothing is saved to disk. Clear browsing data erases everything saved, in either mode.") {
                     SettingsToggleCard {
-                    Toggle("Open links in Modula", isOn: $openLinksInApp)
+                    Toggle("Open links in Modula", isOn: $openLinksInApp).settingsAnchor("settings.links.openInApp")
                         .accessibilityIdentifier("settings.links.openInApp")
                         // Browser extensions: hidden unless the server advertises them.
                         .task { await ModulaBrowserExtensions.shared.probeIfNeeded(client: app.client) }
@@ -677,7 +677,7 @@ struct ChatsSettingsHost: View {
                 }
                 SettingsGroup(title: "", subtitle: "Only changes what you see on this iPhone. It doesn’t change what others see.") {
                     SettingsToggleCard {
-                        Toggle("Show read receipts (display)", isOn: $readReceiptsDisplay)
+                        Toggle("Show read receipts (display)", isOn: $readReceiptsDisplay).settingsAnchor("settings.chats.readReceiptsDisplay")
                     }
                 }
             }
@@ -734,7 +734,7 @@ struct AudioSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "", subtitle: "Starts audio as soon as you open it.") {
                     SettingsToggleCard {
-                        Toggle("Autoplay previews", isOn: $autoplayPreviews)
+                        Toggle("Autoplay previews", isOn: $autoplayPreviews).settingsAnchor("settings.audio.autoplayPreviews")
                     }
                 }
             }
@@ -745,7 +745,7 @@ struct AudioSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if Modula already has microphone access, which iOS requires for the earpiece).") {
                     SettingsToggleCard {
-                        Toggle("Raise to listen", isOn: $raiseToListen)
+                        Toggle("Raise to listen", isOn: $raiseToListen).settingsAnchor("settings.audio.raiseToListen")
                     }
                 }
                 SettingsGroup(title: "") {
@@ -754,7 +754,7 @@ struct AudioSettingsHost: View {
                             Text("Voice playback speed")
                             Slider(value: $voiceSpeed, in: 0.75...2.0, step: 0.25)
                                 .accessibilityLabel("Voice playback speed")
-                                .accessibilityValue(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + " times")
+                                .accessibilityValue(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + " times").settingsAnchor("settings.audio.voicePlaybackSpeed")
                             Text(voiceSpeed.formatted(.number.precision(.fractionLength(0...2))) + "×")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)

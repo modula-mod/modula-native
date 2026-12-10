@@ -4,6 +4,9 @@ import UIKit
 struct SettingsGroup<Content: View>: View {
     let title: String
     var subtitle: String? = nil
+    /// Search anchor for this group; it lands on the heading itself, so
+    /// VoiceOver reads the group name rather than an unlabelled container.
+    var anchor: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -11,6 +14,10 @@ struct SettingsGroup<Content: View>: View {
             if !title.isEmpty {
                 Text(title).font(.footnote.weight(.semibold)).foregroundStyle(Color.primary.opacity(0.8))
                     .textCase(.uppercase).padding(.leading, 14)
+                    // M05: a real heading, so the VoiceOver Headings rotor can
+                    // move group to group on a long Settings page.
+                    .accessibilityAddTraits(.isHeader)
+                    .settingsAnchor(ifPresent: anchor)
             }
             SettingsGlassCard { content }
                 .environment(\.settingsInsideCard, true)
@@ -911,9 +918,13 @@ struct SettingsView: View {
     /// settings page (with the focus anchor when the destination can scroll to it).
     private func openSearchResult(_ item: SettingsSearchItem) {
         if let appRoute = item.appRoute {
+            // Saved and Recent Activity are not Settings pages: no anchor
+            // may survive into whatever Settings page comes next.
+            app.navigation.settingsFocusAnchor = nil
             app.navigation.open(appRoute)
         } else if let route = item.route {
-            app.navigation.settingsFocusAnchor = item.anchor
+            app.navigation.settingsFocusAnchor = SettingsAnchorResolver.anchor(
+                for: route, registered: item.anchor, query: debouncedQuery)
             app.navigation.open(.settings(route))
         }
     }
@@ -1412,7 +1423,7 @@ struct AppearanceSettingsView: View {
                 AppearanceLivePreview(scheme: previewScheme(store))
                 SettingsGroup(title: "Colour") {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text("Theme").font(.subheadline.weight(.semibold))
+                        Text("Theme").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.theme")
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 8) {
                                 AppearanceChoice(title: "System", symbol: "circle.lefthalf.filled", value: .system, selection: $store.theme)
@@ -1434,7 +1445,7 @@ struct AppearanceSettingsView: View {
                             }
                         }
                         Divider()
-                        Text("Accent").font(.subheadline.weight(.semibold))
+                        Text("Accent").font(.subheadline.weight(.semibold)).settingsAnchor("appearance.accent")
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 12) {
                             ForEach(AppearanceStore.Accent.allCases) { accent in
                                 Button {
@@ -1456,7 +1467,7 @@ struct AppearanceSettingsView: View {
                             }
                         }
                         Divider()
-                        AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display)
+                        AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display).settingsAnchor("appearance.contrastTransparency")
                     }
                 }
                 SettingsGroup(title: "Logo", subtitle: "Shown at the top of Home. Both follow your theme and accent.") {
@@ -1469,11 +1480,11 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }
-                SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.") {
+                SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type.", anchor: "appearance.typography") {
                     VStack(spacing: 0) {
-                        AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display)
+                        AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: display).settingsAnchor("appearance.fontFamily")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display)
+                        AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display).settingsAnchor("appearance.textSize")
                         Divider().padding(.vertical, 12)
                         TypographyPreviewCard(family: store.fontFamily)
                     }
@@ -1482,21 +1493,21 @@ struct AppearanceSettingsView: View {
                     VStack(spacing: 0) {
                         GlassIntensityRow()
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display)
+                        AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display).settingsAnchor("appearance.density")
                         SettingsDivider()
                         MediaGridSizeSettingsRow()
                         SettingsDivider()
                         ReadableWidthSettingsRow()
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display)
+                        AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display).settingsAnchor("appearance.motion")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display)
+                        AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display).settingsAnchor("appearance.haptics")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display)
+                        AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display).settingsAnchor("appearance.iconStyle")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display)
+                        AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display).settingsAnchor("appearance.interfaceShape")
                         SettingsDivider()
-                        AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display)
+                        AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display).settingsAnchor("appearance.moduleBranding")
                     }
                 }
                 SettingsGroup(title: "Preview & Defaults") {
@@ -1519,6 +1530,7 @@ struct AppearanceSettingsView: View {
             .padding(.top, 10)
             .padding(.bottom, 28)
         }
+        .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .modulaCanvas()
         .navigationTitle(display(focus.rawValue))
