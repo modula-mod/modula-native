@@ -51,6 +51,10 @@ struct MolibooWorldView: View {
     /// Presence S6 (§5): the celebration coordinator for this visit.
     /// Evaluated once, at the World-arrival seam in the load task below.
     @State private var celebrationStore: MolibooCelebrationStore?
+    /// Presence S4 (§3): the greeting coordinator for this visit.
+    /// Evaluated once, at the World-arrival seam in the load task
+    /// below, after the mode is resolved (suppression needs it).
+    @State private var greetingStore: MolibooGreetingStore?
     /// Presence S2: this view's own read of the server-confirmed Focus
     /// state. Same `FocusSession` type the tab bar uses; the bar's own
     /// instance is private to it, so World loads its own read-back.
@@ -221,6 +225,13 @@ struct MolibooWorldView: View {
                         stageArea.padding(.top, ModulaSpacing.sm)
                     }
                     if shows("identity") || shows("stage") { heroDashboardCard }
+                    if let greetingLine = greetingStore?.line {
+                        // Presence S4 (§3): the ONE proactive line for
+                        // this arrival — rendered only when the pure
+                        // selector found a true fact; silence (nil)
+                        // renders nothing at all.
+                        greetingLineView(greetingLine)
+                    }
                     if let genesisAccountID = app.auth.account?.accountId {
                         // Re-offer for accounts that never saw the Genesis
                         // reveal in FirstRun (e.g. created before it shipped,
@@ -419,6 +430,25 @@ struct MolibooWorldView: View {
             currentMode = MolibooModeStore.visitStartingMode(preSelection: preSelection,
                                                              conversationMode: modeStore.mode(forConversation: worldConversationID),
                                                              homeDefault: modeStore.homeDefault)
+            // Presence S4 (§3): THE greeting seam — arriving at World,
+            // with the visit's real inputs loaded (server bonding
+            // state, the resolved mode, the Focus read-back). The
+            // store fetches the goals facts itself through the
+            // shipped client; the selector inside decides the one
+            // true line or silence. Suppressed under the Focus mode
+            // (S3) or the user's Do Not Disturb / quiet hours (§3.3)
+            // — a suppressed arrival consumes nothing. Not run while
+            // the first-visit welcome or a pushed route owns the
+            // screen.
+            if greetingStore == nil { greetingStore = MolibooGreetingStore() }
+            if !showWelcome, route == nil {
+                await greetingStore?.evaluateAtWorldArrival(
+                    client: app.client,
+                    bonding: bondingStore?.state,
+                    suppressed: modeEffects.suppressesProactiveGreeting
+                        || focusKind == .doNotDisturb
+                        || focusSession.quietActive(now: Date()))
+            }
             care.refresh(characterID)
             stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
             stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
@@ -738,6 +768,34 @@ struct MolibooWorldView: View {
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, ModulaSpacing.xs)
+    }
+
+    /// Presence S4 (§3.3): the greeting line itself. Tapping it opens
+    /// the thing it is about — the goals surface for a goal line, the
+    /// care sheet for a care line — never an upsell. The absence line
+    /// is about nothing tappable and is plain text.
+    @ViewBuilder
+    private func greetingLineView(_ line: MolibooGreetingLine) -> some View {
+        switch line.target {
+        case .goal:
+            Button { showGoalsSheet = true } label: { greetingLineLabel(line) }
+                .buttonStyle(.plain)
+        case .care:
+            Button { showCareSheet = true } label: { greetingLineLabel(line) }
+                .buttonStyle(.plain)
+        case .none:
+            greetingLineLabel(line)
+        }
+    }
+
+    private func greetingLineLabel(_ line: MolibooGreetingLine) -> some View {
+        Text(line.text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, ModulaSpacing.sm)
+            .accessibilityIdentifier("world.greeting.line")
     }
 
     private var compactHeader: some View {
