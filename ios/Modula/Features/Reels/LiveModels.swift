@@ -241,7 +241,10 @@ struct LiveToken: Equatable, Sendable {
 /// Errors surfaced to the host/viewer UI. Server codes are mapped to plain
 /// en-GB copy; unknown codes fall back to the generic message.
 enum LiveError: Error, LocalizedError, Equatable {
-    case capabilityUnavailable
+    /// The status is carried, not discarded: this is reached from a 503 (or
+    /// any 5xx CAPABILITY_UNAVAILABLE), and a chat send must still be able to
+    /// tell that the outcome is unconfirmed (see chatOutcomeUnknown).
+    case capabilityUnavailable(status: Int)
     case notEligible(String)
     case alreadyActive
     case streamEnded
@@ -258,7 +261,7 @@ enum LiveError: Error, LocalizedError, Equatable {
 
     var userFacingMessage: String {
         switch self {
-        case .capabilityUnavailable:
+        case .capabilityUnavailable(_):
             "Live isn't available yet. The streaming service is still being set up."
         case .notEligible(let code):
             switch code {
@@ -299,13 +302,33 @@ enum LiveError: Error, LocalizedError, Equatable {
     }
 
     /// I07: whether a chat send may have landed with only the answer lost.
-    /// A mapped server refusal (and any rejected status) is known not to have
-    /// posted, as are the local pre-flight refusals. `invalidResponse` is the
-    /// one that cannot say: `LiveError.from` folds transport errors into it,
-    /// and an undecodable success lands there too.
+    /// The server has no client id or dedupe for chat, so anything that
+    /// cannot rule out a posted comment must never be offered as Send again.
+    ///
+    /// Unknown: `invalidResponse` (`LiveError.from` folds transport errors
+    /// into it, and an undecodable success lands there too);
+    /// `accountChanged`, which GreenfieldClient can throw after the send
+    /// itself succeeded when the account epoch changed mid-request, so the
+    /// comment may already be posted under the previous account; and any
+    /// status of 500 or above, because a 502/503 from a proxy or a 500 after
+    /// the insert can mean the row exists. `LiveError.from` classifies those
+    /// statuses before code mapping can discard them.
+    ///
+    /// Known not to have posted, so retryable: the mapped refusals (only
+    /// mapped below 500, apart from `capabilityUnavailable`, which carries
+    /// its status), other 4xx rejections, and the local pre-flight refusals.
     var chatOutcomeUnknown: Bool {
-        if case .underlying(.invalidResponse) = self { return true }
-        return false
+        switch self {
+        case .capabilityUnavailable(let status):
+            return status >= 500
+        case .underlying(.invalidResponse), .underlying(.accountChanged):
+            return true
+        case .underlying(.rejected(let status, _)),
+             .underlying(.dependencyRejected(let status, _, _)):
+            return status >= 500
+        default:
+            return false
+        }
     }
 
     /// Chat copy for a failed send. The shared `rateLimited` line is about
@@ -325,8 +348,18 @@ enum LiveError: Error, LocalizedError, Equatable {
     static func from(_ error: Error) -> LiveError {
         guard let api = error as? APIError else { return .underlying(.invalidResponse) }
         if case let .rejected(status, code) = api {
+            // A 5xx is never a known refusal, so settle it before the code
+            // mapping below can discard the status: 503 and 5xx
+            // CAPABILITY_UNAVAILABLE keep the capability copy with the status
+            // carried, every other 5xx stays underlying, code or not.
+            if status >= 500 {
+                if code == "CAPABILITY_UNAVAILABLE" || status == 503 {
+                    return .capabilityUnavailable(status: status)
+                }
+                return .underlying(api)
+            }
             switch code {
-            case "CAPABILITY_UNAVAILABLE": return .capabilityUnavailable
+            case "CAPABILITY_UNAVAILABLE": return .capabilityUnavailable(status: status)
             case "LIVE_ALREADY_ACTIVE": return .alreadyActive
             case "LIVE_FOLLOWERS_REQUIRED", "LIVE_MIN_FOLLOWERS", "LIVE_AGE_REQUIRED", "LIVE_UNDERAGE",
                  "LIVE_AGE_DECLARATION_REQUIRED", "LIVE_AGE_DECLARATION_EXISTS",
@@ -340,7 +373,6 @@ enum LiveError: Error, LocalizedError, Equatable {
             case "NOT_FOUND": return .notFound
             default:
                 if status == 404 { return .notFound }
-                if status == 503 { return .capabilityUnavailable }
                 return .underlying(api)
             }
         }
