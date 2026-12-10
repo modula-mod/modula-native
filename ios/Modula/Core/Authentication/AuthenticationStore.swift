@@ -134,6 +134,21 @@ final class AuthenticationStore {
         if let fresh = try? await client.restore() { account = fresh }
     }
 
+    /// Adopts a handle the server itself confirmed for this account (the username
+    /// change response), when the refresh after it failed or served the offline
+    /// cached account. Same account only; every other field is kept as read.
+    func applyConfirmedHandle(_ handle: String, accountID: String) {
+        guard let current = account, current.accountId == accountID,
+              !handle.isEmpty, current.primaryHandle != handle else { return }
+        account = GreenfieldAccount(
+            accountId: current.accountId,
+            primaryHandle: handle,
+            status: current.status,
+            email: current.email,
+            displayName: current.displayName
+        )
+    }
+
     func signIn(email: String, password: String) async -> Bool {
         guard !busy else { return false }
         // Signing in to another account abandons the pending sign-up: it never blocks or

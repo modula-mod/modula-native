@@ -158,6 +158,97 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertNotNil(UsernameRules.problem("ada-"))
     }
 
+    // MARK: Settings audit S11 — the username page names the submitted/server handle
+
+    private var usernameSubmission: UsernameChangeSubmission {
+        UsernameChangeSubmission(accountID: "acct-a", previousHandle: "old.name", submittedHandle: "new.name")
+    }
+
+    func testUsernameChangeConfirmsTheServerHandleNotLaterFieldText() throws {
+        // The delayed A/B case: @new.name was submitted and the server confirmed it.
+        // Nothing in the outcome reads live field text, so @typed.later cannot appear.
+        let response = try json(#"{"handle":"new.name","accountId":"acct-a"}"#)
+        XCTAssertEqual(UsernameChangeOutcome.resolve(response: response, submission: usernameSubmission),
+                       .confirmed("new.name"))
+        // The server's canonical handle wins over the submitted text when they differ.
+        let canonical = try json(#"{"handle":"canonical.name","accountId":"acct-a"}"#)
+        XCTAssertEqual(UsernameChangeOutcome.resolve(response: canonical, submission: usernameSubmission),
+                       .confirmed("canonical.name"))
+    }
+
+    func testUsernameChangeUnconfirmedAnswersClaimNoUsername() throws {
+        for body in [
+            #"{}"#,
+            #"{"handle":"new.name"}"#,                                   // no account
+            #"{"handle":"new.name","accountId":"acct-b"}"#,             // another account
+            #"{"handle":"Not Valid!","accountId":"acct-a"}"#,           // invalid handle
+            #"{"handle":42,"accountId":"acct-a"}"#,                     // not a string
+            #"{"accountId":"acct-a"}"#,                                  // no handle
+        ] {
+            XCTAssertEqual(UsernameChangeOutcome.resolve(response: try json(body), submission: usernameSubmission),
+                           .unconfirmed, body)
+        }
+        let copy = UsernameChangeOutcome.unconfirmedMessage(submission: usernameSubmission)
+        XCTAssertTrue(copy.contains("@new.name"), copy)
+        XCTAssertTrue(copy.contains("Check Current"), copy)
+        XCTAssertFalse(copy.contains("is now"), copy)
+    }
+
+    func testUsernameFinalHandleSurvivesStaleRefreshButYieldsToNewerRead() {
+        let submission = usernameSubmission
+        // Refresh failed or served the offline cached account: still the previous
+        // handle, so the confirmed one stands and Current cannot contradict the message.
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "new.name", submission: submission,
+                                                         refreshedHandle: "old.name"), "new.name")
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "new.name", submission: submission,
+                                                         refreshedHandle: "new.name"), "new.name")
+        // A newer read naming a third handle (another device changed it again) wins.
+        XCTAssertEqual(UsernameChangeOutcome.finalHandle(confirmed: "new.name", submission: submission,
+                                                         refreshedHandle: "third.name"), "third.name")
+    }
+
+    func testUsernameFailureNamesTheSubmissionAndNeverSaysTaken() {
+        // One server CONFLICT covers claimed and reserved handles alike.
+        for code in ["CONFLICT", "HANDLE_TAKEN", "HANDLE_UNAVAILABLE"] {
+            let error = APIError.rejected(409, code)
+            XCTAssertTrue(UsernameChangeOutcome.isUnavailable(error), code)
+            let copy = UsernameChangeOutcome.failureMessage(error, submission: usernameSubmission)
+            XCTAssertEqual(copy, "@new.name isn’t available. Try another.", code)
+        }
+        let limited = APIError.rejected(429, "RATE_LIMITED")
+        XCTAssertFalse(UsernameChangeOutcome.isUnavailable(limited))
+        XCTAssertFalse(UsernameChangeOutcome.failureMessage(limited, submission: usernameSubmission).contains("@"),
+                       "A rate limit says nothing about the handle")
+        XCTAssertFalse(UsernameChangeOutcome.isUnavailable(APIError.accountChanged))
+    }
+
+    func testUsernameLostAnswersAreUnconfirmedNotFailures() {
+        // The change may have landed before the answer was lost.
+        for error: Error in [URLError(.timedOut), URLError(.networkConnectionLost),
+                             APIError.invalidResponse, APIError.rejected(500, "SERVER_UNAVAILABLE")] {
+            XCTAssertTrue(UsernameChangeOutcome.isUncertain(error), "\(error)")
+            XCTAssertEqual(UsernameChangeOutcome.failureMessage(error, submission: usernameSubmission),
+                           UsernameChangeOutcome.unconfirmedMessage(submission: usernameSubmission))
+        }
+        for error: Error in [APIError.rejected(409, "CONFLICT"), APIError.rejected(429, "RATE_LIMITED"),
+                             APIError.rejected(400, "VALIDATION_FAILED"), APIError.accountChanged] {
+            XCTAssertFalse(UsernameChangeOutcome.isUncertain(error), "\(error)")
+        }
+    }
+
+    func testUsernameAvailabilityIsBoundToItsCandidate() throws {
+        XCTAssertEqual(UsernameAvailability.parse(response: try json(#"{"handle":"new.name","available":true}"#),
+                                                  candidate: "new.name"),
+                       UsernameAvailability(handle: "new.name", isAvailable: true))
+        XCTAssertEqual(UsernameAvailability.parse(response: try json(#"{"handle":"new.name","available":false,"reason":"Handle is reserved"}"#),
+                                                  candidate: "new.name")?.isAvailable, false)
+        // An answer about other text, or no answer at all, is not this candidate's.
+        XCTAssertNil(UsernameAvailability.parse(response: try json(#"{"handle":"typed.later","available":true}"#),
+                                                candidate: "new.name"))
+        XCTAssertNil(UsernameAvailability.parse(response: try json(#"{"handle":"new.name"}"#), candidate: "new.name"))
+        XCTAssertNil(UsernameAvailability.parse(response: try json(#"{"available":true}"#), candidate: "new.name"))
+    }
+
     func testReportLabels() {
         XCTAssertEqual(MyReportsView.statusLabel("reviewing"), "In review")
         XCTAssertEqual(MyReportsView.statusLabel("dismissed"), "No action")
