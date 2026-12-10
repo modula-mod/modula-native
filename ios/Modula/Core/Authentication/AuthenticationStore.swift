@@ -95,6 +95,13 @@ final class AuthenticationStore {
         }
     }
     @ObservationIgnored private var revalidationFailurePending = false
+    /// Bumped whenever a post-change refresh starts or a server-confirmed
+    /// handle is adopted. The background launch check captures it and is
+    /// discarded whole — answer and failure alike — if it moved while the
+    /// check was in flight: that check may have been processed by the server
+    /// before the change, so landing last must not let it put the old
+    /// account back, or fail a session the newer refresh already judged.
+    @ObservationIgnored private var accountRefreshRevision = 0
 
     /// Cold launch: adopt the account saved with this session immediately and verify
     /// `/v1/accounts/me` in the background, instead of holding the boot gate on a
@@ -109,15 +116,19 @@ final class AuthenticationStore {
         error = nil
         let client = self.client
         let cachedID = cached.accountId
+        let revision = accountRefreshRevision
         Task { [weak self] in
             do {
                 let fresh = try await client.revalidateAccount()
-                // Signed out / switched while the check was in flight: not ours to touch.
-                guard let self, self.account?.accountId == cachedID else { return }
+                // Signed out / switched while the check was in flight, or a
+                // post-change refresh started after it: not ours to touch.
+                guard let self, self.account?.accountId == cachedID,
+                      self.accountRefreshRevision == revision else { return }
                 if fresh != self.account { self.account = fresh }
             } catch {
                 guard let self, !GreenfieldClient.isConnectivityFailure(error),
-                      self.account?.accountId == cachedID else { return }
+                      self.account?.accountId == cachedID,
+                      self.accountRefreshRevision == revision else { return }
                 if let handler = self.onRevalidationFailed {
                     await handler()
                 } else {
@@ -157,6 +168,12 @@ final class AuthenticationStore {
     /// answer — epoch-checked by the client, and it refreshes the offline cache on
     /// success — or throws, leaving the in-memory account as the best known.
     ///
+    /// The client's revalidation starts its own request rather than joining a
+    /// coalesced GET already in flight, so the answer is proven to postdate
+    /// the call — a slow read the server processed before the change can never
+    /// be handed back as the network answer. Starting the refresh also
+    /// supersedes the background launch check (see `accountRefreshRevision`).
+    ///
     /// Bound to the account captured at entry: the answer is adopted only while that
     /// account is still the signed-in one and the answer names it. Sign-out sets
     /// `account` to nil before the client spends its revocation attempts, so a
@@ -165,6 +182,7 @@ final class AuthenticationStore {
     @discardableResult
     func refreshAccount() async -> AccountRefreshOutcome {
         guard let capturedID = account?.accountId else { return .discarded }
+        accountRefreshRevision += 1
         let fresh: GreenfieldAccount
         do {
             fresh = try await client.revalidateAccount()
@@ -188,11 +206,12 @@ final class AuthenticationStore {
     }
 
     /// Adopts a handle the server itself confirmed for this account (the username
-    /// change response), when the refresh after it failed or served the offline
-    /// cached account. Same account only; every other field is kept as read.
+    /// change response), when the refresh after it failed or was discarded.
+    /// Same account only; every other field is kept as read.
     func applyConfirmedHandle(_ handle: String, accountID: String) {
         guard let current = account, current.accountId == accountID,
               !handle.isEmpty, current.primaryHandle != handle else { return }
+        accountRefreshRevision += 1
         account = GreenfieldAccount(
             accountId: current.accountId,
             primaryHandle: handle,

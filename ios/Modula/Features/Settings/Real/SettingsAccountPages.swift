@@ -658,7 +658,9 @@ enum UsernameChangeOutcome: Equatable {
 
     /// Which handle the page may call current after the refresh that follows a
     /// confirmed change. Only a proven network read may outrank the handle the
-    /// server confirmed — it is newer than the change itself, for example another
+    /// server confirmed — the revalidation starts its own request rather than
+    /// joining a coalesced GET already in flight, so it is newer than the
+    /// change itself, for example another
     /// device changed it again. A failed or discarded refresh proves nothing: the
     /// confirmed handle stands. (The refresh never serves the offline cache, so a
     /// cache left at A by an earlier offline refresh cannot reappear as a supposed
