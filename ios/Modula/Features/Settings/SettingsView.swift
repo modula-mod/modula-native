@@ -457,7 +457,7 @@ struct SettingsView: View {
                     SettingsGroup(title: "Content, Social & Activity") {
                         SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount > 0 ? "\(app.activity.state(for: .all).unreadCount) new" : nil, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
+                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil }, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
                         SettingsDivider()
                         SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
                         SettingsDivider()
