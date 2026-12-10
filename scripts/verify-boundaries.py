@@ -167,11 +167,55 @@ def _button_end(masked, start):
 _sheet_files = sorted((root / 'ios/Modula').rglob('*.swift'))
 
 # (a) Inline detents: the sizing choice lives in ModulaSheet.swift only.
+# Two named exemptions (native audit 13, 2026-12-10), each as narrow as the
+# call it covers and printed in the report rather than hidden:
+#   - Living Studio: intentional U4-3 sizing ([.medium, .fraction(0.72)]
+#     with background interaction) so the Moliboo stays visible above the
+#     sheet. Only the Self.sheetDetents call in that file is exempt; any
+#     other inline detent there is still reported.
+#   - ModuleHost lifecycle lab: DEBUG-only tooling, never in a release
+#     build. Only a call inside an #if DEBUG block in that file is exempt.
+sheet_exemptions = []
+
+
+def _inside_debug_block(masked, offset):
+    """True when `offset` sits inside an #if DEBUG conditional. Conservative:
+    an #else/#elseif branch never counts as DEBUG."""
+    stack = []
+    for line in masked[:offset].split('\n'):
+        stripped = line.strip()
+        if stripped.startswith('#if '):
+            stack.append(stripped == '#if DEBUG')
+        elif stripped.startswith(('#else', '#elseif')):
+            if stack:
+                stack[-1] = False
+        elif stripped.startswith('#endif'):
+            if stack:
+                stack.pop()
+    return any(stack)
+
+
+def _sheet_exemption(p, masked, m):
+    rel = p.relative_to(root).as_posix()
+    if rel == 'ios/Modula/Features/MolibooStudio/MolibooLivingStudioView.swift' \
+            and re.match(r'\.presentationDetents\(Self\.sheetDetents\)', masked[m.start():]):
+        return 'Living Studio intentional U4-3 sizing with background interaction'
+    if rel == 'ios/Modula/ModuleRuntime/ModuleHost.swift' and _inside_debug_block(masked, m.start()):
+        return 'ModuleHost DEBUG-only lifecycle lab'
+    return None
+
+
 for p in _sheet_files:
     if p.name == SHEET_HOME:
         continue
     masked = _mask_swift(p.read_text())
     for m in re.finditer(r'\.presentationDetents\(', masked):
+        exemption = _sheet_exemption(p, masked, m)
+        if exemption:
+            sheet_exemptions.append(
+                f'Sheet boundary exemption ({exemption}): '
+                f'{p.relative_to(root)}:{_sheet_line(masked, m.start())}')
+            continue
         sheet_violations.append(
             f'Sheet boundary (report-only): inline .presentationDetents( outside ModulaSheet.swift: '
             f'{p.relative_to(root)}:{_sheet_line(masked, m.start())}')
@@ -252,6 +296,9 @@ for p in _sheet_files:
 
 print(f'Sheet boundary report (report-only, shared-sheet step 0): {len(sheet_violations)} violation(s)')
 for item in sheet_violations:
+    print(f'  - {item}')
+print(f'Sheet boundary exemptions (named, audit 13): {len(sheet_exemptions)}')
+for item in sheet_exemptions:
     print(f'  - {item}')
 print('Sheet boundary report complete (report-only; does not fail the build)')
 
