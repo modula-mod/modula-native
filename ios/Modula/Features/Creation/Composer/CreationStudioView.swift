@@ -567,6 +567,28 @@ struct CreationStudioView: View {
                 .padding(.vertical, ModulaSpacing.xs)
                 .accessibilityIdentifier("compose.scheduled.chip")
             }
+            // I11: a disabled Schedule button alone would hide the reason.
+            // While a poll and a schedule are both set, the conflict and the
+            // two ways out stay visible under the chip; removing either one
+            // clears it. The sentence is the validator's, so the visible
+            // copy, the button hint and any refusal can never disagree.
+            if store.validation == .pollCannotBeScheduled {
+                HStack(alignment: .top, spacing: ModulaSpacing.xs) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(CreationValidation.pollCannotBeScheduled.accessibilityHint)
+                        .font(.footnote.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+                .padding(.vertical, ModulaSpacing.xs)
+                .accessibilityIdentifier("compose.scheduled.poll-unsupported")
+                .onAppear {
+                    AccessibilityNotification.Announcement(CreationValidation.pollCannotBeScheduled.accessibilityHint).post()
+                }
+            }
             accessoryBar(store)
                 .accessibilitySortPriority(40)
                 .modulaComposerMascot(.other, busy: store.draft.isPublishing, text: store.draft.text, attachmentCount: store.draft.media.count, slotted: true)
