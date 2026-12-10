@@ -219,4 +219,150 @@ final class MolibooPresenceS6Tests: XCTestCase {
                           "The server fence (PR #421) rejects anything outside the celebration: namespace.")
         }
     }
+
+    // MARK: - Goal-completed detector (modula-goals DESIGN §6.2, tracker step 4)
+    //
+    // The completion FACT is the goal-scoped read (server status +
+    // server completedAt on the DTO); the #421 ledger supplies ONLY
+    // the celebrated marker. The server list orders by updated_at
+    // DESC, not completedAt, so pending order is computed here.
+
+    private func completedGoal(id: String,
+                               title: String = "Lisbon",
+                               completedAt: String? = "2026-12-05T10:00:00.000Z",
+                               updatedAt: String = "2026-12-05T10:00:00.000Z",
+                               status: GoalStatus = .completed) -> GoalDto {
+        GoalDto(id: id, idempotencyKey: nil, title: title, unit: "km",
+                targetAmount: 100, currentAmount: 100, progressPercent: 100,
+                progressUpdatedAt: "2026-12-05T09:00:00.000Z", deadlineAt: nil,
+                status: status, completedAt: completedAt, streakCurrentDays: 0,
+                version: 2, createdAt: "2026-11-01T10:00:00.000Z", updatedAt: updatedAt)
+    }
+
+    private func goalMilestone(id: String = "goal_1", completedAt: Date) -> MolibooMilestone {
+        .goalCompleted(goalID: id, title: "Lisbon", currentAmount: 100, targetAmount: 100,
+                       unit: "km", completedAt: completedAt, companionName: "Pip")
+    }
+
+    func testGoalMarkerKeyShape() {
+        XCTAssertEqual(MolibooGoalCompletionDetector.markerKey(for: "goal_42"),
+                       "celebration:goal-completed:goal_42")
+        let milestone = goalMilestone(id: "goal_42", completedAt: date(2026, 12, 5))
+        XCTAssertEqual(milestone.idempotencyKey, "celebration:goal-completed:goal_42",
+                       "The marker key is goalId-scoped, exactly as DESIGN §6.2 fixes it.")
+        XCTAssertEqual(milestone.eventType, "celebration:goal-completed")
+        XCTAssertTrue(milestone.idempotencyKey.hasPrefix("celebration:"))
+        XCTAssertTrue(milestone.eventType.hasPrefix("celebration:"))
+    }
+
+    func testGoalCandidatePayloadCopiesDtoFacts() {
+        let goal = completedGoal(id: "goal_7", title: "Marathon")
+        let found = MolibooGoalCompletionDetector.candidates(completed: [goal], recordedKeys: [], companionName: "Pip")
+        XCTAssertEqual(found, [.goalCompleted(goalID: "goal_7", title: "Marathon", currentAmount: 100,
+                                              targetAmount: 100, unit: "km",
+                                              completedAt: GoalISODate.parse("2026-12-05T10:00:00.000Z")!,
+                                              companionName: "Pip")],
+                       "The milestone carries the DTO's own title, amounts, unit and completedAt — nothing recomputed.")
+    }
+
+    func testGoalWithMarkerIsNotPending() {
+        let goal = completedGoal(id: "goal_1")
+        let recorded: Set<String> = ["celebration:goal-completed:goal_1"]
+        XCTAssertEqual(MolibooGoalCompletionDetector.pendingGoals(completed: [goal], recordedKeys: recorded), [],
+                       "A goal already celebrated (marker in the ledger) never celebrates again — on any device.")
+        XCTAssertEqual(MolibooGoalCompletionDetector.candidates(completed: [goal], recordedKeys: recorded, companionName: "Pip"), [])
+    }
+
+    func testGoalWithoutCompletedAtIsNotPending() {
+        let unstamped = completedGoal(id: "goal_1", completedAt: nil)
+        XCTAssertEqual(MolibooGoalCompletionDetector.pendingGoals(completed: [unstamped], recordedKeys: []), [],
+                       "No server completedAt, no completion fact, no celebration.")
+        let active = completedGoal(id: "goal_2", status: .active)
+        XCTAssertEqual(MolibooGoalCompletionDetector.pendingGoals(completed: [active], recordedKeys: []), [],
+                       "An active goal is never pending, whatever its other fields say.")
+    }
+
+    func testPendingGoalsSortOldestFirstAcrossPatchReorderedList() {
+        // The completed list arrives updated_at DESC: goal_b was
+        // PATCHed on 9 December (title edit), so it sits FIRST in the
+        // list even though it completed LATER than goal_a.
+        let patchedLater = completedGoal(id: "goal_b", completedAt: "2026-12-08T10:00:00.000Z",
+                                         updatedAt: "2026-12-09T10:00:00.000Z")
+        let completedEarlier = completedGoal(id: "goal_a", completedAt: "2026-12-05T10:00:00.000Z",
+                                             updatedAt: "2026-12-05T10:00:00.000Z")
+        let pending = MolibooGoalCompletionDetector.pendingGoals(completed: [patchedLater, completedEarlier],
+                                                                 recordedKeys: [])
+        XCTAssertEqual(pending.map(\.id), ["goal_a", "goal_b"],
+                       "Pending order is completedAt oldest-first, computed client-side — a later PATCH must not let a goal jump the queue.")
+        let candidates = MolibooGoalCompletionDetector.candidates(completed: [patchedLater, completedEarlier],
+                                                                  recordedKeys: [], companionName: "Pip")
+        XCTAssertEqual(candidates.map(\.idempotencyKey),
+                       ["celebration:goal-completed:goal_a", "celebration:goal-completed:goal_b"])
+    }
+
+    func testMultipleGoalCompletionsPresentOldestFirst() {
+        let older = goalMilestone(id: "goal_a", completedAt: date(2026, 12, 5))
+        let newer = goalMilestone(id: "goal_b", completedAt: date(2026, 12, 8))
+        let outcome = MolibooCelebrationEngine.evaluate(candidates: [newer, older],
+                                                        recordedKeys: [],
+                                                        suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(outcome, .present(older, waiting: [newer]),
+                       "Even handed in list order, the engine presents the oldest completion first; the newer waits for the next seam.")
+    }
+
+    func testFailedLedgerReadDefersGoalCelebration() {
+        let outcome = MolibooCelebrationEngine.evaluate(candidates: [goalMilestone(completedAt: date(2026, 12, 5))],
+                                                        recordedKeys: nil,
+                                                        suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(outcome, .deferredEventsUnavailable,
+                       "Offline / ledger-unreadable: the goal celebration is deferred, never shown-and-lost.")
+    }
+
+    func testSuppressionDoesNotConsumeGoalCelebration() {
+        let goal = completedGoal(id: "goal_1")
+        let candidates = MolibooGoalCompletionDetector.candidates(completed: [goal], recordedKeys: [], companionName: "Pip")
+        let suppressed = MolibooCelebrationEngine.evaluate(candidates: candidates,
+                                                           recordedKeys: [],
+                                                           suppressed: true, seam: .worldArrival)
+        XCTAssertEqual(suppressed, .suppressed(pendingCount: 1),
+                       "Focus mode / Do Not Disturb suppresses the celebration at this seam.")
+        // Suppression wrote no marker: with the SAME recorded set the
+        // goal is still pending, and once suppression lifts the very
+        // same milestone presents.
+        XCTAssertEqual(MolibooGoalCompletionDetector.pendingGoals(completed: [goal], recordedKeys: []).map(\.id),
+                       ["goal_1"], "A suppressed milestone is not marked celebrated.")
+        let lifted = MolibooCelebrationEngine.evaluate(candidates: candidates,
+                                                       recordedKeys: [],
+                                                       suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(lifted, .present(candidates[0], waiting: []))
+    }
+
+    func testGoalCelebrationCollisionOrdering() {
+        let goal = goalMilestone(completedAt: date(2026, 12, 5))
+        let vsAnniversary = MolibooCelebrationEngine.evaluate(candidates: [goal, anniversary],
+                                                              recordedKeys: [],
+                                                              suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(vsAnniversary, .present(anniversary, waiting: [goal]),
+                       "The anniversary (once a year, certificate) is bigger; the goal waits.")
+        let vsBond = MolibooCelebrationEngine.evaluate(candidates: [goal, bond3],
+                                                       recordedKeys: [],
+                                                       suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(vsBond, .present(bond3, waiting: [goal]),
+                       "A bond level up (at most three in a life) is bigger; the goal waits.")
+        let vsTask = MolibooCelebrationEngine.evaluate(candidates: [task, goal],
+                                                       recordedKeys: [],
+                                                       suppressed: false, seam: .worldArrival)
+        XCTAssertEqual(vsTask, .present(goal, waiting: [task]),
+                       "A goal the user set and finished is bigger than the first delegated task; the task waits.")
+    }
+
+    func testGoalConsequenceStatesOnlyServerFacts() {
+        let milestone = goalMilestone(completedAt: date(2026, 12, 5))
+        XCTAssertEqual(milestone.headline, "Goal complete: Lisbon")
+        XCTAssertTrue(milestone.consequence.contains("100 of 100 km"),
+                      "The consequence states the DTO's own final amounts in the goal's own unit.")
+        XCTAssertTrue(milestone.consequence.contains("5 December 2026"),
+                      "The consequence states the server-stamped completion date.")
+        XCTAssertTrue(milestone.consequence.contains("Lisbon"))
+    }
 }

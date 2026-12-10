@@ -18,9 +18,13 @@ import Observation
 //   * First successful delegated task — the governed-mission record
 //     (S5's pipeline): a mission whose status is "completed" AND whose
 //     detail carries a completed execution.
+//   * A user goal completed — joined once the goals domain existed
+//     (modula-goals DESIGN §6.2, tracker step 4): the completion FACT
+//     is the goal-scoped read (GET /v1/me/goals?status=completed,
+//     server-computed completedAt, stamped once); the #421 events
+//     ledger is used ONLY as the once-only celebrated marker
+//     (celebration:goal-completed:<goalId>), never as the fact source.
 // NOT shipped, honestly:
-//   * A user goal completed — Modula has no goals domain (S4 survey);
-//     the milestone joins when a goals domain exists.
 //   * First module installed — the install record is real
 //     (GET /v1/modules/installed) but NOTHING in the server or the app
 //     links an installation to the Moliboo gaining a usable capability
@@ -72,6 +76,12 @@ enum MolibooMilestone: Equatable, Sendable {
     /// mission's own objective text; empty when the record carries
     /// none (the copy then states the fact without quoting one).
     case firstDelegatedTask(objective: String, companionName: String)
+    /// A user goal the server says is completed (modula-goals DESIGN
+    /// §6.2): every field is copied from the goal's own GoalDto — its
+    /// title, its server-summed current/target amounts in its own
+    /// unit, and its server-stamped completedAt. Nothing here is
+    /// client-computed or client-asserted.
+    case goalCompleted(goalID: String, title: String, currentAmount: Double, targetAmount: Double, unit: String, completedAt: Date, companionName: String)
 
     /// The server idempotency key (celebration namespace, §5.2). Once
     /// this key exists in GET /v1/me/moliboo/events, the milestone is
@@ -81,6 +91,7 @@ enum MolibooMilestone: Equatable, Sendable {
         case .genesisAnniversary(_, let year, _, _, _): return "celebration:anniversary-\(year)"
         case .bondLevelUp(let level, _, _): return "celebration:bond-level-\(level)"
         case .firstDelegatedTask: return "celebration:first-delegated-task"
+        case .goalCompleted(let goalID, _, _, _, _, _, _): return "celebration:goal-completed:\(goalID)"
         }
     }
 
@@ -90,18 +101,36 @@ enum MolibooMilestone: Equatable, Sendable {
         case .genesisAnniversary: return "celebration:genesis-anniversary"
         case .bondLevelUp: return "celebration:bond-level-up"
         case .firstDelegatedTask: return "celebration:first-delegated-task"
+        case .goalCompleted: return "celebration:goal-completed"
         }
     }
 
     /// Collision order (§5.2: the bigger milestone wins). An anniversary
     /// happens once a year and carries the certificate; a bond level up
-    /// happens at most three times in a life; the first delegated task
-    /// happens once. Anniversary > bond > task.
+    /// happens at most three times in a life; a goal completion is a
+    /// real user milestone but can recur as the user sets more goals;
+    /// the first delegated task happens once. The Presence design does
+    /// not rank goal-completed against the others, so it is placed by
+    /// this bigger-first logic between bond and task (recorded in the
+    /// step-4 PR body): anniversary > bond > goal > task. The existing
+    /// relative order of the shipped milestones is unchanged.
     var priority: Int {
         switch self {
-        case .genesisAnniversary: return 3
-        case .bondLevelUp: return 2
+        case .genesisAnniversary: return 4
+        case .bondLevelUp: return 3
+        case .goalCompleted: return 2
         case .firstDelegatedTask: return 1
+        }
+    }
+
+    /// Within one priority, the earlier fact wins: goal completions
+    /// present oldest-first by their server completedAt (modula-goals
+    /// DESIGN §6.2 detector contract). Other milestones carry no date
+    /// ordering — at most one candidate of each exists per seam.
+    var orderingDate: Date? {
+        switch self {
+        case .goalCompleted(_, _, _, _, _, let completedAt, _): return completedAt
+        case .genesisAnniversary, .bondLevelUp, .firstDelegatedTask: return nil
         }
     }
 
@@ -114,6 +143,8 @@ enum MolibooMilestone: Equatable, Sendable {
             return "Bond level \(level)"
         case .firstDelegatedTask:
             return "First task, done"
+        case .goalCompleted(_, let title, _, _, _, _, _):
+            return "Goal complete: \(title)"
         }
     }
 
@@ -134,6 +165,8 @@ enum MolibooMilestone: Equatable, Sendable {
                 return "\(name) completed a delegated task end to end for the first time. The mission record shows a completed execution."
             }
             return "\(name) completed a delegated task end to end for the first time: “\(trimmed)”."
+        case .goalCompleted(_, let title, let current, let target, let unit, let completedAt, _):
+            return "You reached \(GoalAmountText.format(current)) of \(GoalAmountText.format(target)) \(unit). Your \(title) goal was completed on \(Self.dayString(completedAt))."
         }
     }
 
@@ -228,6 +261,48 @@ enum MolibooDelegatedTaskDetector {
     }
 }
 
+/// Goal completed (§5.1; modula-goals DESIGN §6.2): the completion
+/// FACT is the goal-scoped read — a goal whose DTO status is
+/// completed and whose server completedAt is set. The events ledger
+/// supplies ONLY the celebrated marker: a completed goal whose
+/// celebration:goal-completed:<goalId> key is absent from the
+/// recorded set is pending. The server list orders by updated_at
+/// DESC, NOT completedAt (step-1 reviewer follow-up #1: a later PATCH
+/// on a completed goal reorders the list), so pending goals are
+/// sorted here, client-side, by completedAt OLDEST first — the list
+/// order is never trusted for presentation order.
+enum MolibooGoalCompletionDetector {
+    /// The once-only celebrated marker key for one goal (DESIGN §6.2).
+    static func markerKey(for goalID: String) -> String {
+        "celebration:goal-completed:\(goalID)"
+    }
+
+    /// Completed, uncelebrated goals, oldest completion first; the
+    /// goal id breaks completedAt ties so the order is deterministic.
+    /// A goal with no completedAt is never pending: without the
+    /// server's stamp there is no completion fact to celebrate.
+    static func pendingGoals(completed: [GoalDto], recordedKeys: Set<String>) -> [GoalDto] {
+        completed
+            .filter { $0.status == .completed && $0.completedDate != nil && !recordedKeys.contains(markerKey(for: $0.id)) }
+            .sorted {
+                let a = $0.completedDate ?? .distantFuture
+                let b = $1.completedDate ?? .distantFuture
+                return a != b ? a < b : $0.id < $1.id
+            }
+    }
+
+    /// Pending goals as milestones, in pending (oldest-first) order.
+    /// Every payload field is copied from the goal's own DTO.
+    static func candidates(completed: [GoalDto], recordedKeys: Set<String>, companionName: String) -> [MolibooMilestone] {
+        pendingGoals(completed: completed, recordedKeys: recordedKeys).compactMap { goal in
+            guard let completedAt = goal.completedDate else { return nil }
+            return .goalCompleted(goalID: goal.id, title: goal.title, currentAmount: goal.currentAmount,
+                                  targetAmount: goal.targetAmount, unit: goal.unit,
+                                  completedAt: completedAt, companionName: companionName)
+        }
+    }
+}
+
 // MARK: - The restraint engine (pure decision; §5.2)
 
 /// Where an evaluation is happening. Celebrations fire at the
@@ -268,10 +343,14 @@ enum MolibooCelebrationEngine {
         let pending = candidates.filter { !recordedKeys.contains($0.idempotencyKey) }
         guard !pending.isEmpty else { return .none }
         if suppressed { return .suppressed(pendingCount: pending.count) }
-        // One at a time: biggest first; key order breaks ties so the
-        // choice is deterministic. The rest wait for the next seam.
+        // One at a time: biggest first; within one priority the
+        // earlier fact wins (goal completions: oldest completedAt
+        // first); key order breaks remaining ties so the choice is
+        // deterministic. The rest wait for the next seam.
         let ordered = pending.sorted {
-            $0.priority != $1.priority ? $0.priority > $1.priority : $0.idempotencyKey < $1.idempotencyKey
+            if $0.priority != $1.priority { return $0.priority > $1.priority }
+            if let a = $0.orderingDate, let b = $1.orderingDate, a != b { return a < b }
+            return $0.idempotencyKey < $1.idempotencyKey
         }
         return .present(ordered[0], waiting: Array(ordered.dropFirst()))
     }
@@ -351,6 +430,31 @@ struct MolibooDelegatedTaskAPI: Sendable {
     }
 }
 
+/// The goal-scoped completion read behind the goal detector
+/// (modula-goals DESIGN §6.2): every page of
+/// GET /v1/me/goals?status=completed, through the shipped goals
+/// client. All pages are read because the list is updated_at-ordered:
+/// the oldest uncelebrated completion may sit on any page, and
+/// presenting a newer one first would break oldest-first.
+struct MolibooGoalCompletionAPI: Sendable {
+    let client: GreenfieldClient
+
+    /// Page reads are bounded per seam, like the task detector's.
+    static let maxPages = 10
+
+    func completedGoals() async throws -> [GoalDto] {
+        var all: [GoalDto] = []
+        var cursor: String?
+        for _ in 0..<Self.maxPages {
+            let page = try await client.listGoals(filter: .completed, cursor: cursor, limit: 50)
+            all.append(contentsOf: page.items)
+            guard page.hasMore, let next = page.nextCursor else { break }
+            cursor = next
+        }
+        return all
+    }
+}
+
 // MARK: - Celebration store (the seam-facing coordinator)
 
 /// Coordinates one World visit's celebration decision: reads the
@@ -362,6 +466,7 @@ struct MolibooDelegatedTaskAPI: Sendable {
 final class MolibooCelebrationStore {
     private let eventsAPI: MolibooCelebrationEventsAPI
     private let taskAPI: MolibooDelegatedTaskAPI
+    private let goalAPI: MolibooGoalCompletionAPI
 
     /// The milestone on screen now, if any. One at a time, always.
     private(set) var presented: MolibooMilestone?
@@ -371,6 +476,7 @@ final class MolibooCelebrationStore {
     init(client: GreenfieldClient) {
         self.eventsAPI = MolibooCelebrationEventsAPI(client: client)
         self.taskAPI = MolibooDelegatedTaskAPI(client: client)
+        self.goalAPI = MolibooGoalCompletionAPI(client: client)
     }
 
     /// THE SEAM: arriving at World. Callers pass the visit's real
@@ -402,6 +508,16 @@ final class MolibooCelebrationStore {
             }
             if let bonding, let bond = MolibooBondDetector.candidate(bonding: bonding, companionName: companion?.displayName ?? "Your Moliboo") {
                 candidates.append(bond)
+            }
+            // Goal completions (DESIGN §6.2): the fact read is the
+            // completed-goals list; the ledger read above supplies
+            // only the celebrated markers. A failed goals read yields
+            // no goal candidates — that source contributes nothing,
+            // never an approximation (the greeting's posture, §3.2).
+            if let goals = try? await goalAPI.completedGoals() {
+                candidates.append(contentsOf: MolibooGoalCompletionDetector.candidates(
+                    completed: goals, recordedKeys: recorded,
+                    companionName: companion?.displayName ?? "Your Moliboo"))
             }
             // The mission read is the expensive detector: run it only
             // when its record is not already on the ledger.
