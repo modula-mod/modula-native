@@ -499,4 +499,53 @@ final class LiveChatSendStateTests: XCTestCase {
         XCTAssertEqual(LiveError.rateLimited.chatUserFacingMessage,
                        "You're sending messages too quickly — wait a moment.")
     }
+
+    func testChatOutcomeUnknownForAccountChangedAndServerFailures() {
+        // GreenfieldClient throws accountChanged after a successful send when
+        // the account epoch changed mid-request, so the comment may already
+        // be posted; Send again would duplicate it, possibly under the newly
+        // active account.
+        XCTAssertTrue(LiveError.from(APIError.accountChanged).chatOutcomeUnknown)
+        XCTAssertTrue(LiveError.from(APIError.accountChanged).chatUserFacingMessage
+            .contains("may already be in the chat"))
+
+        // A 5xx is not a known refusal: envelope errors, the non-envelope
+        // SERVER_UNAVAILABLE a proxy 502/503 becomes, and a 5xx carrying a
+        // code that would otherwise be mapped (and its status discarded).
+        for error in [APIError.rejected(500, "REQUEST_FAILED"),
+                      .rejected(502, "SERVER_UNAVAILABLE"),
+                      .rejected(500, "LIVE_CHAT_OFF"),
+                      .rejected(599, "SERVER_UNAVAILABLE"),
+                      .dependencyRejected(500, "DEPENDENCY_UNSATISFIED", [])] {
+            XCTAssertTrue(LiveError.from(error).chatOutcomeUnknown, "\(error)")
+        }
+
+        // The 503 path: capability copy is kept for the rest of Live, but the
+        // status is carried, so a chat send still reads as unconfirmed.
+        for code in ["CAPABILITY_UNAVAILABLE", "SERVER_UNAVAILABLE", "SOMETHING_ELSE"] {
+            let failure = LiveError.from(APIError.rejected(503, code))
+            XCTAssertTrue(failure.chatOutcomeUnknown, code)
+            XCTAssertEqual(failure.userFacingMessage,
+                           "Live isn't available yet. The streaming service is still being set up.")
+            XCTAssertTrue(failure.chatUserFacingMessage.contains("may already be in the chat"), code)
+        }
+        XCTAssertTrue(LiveError.from(APIError.rejected(500, "CAPABILITY_UNAVAILABLE")).chatOutcomeUnknown)
+
+        // 4xx refusals and local pre-flight stay retryable.
+        for error in [APIError.rejected(400, "VALIDATION_FAILED"),
+                      .rejected(403, "LIVE_CHAT_FORBIDDEN"),
+                      .rejected(404, "NOT_FOUND"),
+                      .rejected(409, "LIVE_INVALID_STATE"),
+                      .rejected(413, "PAYLOAD_TOO_LARGE"),
+                      .rejected(429, "RATE_LIMITED"),
+                      .dependencyRejected(409, "DEPENDENCY_UNSATISFIED", []),
+                      .stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil)),
+                      .unconfigured, .unauthenticated, .secureStorage] {
+            XCTAssertFalse(LiveError.from(error).chatOutcomeUnknown, "\(error)")
+        }
+        XCTAssertFalse(LiveError.capabilityUnavailable(status: 403).chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.missingLiveKitURL.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.notFound.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.rateLimited.chatOutcomeUnknown)
+    }
 }
