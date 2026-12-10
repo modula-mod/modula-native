@@ -536,3 +536,153 @@ final class DeviceSettingsBackupTests: XCTestCase {
         InboxChatPreviewCache.clear()
     }
 }
+
+// MARK: - S12 root summaries
+
+/// Settings S12: one Battery & Data name with a summary that names each
+/// independent switch, and a companion card that can only show the acting
+/// identity's bonded Genesis record.
+@MainActor
+final class SettingsS12RootSummaryTests: XCTestCase {
+
+    func testBatteryDataSummaryNamesEachIndependentSwitch() {
+        XCTAssertEqual(SettingsBatteryDataSummary.title, "Battery & Data")
+        // The shipped defaults: Data Saver off, the Low Power pause on. The
+        // old root said "Power Saving: Off" for exactly this state.
+        XCTAssertEqual(SettingsBatteryDataSummary.subtitle(dataSaver: false, pauseAutoplayOnLowPower: true),
+                       "Data saver off · Low Power pause on")
+        XCTAssertEqual(SettingsBatteryDataSummary.subtitle(dataSaver: true, pauseAutoplayOnLowPower: false),
+                       "Data saver on · Low Power pause off")
+        XCTAssertEqual(SettingsBatteryDataSummary.subtitle(dataSaver: true, pauseAutoplayOnLowPower: true),
+                       "Data saver on · Low Power pause on")
+        XCTAssertEqual(SettingsBatteryDataSummary.subtitle(dataSaver: false, pauseAutoplayOnLowPower: false),
+                       "Data saver off · Low Power pause off")
+    }
+
+    func testBatteryDataTitleMatchesTheRegistryDestination() {
+        XCTAssertEqual(SettingsRegistry.destination(for: .battery(.root))?.title,
+                       SettingsBatteryDataSummary.title)
+    }
+
+    /// A Genesis record in the live server shape (DNA, no canon character),
+    /// with the fields a test needs to vary.
+    private func companion(
+        name: JSONValue = .string("Miso"),
+        characterKey: JSONValue = .null,
+        characterName: JSONValue = .null,
+        body: String = "puff",
+        palette: [String] = ["#FFD45C", "#FF9E7A", "#7A5CFF"]
+    ) throws -> MolibooGenesisCompanion {
+        var colours: [String: JSONValue] = ["name": .string("dawn")]
+        for (key, hex) in zip(["primary", "secondary", "accent"], palette) {
+            colours[key] = .string(hex)
+        }
+        return try XCTUnwrap(MolibooGenesisCompanion(json: .object([
+            "registryId": .string("MLB-GEN-018e0000-0000-7000-8000-000000000002"),
+            "name": name,
+            "characterKey": characterKey,
+            "characterName": characterName,
+            "origin": .string("Modula Genesis"),
+            "bond": .string("Original"),
+            "transferStatus": .string("non-transferable"),
+            "dna": .object([
+                "appearance": .object([
+                    "body": .string(body),
+                    "silhouette": .string("round"),
+                    "eyes": .string("sparkle"),
+                    "palette": .object(colours),
+                ]),
+                "lineage": .object(["family": .string("Unique lineage")]),
+            ]),
+        ])))
+    }
+
+    private func card(
+        accountID: String? = "account-a",
+        storeAccountID: String? = "account-a",
+        phase: MolibooGenesisLoadPhase? = .loaded,
+        companion: MolibooGenesisCompanion? = nil
+    ) -> SettingsCompanionCardPresentation {
+        SettingsCompanionCard.presentation(
+            accountID: accountID, storeAccountID: storeAccountID,
+            phase: phase, companion: companion)
+    }
+
+    func testBondedCompanionShowsItsOwnNameAndDNAColours() throws {
+        let shown = card(companion: try companion())
+        XCTAssertEqual(shown.eyebrow, "MOLIBOO · YOUR COMPANION")
+        XCTAssertEqual(shown.title, "Miso")
+        XCTAssertEqual(shown.subtitle, "Unique lineage · Studio, wardrobe and sounds")
+        XCTAssertEqual(shown.dnaPalette,
+                       ["#FFD45C", "#FF9E7A", "#7A5CFF"].compactMap { MolibooRGB(hex: $0) })
+        XCTAssertEqual(shown.action, .openMoliboo)
+        // The DNA body word is a form, not the canon Puff, and there is no
+        // default face to fall back to.
+        XCTAssertNil(shown.kind)
+    }
+
+    func testUnnamedCompanionIsNotGivenAnInventedName() throws {
+        let shown = card(companion: try companion(name: .null))
+        XCTAssertEqual(shown.title, "Your Moliboo")
+        XCTAssertEqual(shown.subtitle, "Not named yet · Meet them in Moliboo")
+        XCTAssertFalse(shown.dnaPalette.isEmpty)
+    }
+
+    func testServerCharacterIsTheFaceEvenWhenPremium() throws {
+        // Ember is a premium composer mascot. A bonded record naming it
+        // must still draw Ember, never the entitlement fallback Pip, and
+        // the chosen name still wins over the character name.
+        let shown = card(companion: try companion(
+            characterKey: .string("ember"), characterName: .string("Ember")))
+        XCTAssertEqual(shown.kind, .ember)
+        XCTAssertEqual(shown.title, "Miso")
+        // A key this build cannot draw is no face, not a guessed one.
+        let unknown = card(companion: try companion(characterKey: .string("not-a-kind")))
+        XCTAssertNil(unknown.kind)
+        XCTAssertEqual(unknown.title, "Miso")
+    }
+
+    func testMalformedDNAColoursAreDroppedNotGuessed() throws {
+        let shown = card(companion: try companion(palette: ["#FFD45C", "sunny", "#12345"]))
+        XCTAssertEqual(shown.dnaPalette, [MolibooRGB(hex: "#FFD45C")].compactMap { $0 })
+    }
+
+    func testPreviousIdentitysCompanionNeverShows() throws {
+        let shown = card(accountID: "account-b", storeAccountID: "account-a",
+                         companion: try companion())
+        XCTAssertEqual(shown.title, "Your Moliboo")
+        XCTAssertEqual(shown.subtitle, "Loading your companion…")
+        XCTAssertNil(shown.kind)
+        XCTAssertTrue(shown.dnaPalette.isEmpty)
+    }
+
+    func testLoadedCompanionSurvivesARefreshAndAFailedRefresh() throws {
+        let record = try companion()
+        XCTAssertEqual(card(phase: .loading, companion: record).title, "Miso")
+        XCTAssertEqual(card(phase: .failed, companion: record).title, "Miso")
+        XCTAssertEqual(card(phase: .failed, companion: record).action, .openMoliboo)
+    }
+
+    func testHonestStatesWithoutARecord() {
+        let signedOut = card(accountID: nil, storeAccountID: nil, phase: nil)
+        XCTAssertEqual(signedOut.eyebrow, "MOLIBOO")
+        XCTAssertEqual(signedOut.subtitle, "Sign in to meet your companion")
+        XCTAssertEqual(signedOut.action, .signIn)
+
+        XCTAssertEqual(card(phase: .idle).subtitle, "Loading your companion…")
+        XCTAssertEqual(card(phase: .loading).subtitle, "Loading your companion…")
+        XCTAssertEqual(card(storeAccountID: nil, phase: nil).subtitle, "Loading your companion…")
+
+        let failed = card(phase: .failed)
+        XCTAssertEqual(failed.subtitle, "Couldn’t load your companion · Tap to try again")
+        XCTAssertEqual(failed.action, .retry)
+        XCTAssertEqual(failed.accessibilityHint, "Tries loading your companion again")
+
+        XCTAssertEqual(card(phase: .notBorn).subtitle, "Not born yet")
+        XCTAssertEqual(card(phase: .loaded).subtitle, "Not born yet")
+        for shown in [signedOut, failed, card(phase: .notBorn)] {
+            XCTAssertNil(shown.kind)
+            XCTAssertTrue(shown.dnaPalette.isEmpty)
+        }
+    }
+}

@@ -155,6 +155,109 @@ struct SettingsRouteView: View {
     }
 }
 
+// MARK: - S12 root summaries (Battery & Data, bonded companion)
+
+/// One name for the folded battery, data and network page, used by the
+/// Settings root and the page itself. The registry already calls it
+/// "Battery & Data"; the root used to say "Power Saving" and show Data
+/// Saver's value, and the page called itself "Battery & Network", so one
+/// destination had three names and the root value belonged to a different
+/// control. The two switches are independent (the Low Power pause defaults
+/// on, Data Saver off), so the summary names each one rather than folding
+/// them into a single On or Off.
+enum SettingsBatteryDataSummary {
+    static let title = "Battery & Data"
+
+    static func subtitle(dataSaver: Bool, pauseAutoplayOnLowPower: Bool) -> String {
+        "Data saver \(dataSaver ? "on" : "off") · Low Power pause \(pauseAutoplayOnLowPower ? "on" : "off")"
+    }
+}
+
+/// What the Settings companion card may show. The card is about the acting
+/// identity's bonded Personal Moliboo (the server Genesis record), never
+/// the composer mascot: it used to read the composer kind, default to Pip,
+/// and put that name under "YOUR COMPANION" while the art fell back to Pip
+/// again for a premium kind without entitlement, so name and face could
+/// disagree and neither was the bonded Moliboo.
+struct SettingsCompanionCardPresentation: Equatable {
+    enum Action: Equatable { case signIn, retry, openMoliboo }
+
+    var eyebrow: String
+    var title: String
+    var subtitle: String
+    /// The companion's own character, only when the server record names
+    /// one this build can draw. A Genesis Personal is not a canon
+    /// character (the live record carries DNA, no character key), so this
+    /// is usually nil and no other character's face may stand in.
+    var kind: ModulaMascotKind?
+    /// The companion's DNA palette, in server order, malformed values
+    /// dropped. Empty when the record carries no palette: no colour is
+    /// invented for it.
+    var dnaPalette: [MolibooRGB]
+    var action: Action
+
+    var accessibilityHint: String {
+        switch action {
+        case .signIn: "Opens sign in"
+        case .retry: "Tries loading your companion again"
+        case .openMoliboo: "Opens Moliboo"
+        }
+    }
+}
+
+enum SettingsCompanionCard {
+    /// Resolves the card from the acting identity and that identity's
+    /// Genesis store. A store for any other account is ignored whole, so
+    /// a switch can never show the previous identity's companion while
+    /// the new one loads. A companion already loaded for this identity
+    /// stays on the card through a refresh or a failed refresh: it is the
+    /// last real record, and blanking it would be less true, not more.
+    static func presentation(
+        accountID: String?,
+        storeAccountID: String?,
+        phase: MolibooGenesisLoadPhase?,
+        companion: MolibooGenesisCompanion?
+    ) -> SettingsCompanionCardPresentation {
+        func plain(_ subtitle: String, _ action: SettingsCompanionCardPresentation.Action)
+            -> SettingsCompanionCardPresentation {
+            SettingsCompanionCardPresentation(
+                eyebrow: "MOLIBOO", title: "Your Moliboo", subtitle: subtitle,
+                kind: nil, dnaPalette: [], action: action)
+        }
+        guard let accountID, !accountID.isEmpty else {
+            return plain("Sign in to meet your companion", .signIn)
+        }
+        guard storeAccountID == accountID, let phase else {
+            return plain("Loading your companion…", .openMoliboo)
+        }
+        if let companion {
+            let dna = companion.dna
+            return SettingsCompanionCardPresentation(
+                eyebrow: "MOLIBOO · YOUR COMPANION",
+                title: companion.displayName,
+                subtitle: companion.isNamed
+                    ? "\(companion.displayFamilyLabel) · Studio, wardrobe and sounds"
+                    : "Not named yet · Meet them in Moliboo",
+                // The server key alone decides the face. The DNA body word
+                // is never mapped to a kind: a body called "puff" is a form,
+                // not the canon Puff. Entitlement is not consulted either,
+                // because a bonded Moliboo is not a premium mascot to unlock.
+                kind: companion.characterKey.flatMap { ModulaMascotKind(rawValue: $0) },
+                dnaPalette: [dna?.palettePrimary, dna?.paletteSecondary, dna?.paletteAccent]
+                    .compactMap { MolibooRGB(hex: $0) },
+                action: .openMoliboo)
+        }
+        switch phase {
+        case .idle, .loading:
+            return plain("Loading your companion…", .openMoliboo)
+        case .failed:
+            return plain("Couldn’t load your companion · Tap to try again", .retry)
+        case .notBorn, .loaded:
+            return plain("Not born yet", .openMoliboo)
+        }
+    }
+}
+
 struct SettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -193,7 +296,10 @@ struct SettingsView: View {
     @AppStorage("settings.focus.hideBadges") private var hideBadges = false
     @AppStorage("settings.focus.allowMentions") private var allowMentions = true
     @AppStorage("settings.feed.defaultMode") private var feedMode = "following"
-    @AppStorage(ModulaMascotSettings.kindKey) private var molibooKindRaw = ModulaMascotKind.pip.rawValue
+    /// S12: the acting identity's Genesis store, loaded the same way World
+    /// loads it. Replaced whole on an identity switch; the card also
+    /// checks the store's account before showing anything from it.
+    @State private var genesisStore: MolibooGenesisStore?
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -338,7 +444,8 @@ struct SettingsView: View {
                         SettingsDivider()
                         SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                        SettingsTileRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                            .accessibilityIdentifier("settings.battery-data.open")
                         SettingsDivider()
                         // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
                         SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
@@ -476,7 +583,13 @@ struct SettingsView: View {
             }
             .modulaSheetStyle()
         }
-        .onAppear(perform: refreshChangedCount)
+        .onAppear {
+            refreshChangedCount()
+            // Returning from Moliboo may mean a rename: re-read the record
+            // rather than keep showing the name this view first loaded.
+            Task { @MainActor in await loadCompanion() }
+        }
+        .task(id: app.auth.account?.accountId) { await loadCompanion() }
         .sheet(isPresented: $showsProfiles) {
             Group {
                 ModulaSheet(sizing: .full) {
@@ -847,35 +960,66 @@ struct SettingsView: View {
             .padding(.leading, 4)
     }
 
-    /// Pinned first-party 2D companion card (Atlas v5 S5-03). Opens the existing Moliboo settings directly.
+    /// Loads (or re-reads) the acting identity's Genesis record. The store
+    /// is replaced whole when the identity changes, and its own load guard
+    /// makes the appear and identity tasks collapse into one read. This is
+    /// the same server read World and the Genesis banner already make.
+    @MainActor
+    private func loadCompanion() async {
+        guard let accountID = app.auth.account?.accountId, !accountID.isEmpty else {
+            genesisStore = nil
+            return
+        }
+        if genesisStore?.accountID != accountID {
+            genesisStore = MolibooGenesisStore(client: app.client, accountID: accountID)
+        }
+        await genesisStore?.load()
+    }
+
+    /// Pinned companion card (Atlas v5 S5-03, identity fixed in S12): the
+    /// acting identity's bonded Personal Moliboo from the server Genesis
+    /// record, or an honest loading, failed, not-born or signed-out state.
+    /// Never the composer mascot and never a default Pip.
     private var molibooHero: some View {
-        let kind = ModulaMascotKind(rawValue: molibooKindRaw) ?? .pip
+        let card = SettingsCompanionCard.presentation(
+            accountID: app.auth.account?.accountId,
+            storeAccountID: genesisStore?.accountID,
+            phase: genesisStore?.phase,
+            companion: genesisStore?.genesis)
         return Button {
             HapticEngine.shared.play(.selection)
-            app.navigation.open(.settings(.moliboo))
+            switch card.action {
+            case .signIn:
+                app.navigation.open(.auth(.login))
+            case .retry:
+                Task { @MainActor in await loadCompanion() }
+            case .openMoliboo:
+                app.navigation.open(.settings(.moliboo))
+            }
         } label: {
             HStack(spacing: 14) {
-                MolibooEmptyArt(mood: .happy, size: 58, animated: !reduceMotion)
+                companionArt(card)
                     .frame(width: 72, height: 72)
-                    .background(app.appearance.liveAccent.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background((card.dnaPalette.first?.color ?? app.appearance.liveAccent).opacity(0.16),
+                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("MOLIBOO · YOUR COMPANION")
+                    Text(card.eyebrow)
                         .font(.caption2.weight(.bold))
                         .tracking(0.6)
                         // Secondary label colour: the accent (dark red on dark glass) failed contrast.
                         .foregroundStyle(.secondary)
-                    Text(kind.name)
+                    Text(card.title)
                         .font(.title3.weight(.bold))
                         .foregroundStyle(.primary)
-                    Text("Studio, wardrobe, where it appears and sounds")
+                    Text(card.subtitle)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 6)
-                Image(systemName: "chevron.right")
+                Image(systemName: card.action == .retry ? "arrow.clockwise" : "chevron.right")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
@@ -886,9 +1030,35 @@ struct SettingsView: View {
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Moliboo, your companion: \(kind.name)")
-        .accessibilityHint("Opens Moliboo settings")
+        .accessibilityLabel("\(card.title). \(card.subtitle)")
+        .accessibilityHint(card.accessibilityHint)
         .accessibilityIdentifier("settings.moliboo.hero")
+    }
+
+    /// The companion's own face when the server record names a character
+    /// this build can draw, drawn directly so premium entitlement can never
+    /// swap a bonded Moliboo for Pip, and with no wardrobe, so the face and
+    /// colours are the record's own. A Genesis Personal has no canon face
+    /// in this build, so it shows its DNA colours, the same identity the
+    /// reveal shows, rather than another character. No record, no art.
+    @ViewBuilder
+    private func companionArt(_ card: SettingsCompanionCardPresentation) -> some View {
+        if let kind = card.kind {
+            ModulaMascotFigure(kind: kind, pose: .still(.happy), size: 32)
+        } else if !card.dnaPalette.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(Array(card.dnaPalette.enumerated()), id: \.offset) { _, colour in
+                    Circle()
+                        .fill(colour.color)
+                        .frame(width: 18, height: 18)
+                        .overlay { Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1) }
+                }
+            }
+        } else {
+            Image(systemName: "pawprint.fill")
+                .font(.title2)
+                .foregroundStyle(.secondary)
+        }
     }
 
     /// Shown while the search field is focused and empty (Atlas v5 09.002 "suggested searches").
