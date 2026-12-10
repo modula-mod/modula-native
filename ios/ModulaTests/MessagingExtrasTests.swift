@@ -481,4 +481,37 @@ final class ChatPendingStickersTests: XCTestCase {
         XCTAssertEqual(store.nicknames["c-existing"], "New name")
         store.resetForAccountChange()
     }
+
+    /// PR 569 review 6287492160, at the store seam: the thread scroll
+    /// view closures close over the items snapshot that rendered them,
+    /// so the parting onDisappear after an account reset still holds
+    /// the previous account newest message, and the cleared anchor
+    /// guarantees the inequality guard passes. The stale generation
+    /// must be refused, never resurrect that conversation and message
+    /// pair for the next account. A fresh conversation id is the state
+    /// the PR 545 read-anchor clear leaves, so this holds on this
+    /// branch alone and combined; the final refusal is asserted as
+    /// not-the-stale-value because the exact remainder is PR 545 clear
+    /// (nothing) versus this branch (the next account own anchor).
+    @MainActor
+    func testStaleAccountGenerationReadAnchorWriteIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let conversation = "c-read-anchor-" + UUID().uuidString
+        let previous = store.accountGeneration
+        store.resetForAccountChange()
+        store.markReadLocally("m-previous-newest", in: conversation, generation: previous)
+        XCTAssertNil(store.lastReadIDs[conversation])
+
+        let current = store.accountGeneration
+        XCTAssertNotEqual(current, previous)
+        store.markReadLocally("m-next-account", in: conversation, generation: current)
+        XCTAssertEqual(store.lastReadIDs[conversation], "m-next-account")
+        // A late parting write cannot overwrite the next account anchor.
+        store.markReadLocally("m-previous-newest", in: conversation, generation: previous)
+        XCTAssertEqual(store.lastReadIDs[conversation], "m-next-account")
+
+        store.resetForAccountChange()
+        store.markReadLocally("m-stale-in-turn", in: conversation, generation: current)
+        XCTAssertNotEqual(store.lastReadIDs[conversation], "m-stale-in-turn")
+    }
 }

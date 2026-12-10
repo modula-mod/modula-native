@@ -498,11 +498,22 @@ final class MessagingStore {
         } catch { actionError = Self.f4Error(error, fallback: "Couldn't rename the folder.") }
     }
 
-    func setFolderChats(_ folder: ChatFolder, _ ids: [ConversationID]) async {
+    /// Generation is passed by callers whose edit was assembled under one
+    /// account (the folder picker parting edit, an inbox menu tap): the
+    /// check lives here, not only at the call site, so a reset landing
+    /// between the caller guard and this Task running still stops the
+    /// request, and a reset during the request stops its result or its
+    /// error landing on the next account.
+    func setFolderChats(_ folder: ChatFolder, _ ids: [ConversationID], generation: Int? = nil) async {
+        guard generation == nil || generation == accountGeneration else { return }
         do {
             let updated = try await repository.updateFolder(id: folder.id, conversationIDs: Array(ids.prefix(200)))
+            guard generation == nil || generation == accountGeneration else { return }
             adoptFolder(updated)
-        } catch { actionError = Self.f4Error(error, fallback: "Couldn't update the folder.") }
+        } catch {
+            guard generation == nil || generation == accountGeneration else { return }
+            actionError = Self.f4Error(error, fallback: "Couldn't update the folder.")
+        }
     }
 
     private func adoptFolder(_ folder: ChatFolder?) {
@@ -1197,7 +1208,16 @@ final class MessagingStore {
     /// it is not a server read receipt and doesn't sync between devices.
     private(set) var lastReadIDs: [ConversationID: MessageID] = MessagingLocalStore.dictionary("messages.lastRead.v1")
 
-    func markReadLocally(_ messageID: MessageID, in id: ConversationID) {
+    /// Generation is required from thread-view callers: the scroll view
+    /// closures close over the items snapshot of the body evaluation that
+    /// rendered them, so after an account reset the parting onDisappear
+    /// still holds the previous account newest message even though the
+    /// loaded thread was cleared, and the cleared anchor guarantees the
+    /// inequality below (PR 569 review 6287492160). A stale generation
+    /// is refused before anything is written or saved. Nil is only the
+    /// DEBUG launch-argument seam, which owns no snapshot.
+    func markReadLocally(_ messageID: MessageID, in id: ConversationID, generation: Int? = nil) {
+        if let generation, generation != accountGeneration { return }
         guard !messageID.hasPrefix("local-"), lastReadIDs[id] != messageID else { return }
         lastReadIDs[id] = messageID
         MessagingLocalStore.save(lastReadIDs, "messages.lastRead.v1")

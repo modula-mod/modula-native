@@ -1083,7 +1083,8 @@ struct ConversationListView: View {
                         let inside = folder.conversationIDs.contains(conversation.id)
                         Button {
                             let ids = inside ? folder.conversationIDs.filter { $0 != conversation.id } : folder.conversationIDs + [conversation.id]
-                            Task { await app.messaging.setFolderChats(folder, ids) }
+                            let generation = app.messaging.accountGeneration
+                            Task { await app.messaging.setFolderChats(folder, ids, generation: generation) }
                         } label: {
                             Label(folder.name, systemImage: inside ? "checkmark" : "folder")
                         }
@@ -2388,6 +2389,13 @@ struct ConversationView: View {
     @ViewBuilder
     private var thread: some View {
         let items = app.messaging.messages(for: conversationID)
+        // Captured with the snapshot, in the same evaluation: every
+        // closure below that closes over items (scroll, appear, the
+        // parting onDisappear, items change) writes its read anchor
+        // under this generation, so a branch rendered for the previous
+        // account can never write that account anchor back after a
+        // reset cleared the thread and the anchor.
+        let threadGeneration = app.messaging.accountGeneration
         // C1: skeleton / error / starter ↔ thread crossfades instead of popping when the thread loads.
         Group {
         switch app.messaging.threadState[conversationID] ?? .idle {
@@ -2587,7 +2595,7 @@ struct ConversationView: View {
                         isAtBottom = atBottom
                         if atBottom { unseenCount = 0 }
                     }
-                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
+                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
                 }
                 // Bool output: the action runs only when crossing the 280 pt line, not every frame.
                 .onScrollGeometryChange(for: Bool.self) { geo in
@@ -2605,11 +2613,11 @@ struct ConversationView: View {
                     resolvedUnread = true
                     firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
                     if firstUnreadID == nil, let last = items.last?.id {
-                        app.messaging.markReadLocally(last, in: conversationID)
+                        app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration)
                     }
                 }
                 .onDisappear {
-                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
+                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
                 }
                 // Follow the conversation only when the reader is already at the end or just sent:
                 // never yank someone reading history (respect for the user's place = control).
@@ -2627,7 +2635,7 @@ struct ConversationView: View {
                     guard let last = items.last else { return }
                     if last.isOwn || isAtBottom {
                         scrollToLatest(items, proxy: proxy)
-                        app.messaging.markReadLocally(last.id, in: conversationID)
+                        app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration)
                     } else {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { unseenCount += 1 }
                     }
@@ -7793,11 +7801,14 @@ struct FolderChatsPicker: View {
         }
         .onDisappear {
             // Never send the previous account's folder edit under the
-            // next account's session.
-            guard accountGeneration == app.messaging.accountGeneration else { return }
+            // next account's session. The captured generation travels
+            // into the store, which re-checks it when the Task runs and
+            // again after the request, so a reset in between is caught.
+            guard let generation = accountGeneration,
+                  generation == app.messaging.accountGeneration else { return }
             let ids = Array(chosen)
             guard Set(ids) != Set(folder.conversationIDs) else { return }
-            Task { await app.messaging.setFolderChats(folder, ids) }
+            Task { await app.messaging.setFolderChats(folder, ids, generation: generation) }
         }
     }
 }
