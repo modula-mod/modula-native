@@ -130,10 +130,12 @@ actor GreenfieldInMailRepository: InMailRepository {
         guard capabilities.reply else { throw APIError.unavailable("Couldn't send message.") }
         let started = Date()
         // The key belongs to the reply attempt in the store, never to this
-        // call: minting one here gave every retry a fresh key, so a retry
-        // after a lost response could post the same reply twice. The server
-        // honours the key on the replies route, and the 401 retry inside
-        // `authenticated` reuses it too.
+        // call: minting one here gave every retry a fresh key. The server
+        // honours the key on the external reply path only today; the
+        // internal path ignores it, so internal lost-response dedupe
+        // depends on the separate, pending server prerequisite and is not
+        // claimed here. The 401 retry inside `authenticated` reuses the
+        // attempt's key too.
         let value: JSONValue = try await client.authenticatedJSON(
             "POST",
             path: InMailBackendCapabilities.Paths.reply(thread),

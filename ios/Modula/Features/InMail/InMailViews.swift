@@ -892,6 +892,14 @@ struct InMailThreadView: View {
             if let error = app.inMail.actionError {
                 InMailActionErrorBanner(message: error) { app.inMail.clearActionError() }
             }
+            // Move and Important failures were rendered only in the
+            // inbox, and the move sheet dismisses either way, so a
+            // failure here was seen on return or not at all.
+            if let error = app.inMail.folderActionError {
+                InMailActionErrorBanner(message: error, identifier: "inmail.folderActionError") {
+                    app.inMail.clearFolderActionError()
+                }
+            }
             Text("Reply")
                 .font(.headline)
             ModulaComposer(
@@ -934,6 +942,7 @@ struct InMailThreadView: View {
 /// to put it away. No transport error, address or server detail reaches it.
 private struct InMailActionErrorBanner: View {
     let message: String
+    var identifier = "inmail.actionError"
     let onDismiss: () -> Void
 
     var body: some View {
@@ -953,9 +962,9 @@ private struct InMailActionErrorBanner: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
-            .accessibilityIdentifier("inmail.actionError.dismiss")
+            .accessibilityIdentifier("\(identifier).dismiss")
         }
-        .accessibilityIdentifier("inmail.actionError")
+        .accessibilityIdentifier(identifier)
     }
 }
 
