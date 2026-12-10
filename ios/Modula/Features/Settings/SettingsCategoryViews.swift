@@ -1035,11 +1035,15 @@ struct AccessibilitySettingsHost: View {
                     
     }
 }
-                    SettingsGroup(title: "", subtitle: "These are system settings, so changing them affects every app on your iPhone.") {
+                    // M04: openSettingsURLString is Modula’s own page in iOS Settings, and iOS
+                    // offers no public link to Accessibility. Name the destination honestly and
+                    // give the manual path; never a private or undocumented settings URL.
+                    SettingsGroup(title: "", subtitle: "These are iOS settings, so changing them affects every app on your iPhone. iOS gives Modula no direct link to Accessibility, so open Settings and choose Accessibility. This button only opens Modula’s own page in iOS Settings; go back to the main Settings list from there.") {
     SettingsToggleCard {
-        Button("Open iOS Accessibility Settings") {
+        Button("Open Modula in iOS Settings") {
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         }
+        .accessibilityIdentifier("settings.accessibility.openModulaInIOSSettings")
                     
     }
 }
