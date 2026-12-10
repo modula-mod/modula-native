@@ -155,21 +155,35 @@ import UIKit
                 runtime.reject("INVALID_BACKEND_REQUEST")
                 completion(Self.reply(error: .invalidBackendRequest)); return
             }
+            // The server creates or rotates the share link before the host can
+            // validate or present it (server-side ordering, separate fix), so
+            // refuse before the request when no sheet could be presented at
+            // all: a previous link is never revoked for a sheet nobody saw.
+            if operation.presentsShareSheet, !PostSharing.canPresentSystemSheet {
+                completion(Self.reply(data: ["presented": false, "linkUpdated": false, "expiresAt": NSNull()]))
+                return
+            }
             Task {
                 do {
                     let value = try await client.moduleRequest(method: operation.method, path: operation.path, body: operation.body, expectedAccountID: accountID)
                     guard runtime.authorize(session, renew: false) else { completion(Self.reply(error: .sessionRevoked)); return }
                     if operation.presentsShareSheet {
-                        // The one-time share token stays host-side: present the
-                        // server-issued link and report only that it happened.
+                        // The one-time share token stays host-side. The reply
+                        // says only what the host knows: whether the sheet was
+                        // presented (the person may cancel it, so never
+                        // "shared") and that the server link was updated. A
+                        // rejected URL below has still rotated the link
+                        // server-side; the module reloads the invoice on error
+                        // so the active-link state it shows stays true.
                         guard let raw = value["url"]?.string, let url = URL(string: raw),
                               url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
                               url.path.hasPrefix("/v1/finance/invoices/share/") else {
                             completion(Self.reply(error: .backendRequestFailed)); return
                         }
-                        PostSharing.presentSystemSheet(items: [url])
-                        let expiresAt: Any = value["expiresAt"]?.string ?? NSNull()
-                        completion(Self.reply(data: ["shared": true, "expiresAt": expiresAt]))
+                        let presented = PostSharing.presentSystemSheet(items: [url])
+                        let expiresAt: Any = value["expiresAt"]?.string.map { $0 as Any } ?? NSNull()
+                        completion(Self.reply(data: ["presented": presented, "linkUpdated": true,
+                                                      "expiresAt": expiresAt]))
                         return
                     }
                     completion(Self.reply(data: value.foundation))

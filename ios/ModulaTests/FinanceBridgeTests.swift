@@ -36,14 +36,66 @@ final class FinanceBridgeTests: XCTestCase {
         XCTAssertEqual(Set(grant.denied), ["finance.overview", "haptics.confirmation"])
     }
 
-    func testFinanceManifestIsGrantedItsActions() {
-        let manifest = ModuleManifest(id: FinanceBridge.moduleID, name: "Finance", version: "1.0.0",
-                                      runtime: "react-native", entry: "finance",
-                                      permissions: Array(FinanceBridge.actions),
-                                      minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: nil)
-        let grant = ModulePolicy.grant(manifest: manifest, descriptor: nil,
+    private var financeManifest: ModuleManifest {
+        ModuleManifest(id: FinanceBridge.moduleID, name: "Finance", version: "1.0.0",
+                       runtime: "react-native", entry: "finance",
+                       permissions: Array(FinanceBridge.actions) + ["haptics.selection"],
+                       minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: nil)
+    }
+    private func descriptor(moduleID: String = FinanceBridge.moduleID,
+                            granted: [String] = ["finance:earnings:read", "finance:bookkeeping:read",
+                                                 "finance:bookkeeping:write"]) throws -> ModuleInstallDescriptor {
+        try XCTUnwrap(ModuleInstallDescriptor(json: .object([
+            "descriptorVersion": .string("1.0.0"), "moduleId": .string(moduleID),
+            "version": .string("1.0.0"), "registryReleaseId": .string("module-release:test:1.0.0"),
+            "descriptorSha256": .string(String(repeating: "a", count: 64)),
+            "permissions": .object(["granted": .array(granted.map { .string($0) })]),
+        ])))
+    }
+
+    func testFinanceManifestIsGrantedItsActionsOnlyUnderItsDescriptor() throws {
+        let grant = ModulePolicy.grant(manifest: financeManifest, descriptor: try descriptor(),
                                        supported: ModuleCapabilityBroker.supported)
-        XCTAssertEqual(grant.granted, FinanceBridge.actions)
+        XCTAssertEqual(grant.granted, FinanceBridge.actions.union(["haptics.selection"]))
+        XCTAssertTrue(grant.requiredDenied.isEmpty)
+    }
+
+    /// Bundled code is not an installation: a nil descriptor (catalogue not
+    /// loaded, no verified descriptor) or another module's descriptor grants
+    /// no Finance action, and the withheld actions block the session.
+    func testNilOrForeignDescriptorGrantsNoFinance() throws {
+        for descriptor in [nil, try descriptor(moduleID: "com.example.other")] as [ModuleInstallDescriptor?] {
+            let grant = ModulePolicy.grant(manifest: financeManifest, descriptor: descriptor,
+                                           supported: ModuleCapabilityBroker.supported)
+            XCTAssertEqual(grant.granted, ["haptics.selection"])
+            XCTAssertEqual(Set(grant.requiredDenied), FinanceBridge.actions)
+        }
+    }
+
+    /// The broker is never the Finance executor. Declarative
+    /// capability.invoke reaches it directly, so no session -- foreign,
+    /// ungranted, or Finance itself -- may be told "ok" for Face ID,
+    /// sharing or any scoped action; only ModulaBridge runs them.
+    func testBrokerNeverAnswersFinance() {
+        let environment = ModuleEnvironment(colorScheme: "light", oled: false, reduceMotion: false, textScale: 1)
+        let foreign = ModuleManifest(id: "com.example.other", name: "Other", version: "1.0.0",
+                                     runtime: "react-native", entry: "other",
+                                     permissions: ["finance.biometric.confirm", "finance.invoices.share",
+                                                   "haptics.confirmation", "haptics.selection"],
+                                     minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: nil)
+        // Even a session constructed with the scoped capabilities already in
+        // its grant set (policy would never produce one) gets no fake ok.
+        for manifest in [foreign, financeManifest] {
+            let session = ModuleSession(manifest: manifest, environment: environment,
+                                        granted: Set(manifest.permissions))
+            for capability in FinanceBridge.actions {
+                XCTAssertEqual(ModuleCapabilityBroker.invoke(capability, session: session, localOnly: false),
+                               "PERMISSION_DENIED", capability)
+            }
+            XCTAssertEqual(ModuleCapabilityBroker.invoke("finance.unknown", session: session, localOnly: false),
+                           "PERMISSION_DENIED")
+        }
+        XCTAssertFalse(ModulePolicy.registryAllows("finance.unknown", granted: ["finance:bookkeeping:write"]))
     }
 
     func testRegistryGrantsGateEarningsAndBookkeepingSeparately() {
