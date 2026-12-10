@@ -625,7 +625,20 @@ actor GreenfieldClient {
     func grantedModulePermissions(_ moduleID: String) async throws -> [String] {
         guard let path = Self.modulePath(moduleID) else { throw APIError.invalidResponse }
         let value: JSONValue = try await authenticated("GET", path: "/v1/modules/\(path)/installation-descriptor")
-        return value["permissionReview"]?["effectiveCapabilities"]?.array?.compactMap(\.string) ?? []
+        return try Self.grantedPermissions(from: value)
+    }
+
+    /// Audit 11: only a real `effectiveCapabilities` array of strings is a
+    /// grant list — an empty one honestly means nothing is granted. A
+    /// missing or malformed review throws instead of collapsing into `[]`,
+    /// which the page would have shown as "nothing granted".
+    nonisolated static func grantedPermissions(from value: JSONValue) throws -> [String] {
+        guard let capabilities = value["permissionReview"]?["effectiveCapabilities"]?.array else {
+            throw APIError.invalidResponse
+        }
+        let grants = capabilities.compactMap(\.string)
+        guard grants.count == capabilities.count else { throw APIError.invalidResponse }
+        return grants
     }
 
     func reviewModulePermissions(_ moduleID: String, approvedPermissions: [String], idempotencyKey: String) async throws {
