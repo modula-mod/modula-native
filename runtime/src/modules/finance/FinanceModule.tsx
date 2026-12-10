@@ -10,7 +10,7 @@ import {
   DATE_ONLY, Intent, activitySourceLabel, addDays, amountText, confirmedMoment, countUpFrames,
   displayMoney, financeError, formatMoney, invoiceStatusLabel, keypadPress, localMonth,
   localTimeZone, localToday, parseAmount, parseQuantity, parseTaxBps, paymentsSwitchedOn,
-  previewTotals, type ActivityItem, type ConfirmedMoment, type CursorPage,
+  preferencesLoadFailed, preferencesLoaded, previewTotals, type ActivityItem, type ConfirmedMoment, type CursorPage,
   type DevicePreferences, type FinanceSettings, type Invoice, type Overview, type PaymentMethod,
 } from './model';
 
@@ -588,11 +588,13 @@ function SettingsTab({theme, host, prefs, setPrefs}: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [seed, setSeed] = useState(0);
   useEffect(() => {
+    setError(null);
     host.request<FinanceSettings>('finance.settings.get')
       .then(value => { if (alive.current) setSettings(value); })
       .catch(e => { if (alive.current) setError(financeError(e)); });
-  }, [host]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [host, seed]); // eslint-disable-line react-hooks/exhaustive-deps
   const updatePrefs = async (next: DevicePreferences) => {
     setPrefs(next);
     try { await host.request('finance.preferences.update', {...next}); }
@@ -607,7 +609,8 @@ function SettingsTab({theme, host, prefs, setPrefs}: Props) {
       : check?.state === 'lockedOut' ? 'Face ID is locked out right now, so this stays off.'
       : 'Face ID didn’t confirm, so this stays off.');
   };
-  if (!settings) return error ? <InlineNotice theme={theme} message={error}/>
+  if (!settings) return error ? <InlineNotice theme={theme} message={error}
+      action={{title: 'Retry', onPress: () => setSeed(s => s + 1)}}/>
     : <LoadingRow theme={theme} label="Loading Finance settings"/>;
   const field = (label: string, key: 'businessName' | 'businessEmail' | 'businessAddress' | 'taxId') =>
     <FormField theme={theme} label={label} value={settings[key] ?? ''}
@@ -657,6 +660,8 @@ export function FinanceModule({context, host}: {context: ModuleContext; host: Ho
   const theme = useMemo(() => moduleTheme(context.environment), [context.environment]);
   const alive = useAlive();
   const [prefs, setPrefs] = useState<DevicePreferences | null>(null);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+  const [prefsSeed, setPrefsSeed] = useState(0);
   const [unlocked, setUnlocked] = useState(false);
   const [lockNotice, setLockNotice] = useState<string | null>(null);
   const [currency, setCurrency] = useState('GBP');
@@ -672,12 +677,20 @@ export function FinanceModule({context, host}: {context: ModuleContext; host: Ho
     return {name: 'home'};
   });
   useEffect(() => {
+    setPrefsError(null);
+    // Fail closed: a read failure keeps Finance locked with no invented
+    // preferences (see preferencesLoadFailed); only the host can unlock it.
     host.request<DevicePreferences>('finance.preferences.get')
-      .then(value => { if (alive.current) { setPrefs(value); setUnlocked(!value.requireBiometrics); } })
-      .catch(() => { if (alive.current) { setPrefs({hideAmounts: false, requireBiometrics: false}); setUnlocked(true); } });
-  }, [host]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!prefs) return <View style={{flex: 1, backgroundColor: theme.colors.canvas, padding: theme.spacing.md}}>
-    <LoadingRow theme={theme} label="Loading Finance"/></View>;
+      .then(value => preferencesLoaded(value), () => preferencesLoadFailed())
+      .then(state => { if (alive.current) { setPrefs(state.prefs);
+        setUnlocked(state.unlocked); setPrefsError(state.error); } });
+  }, [host, prefsSeed]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!prefs) return prefsError ? <Page theme={theme} title="Finance">
+      <InlineNotice theme={theme} message={prefsError}
+        action={{title: 'Retry', onPress: () => setPrefsSeed(s => s + 1)}}/>
+    </Page>
+    : <View style={{flex: 1, backgroundColor: theme.colors.canvas, padding: theme.spacing.md}}>
+      <LoadingRow theme={theme} label="Loading Finance"/></View>;
   if (!unlocked) return <Page theme={theme} title="Finance">
     <Empty theme={theme} message="Finance is locked with Face ID on this iPhone."/>
     {lockNotice ? <InlineNotice theme={theme} message={lockNotice}/> : null}

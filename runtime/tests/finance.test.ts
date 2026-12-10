@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   Intent, activitySourceLabel, confirmedMoment, countUpFrames, displayMoney, financeError,
   formatMoney, invoiceStatusLabel, keypadPress, parseAmount, parseQuantity, parseTaxBps,
-  paymentsSwitchedOn, previewTotals, type ActivityItem, type CreatorSummary,
+  paymentsSwitchedOn, preferencesLoadFailed, preferencesLoaded, previewTotals,
+  type ActivityItem, type CreatorSummary,
 } from '../src/modules/finance/model';
 
 test('money formatting is minor units, en-GB, zero-decimal aware', () => {
@@ -98,4 +99,16 @@ test('retry reuses the idempotency key; finishing mints a new one', () => {
   assert.equal(intent.key, first);
   intent.finish();
   assert.notEqual(intent.key, first);
+});
+
+test('the Face ID lock fails closed: a preferences read failure never unlocks', () => {
+  const failed = preferencesLoadFailed();
+  // No invented requireBiometrics false, no invented visible amounts.
+  assert.equal(failed.prefs, null);
+  assert.equal(failed.unlocked, false);
+  assert.match(failed.error ?? '', /stays locked/);
+  // Only the host's stored preferences decide, and a set lock stays locked.
+  assert.equal(preferencesLoaded({hideAmounts: true, requireBiometrics: true}).unlocked, false);
+  assert.deepEqual(preferencesLoaded({hideAmounts: false, requireBiometrics: false}),
+    {prefs: {hideAmounts: false, requireBiometrics: false}, unlocked: true, error: null});
 });

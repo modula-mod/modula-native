@@ -221,3 +221,20 @@ export function financeError(error: unknown): string {
     default: return 'Couldn’t load Finance. Try again.';
   }
 }
+
+/**
+ * The Face ID device lock fails closed. Until the host actually returns the
+ * stored preferences there are no preferences to show and Finance is locked:
+ * a read failure never invents requireBiometrics false (or visible amounts),
+ * it only offers a retry. Only a loaded preference set can unlock, and only
+ * when it says the lock is off.
+ */
+export type PreferencesState = {prefs: DevicePreferences | null; unlocked: boolean;
+  error: string | null};
+export function preferencesLoaded(prefs: DevicePreferences): PreferencesState {
+  return {prefs, unlocked: !prefs.requireBiometrics, error: null};
+}
+export function preferencesLoadFailed(): PreferencesState {
+  return {prefs: null, unlocked: false,
+    error: 'Couldn’t check your Finance lock on this iPhone, so Finance stays locked.'};
+}
