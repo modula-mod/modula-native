@@ -526,4 +526,158 @@ final class ArticlePublishIdentityTests: XCTestCase {
             APIError.stepUpRequired(StepUpRequirement(action: nil, maxAgeSeconds: nil))
         ))
     }
+
+    private func makeDefaults() throws -> (defaults: UserDefaults, suite: String) {
+        let suite = "article-publish-identity-\(UUID().uuidString)"
+        return (try XCTUnwrap(UserDefaults(suiteName: suite)), suite)
+    }
+
+    /// The review's first blocker, on the seam every publish save goes
+    /// through: the client only reports accountChanged after a request
+    /// that itself succeeded, so a request that FAILS during a switch
+    /// throws the transport error, 5xx, 409 or invalidResponse itself.
+    /// None of those may write the purged draft — article, attempts or
+    /// attachment ids — back under the new account, and neither may
+    /// signing out, or an accountChanged whose account signed back in.
+    func testFailingPublishDuringAccountChangeSavesNothing() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Previous account"
+        _ = draft.publishAttemptKey(fingerprint: fingerprint(body()), mint: { "key-1" })
+        // The purge has already run: the store the save would reach is
+        // the new account's, and it is empty.
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        let failures: [Error] = [
+            URLError(.timedOut), URLError(.networkConnectionLost),
+            APIError.rejected(500, "X"), APIError.rejected(409, "CONFLICT"),
+            APIError.invalidResponse, CancellationError()
+        ]
+        for failure in failures {
+            XCTAssertEqual(
+                ArticlePublishIdentity.saveDraftForPublish(
+                    draft, capturedAccountID: "account-1",
+                    currentAccountID: "account-2", error: failure, defaults: defaults
+                ),
+                .accountChanged, "\(failure)"
+            )
+            XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty, "\(failure)")
+        }
+        // Signed out mid-request is a change too.
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: "account-1", currentAccountID: nil,
+                error: URLError(.timedOut), defaults: defaults
+            ),
+            .accountChanged
+        )
+        // And accountChanged itself is never overruled by the same
+        // account having signed back in before the save.
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: "account-1", currentAccountID: "account-1",
+                error: APIError.accountChanged, defaults: defaults
+            ),
+            .accountChanged
+        )
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        // The guard the success path deletes behind answers the same way.
+        XCTAssertFalse(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: "account-1", currentAccountID: "account-2"
+        ))
+        XCTAssertTrue(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: "account-1", currentAccountID: "account-1"
+        ))
+    }
+
+    /// The same hole in the upload catch: a throwing transfer during a
+    /// switch propagates its own error, and the draft it would save
+    /// carries the previous account's remote attachment ids. The
+    /// upload path saves through the same seam, so it writes nothing.
+    func testFailingUploadDuringAccountChangeSavesNothing() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Previous account"
+        draft.headerImage = SocialArticleDraft.ArticleDraftImage(
+            id: "image-1", fileName: nil, altText: "",
+            remoteAttachmentID: "attachment-1", remoteURLString: nil, mimeType: "image/jpeg"
+        )
+        let failures: [Error] = [URLError(.networkConnectionLost), APIError.rejected(502, "X")]
+        for failure in failures {
+            XCTAssertEqual(
+                ArticlePublishIdentity.saveDraftForPublish(
+                    draft, capturedAccountID: "account-1",
+                    currentAccountID: "account-2", error: failure, defaults: defaults
+                ),
+                .accountChanged, "\(failure)"
+            )
+        }
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        // Fail-closed is not fail-always: the same failing upload with
+        // no switch keeps the draft, attachment id and all.
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: "account-1", currentAccountID: "account-1",
+                error: URLError(.networkConnectionLost), defaults: defaults
+            ),
+            .saved
+        )
+        XCTAssertEqual(
+            ArticleDraftStore.loadAll(defaults: defaults).first?.headerImage?.remoteAttachmentID,
+            "attachment-1"
+        )
+    }
+
+    /// The review's second blocker: a brand-new draft published while
+    /// 10 exist. The pre-request save must hold 11 rather than evict
+    /// the oldest — on a clean success the original 10 are exactly
+    /// what remains, on a failure all 11 stay, and an ordinary update
+    /// afterwards does not shrink the store back under the oldest.
+    func testPublishSaveWithTenDraftsEvictsNothing() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var stored: [SocialArticleDraft] = []
+        for number in 1...10 {
+            var draft = SocialArticleDraft.fresh(mode: .article)
+            draft.id = "draft-\(number)"
+            draft.title = "Draft \(number)"
+            stored.append(draft)
+            ArticleDraftStore.save(draft, defaults: defaults)
+        }
+        XCTAssertEqual(ArticleDraftStore.loadAll(defaults: defaults).count, 10)
+
+        var fresh = SocialArticleDraft.fresh(mode: .article)
+        fresh.id = "draft-new"
+        fresh.title = "Brand new"
+        _ = fresh.publishAttemptKey(fingerprint: fingerprint(body()), mint: { "key-new" })
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                fresh, capturedAccountID: "account-1", currentAccountID: "account-1",
+                defaults: defaults
+            ),
+            .saved
+        )
+        var all = ArticleDraftStore.loadAll(defaults: defaults)
+        XCTAssertEqual(all.count, 11)
+        XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id) + ["draft-new"]))
+        // The attempt really is persisted, not merely the draft.
+        XCTAssertEqual(all.first { $0.id == "draft-new" }?.publishAttempts?.first?.key, "key-new")
+
+        // A failed publish keeps all 11, and saving an already-stored
+        // draft the ordinary way does not lose the oldest one save later.
+        var oldest = try XCTUnwrap(stored.first)
+        oldest.title = "Draft 1, edited"
+        ArticleDraftStore.save(oldest, defaults: defaults)
+        all = ArticleDraftStore.loadAll(defaults: defaults)
+        XCTAssertEqual(all.count, 11)
+        XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id) + ["draft-new"]))
+
+        // A clean success deletes only its own draft: the original 10,
+        // oldest included, are what remains.
+        ArticleDraftStore.delete(id: "draft-new", defaults: defaults)
+        all = ArticleDraftStore.loadAll(defaults: defaults)
+        XCTAssertEqual(all.count, 10)
+        XCTAssertEqual(Set(all.map(\.id)), Set(stored.map(\.id)))
+    }
 }
