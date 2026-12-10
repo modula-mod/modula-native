@@ -569,7 +569,10 @@ struct UsernameChangeView: View {
                 guard let current = app.auth.account, current.accountId == submission.accountID else {
                     resetAfterAccountChange(); return
                 }
-                let final = UsernameChangeOutcome.finalHandle(confirmed: serverHandle, refresh: refresh)
+                // Nil only for a superseded refresh: a newer change already
+                // judged Current, so this page applies nothing, claims
+                // nothing, and plays no haptic for the older handle.
+                guard let final = UsernameChangeOutcome.finalHandle(confirmed: serverHandle, refresh: refresh) else { return }
                 if final != current.primaryHandle {
                     app.auth.applyConfirmedHandle(final, accountID: submission.accountID)
                 }
@@ -580,8 +583,10 @@ struct UsernameChangeView: View {
                 // A 2xx that does not name this account and a valid handle proves
                 // neither that the change landed nor that it did not. Refresh for
                 // the best Current available and claim no username.
-                await app.auth.refreshAccount()
+                let refresh = await app.auth.refreshAccount()
                 guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
+                // Superseded by a newer change: inert, as in the confirmed arm.
+                guard refresh != .superseded else { return }
                 succeeded = false
                 message = UsernameChangeOutcome.unconfirmedMessage(submission: submission)
                 HapticEngine.shared.play(.failure)
@@ -596,8 +601,10 @@ struct UsernameChangeView: View {
             if UsernameChangeOutcome.isUncertain(error) {
                 // The change may have landed before the answer was lost. Refresh
                 // for the best Current available; the copy claims no outcome.
-                await app.auth.refreshAccount()
+                let refresh = await app.auth.refreshAccount()
                 guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
+                // Superseded by a newer change: no stale failure copy either.
+                guard refresh != .superseded else { return }
             }
             succeeded = false
             if UsernameChangeOutcome.isUnavailable(error) {
@@ -657,17 +664,23 @@ enum UsernameChangeOutcome: Equatable {
     }
 
     /// Which handle the page may call current after the refresh that follows a
-    /// confirmed change. Only a proven network read may outrank the handle the
-    /// server confirmed — the revalidation starts its own request rather than
-    /// joining a coalesced GET already in flight, so it is newer than the
-    /// change itself, for example another
+    /// confirmed change, or nil when it may call none. Only a proven network
+    /// read may outrank the handle the server confirmed — the revalidation
+    /// starts its own request rather than joining a coalesced GET already in
+    /// flight, so it is newer than the change itself, for example another
     /// device changed it again. A failed or discarded refresh proves nothing: the
     /// confirmed handle stands. (The refresh never serves the offline cache, so a
     /// cache left at A by an earlier offline refresh cannot reappear as a supposed
-    /// newer read after B to C.)
-    nonisolated static func finalHandle(confirmed: String, refresh: AccountRefreshOutcome) -> String {
-        if case .network(let account) = refresh { return account.primaryHandle }
-        return confirmed
+    /// newer read after B to C.) A superseded refresh is neither: a newer
+    /// change started while this one was in flight and already judged
+    /// Current, so the older confirmed handle must not be applied or claimed
+    /// — nil, and the page returns without a message.
+    nonisolated static func finalHandle(confirmed: String, refresh: AccountRefreshOutcome) -> String? {
+        switch refresh {
+        case .network(let account): return account.primaryHandle
+        case .failed, .discarded: return confirmed
+        case .superseded: return nil
+        }
     }
 
     nonisolated static func unconfirmedMessage(submission: UsernameChangeSubmission) -> String {

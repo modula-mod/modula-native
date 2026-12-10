@@ -16,6 +16,13 @@ enum AccountRefreshOutcome: Equatable {
     /// no longer the signed-in one (sign-out, switch) or the answer named another
     /// account by the time it landed. Nothing was adopted.
     case discarded
+    /// A newer post-change refresh started (or a server-confirmed handle was
+    /// adopted) while this one was in flight, so this refresh is stale whole:
+    /// its answer and its failure alike are dropped, and the caller must not
+    /// apply the handle it was refreshing after or claim any outcome for it.
+    /// Deliberately distinct from `failed` and `discarded`, which both leave
+    /// a server-confirmed handle standing.
+    case superseded
 }
 
 @MainActor @Observable
@@ -101,6 +108,8 @@ final class AuthenticationStore {
     /// check was in flight: that check may have been processed by the server
     /// before the change, so landing last must not let it put the old
     /// account back, or fail a session the newer refresh already judged.
+    /// `refreshAccount()` captures its own bump the same way, so a slow
+    /// earlier refresh can never land last over a newer one either.
     @ObservationIgnored private var accountRefreshRevision = 0
 
     /// Cold launch: adopt the account saved with this session immediately and verify
@@ -179,16 +188,32 @@ final class AuthenticationStore {
     /// `account` to nil before the client spends its revocation attempts, so a
     /// refresh landing in that window (or after a switch) can never resurrect the
     /// departing account.
+    ///
+    /// Bound to its revision too. The username page's working flag is per-view
+    /// state and its save runs in a task navigation does not cancel, so two
+    /// post-change refreshes can overlap: change A to B, leave and reopen the
+    /// page while that refresh is still being delivered, change to C, and the
+    /// newer refresh lands first. This refresh captures the revision its own
+    /// start bumped to; if a newer refresh (or a confirmed-handle adoption)
+    /// moved it while the read was in flight, the outcome is `superseded`
+    /// whether the read answered or failed — nothing is adopted here, and the
+    /// caller must not apply its older confirmed handle or claim its outcome.
+    /// The revision is checked before the account, so a stale refresh stays
+    /// inert even if the account also moved; the checks and the adoption run
+    /// on the main actor with no suspension between them.
     @discardableResult
     func refreshAccount() async -> AccountRefreshOutcome {
         guard let capturedID = account?.accountId else { return .discarded }
         accountRefreshRevision += 1
+        let revision = accountRefreshRevision
         let fresh: GreenfieldAccount
         do {
             fresh = try await client.revalidateAccount()
         } catch {
+            if accountRefreshRevision != revision { return .superseded }
             return account?.accountId == capturedID ? .failed : .discarded
         }
+        guard accountRefreshRevision == revision else { return .superseded }
         guard Self.mayAdoptRefresh(capturedAccountID: capturedID,
                                    currentAccountID: account?.accountId,
                                    freshAccountID: fresh.accountId) else { return .discarded }
