@@ -81,6 +81,12 @@ struct MolibooWorldView: View {
     @State private var showSwitcher = false
     @State private var switcherQuery = ""
     @State private var showCareSheet = false
+    /// Goals domain (modula-goals DESIGN §7): the goals surface is
+    /// presented from Home, beside the care panel — not a new tab.
+    @State private var showGoalsSheet = false
+    /// Presence §2.4.1: a mode the user chose themselves THIS visit
+    /// beats any goal-card pre-selection returning mid-visit.
+    @State private var userChoseModeThisVisit = false
     @State private var game: MolibooMiniGame?
     @State private var sheet: Section?
     @State private var scrollY: CGFloat = 0
@@ -327,6 +333,26 @@ struct MolibooWorldView: View {
                 }
             }
             .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showGoalsSheet) {
+            Group {
+                // Shared-sheet step 5.
+                ModulaSheet(sizing: .full) {
+                    GoalsListView(client: app.client) { goal in
+                        // Goals §6.3: the card routes to World with a
+                        // SUGGESTED mode, through the S3 seam — the
+                        // suggestion is requested here and applied
+                        // (visibly, reversibly) when the sheet closes.
+                        // Nothing is switched by the card itself.
+                        modeStore.requestStagePreSelection(GoalModeSuggestion.preSelection(for: goal))
+                        showGoalsSheet = false
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .onChange(of: showGoalsSheet) { _, isShown in
+            if !isShown { applyPendingStagePreSelectionOnReturn() }
         }
         .task {
             #if DEBUG
@@ -831,10 +857,29 @@ struct MolibooWorldView: View {
     /// never resets the conversation, memory or knowledge.
     private func userSelectedMode(_ mode: MolibooMode) {
         guard mode != currentMode || activePreSelection != nil else { return }
+        userChoseModeThisVisit = true
         currentMode = mode
         activePreSelection = nil
         modeStore.userChose(mode, forConversation: worldConversationID)
         say(mode.postureLine)
+    }
+
+    /// A goal card's pre-selection, applied when the goals sheet
+    /// closes mid-visit (modula-goals DESIGN §6.3): the visit takes
+    /// the suggested posture WITH its visible reason banner and
+    /// one-tap reversal — unless the user already chose a mode
+    /// themselves in this visit, which always wins (§2.4.1). The
+    /// seam is consumed exactly as at arrival; no stored user
+    /// choice (conversation mode, home default) is overwritten.
+    private func applyPendingStagePreSelectionOnReturn() {
+        let pending = modeStore.pendingStagePreSelection()
+        guard GoalModeSuggestion.shouldApplyPreSelectionOnReturn(
+            userChoseModeThisVisit: userChoseModeThisVisit,
+            hasPendingPreSelection: pending != nil),
+              let pending else { return }
+        activePreSelection = pending
+        modeStore.consumeStagePreSelection()
+        currentMode = pending.mode
     }
 
     /// One-tap reversal of a stage pre-selection (§2.4.2): back to this
@@ -924,6 +969,29 @@ struct MolibooWorldView: View {
             }
             MolibooStatusPanel(state: careState, life: life) { checkIn() }
             MolibooGoalsCard(life: life)
+            HStack {
+                Text("Your goals").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button { showGoalsSheet = true } label: {
+                    Label("Goals", systemImage: "chevron.right").labelStyle(.titleOnly).font(.footnote.weight(.semibold))
+                }
+                .accessibilityIdentifier("world.goals.open").accessibilityHint("Opens your goals")
+            }
+            .padding(.top, ModulaSpacing.xs)
+            Button { showGoalsSheet = true } label: {
+                HStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: "target")
+                    Text("Goals you set, tracked together — progress, streaks and deadlines from your real goals.")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(ModulaSpacing.sm)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("world.goals.card")
             Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
             Text("Mini-games").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)

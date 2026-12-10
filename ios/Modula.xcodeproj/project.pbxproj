@@ -316,6 +316,10 @@
 		C9A700000000000000000013 /* AffiliationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000003 /* AffiliationViews.swift */; };
 		C9A700000000000000000014 /* CompanyPagesViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000004 /* CompanyPagesViews.swift */; };
 		C9A700000000000000000015 /* CompanyPagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9A700000000000000000005 /* CompanyPagesTests.swift */; };
+		60A150000000000000000011 /* GreenfieldClient+Goals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000001 /* GreenfieldClient+Goals.swift */; };
+		60A150000000000000000012 /* GoalsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000002 /* GoalsStore.swift */; };
+		60A150000000000000000013 /* GoalsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000003 /* GoalsViews.swift */; };
+		60A150000000000000000014 /* GoalsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000004 /* GoalsTests.swift */; };
 		F9A500000000000000000017 /* ProfileBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000007 /* ProfileBadgeView.swift */; };
 		F9A500000000000000000012 /* ProfileAssemblyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000002 /* ProfileAssemblyStore.swift */; };
 		F9A500000000000000000013 /* ProfileProfilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A500000000000000000003 /* ProfileProfilesView.swift */; };
@@ -1215,6 +1219,10 @@
 		C9A700000000000000000003 /* AffiliationViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "AffiliationViews.swift"; path = "Features/Profile/Identity/AffiliationViews.swift"; sourceTree = "<group>"; };
 		C9A700000000000000000004 /* CompanyPagesViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "CompanyPagesViews.swift"; path = "Features/Profile/Identity/CompanyPagesViews.swift"; sourceTree = "<group>"; };
 		C9A700000000000000000005 /* CompanyPagesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CompanyPagesTests.swift; sourceTree = "<group>"; };
+		60A150000000000000000001 /* GreenfieldClient+Goals.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Goals.swift"; path = "Core/Networking/GreenfieldClient+Goals.swift"; sourceTree = "<group>"; };
+		60A150000000000000000002 /* GoalsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GoalsStore.swift"; path = "Features/Goals/GoalsStore.swift"; sourceTree = "<group>"; };
+		60A150000000000000000003 /* GoalsViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GoalsViews.swift"; path = "Features/Goals/GoalsViews.swift"; sourceTree = "<group>"; };
+		60A150000000000000000004 /* GoalsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GoalsTests.swift; sourceTree = "<group>"; };
 		F9A500000000000000000007 /* ProfileBadgeView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileBadgeView.swift; path = "Features/Verification/ProfileBadgeView.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000002 /* ProfileAssemblyStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileAssemblyStore.swift; path = "Features/Profile/Assembly/ProfileAssemblyStore.swift"; sourceTree = "<group>"; };
 		F9A500000000000000000003 /* ProfileProfilesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProfileProfilesView.swift; path = "Features/Profile/Assembly/ProfileProfilesView.swift"; sourceTree = "<group>"; };
@@ -1915,6 +1923,7 @@
 				D40100000000000000000018 /* N4DTests.swift */,
 				F7E100000000000000000003 /* ExpandableTabBarTests.swift */,
 				C9A700000000000000000005 /* CompanyPagesTests.swift */,
+				60A150000000000000000004 /* GoalsTests.swift */,
 				553B63B742BE664695A48D4F /* Round38Tests.swift */,
 				A40100000000000000000017 /* N4ETests.swift */,
 				8C1352784EA02469A98720F3 /* Round39Tests.swift */,
@@ -2552,6 +2561,9 @@
 				C9A700000000000000000002 /* CompanyPagesStore.swift */,
 				C9A700000000000000000003 /* AffiliationViews.swift */,
 				C9A700000000000000000004 /* CompanyPagesViews.swift */,
+				60A150000000000000000001 /* GreenfieldClient+Goals.swift */,
+				60A150000000000000000002 /* GoalsStore.swift */,
+				60A150000000000000000003 /* GoalsViews.swift */,
 				F9A500000000000000000007 /* ProfileBadgeView.swift */,
 				F9A500000000000000000002 /* ProfileAssemblyStore.swift */,
 				F9A500000000000000000003 /* ProfileProfilesView.swift */,
@@ -3197,6 +3209,7 @@
 				D50100000000000000000018 /* N4DTests.swift in Sources */,
 				F7E100000000000000000004 /* ExpandableTabBarTests.swift in Sources */,
 				C9A700000000000000000015 /* CompanyPagesTests.swift in Sources */,
+				60A150000000000000000014 /* GoalsTests.swift in Sources */,
 				42BE664695A48D4F75AC0CAF /* Round38Tests.swift in Sources */,
 				A50100000000000000000017 /* N4ETests.swift in Sources */,
 				4EA02469A98720F385CDE57D /* Round39Tests.swift in Sources */,
@@ -3674,6 +3687,9 @@
 				C9A700000000000000000012 /* CompanyPagesStore.swift in Sources */,
 				C9A700000000000000000013 /* AffiliationViews.swift in Sources */,
 				C9A700000000000000000014 /* CompanyPagesViews.swift in Sources */,
+				60A150000000000000000011 /* GreenfieldClient+Goals.swift in Sources */,
+				60A150000000000000000012 /* GoalsStore.swift in Sources */,
+				60A150000000000000000013 /* GoalsViews.swift in Sources */,
 				F9A500000000000000000017 /* ProfileBadgeView.swift in Sources */,
 				F9A500000000000000000012 /* ProfileAssemblyStore.swift in Sources */,
 				F9A500000000000000000013 /* ProfileProfilesView.swift in Sources */,
