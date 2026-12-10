@@ -1972,6 +1972,12 @@ final class MessagingStore {
         conversationHasMore = false
         conversationState = .idle
         threads = [:]
+        // Unsent words are the previous account's too, new-chat drafts
+        // and their sticker tokens included. The defaults purge removes
+        // messages.drafts.v1, but only clearing memory stops the next
+        // account restoring them here or a later draft write saving
+        // them back; the didSet also replaces any save already pending.
+        drafts = [:]
         failedEditTexts = [:]
         threadCursors = [:]
         threadHasMore = [:]

@@ -5372,8 +5372,7 @@ struct DirectMessageView: View {
                 onPickSticker: { addSticker($0) },
                 requestedPanelTab: $panelTabRequest,
             ) {
-                let typed = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
-                app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: typed, stickers: pendingStickers)
+                flushPendingStickers()
                 // Audit I02: the draft and its stickers change hands now,
                 // not when the request settles, so a sticker picked or a
                 // word typed while it is away belongs to the next message.
@@ -5387,10 +5386,34 @@ struct DirectMessageView: View {
                 }
             }
         }
+        // The stored draft is the truth on arrival, tokens included: a
+        // sticker left in a chat that does not exist yet comes back in
+        // the strip, visible and removable, instead of staying hidden
+        // in the draft for the next keystroke to overwrite. A change of
+        // person reloads for the same reason; one strip never carries
+        // another chat's stickers.
+        .onAppear { restorePendingStickers() }
+        .onChange(of: key) { _, _ in restorePendingStickers() }
+    }
+
+    private func restorePendingStickers() {
+        pendingStickers = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").stickers
+    }
+
+    /// Write the strip into the existing draft store now, not on
+    /// disappear. Every strip change calls this, so leaving, relaunching
+    /// or a sticker with no words beside it needs no parting flush --
+    /// and there is deliberately none: after a first send succeeds the
+    /// store carries any next draft into the real chat and clears this
+    /// key, and a disappear flush would write its stickers back here.
+    private func flushPendingStickers() {
+        app.messaging.drafts[key] = ChatPendingStickers.storedDraft(
+            keepingTextFrom: app.messaging.drafts[key] ?? "", stickers: pendingStickers)
     }
 
     private func removePendingSticker(_ pending: PendingChatSticker) {
         pendingStickers.removeAll { $0.id == pending.id }
+        flushPendingStickers()
     }
 
     /// Local stickers wait in the strip; server-pack stickers stay emoji text.
@@ -5398,6 +5421,7 @@ struct DirectMessageView: View {
         if ModulaLocalSticker.from(sticker) != nil {
             guard pendingStickers.count < ChatPendingStickers.maxStickers else { return }
             pendingStickers.append(PendingChatSticker(sticker: sticker))
+            flushPendingStickers()
             HapticEngine.shared.play(.selection)
         } else {
             let current = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
@@ -5450,7 +5474,11 @@ struct DirectMessageView: View {
                         HStack(spacing: 8) {
                             ForEach(Array(["👋", "Hey!", "How’s it going?"].enumerated()), id: \.element) { index, opener in
                                 Button {
-                                    app.messaging.drafts[key] = opener
+                                    // An opener replaces the words, as it
+                                    // always did; a staged sticker is not
+                                    // words and stays staged.
+                                    app.messaging.drafts[key] = ChatPendingStickers.combinedText(
+                                        typed: opener, stickers: pendingStickers)
                                     composerFocused = true
                                     HapticEngine.shared.play(.selection)
                                 } label: {

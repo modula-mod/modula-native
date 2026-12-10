@@ -347,4 +347,84 @@ final class ChatPendingStickersTests: XCTestCase {
         XCTAssertEqual(stickers.count, 1)
         XCTAssertTrue(gate(text: text, stickers: stickers).canSend)
     }
+
+    // MARK: - New chat: the strip is restored and flushed, not stranded
+
+    /// The flush DirectMessageView runs on every pick and removal. A
+    /// sticker with no words beside it reaches the store, words already
+    /// stored are kept, and the tokens in the store are replaced by the
+    /// strip rather than added to, so nothing doubles or lingers.
+    func testStoredDraftFlushesTheStripAndKeepsTheWords() {
+        let token = "{{sticker:emoji:" + unicorn + "}}"
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: "", stickers: [localSticker()]),
+                       token)
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: "hi there", stickers: [localSticker()]),
+                       token + "\nhi there")
+        // Removing the last sticker leaves the words, or nothing.
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: token + "\nhi there", stickers: []),
+                       "hi there")
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: token, stickers: []), "")
+        // Flushing a restored strip is stable, never a second copy.
+        let restored = ChatPendingStickers.extractDraft(token + "\nhi there").stickers
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: token + "\nhi there", stickers: restored),
+                       token + "\nhi there")
+    }
+
+    /// The whole leave-and-return shape, in the existing draft store and
+    /// under the pending-direct key: what a pick flushes is what a later
+    /// arrival restores, sticker-only included, and a removal leaves no
+    /// invisible token behind in storage.
+    @MainActor
+    func testNewChatStickerDraftSurvivesTheExistingDraftStore() {
+        let name = "newchat.sticker.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let key = MessagingStore.pendingDirectKey("@Sophia")
+        let token = "{{sticker:emoji:" + unicorn + "}}"
+
+        MessagingDraftStore.save(
+            [key: ChatPendingStickers.storedDraft(keepingTextFrom: "", stickers: [localSticker()])],
+            defaults)
+        let stored = MessagingDraftStore.load(defaults)[key]
+        XCTAssertEqual(stored, token)
+        let (stickers, text) = ChatPendingStickers.extractDraft(stored ?? "")
+        XCTAssertEqual(stickers.count, 1)
+        XCTAssertTrue(text.isEmpty)
+        XCTAssertTrue(gate(text: text, stickers: stickers).canSend)
+
+        MessagingDraftStore.save(
+            [key: ChatPendingStickers.storedDraft(keepingTextFrom: stored ?? "", stickers: [])],
+            defaults)
+        XCTAssertNil(MessagingDraftStore.load(defaults)[key])
+        XCTAssertNil(defaults.object(forKey: MessagingDraftStore.key))
+    }
+
+    func testRestoredDuplicateStickersAreTwoStripItems() {
+        let token = "{{sticker:emoji:" + unicorn + "}}"
+        let stickers = ChatPendingStickers.extractDraft(token + " " + token).stickers
+        XCTAssertEqual(stickers.count, 2)
+        XCTAssertNotEqual(stickers[0].id, stickers[1].id)
+    }
+
+    /// An opener chip replaces the words; the staged sticker it is
+    /// combined with stays in the stored draft.
+    func testOpenerShapeKeepsAStagedSticker() {
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: "Hey!", stickers: [localSticker()]),
+                       "{{sticker:emoji:" + unicorn + "}}\nHey!")
+    }
+
+    /// Fail closed across an account change: the defaults purge removes
+    /// the key, and the in-memory reset means the next account can
+    /// neither restore the previous drafts nor save them back.
+    @MainActor
+    func testAccountChangeClearsDraftsInMemory() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        store.drafts = [
+            MessagingStore.pendingDirectKey("sophia"): "{{sticker:emoji:" + unicorn + "}}",
+            "c-existing": "Previous account words",
+        ]
+        store.resetForAccountChange()
+        XCTAssertTrue(store.drafts.isEmpty)
+    }
 }
