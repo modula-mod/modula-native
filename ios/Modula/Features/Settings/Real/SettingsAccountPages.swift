@@ -470,6 +470,11 @@ struct UsernameChangeView: View {
 
     private var isCheckingCurrent: Bool { checkingHandle == handle && !handle.isEmpty }
 
+    /// This page is saving, or an earlier page's change POST is still
+    /// unsettled in the store: either way the field and button stay locked,
+    /// so a reopened page cannot submit a second change over the first.
+    private var changeInFlight: Bool { working || app.auth.accountChangeInFlight }
+
     var body: some View {
         SettingsScrollCanvas {
             SettingsGroup(title: "Username") {
@@ -480,7 +485,7 @@ struct UsernameChangeView: View {
                         .autocorrectionDisabled()
                         // The field is locked while a change is in flight; the snapshot
                         // taken in save() is the real defence, this just says so.
-                        .disabled(working)
+                        .disabled(changeInFlight)
                         .onChange(of: handle) { _, value in
                             let cleaned = UsernameRules.sanitize(value)
                             if cleaned != value { handle = cleaned }
@@ -511,9 +516,9 @@ struct UsernameChangeView: View {
                     Button {
                         Task { await save() }
                     } label: {
-                        HStack { if working { ProgressView() }; Text("Change Username") }
+                        HStack { if changeInFlight { ProgressView() }; Text("Change Username") }
                     }
-                    .disabled(working || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || shownAvailability?.isAvailable == false)
+                    .disabled(changeInFlight || UsernameRules.problem(handle) != nil || handle == app.auth.account?.primaryHandle || shownAvailability?.isAvailable == false)
                 }
             }
         }
@@ -551,25 +556,33 @@ struct UsernameChangeView: View {
             previousHandle: account.primaryHandle,
             submittedHandle: handle
         )
-        // Ordering for the refresh after this change, issued with the
-        // snapshot: a response delivered after a newer change has finished
-        // must not let this older change refresh as if it were newest.
-        let changeSequence = app.auth.beginAccountChange()
+        // The store's single change flight, taken with the snapshot: while
+        // an earlier page's POST is unsettled this returns nil and nothing
+        // is submitted, so two POSTs can never commit out of order. The
+        // button is already locked then; this is the defence.
+        guard let change = app.auth.beginAccountChange() else { return }
         working = true
         changeGeneration += 1
         availability = nil
         message = nil
         succeeded = false
-        defer { working = false }
+        // The flight is released explicitly the moment the POST settles,
+        // below; this only covers a path that somehow leaves without
+        // settling, and a repeat release clears nothing.
+        defer { app.auth.endAccountChange(change); working = false }
         do {
             let response = try await app.client.authenticatedJSON(
                 "POST", path: "/v1/accounts/me/handle",
                 body: .object(["handle": .string(submission.submittedHandle)])
             )
+            // Settled. Releasing here and entering the refresh below run in
+            // one main-actor segment with no suspension between them, so
+            // the refresh starts before any next change can be submitted.
+            app.auth.endAccountChange(change)
             guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
             switch UsernameChangeOutcome.resolve(response: response, submission: submission) {
             case .confirmed(let serverHandle):
-                let refresh = await app.auth.refreshAccount(changeSequence: changeSequence)
+                let refresh = await app.auth.refreshAccount()
                 guard let current = app.auth.account, current.accountId == submission.accountID else {
                     resetAfterAccountChange(); return
                 }
@@ -587,7 +600,7 @@ struct UsernameChangeView: View {
                 // A 2xx that does not name this account and a valid handle proves
                 // neither that the change landed nor that it did not. Refresh for
                 // the best Current available and claim no username.
-                let refresh = await app.auth.refreshAccount(changeSequence: changeSequence)
+                let refresh = await app.auth.refreshAccount()
                 guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
                 // Superseded by a newer change: inert, as in the confirmed arm.
                 guard refresh != .superseded else { return }
@@ -596,6 +609,9 @@ struct UsernameChangeView: View {
                 HapticEngine.shared.play(.failure)
             }
         } catch {
+            // Settled with an error, definitive or not: release the flight
+            // before the uncertain arm's refresh, in the same segment.
+            app.auth.endAccountChange(change)
             // A switch or sign-out during the flight: the departing account's
             // submission is not shown to whoever is signed in now. Past this guard
             // the same account is signed in, so even accountChanged (signed out and
@@ -605,7 +621,7 @@ struct UsernameChangeView: View {
             if UsernameChangeOutcome.isUncertain(error) {
                 // The change may have landed before the answer was lost. Refresh
                 // for the best Current available; the copy claims no outcome.
-                let refresh = await app.auth.refreshAccount(changeSequence: changeSequence)
+                let refresh = await app.auth.refreshAccount()
                 guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
                 // Superseded by a newer change: no stale failure copy either.
                 guard refresh != .superseded else { return }

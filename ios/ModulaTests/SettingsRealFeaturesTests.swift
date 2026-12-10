@@ -6,11 +6,16 @@ import XCTest
 /// held open until the test releases or fails it, then answers with the
 /// handle the test names — a read the server processed early but delivered
 /// late. Every other read answers at once: the first (sign-in) with the old
-/// handle, any later one with the new handle.
+/// handle, any later one with the new handle. A test can also hold the next
+/// username POST itself open, unsettled, and release it naming the handle
+/// the server committed.
 private final class HeldAccountReadProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var accountReads = 0
     nonisolated(unsafe) private static var held: HeldAccountReadProtocol?
+    nonisolated(unsafe) private static var handlePosts = 0
+    nonisolated(unsafe) private static var heldPost: HeldAccountReadProtocol?
+    nonisolated(unsafe) private static var holdNextPost = false
 
     private static let oldAccount = #"{"ok":true,"data":{"accountId":"acct-a","primaryHandle":"old.name","status":"active"}}"#
     private static let newAccount = #"{"ok":true,"data":{"accountId":"acct-a","primaryHandle":"new.name","status":"active"}}"#
@@ -28,11 +33,34 @@ private final class HeldAccountReadProtocol: URLProtocol, @unchecked Sendable {
         return accountReads
     }
 
+    static var handlePostCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return handlePosts
+    }
+
     static func reset() {
         lock.lock()
         accountReads = 0
         held = nil
+        handlePosts = 0
+        heldPost = nil
+        holdNextPost = false
         lock.unlock()
+    }
+
+    static func holdNextHandlePost() {
+        lock.lock()
+        holdNextPost = true
+        lock.unlock()
+    }
+
+    static func releaseHeldHandlePost(handle: String) {
+        lock.lock()
+        let post = heldPost
+        heldPost = nil
+        lock.unlock()
+        post?.finish(body: "{\"ok\":true,\"data\":{\"handle\":\"\(handle)\",\"accountId\":\"acct-a\"}}")
     }
 
     static func releaseHeldRead(handle: String = "old.name") {
@@ -60,6 +88,13 @@ private final class HeldAccountReadProtocol: URLProtocol, @unchecked Sendable {
         case ("POST", "/v1/sessions"):
             finish(status: 201, body: Self.tokens)
         case ("POST", "/v1/accounts/me/handle"):
+            Self.lock.lock()
+            Self.handlePosts += 1
+            let hold = Self.holdNextPost
+            Self.holdNextPost = false
+            if hold { Self.heldPost = self }
+            Self.lock.unlock()
+            if hold { return }
             finish(body: #"{"ok":true,"data":{"handle":"new.name","accountId":"acct-a"}}"#)
         case ("GET", "/v1/accounts/me"):
             Self.lock.lock()
@@ -323,7 +358,7 @@ final class SettingsRealFeaturesTests: XCTestCase {
                                                            freshAccountID: "acct-b"))
         // Nobody signed in when the refresh starts: discarded, and nobody appears.
         let store = AuthenticationStore(client: GreenfieldClient(baseURL: nil))
-        let outcome = await store.refreshAccount(changeSequence: store.beginAccountChange())
+        let outcome = await store.refreshAccount()
         XCTAssertEqual(outcome, .discarded)
         XCTAssertNil(store.account)
     }
@@ -350,11 +385,13 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 2)
         XCTAssertEqual(store.account?.primaryHandle, "old.name")
 
+        let flight = try XCTUnwrap(store.beginAccountChange())
         let change = try await client.authenticatedJSON(
             "POST", path: "/v1/accounts/me/handle",
             body: .object(["handle": .string("new.name")]))
+        store.endAccountChange(flight)
         XCTAssertEqual(change["handle"]?.string, "new.name")
-        let refresh = await store.refreshAccount(changeSequence: store.beginAccountChange())
+        let refresh = await store.refreshAccount()
         XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 3,
                        "The post-change refresh starts its own request instead of joining the held one")
         guard case .network(let fresh) = refresh else {
@@ -398,14 +435,18 @@ final class SettingsRealFeaturesTests: XCTestCase {
         XCTAssertTrue(signedIn)
         XCTAssertEqual(store.account?.primaryHandle, "old.name")
 
-        let earlierSequence = store.beginAccountChange()
-        let earlier = Task { await store.refreshAccount(changeSequence: earlierSequence) }   // read 2: held open
+        // The earlier POST has settled and released the flight, as the page
+        // does before refreshing, so the newer change may be submitted
+        // while this refresh is still being delivered.
+        store.endAccountChange(try XCTUnwrap(store.beginAccountChange()))
+        let earlier = Task { await store.refreshAccount() }   // read 2: held open
         for _ in 0..<200 where HeldAccountReadProtocol.accountReadCount < 2 {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 2)
 
-        let newer = await store.refreshAccount(changeSequence: store.beginAccountChange())   // read 3: new.name
+        store.endAccountChange(try XCTUnwrap(store.beginAccountChange()))
+        let newer = await store.refreshAccount()   // read 3: new.name
         XCTAssertEqual(newer, .network(GreenfieldAccount(accountId: "acct-a",
                                                          primaryHandle: "new.name",
                                                          status: "active")))
@@ -438,12 +479,17 @@ final class SettingsRealFeaturesTests: XCTestCase {
         try await assertSlowEarlierRefreshIsInert(heldReadFails: true)
     }
 
-    func testOlderChangeWhoseResponseLandsLateCannotRefreshAsNewest() async throws {
-        // The same race one step earlier: handle.b was submitted first, but
-        // its own response is delivered while the newer change to new.name
-        // is still refreshing. The older refresh must be superseded at
-        // entry — no read of its own, and no revision bump that could
-        // disturb the newer refresh in flight.
+    func testUnsettledChangeBlocksASecondSubmissionSoCommitsCannotReorder() async throws {
+        // The reordered-commit race: handle.b submitted on a throttled
+        // connection, the page left and reopened with fresh per-view state
+        // while that POST is still unsettled, new.name submitted over it.
+        // Submission order would not be commit order — the newer POST could
+        // commit first and the older one last, and no ordering of the
+        // refreshes could then say which handle stands when a read fails.
+        // The store holds the flight across views instead: while the older
+        // POST is held open here, a second change cannot be begun at all,
+        // so it can never commit first. The older change is the one the
+        // server holds, and its refresh adopts it.
         HeldAccountReadProtocol.reset()
         defer { HeldAccountReadProtocol.reset() }
         let configuration = URLSessionConfiguration.ephemeral
@@ -455,27 +501,57 @@ final class SettingsRealFeaturesTests: XCTestCase {
                                         pendingStore: PendingSignupStore(namespace: "username-race-\(UUID().uuidString)"))
         let signedIn = await store.signIn(email: "a@b.c", password: "pw")   // read 1: old.name
         XCTAssertTrue(signedIn)
-        let olderSequence = store.beginAccountChange()
-        let newerSequence = store.beginAccountChange()
-        let newer = Task { await store.refreshAccount(changeSequence: newerSequence) }   // read 2: held open
+
+        let flight = try XCTUnwrap(store.beginAccountChange())
+        HeldAccountReadProtocol.holdNextHandlePost()
+        let post = Task {
+            try await client.authenticatedJSON(
+                "POST", path: "/v1/accounts/me/handle",
+                body: .object(["handle": .string("handle.b")]))
+        }
+        for _ in 0..<200 where HeldAccountReadProtocol.handlePostCount < 1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(HeldAccountReadProtocol.handlePostCount, 1)
+        XCTAssertTrue(store.accountChangeInFlight,
+                      "A reopened page sees the earlier change still in flight and stays locked")
+        XCTAssertNil(store.beginAccountChange(),
+                     "No second change can be submitted while the earlier POST is unsettled")
+        XCTAssertEqual(HeldAccountReadProtocol.handlePostCount, 1,
+                       "The refused change sent nothing, so it cannot commit first")
+
+        // The held POST settles: handle.b is what the server committed. The
+        // page releases the flight and refreshes; the read (read 2, held by
+        // the stub) is released naming handle.b.
+        HeldAccountReadProtocol.releaseHeldHandlePost(handle: "handle.b")
+        let response = try await post.value
+        store.endAccountChange(flight)
+        XCTAssertEqual(response["handle"]?.string, "handle.b")
+        XCTAssertFalse(store.accountChangeInFlight)
+        let refresh = Task { await store.refreshAccount() }
         for _ in 0..<200 where HeldAccountReadProtocol.accountReadCount < 2 {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 2)
+        HeldAccountReadProtocol.releaseHeldRead(handle: "handle.b")
+        let outcome = await refresh.value
+        XCTAssertEqual(outcome, .network(GreenfieldAccount(accountId: "acct-a",
+                                                           primaryHandle: "handle.b",
+                                                           status: "active")))
+        XCTAssertEqual(store.account?.primaryHandle, "handle.b",
+                       "Current names the handle the server holds")
+        let cached = await client.cachedRestore()
+        XCTAssertEqual(cached?.primaryHandle, "handle.b")
 
-        let olderOutcome = await store.refreshAccount(changeSequence: olderSequence)
-        XCTAssertEqual(olderOutcome, .superseded)
-        XCTAssertEqual(HeldAccountReadProtocol.accountReadCount, 2,
-                       "A superseded change starts no read")
-        XCTAssertNil(UsernameChangeOutcome.finalHandle(confirmed: "handle.b", refresh: olderOutcome))
-
-        HeldAccountReadProtocol.releaseHeldRead(handle: "new.name")
-        let newerOutcome = await newer.value
-        XCTAssertEqual(newerOutcome, .network(GreenfieldAccount(accountId: "acct-a",
-                                                                 primaryHandle: "new.name",
-                                                                 status: "active")),
-                       "The older change must not disturb the newer refresh in flight")
-        XCTAssertEqual(store.account?.primaryHandle, "new.name")
+        // Settled, the next change may fly — and the earlier token, released
+        // again late, cannot clear its flight.
+        let next = try XCTUnwrap(store.beginAccountChange())
+        store.endAccountChange(flight)
+        XCTAssertTrue(store.accountChangeInFlight,
+                      "A stale token must not release a later change")
+        XCTAssertNil(store.beginAccountChange())
+        store.endAccountChange(next)
+        XCTAssertFalse(store.accountChangeInFlight)
     }
 
     func testUsernameFailureNamesTheSubmissionAndNeverSaysTaken() {

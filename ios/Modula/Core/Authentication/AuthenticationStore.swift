@@ -111,13 +111,24 @@ final class AuthenticationStore {
     /// `refreshAccount()` captures its own bump the same way, so a slow
     /// earlier refresh can never land last over a newer one either.
     @ObservationIgnored private var accountRefreshRevision = 0
-    /// Change ordering, issued when a change is submitted (see
-    /// `beginAccountChange()`) and the newest sequence a refresh has been
-    /// started for. The revision alone cannot order a change whose own
-    /// response was delivered late: its refresh would start last and look
-    /// newest. The sequence remembers which change was submitted first.
+    /// The one account change (the username POST) that may be unsettled at
+    /// a time, across every view: the token `beginAccountChange()` issued
+    /// for it, or nil. The username page's working flag is per-view state
+    /// and its save runs in a task navigation does not cancel, so without
+    /// this a reopened page could submit a second change while the first
+    /// POST was still in flight — and submission order proves intent, not
+    /// commit order: the older POST itself can reach or commit on the
+    /// server after the newer one, leaving no client-side ordering of the
+    /// refreshes that can tell which handle the server holds when a read
+    /// fails. Single-flight at the POST removes the overlap instead of
+    /// trying to order it. The token is monotonic, so a stale release can
+    /// never clear a later change's flight.
     @ObservationIgnored private var accountChangeSequence = 0
-    @ObservationIgnored private var latestAccountRefreshChangeSequence = 0
+    @ObservationIgnored private var inFlightAccountChange: Int?
+    /// Whether an account change POST is unsettled, for the page to show:
+    /// a reopened page locks its field and button, with the spinner, until
+    /// the earlier change settles.
+    private(set) var accountChangeInFlight = false
 
     /// Cold launch: adopt the account saved with this session immediately and verify
     /// `/v1/accounts/me` in the background, instead of holding the boot gate on a
@@ -196,34 +207,32 @@ final class AuthenticationStore {
     /// refresh landing in that window (or after a switch) can never resurrect the
     /// departing account.
     ///
-    /// Bound to its revision too. The username page's working flag is per-view
-    /// state and its save runs in a task navigation does not cancel, so two
-    /// post-change refreshes can overlap: change A to B, leave and reopen the
-    /// page while that refresh is still being delivered, change to C, and the
-    /// newer refresh lands first. This refresh captures the revision its own
-    /// start bumped to; if a newer refresh (or a confirmed-handle adoption)
-    /// moved it while the read was in flight, the outcome is `superseded`
-    /// whether the read answered or failed — nothing is adopted here, and the
-    /// caller must not apply its older confirmed handle or claim its outcome.
-    /// The revision is checked before the account, so a stale refresh stays
-    /// inert even if the account also moved; the checks and the adoption run
-    /// on the main actor with no suspension between them.
+    /// Bound to its revision too. Refreshes can still overlap, because the
+    /// single flight covers the POST, not the read after it: change A to B,
+    /// leave and reopen the page while that refresh is still being
+    /// delivered, change to C, and the newer refresh lands first. This
+    /// refresh captures the revision its own start bumped to; if a newer
+    /// refresh (or a confirmed-handle adoption) moved it while the read was
+    /// in flight, the outcome is `superseded` whether the read answered or
+    /// failed — nothing is adopted here, and the caller must not apply its
+    /// older confirmed handle or claim its outcome. The revision is checked
+    /// before the account, so a stale refresh stays inert even if the
+    /// account also moved; the checks and the adoption run on the main actor
+    /// with no suspension between them.
     ///
-    /// Ordered by submission too, for the same race one step earlier: the
-    /// older change's own response can be delivered after the newer change
-    /// has finished, and a refresh started then would bump the revision
-    /// last and look newest (a failure would apply the older confirmed
-    /// handle). A refresh whose sequence is older than the newest sequence
-    /// a refresh has started for is superseded at entry, before any read
-    /// and without bumping the revision, so it cannot disturb a newer
-    /// refresh still in flight either. A change the server definitively
-    /// refused never refreshes, so it never registers its sequence and
-    /// cannot supersede an older change that did land.
+    /// The race one step earlier — an older POST committing or answering
+    /// after a newer one — cannot be ordered here at all: a read started
+    /// after the older response would tell the truth, but a failed one
+    /// could not say which confirmed handle stands, in either submission
+    /// order. It is prevented instead, by `beginAccountChange()`: no
+    /// second change can be submitted while an earlier POST is unsettled,
+    /// and the page releases the flight and enters this refresh in one
+    /// main-actor segment, so a refresh always starts before the next
+    /// change can be submitted. Refresh order is therefore settlement
+    /// order, which is what the revision needs.
     @discardableResult
-    func refreshAccount(changeSequence: Int) async -> AccountRefreshOutcome {
+    func refreshAccount() async -> AccountRefreshOutcome {
         guard let capturedID = account?.accountId else { return .discarded }
-        guard changeSequence >= latestAccountRefreshChangeSequence else { return .superseded }
-        latestAccountRefreshChangeSequence = changeSequence
         accountRefreshRevision += 1
         let revision = accountRefreshRevision
         let fresh: GreenfieldAccount
@@ -241,15 +250,31 @@ final class AuthenticationStore {
         return .network(fresh)
     }
 
-    /// Issues the ordering sequence for a change about to be submitted.
-    /// Taken before the first await, with the submission snapshot, and handed
-    /// to `refreshAccount(changeSequence:)` afterwards.
-    func beginAccountChange() -> Int {
+    /// Takes the single account-change flight for a change about to be
+    /// submitted, or nil while an earlier change's POST is still unsettled
+    /// — a reopened page cannot submit over it, so two POSTs from this
+    /// device can never commit out of submission order. Taken before the
+    /// first await, with the submission snapshot; the caller releases it
+    /// with `endAccountChange(_:)` the moment the POST settles, answer or
+    /// error alike, before any refresh.
+    func beginAccountChange() -> Int? {
+        guard inFlightAccountChange == nil else { return nil }
         accountChangeSequence += 1
+        inFlightAccountChange = accountChangeSequence
+        accountChangeInFlight = true
         return accountChangeSequence
     }
 
-    /// The adoption rule for `refreshAccount(changeSequence:)`, as a seam: only the account that
+    /// Releases the flight `beginAccountChange()` issued. Only its own token
+    /// can: a repeat release, or one arriving after a later change took the
+    /// flight, clears nothing.
+    func endAccountChange(_ change: Int) {
+        guard inFlightAccountChange == change else { return }
+        inFlightAccountChange = nil
+        accountChangeInFlight = false
+    }
+
+    /// The adoption rule for `refreshAccount()`, as a seam: only the account that
     /// was captured when the refresh started, still signed in, and named by the
     /// answer. A nil current account is sign-out; a different one is a switch.
     nonisolated static func mayAdoptRefresh(capturedAccountID: String,
