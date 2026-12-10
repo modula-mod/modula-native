@@ -106,8 +106,8 @@ final class MolibooPresenceS4Tests: XCTestCase {
     }
 
     func testSilenceWhenCompletedGoalAlreadyCelebrated() throws {
-        let done = try goal(status: "completed", completedAt: "2026-12-10T08:30:00.000Z",
-                            percent: 100, current: 4)
+        let done = try goal(current: 4, percent: 100,
+                            status: "completed", completedAt: "2026-12-10T08:30:00.000Z")
         let result = MolibooGreetingSelector.line(for: input(
             completed: [done], celebrated: ["goal_1"],
             lastArrival: date("2026-12-09T09:00:00.000Z")))
@@ -117,8 +117,8 @@ final class MolibooPresenceS4Tests: XCTestCase {
     func testSilenceWhenCelebrationLedgerUnavailable() throws {
         // "Not yet celebrated" is unverifiable when the ledger read
         // failed, so the completion line must not fire.
-        let done = try goal(status: "completed", completedAt: "2026-12-10T08:30:00.000Z",
-                            percent: 100, current: 4)
+        let done = try goal(current: 4, percent: 100,
+                            status: "completed", completedAt: "2026-12-10T08:30:00.000Z")
         let result = MolibooGreetingSelector.line(for: input(
             completed: [done], celebrated: nil,
             lastArrival: date("2026-12-09T09:00:00.000Z")))
@@ -126,8 +126,8 @@ final class MolibooPresenceS4Tests: XCTestCase {
     }
 
     func testSilenceWhenCompletionPredatesLastArrival() throws {
-        let done = try goal(status: "completed", completedAt: "2026-12-08T08:30:00.000Z",
-                            percent: 100, current: 4)
+        let done = try goal(current: 4, percent: 100,
+                            status: "completed", completedAt: "2026-12-08T08:30:00.000Z")
         let result = MolibooGreetingSelector.line(for: input(
             completed: [done], celebrated: [],
             lastArrival: date("2026-12-09T09:00:00.000Z")))
@@ -137,7 +137,7 @@ final class MolibooPresenceS4Tests: XCTestCase {
     func testSilenceWhenCompletedGoalHasNoServerCompletedAt() throws {
         // A completed status with no server completedAt stamp is not
         // a verifiable completion fact — no line.
-        let done = try goal(status: "completed", completedAt: nil, percent: 100, current: 4)
+        let done = try goal(current: 4, percent: 100, status: "completed", completedAt: nil)
         let result = MolibooGreetingSelector.line(for: input(
             completed: [done], celebrated: [],
             lastArrival: date("2026-12-09T09:00:00.000Z")))
@@ -162,7 +162,7 @@ final class MolibooPresenceS4Tests: XCTestCase {
     // MARK: - Deadline lines (§6.1: within 7 days, percent < 100)
 
     func testDeadlineLineUsesServerPercent() throws {
-        let goal = try goal(deadlineAt: "2026-12-12T18:00:00.000Z", percent: 82)
+        let goal = try goal(percent: 82, deadlineAt: "2026-12-12T18:00:00.000Z")
         let line = try XCTUnwrap(MolibooGreetingSelector.line(for: input(active: [goal])))
         XCTAssertTrue(line.text.hasPrefix("Your Lisbon goal is due"))
         XCTAssertTrue(line.text.hasSuffix("— 82% there."))
@@ -170,7 +170,7 @@ final class MolibooPresenceS4Tests: XCTestCase {
     }
 
     func testOverdueDeadlineLine() throws {
-        let goal = try goal(deadlineAt: "2026-12-09T18:00:00.000Z", percent: 40)
+        let goal = try goal(percent: 40, deadlineAt: "2026-12-09T18:00:00.000Z")
         let line = try XCTUnwrap(MolibooGreetingSelector.line(for: input(active: [goal])))
         XCTAssertEqual(line.text, "Your Lisbon goal is overdue — 40% there.")
     }
@@ -178,26 +178,26 @@ final class MolibooPresenceS4Tests: XCTestCase {
     func testDeadlineAt100PercentIsNotALine() throws {
         // progressPercent 100 on a still-active goal is the server's
         // business to resolve; the greeting does not nag over it.
-        let goal = try goal(deadlineAt: "2026-12-11T18:00:00.000Z", percent: 100, current: 4)
+        let goal = try goal(current: 4, percent: 100, deadlineAt: "2026-12-11T18:00:00.000Z")
         XCTAssertNil(MolibooGreetingSelector.line(for: input(active: [goal])))
     }
 
     // MARK: - Progress-moved lines (§6.1: within 48 hours)
 
     func testProgressMovedTodayLine() throws {
-        let goal = try goal(progressUpdatedAt: "2026-12-10T09:00:00.000Z", percent: 16)
+        let goal = try goal(percent: 16, progressUpdatedAt: "2026-12-10T09:00:00.000Z")
         let line = try XCTUnwrap(MolibooGreetingSelector.line(for: input(active: [goal])))
         XCTAssertEqual(line.text, "Your Lisbon goal moved today — 16% now.")
     }
 
     func testProgressMovedYesterdayLine() throws {
-        let goal = try goal(progressUpdatedAt: "2026-12-09T13:00:00.000Z", percent: 16)
+        let goal = try goal(percent: 16, progressUpdatedAt: "2026-12-09T13:00:00.000Z")
         let line = try XCTUnwrap(MolibooGreetingSelector.line(for: input(active: [goal])))
         XCTAssertEqual(line.text, "Your Lisbon goal moved yesterday — 16% now.")
     }
 
     func testProgressOlderThan48HoursIsNotMoved() throws {
-        let goal = try goal(progressUpdatedAt: "2026-12-08T11:00:00.000Z", percent: 16)
+        let goal = try goal(percent: 16, progressUpdatedAt: "2026-12-08T11:00:00.000Z")
         XCTAssertNil(MolibooGreetingSelector.line(for: input(active: [goal])))
     }
 
@@ -230,10 +230,10 @@ final class MolibooPresenceS4Tests: XCTestCase {
     }
 
     func testMostRecentCompletionWins() throws {
-        let older = try goal(id: "goal_old", title: "Older", status: "completed",
-                             completedAt: "2026-12-09T20:00:00.000Z", percent: 100, current: 4)
-        let newer = try goal(id: "goal_new", title: "Newer", status: "completed",
-                             completedAt: "2026-12-10T08:30:00.000Z", percent: 100, current: 4)
+        let older = try goal(id: "goal_old", title: "Older", current: 4, percent: 100,
+                             status: "completed", completedAt: "2026-12-09T20:00:00.000Z")
+        let newer = try goal(id: "goal_new", title: "Newer", current: 4, percent: 100,
+                             status: "completed", completedAt: "2026-12-10T08:30:00.000Z")
         // Deliberately unordered input: the completed list is NOT
         // completedAt-ordered (it orders by updated_at), so the
         // selector must sort by the DTOs' completedAt itself.
@@ -279,16 +279,16 @@ final class MolibooPresenceS4Tests: XCTestCase {
     //         within a class, most-recently-changed first)
 
     func testDeadlineBeatsStreakAndProgress() throws {
-        let goal = try goal(progressUpdatedAt: "2026-12-10T09:00:00.000Z",
-                            deadlineAt: "2026-12-12T18:00:00.000Z", percent: 82, streak: 9)
+        let goal = try goal(percent: 82, progressUpdatedAt: "2026-12-10T09:00:00.000Z",
+                            deadlineAt: "2026-12-12T18:00:00.000Z", streak: 9)
         let line = try XCTUnwrap(MolibooGreetingSelector.line(for: input(active: [goal])))
         XCTAssertTrue(line.text.contains("is due"))
     }
 
     func testCompletionBeatsProgressMoved() throws {
         let moved = try goal(id: "goal_moved", progressUpdatedAt: "2026-12-10T09:00:00.000Z")
-        let done = try goal(id: "goal_done", status: "completed",
-                            completedAt: "2026-12-10T08:30:00.000Z", percent: 100, current: 4)
+        let done = try goal(id: "goal_done", current: 4, percent: 100,
+                            status: "completed", completedAt: "2026-12-10T08:30:00.000Z")
         let line = try XCTUnwrap(MolibooGreetingSelector.line(for: input(
             active: [moved], completed: [done], celebrated: [],
             lastArrival: date("2026-12-09T09:00:00.000Z"))))
