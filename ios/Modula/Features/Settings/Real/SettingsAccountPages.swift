@@ -551,6 +551,10 @@ struct UsernameChangeView: View {
             previousHandle: account.primaryHandle,
             submittedHandle: handle
         )
+        // Ordering for the refresh after this change, issued with the
+        // snapshot: a response delivered after a newer change has finished
+        // must not let this older change refresh as if it were newest.
+        let changeSequence = app.auth.beginAccountChange()
         working = true
         changeGeneration += 1
         availability = nil
@@ -565,7 +569,7 @@ struct UsernameChangeView: View {
             guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
             switch UsernameChangeOutcome.resolve(response: response, submission: submission) {
             case .confirmed(let serverHandle):
-                let refresh = await app.auth.refreshAccount()
+                let refresh = await app.auth.refreshAccount(changeSequence: changeSequence)
                 guard let current = app.auth.account, current.accountId == submission.accountID else {
                     resetAfterAccountChange(); return
                 }
@@ -583,7 +587,7 @@ struct UsernameChangeView: View {
                 // A 2xx that does not name this account and a valid handle proves
                 // neither that the change landed nor that it did not. Refresh for
                 // the best Current available and claim no username.
-                let refresh = await app.auth.refreshAccount()
+                let refresh = await app.auth.refreshAccount(changeSequence: changeSequence)
                 guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
                 // Superseded by a newer change: inert, as in the confirmed arm.
                 guard refresh != .superseded else { return }
@@ -601,7 +605,7 @@ struct UsernameChangeView: View {
             if UsernameChangeOutcome.isUncertain(error) {
                 // The change may have landed before the answer was lost. Refresh
                 // for the best Current available; the copy claims no outcome.
-                let refresh = await app.auth.refreshAccount()
+                let refresh = await app.auth.refreshAccount(changeSequence: changeSequence)
                 guard app.auth.account?.accountId == submission.accountID else { resetAfterAccountChange(); return }
                 // Superseded by a newer change: no stale failure copy either.
                 guard refresh != .superseded else { return }

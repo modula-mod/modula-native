@@ -111,6 +111,13 @@ final class AuthenticationStore {
     /// `refreshAccount()` captures its own bump the same way, so a slow
     /// earlier refresh can never land last over a newer one either.
     @ObservationIgnored private var accountRefreshRevision = 0
+    /// Change ordering, issued when a change is submitted (see
+    /// `beginAccountChange()`) and the newest sequence a refresh has been
+    /// started for. The revision alone cannot order a change whose own
+    /// response was delivered late: its refresh would start last and look
+    /// newest. The sequence remembers which change was submitted first.
+    @ObservationIgnored private var accountChangeSequence = 0
+    @ObservationIgnored private var latestAccountRefreshChangeSequence = 0
 
     /// Cold launch: adopt the account saved with this session immediately and verify
     /// `/v1/accounts/me` in the background, instead of holding the boot gate on a
@@ -201,9 +208,22 @@ final class AuthenticationStore {
     /// The revision is checked before the account, so a stale refresh stays
     /// inert even if the account also moved; the checks and the adoption run
     /// on the main actor with no suspension between them.
+    ///
+    /// Ordered by submission too, for the same race one step earlier: the
+    /// older change's own response can be delivered after the newer change
+    /// has finished, and a refresh started then would bump the revision
+    /// last and look newest (a failure would apply the older confirmed
+    /// handle). A refresh whose sequence is older than the newest sequence
+    /// a refresh has started for is superseded at entry, before any read
+    /// and without bumping the revision, so it cannot disturb a newer
+    /// refresh still in flight either. A change the server definitively
+    /// refused never refreshes, so it never registers its sequence and
+    /// cannot supersede an older change that did land.
     @discardableResult
-    func refreshAccount() async -> AccountRefreshOutcome {
+    func refreshAccount(changeSequence: Int) async -> AccountRefreshOutcome {
         guard let capturedID = account?.accountId else { return .discarded }
+        guard changeSequence >= latestAccountRefreshChangeSequence else { return .superseded }
+        latestAccountRefreshChangeSequence = changeSequence
         accountRefreshRevision += 1
         let revision = accountRefreshRevision
         let fresh: GreenfieldAccount
@@ -221,7 +241,15 @@ final class AuthenticationStore {
         return .network(fresh)
     }
 
-    /// The adoption rule for `refreshAccount()`, as a seam: only the account that
+    /// Issues the ordering sequence for a change about to be submitted.
+    /// Taken before the first await, with the submission snapshot, and handed
+    /// to `refreshAccount(changeSequence:)` afterwards.
+    func beginAccountChange() -> Int {
+        accountChangeSequence += 1
+        return accountChangeSequence
+    }
+
+    /// The adoption rule for `refreshAccount(changeSequence:)`, as a seam: only the account that
     /// was captured when the refresh started, still signed in, and named by the
     /// answer. A nil current account is sign-out; a different one is a switch.
     nonisolated static func mayAdoptRefresh(capturedAccountID: String,
