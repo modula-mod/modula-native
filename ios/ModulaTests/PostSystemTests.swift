@@ -588,6 +588,54 @@ final class ArticlePublishIdentityTests: XCTestCase {
         XCTAssertTrue(ArticlePublishIdentity.accountStillCurrent(
             capturedAccountID: "account-1", currentAccountID: "account-1"
         ))
+        // Fail-closed at capture too: no captured account is never
+        // current, not even against a signed-out nil.
+        XCTAssertFalse(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: nil, currentAccountID: nil
+        ))
+        XCTAssertFalse(ArticlePublishIdentity.accountStillCurrent(
+            capturedAccountID: nil, currentAccountID: "account-1"
+        ))
+        XCTAssertEqual(
+            ArticlePublishIdentity.saveDraftForPublish(
+                draft, capturedAccountID: nil, currentAccountID: nil,
+                defaults: defaults
+            ),
+            .accountChanged
+        )
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+    }
+
+    /// The delta re-review's blocker, on the seam the editor's Save
+    /// draft goes through: a locked editor's save writes nothing AND
+    /// reports false, so the view cannot set a Saved time beside the
+    /// copy saying the draft has not been saved here. The view itself
+    /// (disabled buttons, hidden stale time, Close still leaving)
+    /// stays a Friday device check; no seam test can see it.
+    func testLockedEditorSaveReportsNoWrite() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var draft = SocialArticleDraft.fresh(mode: .article)
+        draft.title = "Previous account"
+        XCTAssertFalse(ArticlePublishIdentity.saveDraftUnlessLocked(
+            draft, lockedAfterAccountChange: true, defaults: defaults
+        ))
+        XCTAssertTrue(ArticleDraftStore.loadAll(defaults: defaults).isEmpty)
+        // Fail-closed is not fail-always: unlocked, the same save
+        // writes and earns its confirmation.
+        XCTAssertTrue(ArticlePublishIdentity.saveDraftUnlessLocked(
+            draft, lockedAfterAccountChange: false, defaults: defaults
+        ))
+        XCTAssertEqual(ArticleDraftStore.loadAll(defaults: defaults).first?.id, draft.id)
+        // Locking after a real save writes nothing further either: an
+        // edit made on the locked editor never reaches the store.
+        draft.title = "Edited while locked"
+        XCTAssertFalse(ArticlePublishIdentity.saveDraftUnlessLocked(
+            draft, lockedAfterAccountChange: true, defaults: defaults
+        ))
+        XCTAssertEqual(
+            ArticleDraftStore.loadAll(defaults: defaults).first?.title, "Previous account"
+        )
     }
 
     /// The same hole in the upload catch: a throwing transfer during a

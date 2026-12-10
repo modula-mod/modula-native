@@ -25,8 +25,10 @@ final class ArticleEditorStore {
     private let capabilities: PostBackendCapabilities
     /// Set when a publish finds the account changed under it. The draft
     /// belongs to the previous account, so this editor must never save
-    /// or publish it again — Close and Save draft included.
-    private var accountChangedDuringPublish = false
+    /// or publish it again — Close and Save draft included. Readable so
+    /// the view can disable Save draft and Publish and never show a
+    /// Saved time for a save that did not happen.
+    private(set) var accountChangedDuringPublish = false
     var onPublished: ((SocialPost) -> Void)?
 
     init(
@@ -315,9 +317,16 @@ final class ArticleEditorStore {
 
     // MARK: Drafts
 
-    func saveDraft() {
-        guard !accountChangedDuringPublish else { return }
-        ArticleDraftStore.save(draft)
+    /// Whether the draft was actually handed to the store. False while
+    /// locked after an account change (nothing is written) and on an
+    /// encoding failure, so the view may only confirm a save on true.
+    /// Close ignores the answer on purpose: leaving without saving
+    /// must keep working on a locked editor.
+    @discardableResult
+    func saveDraft() -> Bool {
+        ArticlePublishIdentity.saveDraftUnlessLocked(
+            draft, lockedAfterAccountChange: accountChangedDuringPublish
+        )
     }
 
     /// The one post-await save a publish may make: only while the
@@ -353,8 +362,17 @@ final class ArticleEditorStore {
         isPublishing = true
         defer { isPublishing = false }
         // The account this publish belongs to, captured before the
-        // first upload and re-checked after every await that could
-        // save, delete or send anything. The client only reports
+        // first upload and re-checked around every step in this store
+        // that could save, delete or send anything. That brackets each
+        // uploader call, not the uploader's own internal retry: a
+        // transient PUT failure during a switch can re-transmit the
+        // previous account's image under the new account, and the
+        // server is what saves that — a foreign attachment and a
+        // foreign upload session are both FORBIDDEN before any bytes
+        // are stored, so nothing is created under the new account,
+        // and the catch below then detects the change and saves
+        // nothing. An expected-account upload parameter would close
+        // it in the client properly. The client only reports
         // accountChanged after a request that itself succeeded: a
         // transport error, 5xx, 409 or undecodable body during a
         // switch propagates as itself, so the error alone can never
@@ -591,12 +609,28 @@ enum ArticlePublishIdentity {
     /// change to accountChanged after a request that itself succeeded
     /// — a failing request during a switch throws its own error. The
     /// captured and current ids are therefore the guard, and signing
-    /// out (current nil) fails it like any switch.
+    /// out (current nil) fails it like any switch. A nil captured id
+    /// fails it too: a publish whose capture lands after session
+    /// invalidation belongs to no account, so it may save nothing
+    /// while signed out rather than matching nil against nil.
     static func accountStillCurrent(
         capturedAccountID: String?, currentAccountID: String?, error: Error? = nil
     ) -> Bool {
         if (error as? APIError) == .accountChanged { return false }
+        guard let capturedAccountID else { return false }
         return capturedAccountID == currentAccountID
+    }
+
+    /// The editor's ordinary save, as one testable seam: a locked
+    /// editor writes nothing and says so, so no caller can confirm a
+    /// save that never happened. True is the store's answer — encoded
+    /// and handed to UserDefaults, not a read-back or proof on disk.
+    static func saveDraftUnlessLocked(
+        _ draft: SocialArticleDraft, lockedAfterAccountChange: Bool,
+        defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard !lockedAfterAccountChange else { return false }
+        return ArticleDraftStore.save(draft, defaults: defaults)
     }
 
     /// The publish paths' only draft save, as one testable seam: it

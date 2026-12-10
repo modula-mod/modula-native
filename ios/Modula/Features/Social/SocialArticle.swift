@@ -696,9 +696,10 @@ final class ArticleReadingStore: @unchecked Sendable {
 }
 
 /// Local article drafts (UserDefaults JSON, newest first). An
-/// ordinary save keeps the newest 10; a publish save never evicts
-/// anything (see saveForPublish), so the store can hold more than 10
-/// while a publish is unconfirmed or has failed.
+/// ordinary save caps at the newest 10, or at the count already
+/// stored when a publish has left the store over the cap; a publish
+/// save never evicts anything (see saveForPublish), so the store can
+/// hold more than 10 while a publish is unconfirmed or has failed.
 enum ArticleDraftStore {
     private static let key = "modula.article.drafts"
     private static let maxDrafts = 10
@@ -709,19 +710,30 @@ enum ArticleDraftStore {
         return drafts
     }
 
-    static func save(_ draft: SocialArticleDraft, defaults: UserDefaults = .standard) {
-        _ = store(draft, defaults: defaults, evictingOldestBeyondCap: true)
+    /// True means encoded and handed to UserDefaults — there is no
+    /// read-back, so it is not proof on disk beyond the platform's
+    /// own flushing. False means encoding failed and nothing was
+    /// handed over; for this strings-and-dates draft that is
+    /// practically unreachable, but no caller may confirm a save
+    /// without the true.
+    @discardableResult
+    static func save(_ draft: SocialArticleDraft, defaults: UserDefaults = .standard) -> Bool {
+        store(draft, defaults: defaults, evictingOldestBeyondCap: true)
     }
 
     /// Persisting a draft so its publish attempt survives must never
     /// cost an unrelated draft: the person pressed Publish, not Save,
     /// and a brand-new draft published cleanly while 10 exist would
     /// otherwise evict the oldest and then delete itself. So this
-    /// save truncates nothing — the store holds 11 until the publish
-    /// succeeds and deletes its own draft, or the person deletes one
-    /// in the drafts sheet. Overflow is only ever drafts someone
-    /// actually tried to publish. False means nothing was written,
-    /// and the caller must not publish on a key that is not persisted.
+    /// save truncates nothing — that publish holds 11, and repeated
+    /// gated or failed publishes of new drafts can take it further,
+    /// bounded by drafts someone actually tried to publish. A
+    /// brand-new ordinary save while over the cap still evicts the
+    /// oldest (keeping the over-cap count, where the old code cut
+    /// back to 10); that eviction is pre-existing, only less lossy.
+    /// False means encoding failed and nothing was handed to
+    /// UserDefaults, and the caller must not publish on a key it
+    /// could not hand over; true is not a read-back (see save).
     @discardableResult
     static func saveForPublish(_ draft: SocialArticleDraft, defaults: UserDefaults = .standard) -> Bool {
         store(draft, defaults: defaults, evictingOldestBeyondCap: false)
@@ -736,10 +748,12 @@ enum ArticleDraftStore {
         copy.updatedAt = Date()
         drafts.insert(copy, at: 0)
         if evictingOldestBeyondCap {
-            // The ordinary cap, unchanged — except that updating a
-            // draft already stored never shrinks a store a publish
-            // left over the cap, which would lose the oldest draft
-            // one save later instead of at the publish.
+            // The ordinary cap — except that it never shrinks a store
+            // a publish left over the cap, which would lose the
+            // oldest draft one save later instead of at the publish.
+            // A brand-new draft saved while over the cap therefore
+            // still evicts the oldest one, keeping the over-cap
+            // count rather than cutting back to 10.
             drafts = Array(drafts.prefix(max(maxDrafts, existing.count)))
         }
         guard let data = try? JSONEncoder().encode(drafts) else { return false }
