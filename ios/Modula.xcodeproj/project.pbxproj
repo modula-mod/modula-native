@@ -556,8 +556,8 @@
 		E20100000000000000000006 /* DiscoverDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000006 /* DiscoverDashboard.swift */; };
 		E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000007 /* DiscoverFilterSheet.swift */; };
 		E20100000000000000000008 /* DiscoverScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000008 /* DiscoverScreen.swift */; };
-		E2010000000000000000000B /* HashtagTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000B /* HashtagTimelineView.swift */; };
-		E2010000000000000000000C /* ExploreGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000C /* ExploreGridView.swift */; };
+		E2010000000000000000000F /* HashtagTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000F /* HashtagTimelineView.swift */; };
+		E20100000000000000000010 /* ExploreGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000010 /* ExploreGridView.swift */; };
 		E2010000000000000000000D /* YourAlgorithmSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000D /* YourAlgorithmSheet.swift */; };
 		E2010000000000000000000E /* TopicPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000E /* TopicPreferences.swift */; };
 		00FE6BF556E8A73369522336 /* FeedsModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = D078107B56C97A70B243CAB3 /* FeedsModels.swift */; };
@@ -1417,8 +1417,8 @@
 		E10100000000000000000006 /* DiscoverDashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverDashboard.swift; path = Features/Discover/DiscoverDashboard.swift; sourceTree = "<group>"; };
 		E10100000000000000000007 /* DiscoverFilterSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverFilterSheet.swift; path = Features/Discover/DiscoverFilterSheet.swift; sourceTree = "<group>"; };
 		E10100000000000000000008 /* DiscoverScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoverScreen.swift; path = Features/Discover/DiscoverScreen.swift; sourceTree = "<group>"; };
-		E1010000000000000000000B /* HashtagTimelineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HashtagTimelineView.swift; path = Features/Discover/HashtagTimelineView.swift; sourceTree = "<group>"; };
-		E1010000000000000000000C /* ExploreGridView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExploreGridView.swift; path = Features/Discover/ExploreGridView.swift; sourceTree = "<group>"; };
+		E1010000000000000000000F /* HashtagTimelineView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HashtagTimelineView.swift; path = Features/Discover/HashtagTimelineView.swift; sourceTree = "<group>"; };
+		E10100000000000000000010 /* ExploreGridView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExploreGridView.swift; path = Features/Discover/ExploreGridView.swift; sourceTree = "<group>"; };
 		E1010000000000000000000D /* YourAlgorithmSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = YourAlgorithmSheet.swift; path = Features/Discover/YourAlgorithmSheet.swift; sourceTree = "<group>"; };
 		E1010000000000000000000E /* TopicPreferences.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopicPreferences.swift; path = Features/Discover/TopicPreferences.swift; sourceTree = "<group>"; };
 		D078107B56C97A70B243CAB3 /* FeedsModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsModels.swift; path = Features/Feeds/FeedsModels.swift; sourceTree = "<group>"; };
@@ -2627,8 +2627,8 @@
 				E10100000000000000000006 /* DiscoverDashboard.swift */,
 				E10100000000000000000007 /* DiscoverFilterSheet.swift */,
 				E10100000000000000000008 /* DiscoverScreen.swift */,
-				E1010000000000000000000B /* HashtagTimelineView.swift */,
-				E1010000000000000000000C /* ExploreGridView.swift */,
+				E1010000000000000000000F /* HashtagTimelineView.swift */,
+				E10100000000000000000010 /* ExploreGridView.swift */,
 				E1010000000000000000000D /* YourAlgorithmSheet.swift */,
 				E1010000000000000000000E /* TopicPreferences.swift */,
 				D078107B56C97A70B243CAB3 /* FeedsModels.swift */,
@@ -3739,8 +3739,8 @@
 				E20100000000000000000006 /* DiscoverDashboard.swift in Sources */,
 				E20100000000000000000007 /* DiscoverFilterSheet.swift in Sources */,
 				E20100000000000000000008 /* DiscoverScreen.swift in Sources */,
-				E2010000000000000000000B /* HashtagTimelineView.swift in Sources */,
-				E2010000000000000000000C /* ExploreGridView.swift in Sources */,
+				E2010000000000000000000F /* HashtagTimelineView.swift in Sources */,
+				E20100000000000000000010 /* ExploreGridView.swift in Sources */,
 				E2010000000000000000000D /* YourAlgorithmSheet.swift in Sources */,
 				E2010000000000000000000E /* TopicPreferences.swift in Sources */,
 				00FE6BF556E8A73369522336 /* FeedsModels.swift in Sources */,

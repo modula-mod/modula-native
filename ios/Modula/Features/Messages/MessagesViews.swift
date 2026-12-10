@@ -1917,7 +1917,12 @@ struct ConversationView: View {
         }
     }
 
-    var body: some View {
+    /// Body split into three opaque stages (decorated, presented,
+    /// lifecycle): as one several-hundred-line modifier chain the
+    /// compiler could not type-check it in reasonable time, and the
+    /// error only moved when single expressions were extracted
+    /// (CI 2026-12-10). Modifier order is unchanged.
+    private var decoratedThread: some View {
         thread
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
@@ -2062,6 +2067,10 @@ struct ConversationView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { chatLock.relockAll() }
             }
+    }
+
+    private var presentedThread: some View {
+        decoratedThread
             .confirmationDialog("Remind me", isPresented: Binding(get: { remindFor != nil }, set: { if !$0 { remindFor = nil } }),
                                 titleVisibility: .visible, presenting: remindFor) { message in
                 ForEach(MessageReminders.When.allCases) { when in
@@ -2250,6 +2259,10 @@ struct ConversationView: View {
                     }
                 }
             }
+    }
+
+    var body: some View {
+        presentedThread
         .task {
             #if DEBUG
             if MessagingDebugFixture.isEnabled {
