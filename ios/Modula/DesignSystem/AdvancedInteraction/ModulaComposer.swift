@@ -308,6 +308,11 @@ struct ModulaComposer: View {
             && !attachMenuOpen
             && !recorder.isRecording
             && !handsFreeRecording
+            // I09: a voice note waiting for a decision, or a microphone that
+            // refused, is the dock in use. Collapsing over either would hide
+            // the only way out.
+            && recorder.review == nil
+            && recorder.failure == nil
             && mediaPanelActive?.wrappedValue != true
             && !sending
             && !dictation.isListening
@@ -393,6 +398,15 @@ struct ModulaComposer: View {
                               lift: formatBarShown ? 10 : 4,
                               hidden: hidesMascot || hidesMascotWhileComposing && (focused || !text.isEmpty || attachMenuOpen || mediaPanelActive?.wrappedValue == true || recorder.isRecording))
         .onChange(of: attachMenuOpen) { _, open in onTrayChange?(open) }
+        // I09: the limit, an interruption or leaving the screen stops the
+        // recording without a tap, so hands-free must not stay true over a
+        // recorder that is no longer recording. The note itself is in the
+        // review strip; nothing here sends it.
+        .onChange(of: recorder.review) { _, review in
+            guard review != nil else { return }
+            handsFreeRecording = false
+            cancelDrag = 0
+        }
     }
 
     private var dockedComposer: some View {
@@ -405,6 +419,12 @@ struct ModulaComposer: View {
                 if !attachments.isEmpty { attachmentStrip }
                 if let status = dictation.status {
                     Text(status).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+                }
+                // I09: renders nothing unless a recording stopped by itself
+                // or the microphone refused.
+                ModulaVoiceRecorderStrip(recorder: recorder, useTitle: "Send voice note") { note in
+                    onVoiceNote?(note)
+                    HapticEngine.shared.play(.success)
                 }
                 // + / field / emoji / mic-send are ONE pill (same shape as the collapsed pill);
                 // recording happens inside it too, so the held mic keeps its identity (and its

@@ -395,3 +395,108 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(LiveRepository.Paths.goLive("abc"), "/v1/live/streams/abc/go-live")
     }
 }
+
+/// I07: a live comment that fails keeps its words, and no completion touches
+/// the next draft. The views only draw this state, so these are the rules the
+/// viewer and the host both run; the request itself is the device fixture.
+final class LiveChatSendStateTests: XCTestCase {
+    func testFailureKeepsTheCommentAndTheNextDraft() throws {
+        var state = LiveChatSendState(draft: "  first  ")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertEqual(attempt.text, "first")
+        XCTAssertEqual(state.draft, "", "the draft changes hands at the tap")
+        state.draft = "second"
+        XCTAssertTrue(state.fail(attempt, message: "Slow mode is on", outcomeUnknown: false))
+        XCTAssertEqual(state.draft, "second", "a late failure never replaces what was typed since")
+        XCTAssertEqual(state.failed.map(\.text), ["first"])
+        XCTAssertNil(state.inFlight)
+    }
+
+    func testSuccessLeavesTheNextDraftAndAStaleCompletionSettlesNothing() throws {
+        var state = LiveChatSendState(draft: "first")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        state.draft = "second"
+        XCTAssertTrue(state.succeed(attempt))
+        XCTAssertEqual(state.draft, "second")
+        // The host counts only a true here, so a repeat or late answer can
+        // neither count twice nor resurrect a failure.
+        XCTAssertFalse(state.succeed(attempt))
+        XCTAssertFalse(state.fail(attempt, message: "late", outcomeUnknown: true))
+        XCTAssertTrue(state.failed.isEmpty)
+    }
+
+    func testNothingToSendOrASendAwayLeavesEverythingAsItWas() throws {
+        var state = LiveChatSendState(draft: "   ")
+        XCTAssertNil(state.begin(streamId: "live-1"))
+        XCTAssertEqual(state.draft, "   ")
+        state.draft = "first"
+        _ = try XCTUnwrap(state.begin(streamId: "live-1"))
+        state.draft = "second"
+        XCTAssertNil(state.begin(streamId: "live-1"), "sends are serialised")
+        XCTAssertEqual(state.draft, "second")
+        XCTAssertFalse(state.canSend)
+    }
+
+    func testRefusedCommentSendsAgainExactlyWithoutReadingTheDraft() throws {
+        var state = LiveChatSendState(draft: "first")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertTrue(state.fail(attempt, message: "refused", outcomeUnknown: false))
+        state.draft = "second"
+        let again = try XCTUnwrap(state.beginAgain(failedId: attempt.id))
+        XCTAssertEqual(again.text, "first")
+        XCTAssertEqual(again.streamId, "live-1")
+        XCTAssertEqual(state.draft, "second")
+        XCTAssertTrue(state.failed.isEmpty)
+        XCTAssertNil(state.beginAgain(failedId: attempt.id))
+    }
+
+    func testUnconfirmedCommentIsKeptButNeverSentAgainOrRedrafted() throws {
+        // No client id or dedupe on the server: a lost answer may be a posted
+        // comment, so the text stays visible and only Discard resolves it.
+        var state = LiveChatSendState(draft: "maybe posted")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertTrue(state.fail(attempt, message: "unconfirmed", outcomeUnknown: true))
+        XCTAssertNil(state.beginAgain(failedId: attempt.id))
+        XCTAssertFalse(state.restoreForEditing(failedId: attempt.id))
+        XCTAssertEqual(state.failed.map(\.text), ["maybe posted"])
+        state.discard(failedId: attempt.id)
+        XCTAssertTrue(state.failed.isEmpty)
+    }
+
+    func testEditOnlyIntoAnEmptyField() throws {
+        var state = LiveChatSendState(draft: "blocked word")
+        let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+        XCTAssertTrue(state.fail(attempt, message: "refused", outcomeUnknown: false))
+        state.draft = "next"
+        XCTAssertFalse(state.restoreForEditing(failedId: attempt.id))
+        XCTAssertEqual(state.draft, "next")
+        state.draft = ""
+        XCTAssertTrue(state.restoreForEditing(failedId: attempt.id))
+        XCTAssertEqual(state.draft, "blocked word")
+        XCTAssertTrue(state.failed.isEmpty)
+    }
+
+    func testFailuresAccumulateInsteadOfOverwriting() throws {
+        var state = LiveChatSendState()
+        for text in ["one", "two"] {
+            state.draft = text
+            let attempt = try XCTUnwrap(state.begin(streamId: "live-1"))
+            XCTAssertTrue(state.fail(attempt, message: "refused", outcomeUnknown: false))
+        }
+        XCTAssertEqual(state.failed.map(\.text), ["one", "two"])
+    }
+
+    func testChatOutcomeAndCopy() {
+        XCTAssertFalse(LiveError.chatSlowMode.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.chatOff.chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.underlying(.rejected(403, "LIVE_CHAT_FORBIDDEN")).chatOutcomeUnknown)
+        XCTAssertFalse(LiveError.underlying(.unauthenticated).chatOutcomeUnknown)
+        XCTAssertTrue(LiveError.underlying(.invalidResponse).chatOutcomeUnknown,
+                      "transport errors and undecodable successes both land here")
+        XCTAssertTrue(LiveError.underlying(.invalidResponse).chatUserFacingMessage.contains("may already be in the chat"))
+        // Chat hits RATE_LIMITED at one message per two seconds; the shared
+        // line is about going live.
+        XCTAssertEqual(LiveError.rateLimited.chatUserFacingMessage,
+                       "You're sending messages too quickly — wait a moment.")
+    }
+}

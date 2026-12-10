@@ -94,6 +94,105 @@ struct LiveChatMessage: Identifiable, Equatable, Sendable {
     var isDeleted: Bool { deletedAt != nil }
 }
 
+/// I07: one live-chat send owns its words from the tap to the outcome, and a
+/// failure keeps them instead of dropping them into an error string.
+///
+/// The draft is handed over synchronously in `begin`, so anything typed while
+/// the request is away is the next comment from the first keystroke; no
+/// completion ever writes the live draft. Sends are serialised (the server
+/// rate-limits chat anyway), but failures accumulate: resolving one is never
+/// the price of sending the next, and a second failure cannot overwrite the
+/// first.
+///
+/// There is deliberately no blind retry. Server check 2026-12-10 (modula-latest
+/// main 8832137c, register-live-routes + domains/live/service): `POST
+/// /v1/live/streams/:id/chat` takes a body only, mints a fresh uuidv7 per call
+/// and has no client id, idempotency key or dedupe lookup, so re-sending after
+/// a lost response would post the comment twice. "Send again" and "Edit" are
+/// therefore offered only for failures the server is known to have refused;
+/// an unconfirmed outcome keeps the text visible and copyable and says it may
+/// already be in the chat.
+struct LiveChatSendState: Equatable {
+    struct Attempt: Identifiable, Equatable, Sendable {
+        var id: UUID
+        var streamId: String
+        var text: String
+    }
+
+    struct Failed: Identifiable, Equatable, Sendable {
+        var id: UUID
+        var streamId: String
+        var text: String
+        /// Plain copy for what happened (never the only thing kept).
+        var message: String
+        /// True when the comment may have landed and only the answer was lost.
+        var outcomeUnknown: Bool
+    }
+
+    var draft = ""
+    private(set) var inFlight: Attempt?
+    private(set) var failed: [Failed] = []
+
+    init(draft: String = "") { self.draft = draft }
+
+    var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var canSend: Bool { inFlight == nil && !trimmedDraft.isEmpty }
+
+    /// Takes the draft into an attempt, or nil leaving everything exactly as
+    /// it was (nothing to send, or a send already away).
+    mutating func begin(streamId: String, id: UUID = UUID()) -> Attempt? {
+        guard canSend else { return nil }
+        let attempt = Attempt(id: id, streamId: streamId, text: trimmedDraft)
+        draft = ""
+        inFlight = attempt
+        return attempt
+    }
+
+    /// Re-sends a failure the server is known to have refused, exactly as
+    /// written. The live draft is neither read nor touched, and an unconfirmed
+    /// outcome can never come through here.
+    mutating func beginAgain(failedId: UUID, id: UUID = UUID()) -> Attempt? {
+        guard inFlight == nil,
+              let index = failed.firstIndex(where: { $0.id == failedId }),
+              !failed[index].outcomeUnknown else { return nil }
+        let held = failed.remove(at: index)
+        let attempt = Attempt(id: id, streamId: held.streamId, text: held.text)
+        inFlight = attempt
+        return attempt
+    }
+
+    /// True only for the attempt still in flight, so a stale completion can
+    /// neither clear a newer send nor count as an acknowledgement.
+    mutating func succeed(_ attempt: Attempt) -> Bool {
+        guard inFlight == attempt else { return false }
+        inFlight = nil
+        return true
+    }
+
+    mutating func fail(_ attempt: Attempt, message: String, outcomeUnknown: Bool) -> Bool {
+        guard inFlight == attempt else { return false }
+        inFlight = nil
+        failed.append(Failed(id: attempt.id, streamId: attempt.streamId, text: attempt.text,
+                             message: message, outcomeUnknown: outcomeUnknown))
+        return true
+    }
+
+    /// Puts a refused comment back for editing, only into an empty field: words
+    /// typed since are never replaced, and an unconfirmed comment is not
+    /// quietly turned back into a sendable draft.
+    mutating func restoreForEditing(failedId: UUID) -> Bool {
+        guard trimmedDraft.isEmpty,
+              let index = failed.firstIndex(where: { $0.id == failedId }),
+              !failed[index].outcomeUnknown else { return false }
+        draft = failed.remove(at: index).text
+        return true
+    }
+
+    mutating func discard(failedId: UUID) {
+        failed.removeAll { $0.id == failedId }
+    }
+}
+
 struct LiveViewerEntry: Identifiable, Equatable, Sendable {
     var id: String { actorId }
     var actorId: String
@@ -197,6 +296,28 @@ enum LiveError: Error, LocalizedError, Equatable {
         case .underlying(let error):
             error.userFacingMessage
         }
+    }
+
+    /// I07: whether a chat send may have landed with only the answer lost.
+    /// A mapped server refusal (and any rejected status) is known not to have
+    /// posted, as are the local pre-flight refusals. `invalidResponse` is the
+    /// one that cannot say: `LiveError.from` folds transport errors into it,
+    /// and an undecodable success lands there too.
+    var chatOutcomeUnknown: Bool {
+        if case .underlying(.invalidResponse) = self { return true }
+        return false
+    }
+
+    /// Chat copy for a failed send. The shared `rateLimited` line is about
+    /// going live, but chat hits the same code at one message per two seconds.
+    var chatUserFacingMessage: String {
+        if chatOutcomeUnknown {
+            return "Couldn't confirm this comment. It may already be in the chat, so it won't be sent again."
+        }
+        if case .rateLimited = self {
+            return "You're sending messages too quickly — wait a moment."
+        }
+        return userFacingMessage
     }
 
     /// Map a rejected API call onto a LiveError. Unknown codes stay as the
