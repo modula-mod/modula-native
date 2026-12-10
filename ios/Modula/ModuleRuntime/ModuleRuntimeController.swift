@@ -456,6 +456,11 @@ enum ModulePolicy {
     static func grant(manifest: ModuleManifest, descriptor: ModuleInstallDescriptor?, supported: Set<String>) -> Grant {
         let declared = Set(manifest.permissions)
         var granted = declared.intersection(supported)
+        // Finance actions are grantable only to the Finance module itself,
+        // whatever another manifest declares.
+        if manifest.id != FinanceBridge.moduleID {
+            granted = granted.filter { !FinanceBridge.isScoped($0) }
+        }
         var withheld: Set<String> = []
         if let descriptor {
             let allowed = Set(descriptor.grantedPermissions)
@@ -518,6 +523,9 @@ enum ModulePolicy {
             return "network"
         case "dimon":
             return "dimon"
+        case "finance":
+            return parts.count == 3 && ["earnings", "bookkeeping"].contains(parts[1])
+                && ["read", "write"].contains(action) ? "finance" : "unrecognized"
         default:
             // Future families stay reviewable without a native rebuild.
             return parts.count >= 2 ? String(head.prefix(40)) : "unrecognized"
@@ -525,6 +533,12 @@ enum ModulePolicy {
     }
 
     static func registryAllows(_ capability: String, granted: Set<String>) -> Bool {
+        if capability.hasPrefix("finance.") {
+            // Earnings and bookkeeping need their registry grant; device
+            // preferences and biometrics touch no account data.
+            guard let permission = FinanceBridge.registryPermission(for: capability) else { return true }
+            return granted.contains(permission)
+        }
         guard let rule = registryPermission.first(where: { capability.hasPrefix($0.prefix) }) else { return true }
         if granted.contains(rule.permission) { return true }
         guard capability.hasPrefix("backend.records.") else { return false }

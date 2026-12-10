@@ -2,7 +2,7 @@ import Foundation
 
 /// Host-owned capability broker. Downloaded modules never import native modules directly.
 enum ModuleCapabilityBroker {
-    static let supported: Set<String> = [
+    static let supported: Set<String> = Set([
         "ui.richText@1",
         "ui.textTransform@1",
         "ui.recordRevisions@1",
@@ -40,7 +40,7 @@ enum ModuleCapabilityBroker {
         "backend.records.update",
         "backend.records.delete",
         ModulePolicy.identityUserID,
-    ]
+    ]).union(FinanceBridge.actions) // module-id scoped in ModulePolicy + bridge
 
     /// Frontend files use dotted capability ids. The host implements the same
     /// abilities under the names it already grants.
