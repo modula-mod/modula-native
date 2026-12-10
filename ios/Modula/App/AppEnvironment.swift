@@ -249,7 +249,7 @@ final class AppEnvironment {
                     // this path exactly once is the only application.
                     self.appLock.resetAfterSignOut()
                     self.navigation.resetAllForSignOut()
-                    Task { await ModulaBrowserWarmup.clearBrowsingData() }
+                    Task { await ModulaBrowserWarmup.clearBrowsingDataForAccountChange() }
                     self.accountScopeWasReset = true
                 }
                 if account != nil, self.accountScopeWasReset {
