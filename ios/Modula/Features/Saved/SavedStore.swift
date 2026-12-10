@@ -12,6 +12,10 @@ final class SavedStore {
     private(set) var loading = false
     private(set) var loaded = false
     var error: String?
+    /// Audit 16: a later page failed. Kept apart from `error` (which the
+    /// view only shows for an empty list) so the footer can stop spinning
+    /// and offer a retry for the same cursor.
+    private(set) var pageError: String?
     /// Backend list remains OPEN until VPS confirms.
     var backendListOpen: Bool { !capabilities.listSavedPosts }
 
@@ -29,6 +33,7 @@ final class SavedStore {
         hasMore = false
         loaded = false
         error = nil
+        pageError = nil
     }
 
     func load(force: Bool = false) async {
@@ -46,9 +51,10 @@ final class SavedStore {
             posts = page.posts
             state.upsert(contentsOf: page.posts)
             nextCursor = page.nextCursor
-            hasMore = page.hasMore
+            hasMore = page.hasMore && page.nextCursor != nil
             loaded = true
             error = nil
+            pageError = nil
         } catch is CancellationError {
             // The view's .task is cancelled during the push transition; not a real failure.
         } catch let url as URLError where url.code == .cancelled {
@@ -61,6 +67,7 @@ final class SavedStore {
     func loadMore() async {
         guard capabilities.listSavedPosts, hasMore, let cursor = nextCursor, !loading else { return }
         loading = true
+        pageError = nil
         defer { loading = false }
         do {
             let page = try await repository.savedPosts(cursor: cursor)
@@ -71,9 +78,15 @@ final class SavedStore {
             posts.append(contentsOf: page.posts.filter { !existing.contains($0.id) })
             state.upsert(contentsOf: page.posts)
             nextCursor = page.nextCursor
-            hasMore = page.hasMore
+            // "More" without a cursor cannot be fetched; do not spin for it.
+            hasMore = page.hasMore && page.nextCursor != nil
+            pageError = nil
+        } catch is CancellationError {
+            // The footer left the screen; returning to it asks again.
+        } catch let url as URLError where url.code == .cancelled {
         } catch {
-            self.error = "Couldn’t load more saved posts."
+            // Cursor and hasMore stay put so the retry asks for this page.
+            pageError = "Couldn’t load more saved posts."
         }
     }
 
@@ -118,5 +131,19 @@ final class SavedStore {
             posts = previous
             self.error = "Couldn’t unsave that post."
         }
+    }
+}
+
+/// Audit 16: what the Saved list footer may show. A failed page is a retry,
+/// never a spinner; the spinner appears only while a page can really load.
+enum SavedPageFooter: Equatable {
+    case none
+    case loading
+    case retry(String)
+
+    static func resolve(hasMore: Bool, pageError: String?, searching: Bool) -> Self {
+        if searching { return .none }
+        if let pageError { return .retry(pageError) }
+        return hasMore ? .loading : .none
     }
 }

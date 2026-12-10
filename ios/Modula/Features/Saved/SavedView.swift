@@ -215,10 +215,24 @@ struct SavedView: View {
                     // Light stagger for the first screenful only (none under Reduce Motion).
                     .modulaAppear(delay: reduceMotion ? 0 : Double(min(index, 8)) * 0.03)
                 }
-                if app.saved.hasMore, query.isEmpty {
+                switch SavedPageFooter.resolve(hasMore: app.saved.hasMore, pageError: app.saved.pageError, searching: !query.isEmpty) {
+                case .none:
+                    EmptyView()
+                case .loading:
                     ProgressView()
                         .frame(maxWidth: .infinity)
-                        .task { await app.saved.loadMore() }
+                        // Keyed on the cursor: a retry that succeeds moves the
+                        // cursor, so the next page is asked for instead of the
+                        // spinner sitting on a task that already ran.
+                        .task(id: app.saved.nextCursor) { await app.saved.loadMore() }
+                case .retry(let message):
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(message).font(.footnote).foregroundStyle(.red)
+                        Button("Try again") { Task { await app.saved.loadMore() } }
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("saved.page.retry")
+                    }
                 }
             }
         } header: {

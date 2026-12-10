@@ -393,6 +393,21 @@ final class ProfileStore {
         }
     }
 
+    /// Audit 7: the follow endpoints are cursor-paged (30 a page), so the
+    /// people lists — and the Connections intersection built from them —
+    /// must be able to consume later pages instead of stopping at page one.
+    func loadMoreFollowers(_ identity: ProfileIdentity, handle: String) async {
+        await loadMorePeople(\.followers, identity: identity, handle: handle) {
+            try await repository.followers(handle: handle, cursor: $0)
+        }
+    }
+
+    func loadMoreFollowing(_ identity: ProfileIdentity, handle: String) async {
+        await loadMorePeople(\.following, identity: identity, handle: handle) {
+            try await repository.following(handle: handle, cursor: $0)
+        }
+    }
+
     func block(identity: ProfileIdentity, handleHint: String?) async {
         let key = sessionKey(identity, handleHint: handleHint)
         guard let profile = sessions[key]?.profile else { return }
@@ -706,20 +721,83 @@ final class ProfileStore {
         var collection = state[keyPath: keyPath]
         let hasContent = !collection.items.isEmpty
         collection.loadState = hasContent ? .refreshing : .loading
+        collection.lastError = nil
+        // A refresh supersedes any page in flight: clearing the flag makes
+        // that page discard itself on completion (see loadMorePeople).
+        collection.isLoadingMore = false
         state[keyPath: keyPath] = collection
         sessions[key] = state
         do {
             let page = try await fetch(nil)
-            collection.items = page.items
-            collection.nextCursor = page.nextCursor
-            collection.hasMore = page.hasMore
-            collection.loadState = .loaded
-            state[keyPath: keyPath] = collection
-            sessions[key] = state
+            // Re-read the session: the sibling list may have landed while this
+            // request was out, and an account reset must not be resurrected.
+            guard var current = sessions[key] else { return }
+            var updated = current[keyPath: keyPath]
+            updated.items = page.items
+            updated.nextCursor = page.nextCursor
+            // "More" without a cursor cannot be fetched; do not offer it.
+            updated.hasMore = page.hasMore && page.nextCursor != nil
+            updated.loadState = .loaded
+            updated.lastError = nil
+            updated.pageError = nil
+            updated.isLoadingMore = false
+            current[keyPath: keyPath] = updated
+            sessions[key] = current
         } catch {
-            collection.loadState = hasContent ? .loaded : .failed("Unable to load people.")
-            state[keyPath: keyPath] = collection
-            sessions[key] = state
+            guard var current = sessions[key] else { return }
+            var updated = current[keyPath: keyPath]
+            // Rows already on screen stay, but the failure is recorded so the
+            // list reads as partial with a retry, not as freshly loaded.
+            updated.loadState = hasContent ? .loaded : .failed("Unable to load people.")
+            updated.lastError = hasContent ? "Unable to refresh people." : "Unable to load people."
+            updated.isLoadingMore = false
+            current[keyPath: keyPath] = updated
+            sessions[key] = current
+        }
+    }
+
+    private func loadMorePeople(
+        _ keyPath: WritableKeyPath<ProfileSessionState, ProfileCollectionState<ModulaProfile>>,
+        identity: ProfileIdentity,
+        handle: String,
+        fetch: (String?) async throws -> ProfilePeoplePage
+    ) async {
+        let key = sessionKey(identity, handleHint: handle)
+        guard var state = sessions[key] else { return }
+        var collection = state[keyPath: keyPath]
+        guard collection.hasMore, let cursor = collection.nextCursor,
+              !collection.isLoadingMore,
+              collection.loadState != .loading, collection.loadState != .refreshing
+        else { return }
+        collection.isLoadingMore = true
+        collection.pageError = nil
+        state[keyPath: keyPath] = collection
+        sessions[key] = state
+        do {
+            let page = try await fetch(cursor)
+            guard var current = sessions[key] else { return }
+            var updated = current[keyPath: keyPath]
+            // A refresh or reset while the page was out changed the list this
+            // cursor belonged to; appending it would mix two snapshots.
+            guard updated.isLoadingMore, updated.nextCursor == cursor else { return }
+            let seen = Set(updated.items.map(\.id))
+            updated.items.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+            updated.nextCursor = page.nextCursor
+            updated.hasMore = page.hasMore && page.nextCursor != nil
+            updated.isLoadingMore = false
+            updated.pageError = nil
+            current[keyPath: keyPath] = updated
+            sessions[key] = current
+        } catch {
+            guard var current = sessions[key] else { return }
+            var updated = current[keyPath: keyPath]
+            guard updated.isLoadingMore, updated.nextCursor == cursor else { return }
+            // Cursor and hasMore stay put so the footer's retry asks for the
+            // same page again.
+            updated.isLoadingMore = false
+            updated.pageError = "Couldn’t load more people."
+            current[keyPath: keyPath] = updated
+            sessions[key] = current
         }
     }
 

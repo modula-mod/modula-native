@@ -364,6 +364,62 @@ struct ProfileCollectionState<Item: Equatable>: Equatable {
     var hasMore = false
     var loadState: ProfileLoadState = .idle
     var lastError: String?
+    /// A later page is in flight (the rows already loaded stay on screen).
+    var isLoadingMore = false
+    /// The later page failed. Kept apart from `lastError` (first page / refresh)
+    /// so the footer can retry the same cursor instead of starting over.
+    var pageError: String?
+}
+
+/// Audit 7: what Connections may honestly claim about its two source lists.
+/// The intersection is only "complete" when both lists loaded in full; a
+/// missing page or a failed refresh is partial, never a true empty.
+enum ProfileConnectionsPresentation: Equatable {
+    case loading
+    case failed
+    case partial
+    case complete
+
+    static func resolve(_ sources: [ProfileCollectionState<ModulaProfile>]) -> Self {
+        if sources.contains(where: { $0.loadState == .idle || $0.loadState == .loading }) {
+            return .loading
+        }
+        if sources.contains(where: {
+            if case .failed = $0.loadState { return true }
+            return false
+        }) {
+            return .failed
+        }
+        if sources.contains(where: {
+            $0.hasMore || $0.isLoadingMore || $0.pageError != nil
+                || $0.lastError != nil || $0.loadState == .refreshing
+        }) {
+            return .partial
+        }
+        return .complete
+    }
+}
+
+/// Footer under a people list (or Connections, over both sources): a spinner
+/// only while a request is really in flight, otherwise the action that can
+/// actually make progress — retry the failed page, retry the refresh, or
+/// load the next page.
+enum ProfilePeopleFooter: Equatable {
+    case none
+    case loading
+    case loadMore
+    case retryPage(String)
+    case retryRefresh(String)
+
+    static func resolve(_ sources: [ProfileCollectionState<ModulaProfile>]) -> Self {
+        if sources.contains(where: { $0.isLoadingMore || $0.loadState == .refreshing }) {
+            return .loading
+        }
+        if let message = sources.compactMap(\.pageError).first { return .retryPage(message) }
+        if let message = sources.compactMap(\.lastError).first { return .retryRefresh(message) }
+        if sources.contains(where: \.hasMore) { return .loadMore }
+        return .none
+    }
 }
 
 enum ProfilePayloadDecoder {
