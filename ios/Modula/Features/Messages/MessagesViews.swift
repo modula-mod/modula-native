@@ -2886,7 +2886,10 @@ struct ConversationView: View {
             app.messaging.drafts[conversationID] = ""
             // Audit I02: a late edit failure is held by the store against
             // that message, never written back over the live draft.
-            Task { _ = await app.messaging.edit(editing, text: text) }
+            Task {
+                if await app.messaging.edit(editing, text: text),
+                   let kind = ChatScreenEffect.match(text) { ChatScreenEffectCenter.shared.play(kind) }
+            }
             return
         }
         let target = replyTarget
@@ -2909,6 +2912,9 @@ struct ConversationView: View {
             // until the server or the relay has acknowledged the message.
             // The optimistic bubble and the fly-in say sending, not sent.
             guard let sent = await app.messaging.send(attempt, conversation: conversationID, viewer: viewer) else { return }
+            // Keyword screen effects celebrate a delivered message, so
+            // they wait for the same acknowledgement.
+            if let kind = ChatScreenEffect.match(text) { ChatScreenEffectCenter.shared.play(kind) }
             if app.messaging.capabilities.deleteOwn, !sent.id.hasPrefix("local-") {
                 app.navigation.flash("Message sent", symbol: "arrow.uturn.backward", actionTitle: "Undo") {
                     Task { await app.messaging.unsend(sent) }
@@ -3806,12 +3812,11 @@ struct ConversationComposerDock: View {
     }
 
     private func flushAndSend() {
-        let sent = combinedDraft
         sentStickerIDs = Set(pendingStickers.map(\.id))
         flushDraft()
+        // Keyword screen effects are the send path's to play, after the
+        // server acknowledges the message (audit I01), not at the tap.
         onSend()
-        // Keyword screen effects (🎉, happy birthday, ❤️…): played on this screen only.
-        if app.messaging.capabilities.send, let kind = ChatScreenEffect.match(sent) { ChatScreenEffectCenter.shared.play(kind) }
     }
 
     private var dockViewer: ConversationParticipant {
