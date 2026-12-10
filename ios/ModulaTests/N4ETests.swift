@@ -213,12 +213,93 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertFalse(SettingsRegistry.destination(for: .migration(.root))?.subtitle.hasPrefix("Move your account") ?? true)
     }
 
-    func testUnregisteredRoutesFailClosed() {
-        // M08 seam: typed routes with no registry disposition yet.
-        for route in [SettingsRoute.family(.dashboard), .family(.limits), .intelligence(.missions)] {
-            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: false), .hidden, "\(route)")
-            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: true), .hidden, "\(route)")
+    // MARK: M08 route dispositions (written on the VPS, unexecuted)
+
+    func testEveryFiniteRouteHasExactlyOneDisposition() {
+        // 175 finite typed routes: 170 registry destinations plus
+        // 5 in-flow routes. A new nested case lands in
+        // allFiniteRoutes by CaseIterable and fails here until it is
+        // registered or dispositioned in-flow; a new route family
+        // does not compile until routeFamilyIsEnumerated lists it.
+        let finite = SettingsRegistry.allFiniteRoutes
+        XCTAssertEqual(finite.count, 175)
+        XCTAssertEqual(Set(finite).count, finite.count)
+        let registered = SettingsRegistry.destinations.map(\.route)
+        XCTAssertEqual(registered.count, 170)
+        XCTAssertEqual(Set(registered).count, registered.count)
+        XCTAssertEqual(SettingsEligibility.inFlowRoutes.count, 5)
+        for route in finite {
+            XCTAssertTrue(SettingsRegistry.routeFamilyIsEnumerated(route), "\(route)")
+            let isRegistered = Set(registered).contains(route)
+            let isInFlow = SettingsEligibility.inFlowRoutes.contains(route)
+            XCTAssertTrue(isRegistered != isInFlow, "\(route)")
         }
+        XCTAssertTrue(Set(registered).isSubset(of: Set(finite)))
+        XCTAssertTrue(SettingsEligibility.inFlowRoutes.isSubset(of: Set(finite)))
+    }
+
+    func testUndispositionedRouteStillFailsClosed() {
+        // The one dynamic route is not finite and has no destination.
+        let dynamic = SettingsRoute.modules(.module("example", .general))
+        XCTAssertFalse(SettingsRegistry.allFiniteRoutes.contains(dynamic))
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: dynamic, developerMode: false), .hidden)
+        XCTAssertEqual(SettingsEligibility.decision(forRoute: dynamic, developerMode: true), .hidden)
+    }
+
+    func testFamilySubflowsAndMissionsAreInFlowOnly() {
+        // Family Centre itself is available in Release; its subflows
+        // and Missions (entered as a presentation) are never offered
+        // as standalone destinations, in either build.
+        let inFlow: [SettingsRoute] = [.family(.teenSettings), .family(.linkTeen),
+                                       .family(.dashboard), .family(.limits),
+                                       .intelligence(.missions)]
+        XCTAssertEqual(Set(inFlow), SettingsEligibility.inFlowRoutes)
+        for route in inFlow {
+            for developerMode in [false, true] {
+                XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: developerMode), .inFlow, "\(route)")
+                XCTAssertFalse(SettingsRegistry.visibleRoots(includeDeveloper: developerMode).contains { $0.route == route }, "\(route)")
+            }
+            XCTAssertNil(SettingsRegistry.destination(for: route), "\(route)")
+        }
+        for query in ["family", "teen", "missions", "limits"] {
+            for developerMode in [false, true] {
+                let found = SettingsRegistry.search(query: query, includeDeveloper: developerMode).map(\.route)
+                XCTAssertTrue(Set(found).isDisjoint(with: SettingsEligibility.inFlowRoutes), query)
+            }
+        }
+        XCTAssertTrue(SettingsRegistry.search(query: "family", includeDeveloper: false).contains { $0.route == .family(.root) })
+    }
+
+    func testNodusDeveloperRoutesAreRegisteredDeveloperOnly() {
+        let nodus: [SettingsRoute] = [.developer(.nodus), .developer(.nodusKnowledge),
+                                      .developer(.nodusMemory), .developer(.nodusLearning),
+                                      .developer(.nodusModel), .developer(.nodusSearch)]
+        for route in nodus {
+            XCTAssertEqual(SettingsRegistry.destination(for: route)?.availability, .developerOnly, "\(route)")
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: false), .hidden, "\(route)")
+            XCTAssertNil(command(for: route, developerMode: false), "\(route)")
+            XCTAssertEqual(SettingsEligibility.decision(forRoute: route, developerMode: true), .developerOnly, "\(route)")
+            XCTAssertEqual(command(for: route, developerMode: true)?.availability, .developerOnly, "\(route)")
+            XCTAssertFalse(SettingsRegistry.search(query: "nodus", includeDeveloper: false).contains { $0.route == route }, "\(route)")
+            XCTAssertTrue(SettingsRegistry.search(query: "nodus", includeDeveloper: true).contains { $0.route == route }, "\(route)")
+        }
+    }
+
+    func testEligibilityLedgerCounts() {
+        // The M08 ledger over the 170 destinations: registering the
+        // Nodus six changed no Release offer (106 available and 9
+        // unavailable, as in S06); they join the hidden developer set.
+        func counts(developerMode: Bool) -> [SettingsEligibility.Decision: Int] {
+            var out: [SettingsEligibility.Decision: Int] = [:]
+            for destination in SettingsRegistry.destinations {
+                out[SettingsEligibility.decision(for: destination, developerMode: developerMode), default: 0] += 1
+            }
+            return out
+        }
+        XCTAssertEqual(counts(developerMode: false),
+                       [.available: 106, .unavailable: 9, .hidden: 55])
+        XCTAssertEqual(counts(developerMode: true),
+                       [.available: 119, .unavailable: 17, .developerOnly: 34])
     }
 
     func testSuggestionsVocabularyFollowsEligibility() {
@@ -238,7 +319,7 @@ final class SettingsRouteTests: XCTestCase {
                 let decision = SettingsEligibility.decision(for: destination, developerMode: developerMode)
                 let command = commands[destination.commandID]
                 switch decision {
-                case .hidden:
+                case .hidden, .inFlow:
                     XCTAssertNil(command, "\(destination.route)")
                     XCTAssertFalse(roots.contains(destination.route), "\(destination.route)")
                 case .unavailable:
