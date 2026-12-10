@@ -7,7 +7,7 @@ protocol InMailRepository: Sendable {
     func threads(cursor: String?, filter: InMailListFilter?) async throws -> InMailPage
     func thread(_ id: InMailThreadID) async throws -> (InMailThread, [InMailMessage])
     func send(_ draft: InMailDraft) async throws -> InMailThread
-    func reply(thread: InMailThreadID, body: String) async throws -> InMailMessage
+    func reply(thread: InMailThreadID, body: String, idempotencyKey: String) async throws -> InMailMessage
     func folders() async throws -> InMailFolderList
     func createFolder(name: String, parentId: InMailFolderID?, colour: String?) async throws -> InMailFolder
     func updateFolder(_ id: InMailFolderID, name: String?, parentId: InMailFolderParentChange, colour: String?) async throws -> InMailFolder
@@ -126,17 +126,19 @@ actor GreenfieldInMailRepository: InMailRepository {
         throw APIError.invalidResponse
     }
 
-    func reply(thread: InMailThreadID, body: String) async throws -> InMailMessage {
+    func reply(thread: InMailThreadID, body: String, idempotencyKey: String) async throws -> InMailMessage {
         guard capabilities.reply else { throw APIError.unavailable("Couldn't send message.") }
         let started = Date()
-        // One Idempotency-Key per submit, generated here so the 401 retry
-        // inside `authenticated` reuses it. A parallel server change honours
-        // the key on the replies route; until then the header is ignored.
+        // The key belongs to the reply attempt in the store, never to this
+        // call: minting one here gave every retry a fresh key, so a retry
+        // after a lost response could post the same reply twice. The server
+        // honours the key on the replies route, and the 401 retry inside
+        // `authenticated` reuses it too.
         let value: JSONValue = try await client.authenticatedJSON(
             "POST",
             path: InMailBackendCapabilities.Paths.reply(thread),
             body: .object(["body": .string(body)]),
-            idempotencyKey: UUID().uuidString
+            idempotencyKey: idempotencyKey
         )
         log(op: "reply", id: thread, started: started)
         if let message = InMailPayloadDecoder.message(value["message"] ?? value, viewerID: nil) { return message }

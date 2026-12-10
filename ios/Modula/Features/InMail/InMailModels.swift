@@ -341,6 +341,26 @@ struct InMailMessage: Identifiable, Hashable, Sendable {
     var sendError: String? = nil
 }
 
+/// One reply this device tried to send, owned by the attempt itself rather
+/// than by the live reply field (COMPOSER-DESIGN section 2.4). The exact
+/// words and the idempotency key are fixed when Send is tapped: typing the
+/// next reply can never overwrite them, a failure keeps this card in the
+/// thread, and Retry re-sends this payload with this key, so a reply whose
+/// response was lost cannot land twice. Attempts are memory-only in this
+/// change; durable reply drafts are the next, separate piece of work. A
+/// server message that failed external delivery is not an attempt and
+/// never gains this local Retry.
+struct InMailReplyAttempt: Identifiable, Equatable, Sendable {
+    enum State: Equatable, Sendable { case sending, failed }
+
+    let id: String
+    let threadID: InMailThreadID
+    let body: String
+    let idempotencyKey: String
+    let createdAt: Date
+    var state: State
+}
+
 /// A Gmail-shaped quoted block inside a plain-text body, split out by
 /// `InMailQuoteParser` so the thread view can render it collapsed.
 /// `lines` have one `>` level stripped; a line that still starts with `>`
