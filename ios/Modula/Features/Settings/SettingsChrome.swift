@@ -10,6 +10,7 @@ struct SettingsHeroBanner: View {
     var symbol: String
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
     @State private var appeared = false
 
     var body: some View {
@@ -32,14 +33,14 @@ struct SettingsHeroBanner: View {
                         Image(systemName: symbol)
                             .font(.system(size: 30, weight: .semibold))
                             .foregroundStyle(.white)
-                            .symbolEffect(.bounce.up.byLayer, value: appeared)
+                            .symbolEffect(.bounce.up.byLayer, value: motionPolicy.trigger(appeared, still: false))
                     }
                     .shadow(color: app.appearance.liveAccent.opacity(0.28), radius: 16, y: 8)
-                    .scaleEffect(appeared || reduceMotion ? 1 : 0.86)
-                SettingsHeroSparkles(spinning: appeared && !reduceMotion)
+                    .scaleEffect(appeared || motionPolicy.isReduced ? 1 : 0.86)
+                SettingsHeroSparkles(spinning: motionPolicy.isActive(appeared))
                     .frame(width: 96, height: 96)
                     .allowsHitTesting(false)
-                    .opacity(appeared || reduceMotion ? 1 : 0)
+                    .opacity(appeared || motionPolicy.isReduced ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
@@ -49,8 +50,8 @@ struct SettingsHeroBanner: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .offset(x: appeared || reduceMotion ? 0 : 10)
-            .opacity(appeared || reduceMotion ? 1 : 0)
+            .offset(x: appeared || motionPolicy.isReduced ? 0 : 10)
+            .opacity(appeared || motionPolicy.isReduced ? 1 : 0)
             Spacer(minLength: 0)
         }
         .padding(ModulaSpacing.md)
@@ -69,14 +70,16 @@ private struct SettingsHeroSparkles: View {
     var spinning = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var motionPolicy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     var body: some View {
-        // Slow orbit; paused (and static) under Reduce Motion.
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !spinning || reduceMotion)) { context in
-            let angle = spinning && !reduceMotion
-                ? context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 40) / 40 * 360
-                : 0
-            sparkles.rotationEffect(.degrees(angle))
+        // Slow orbit on the shared effect clock (M02): still under iOS Reduce
+        // Motion or Extra motion reduction, and no decorative work at all
+        // while scrolled offscreen or the scene is inactive. The clock hands
+        // over wrapped seconds, so the 40-second orbit is unchanged.
+        let running = motionPolicy.isActive(spinning)
+        ModulaEffectClock(isActive: running, fps: 30, staticTime: running ? nil : 0) { time in
+            sparkles.rotationEffect(.degrees(Double(time).truncatingRemainder(dividingBy: 40) / 40 * 360))
         }
     }
 
