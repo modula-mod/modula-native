@@ -1833,7 +1833,7 @@ struct ProfileView: View {
                     ModulaEmptyState(
                         title: "No connections yet",
                         message: isOwnProfile
-                            ? "When someone you follow follows you back, they\u2019ll show up here."
+                            ? "When someone you follow follows you back, they’ll show up here."
                             : "People you follow who also follow this profile will show up here.",
                         symbol: "person.2"
                     )
