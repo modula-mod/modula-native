@@ -1,6 +1,7 @@
 import ARKit
 import ModelIO
 import SceneKit
+import SceneKit.ModelIO
 import SwiftUI
 import UIKit
 
