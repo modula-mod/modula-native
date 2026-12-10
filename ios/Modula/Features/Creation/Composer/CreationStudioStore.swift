@@ -28,6 +28,11 @@ final class CreationStudioStore {
     /// caret and applied to their token (I12). Weak and optional, so a
     /// store without a field on screen reads at the end as before.
     @ObservationIgnored weak var editorController: ModulaRichEditorController?
+    /// The caret as of the last suggestion refresh, observed so the
+    /// word-emoji rail follows a caret move and not only a text change.
+    /// Nil is an untouched field, which reads as the end.
+    private(set) var editorSelection: NSRange?
+    private(set) var editorComposing = false
     @ObservationIgnored private var mentionToken: ModulaComposerToken?
     @ObservationIgnored private var hashtagToken: ModulaComposerToken?
     /// Local link/poll staging UI (text paths when structured kinds are off).
@@ -159,6 +164,8 @@ final class CreationStudioStore {
         let selection = editorController?.knownSelection
             ?? NSRange(location: (text as NSString).length, length: 0)
         let composing = editorController?.hasMarkedText == true
+        editorSelection = editorController?.knownSelection
+        editorComposing = composing
         mentionToken = composing ? nil : ModulaCaretText.mentionToken(in: text, selection: selection)
         hashtagToken = composing ? nil : ModulaCaretText.hashtagToken(in: text, selection: selection)
         if capabilities.mentionsLookup {
@@ -171,6 +178,14 @@ final class CreationStudioStore {
         } else {
             hashtagSuggestions = []
         }
+    }
+
+    /// The word the caret has just finished, for the word-emoji rail:
+    /// never the last word of the whole draft while the person is
+    /// editing in the middle of it, and nothing while an IME
+    /// composition owns the field.
+    var emojiSuggestionWord: String? {
+        editorComposing ? nil : ModulaCaretText.wordEndingAtCaret(in: draft.text, selection: editorSelection)
     }
 
     /// Replace a suggestion's token, or drop the suggestion: a draft that

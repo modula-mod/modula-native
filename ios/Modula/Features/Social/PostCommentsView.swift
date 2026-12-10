@@ -1598,10 +1598,19 @@ struct PostCommentsView: View {
         return options
     }
 
+    /// Quote post, Contact, Event and the link and code snippets, at
+    /// the caret as a block on its own line (I12), replacing a
+    /// selection. The editor commit writes the draft through the
+    /// binding; the no-editor fallback is the same pure block insertion
+    /// at the end, which is what this used to append by hand, and
+    /// nothing inserts over an IME composition.
     private func insertIntoDraft(_ snippet: String) {
-        guard let store else { return }
-        let current = store.draft
-        store.draft = current.isEmpty ? snippet : current + (current.hasSuffix("\n") ? "" : "\n") + snippet
+        guard let store, !snippet.isEmpty else { return }
+        if !editor.insertBlock(snippet) {
+            guard !editor.hasMarkedText else { return }
+            let edit = ModulaCaretText.blockInsertion(of: snippet, in: store.draft, selection: nil)
+            store.draft = (store.draft as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        }
         composerFocused = true
         HapticEngine.shared.play(.selection)
     }

@@ -198,8 +198,9 @@ struct CreationStudioView: View {
                         altText: store.draft.media.first?.altText,
                         onPick: { text in store.textChanged(text) },
                         onHashtag: { tag in
-                            let separator = store.draft.text.isEmpty || store.draft.text.hasSuffix(" ") ? "" : " "
-                            store.textChanged(store.draft.text + separator + "#" + tag)
+                            // At the caret the sheet resigned the field
+                            // with, separated so the tag stays a tag.
+                            _ = insertAtCaret("#" + tag, store, separated: true)
                         }
                     )
                 }
@@ -682,15 +683,25 @@ struct CreationStudioView: View {
         )
     }
 
+    /// Every studio insert goes through the caret command (I12): panel
+    /// emoji verbatim, the Mention tool, caption-help hashtags and
+    /// word-emoji picks separated. The editor commit runs handlePaste
+    /// through the binding; the no-editor fallback is the same pure
+    /// insertion at the end, separation included, and nothing inserts
+    /// over an IME composition.
+    @discardableResult
+    private func insertAtCaret(_ value: String, _ store: CreationStudioStore, separated: Bool) -> Bool {
+        if rich.insert(value, separated: separated) { return true }
+        guard !rich.hasMarkedText, !value.isEmpty else { return false }
+        let edit = ModulaCaretText.insertion(of: value, in: store.draft.text, selection: nil, separated: separated)
+        store.handlePaste((store.draft.text as NSString).replacingCharacters(in: edit.range, with: edit.replacement))
+        return true
+    }
+
     private func insertText(_ value: String, _ store: CreationStudioStore) {
-        // Panel emoji and sticker emoji at the caret, verbatim (I12). The
-        // editor commit runs handlePaste through the binding; appending is
-        // only the no-editor fallback, never over an IME composition.
-        if !rich.insert(value) {
-            guard !rich.hasMarkedText else { return }
-            store.handlePaste(store.draft.text + value)
+        if insertAtCaret(value, store, separated: false) {
+            HapticEngine.shared.play(.selection)
         }
-        HapticEngine.shared.play(.selection)
     }
 
     /// GIFs come from the same GIPHY-backed panel as comments; posts attach them as image media.
@@ -833,8 +844,14 @@ struct CreationStudioView: View {
                             toggleVoice(store)
                         }
                         barIcon("at", "Mention", id: "compose.tool.mention", accent: accent) {
-                            store.handlePaste(store.draft.text + ((store.draft.text.last.map { $0.isWhitespace } ?? true) ? "@" : " @"))
-                            editorFocused = true
+                            // The at-sign lands at the caret and the
+                            // caret stays after it, so the token-at-caret
+                            // query sees the mention being started.
+                            // Appending it left a mid-draft caret where
+                            // it was and the button did nothing useful.
+                            if insertAtCaret("@", store, separated: true) {
+                                editorFocused = true
+                            }
                         }
                         // P13: scheduling. The icon stays lit while a date is set.
                         if caps.scheduledPublish {
@@ -894,9 +911,8 @@ struct CreationStudioView: View {
             .modulaGlass(in: Capsule(), interactive: false, specular: true)
             // Emoji suggestions for the word you just typed float above the bar (layout-neutral overlay).
             .overlay(alignment: .topLeading) {
-                ComposerEmojiSuggestions(text: store.draft.text) { emoji in
-                    let t = store.draft.text
-                    store.handlePaste(t + ((t.last?.isWhitespace ?? true) ? "" : " ") + emoji + " ")
+                ComposerEmojiSuggestions(word: store.emojiSuggestionWord) { emoji in
+                    _ = insertAtCaret(emoji, store, separated: true)
                 }
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
                 .padding(.leading, ModulaSpacing.xs)
@@ -1333,9 +1349,11 @@ struct ComposerReadingChip: View {
 }
 
 
-/// Suggests emoji for the last word typed ("love" → ❤️ 😍 🥰). Tap inserts after the word. Local word list only.
+/// Suggests emoji for the word the caret has just finished ("love" → ❤️ 😍 🥰),
+/// wherever in the draft that is. Tap inserts at the caret, after that word.
+/// Local word list only.
 struct ComposerEmojiSuggestions: View {
-    let text: String
+    let word: String?
     let insert: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1354,11 +1372,8 @@ struct ComposerEmojiSuggestions: View {
     ]
 
     private var suggestions: [String] {
-        guard let last = text.last, !last.isWhitespace else { return [] }
-        let word = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).last.map {
-            String($0).lowercased().trimmingCharacters(in: .punctuationCharacters)
-        } ?? ""
-        return Self.table[word] ?? []
+        guard let word else { return [] }
+        return Self.table[word.lowercased().trimmingCharacters(in: .punctuationCharacters)] ?? []
     }
 
     var body: some View {

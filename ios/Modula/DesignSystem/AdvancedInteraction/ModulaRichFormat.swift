@@ -470,6 +470,44 @@ enum ModulaCaretText {
         return (range, lead + piece + trail, NSRange(location: caret, length: 0))
     }
 
+    /// One edit putting a block (a quoted post, a contact, an event, a
+    /// code fence) at the selection, replacing it when there is one. A
+    /// block keeps its own line, as the old end-append did with its
+    /// newline separator: a newline is added on a side only where the
+    /// words already there do not provide one, so an empty draft and a
+    /// caret on a blank line gain no blank lines of their own. The caret
+    /// lands after the block, before any newline added after it.
+    static func blockInsertion(of piece: String, in text: String, selection: NSRange?) -> (range: NSRange, replacement: String, caret: NSRange) {
+        let range = clamped(selection ?? NSRange(location: (text as NSString).length, length: 0), in: text)
+        var lead = ""
+        var trail = ""
+        if let swiftRange = Range(range, in: text) {
+            if swiftRange.lowerBound > text.startIndex, !text[text.index(before: swiftRange.lowerBound)].isNewline { lead = "\n" }
+            if swiftRange.upperBound < text.endIndex, !text[swiftRange.upperBound].isNewline { trail = "\n" }
+        }
+        let caret = range.location + ((lead + piece) as NSString).length
+        return (range, lead + piece + trail, NSRange(location: caret, length: 0))
+    }
+
+    /// The word the caret has just finished, for suggestions that follow
+    /// a word (the studio word-emoji rail). Only a caret at the end of a
+    /// word names one: mid-word the word is not finished, after a space
+    /// there is nothing to follow, and a selection is not a caret. No
+    /// known caret reads as the end of an untouched draft, which is
+    /// where the rail read the last word before.
+    static func wordEndingAtCaret(in text: String, selection: NSRange?) -> String? {
+        let range = selection ?? NSRange(location: (text as NSString).length, length: 0)
+        guard range.length == 0, let caretRange = Range(clamped(range, in: text), in: text) else { return nil }
+        let caret = caretRange.lowerBound
+        if caret < text.endIndex, !text[caret].isWhitespace { return nil }
+        var start = caret
+        while start > text.startIndex, !text[text.index(before: start)].isWhitespace {
+            start = text.index(before: start)
+        }
+        guard start < caret else { return nil }
+        return String(text[start..<caret])
+    }
+
     /// Where the selection belongs after an external write (draft restore,
     /// dictation, translation): text around it unchanged keeps it exactly,
     /// a change before it shifts it, and a change through it collapses to
@@ -507,17 +545,20 @@ enum ModulaCaretText {
 
     /// A range the text can actually hold, snapped out of any grapheme it
     /// would split: a caret inside an emoji stands before it, a selection
-    /// covers whole characters.
+    /// covers whole characters. Boundaries are Swift Characters, not
+    /// NSString composed sequences, so a ZWJ family emoji is one
+    /// character here too and never splits into its people.
     static func clamped(_ range: NSRange, in text: String) -> NSRange {
-        let ns = text as NSString
-        guard ns.length > 0 else { return NSRange(location: 0, length: 0) }
-        let location = min(max(range.location, 0), ns.length)
-        let length = min(max(range.length, 0), ns.length - location)
-        if length == 0 {
-            guard location < ns.length else { return NSRange(location: location, length: 0) }
-            return NSRange(location: ns.rangeOfComposedCharacterSequence(at: location).location, length: 0)
-        }
-        return ns.rangeOfComposedCharacterSequences(for: NSRange(location: location, length: length))
+        let total = (text as NSString).length
+        guard total > 0 else { return NSRange(location: 0, length: 0) }
+        let location = min(max(range.location, 0), total)
+        let length = min(max(range.length, 0), total - location)
+        var boundaries = [0]
+        for character in text { boundaries.append(boundaries[boundaries.count - 1] + String(character).utf16.count) }
+        let start = boundaries.last { $0 <= location } ?? 0
+        guard length > 0 else { return NSRange(location: start, length: 0) }
+        let end = boundaries.first { $0 >= location + length } ?? total
+        return NSRange(location: start, length: end - start)
     }
 
     private static func characterOffset(_ utf16: Int, in characters: [Character]) -> Int {
@@ -569,6 +610,17 @@ final class ModulaRichEditorController {
     func insert(_ piece: String, separated: Bool = false) -> Bool {
         guard let tv = textView, tv.markedTextRange == nil, !piece.isEmpty else { return false }
         let edit = ModulaCaretText.insertion(of: piece, in: tv.text, selection: knownSelection, separated: separated)
+        return replace(edit.range, with: edit.replacement, select: edit.caret)
+    }
+
+    /// The same command for a block that keeps its own line (comment
+    /// Quote post, Contact, Event): at the caret, never appended, with
+    /// the newline separation the old append gave it. False on the same
+    /// terms as insert, so a host fallback is no-editor only.
+    @discardableResult
+    func insertBlock(_ piece: String) -> Bool {
+        guard let tv = textView, tv.markedTextRange == nil, !piece.isEmpty else { return false }
+        let edit = ModulaCaretText.blockInsertion(of: piece, in: tv.text, selection: knownSelection)
         return replace(edit.range, with: edit.replacement, select: edit.caret)
     }
 

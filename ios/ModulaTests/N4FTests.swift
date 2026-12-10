@@ -711,6 +711,82 @@ final class ComposerCaretTests: XCTestCase {
         XCTAssertEqual(ModulaCaretText.preservedSelection(from: "hello", to: "hello", selection: caret(5)), caret(5))
     }
 
+    func testWordEndingAtTheCaretIsNotTheLastWordOfTheDraft() {
+        let text = "i love you"
+        // The word just finished mid-draft, and at the end.
+        XCTAssertEqual(ModulaCaretText.wordEndingAtCaret(in: text, selection: caret(6)), "love")
+        XCTAssertEqual(ModulaCaretText.wordEndingAtCaret(in: text, selection: caret(10)), "you")
+        // No known caret is an untouched draft, read at its end as before.
+        XCTAssertEqual(ModulaCaretText.wordEndingAtCaret(in: text, selection: nil), "you")
+        // Mid-word, after a space, at the start and a selection name no word.
+        XCTAssertNil(ModulaCaretText.wordEndingAtCaret(in: text, selection: caret(5)))
+        XCTAssertNil(ModulaCaretText.wordEndingAtCaret(in: text, selection: caret(7)))
+        XCTAssertNil(ModulaCaretText.wordEndingAtCaret(in: text, selection: caret(0)))
+        XCTAssertNil(ModulaCaretText.wordEndingAtCaret(in: text, selection: NSRange(location: 2, length: 4)))
+        XCTAssertNil(ModulaCaretText.wordEndingAtCaret(in: "", selection: nil))
+        // Punctuation stays on the word for the rail to trim, and a
+        // newline ends a word the way a space does.
+        XCTAssertEqual(ModulaCaretText.wordEndingAtCaret(in: "love! yes", selection: caret(5)), "love!")
+        XCTAssertEqual(ModulaCaretText.wordEndingAtCaret(in: "love\nyes", selection: caret(4)), "love")
+        // The pick then lands after that word, not at the end.
+        let pick = ModulaCaretText.insertion(of: "❤️", in: text, selection: caret(6), separated: true)
+        XCTAssertEqual(applying(pick, to: text), "i love ❤️ you")
+    }
+
+    func testBlockInsertionKeepsItsOwnLineAtTheCaret() {
+        // Mid-sentence, a quote gets a line of its own on both sides and
+        // the caret stays after it, before the newline that follows.
+        let mid = ModulaCaretText.blockInsertion(of: "Q", in: "hi there", selection: caret(3))
+        XCTAssertEqual(applying(mid, to: "hi there"), "hi \nQ\nthere")
+        XCTAssertEqual(mid.caret, caret(5))
+        // Newlines already there are not doubled.
+        let blank = ModulaCaretText.blockInsertion(of: "Q", in: "hi\n\nthere", selection: caret(3))
+        XCTAssertEqual(applying(blank, to: "hi\n\nthere"), "hi\nQ\nthere")
+        // The end is what the old append did, empty draft included.
+        XCTAssertEqual(applying(ModulaCaretText.blockInsertion(of: "Q", in: "", selection: nil), to: ""), "Q")
+        XCTAssertEqual(applying(ModulaCaretText.blockInsertion(of: "Q", in: "hi", selection: nil), to: "hi"), "hi\nQ")
+        XCTAssertEqual(applying(ModulaCaretText.blockInsertion(of: "Q", in: "hi\n", selection: nil), to: "hi\n"), "hi\nQ")
+        // A selection is replaced by the block, not kept beside it.
+        let replaced = ModulaCaretText.blockInsertion(of: "Q", in: "hi old there", selection: NSRange(location: 3, length: 3))
+        XCTAssertEqual(applying(replaced, to: "hi old there"), "hi \nQ\n there")
+    }
+
+    func testZWJFamilyEmojiNeverSplits() {
+        // NSString composed sequences would split the family into its
+        // people; Character boundaries keep it one character.
+        let text = "a👨‍👩‍👧b"
+        XCTAssertEqual(ModulaCaretText.clamped(caret(4), in: text), caret(1))
+        XCTAssertEqual(ModulaCaretText.clamped(NSRange(location: 2, length: 2), in: text), NSRange(location: 1, length: 8))
+        let edit = ModulaCaretText.insertion(of: "x", in: text, selection: caret(4), separated: false)
+        XCTAssertEqual(applying(edit, to: text), "ax👨‍👩‍👧b")
+    }
+
+    @MainActor
+    func testControllerMentionAndBlockLandAtTheCaret() {
+        let controller = ModulaRichEditorController()
+        let field = ModulaComposerTextView()
+        field.text = "hi there"
+        controller.textView = field
+        var committed: String?
+        controller.commit = { committed = $0 }
+
+        // The studio Mention tool mid-draft: the at-sign at the caret,
+        // the caret after it, and the token query sees the mention.
+        controller.noteSelection(caret(3))
+        XCTAssertTrue(controller.insert("@", separated: true))
+        XCTAssertEqual(field.text, "hi @ there")
+        XCTAssertEqual(controller.knownSelection, caret(4))
+        XCTAssertEqual(ModulaCaretText.mentionToken(in: field.text, selection: caret(4))?.query, "")
+
+        // A comment block at the caret, committed, caret after it.
+        field.text = "hi there"
+        controller.noteSelection(caret(8))
+        XCTAssertTrue(controller.insertBlock("Q"))
+        XCTAssertEqual(field.text, "hi there\nQ")
+        XCTAssertEqual(committed, "hi there\nQ")
+        XCTAssertEqual(controller.knownSelection, caret(10))
+    }
+
     @MainActor
     func testControllerInsertsAtTheRememberedCaretAndCommits() {
         let controller = ModulaRichEditorController()
@@ -769,6 +845,7 @@ final class ComposerCaretTests: XCTestCase {
         try XCTSkipIf(field.markedTextRange == nil, "offscreen field holds no marked text")
         XCTAssertTrue(controller.hasMarkedText)
         XCTAssertFalse(controller.insert("😀"))
+        XCTAssertFalse(controller.insertBlock("Q"))
         let token = ModulaComposerToken(query: "an", range: NSRange(location: 0, length: 3), source: field.text)
         XCTAssertFalse(controller.apply(token, word: "@andrei"))
     }
@@ -777,6 +854,7 @@ final class ComposerCaretTests: XCTestCase {
     func testControllerWithoutAnEditorInsertsNothing() {
         let controller = ModulaRichEditorController()
         XCTAssertFalse(controller.insert("😀"))
+        XCTAssertFalse(controller.insertBlock("Q"))
         XCTAssertFalse(controller.hasMarkedText)
         XCTAssertNil(controller.knownSelection)
     }
