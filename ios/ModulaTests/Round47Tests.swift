@@ -102,4 +102,122 @@ final class Round47Tests: XCTestCase {
         let anchors = SettingsChangedDefaults.entries.map(\.anchor)
         XCTAssertEqual(anchors.count, Set(anchors).count)
     }
+
+    // MARK: S08 changed-settings scope + reset never widens privacy (written on the VPS, unexecuted)
+
+    private func entry(_ key: String) -> SettingsChangedDefaults.Entry {
+        SettingsChangedDefaults.entries.first { $0.key == key }!
+    }
+
+    /// Every stored audience that is not an explicit Everyone survives an
+    /// individual reset and Reset All, and the composer reader never makes
+    /// it Everyone either.
+    func testResetNeverWidensTheDefaultAudience() {
+        let key = ModulaPreferences.Key.creatorDefaultAudience
+        let matrix: [(String, AudienceSelection)] = [
+            ("followers", .followers), ("private", .onlyMe),
+            ("close", .onlyMe), ("onlyMe", .onlyMe), ("only-me", .onlyMe),
+            ("", .onlyMe), ("unrecognised", .onlyMe), ("PUBLIC", .onlyMe),
+        ]
+        for (raw, expected) in matrix {
+            let d = scratch()
+            let previous = ModulaPreferences.store
+            ModulaPreferences.store = d
+            defer { ModulaPreferences.store = previous }
+            d.set(raw, forKey: key)
+            d.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+            XCTAssertTrue(SettingsChangedDefaults.isKeptFromReset(entry(key), in: d), raw)
+            XCTAssertFalse(SettingsChangedDefaults.reset(entry(key), in: d), raw)
+            XCTAssertEqual(SettingsChangedDefaults.resetAll(in: d).map(\.key), [key], raw)
+            XCTAssertEqual(d.string(forKey: key), raw, "reset rewrote the audience: \(raw)")
+            XCTAssertNil(d.object(forKey: ModulaPreferences.Key.batteryDataSaver), raw)
+            XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, expected, raw)
+            XCTAssertNotEqual(ModulaPreferences.creatorDefaultAudience, .everyone, raw)
+        }
+    }
+
+    func testWronglyTypedAudienceIsListedKeptAndOnlyMe() {
+        let key = ModulaPreferences.Key.creatorDefaultAudience
+        let d = scratch()
+        let previous = ModulaPreferences.store
+        ModulaPreferences.store = d
+        defer { ModulaPreferences.store = previous }
+        d.set(42, forKey: key)
+        XCTAssertEqual(SettingsChangedDefaults.changed(in: d).map(\.key), [key])
+        XCTAssertEqual(SettingsChangedDefaults.resetAll(in: d).map(\.key), [key])
+        XCTAssertNotNil(d.object(forKey: key))
+        XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, .onlyMe)
+    }
+
+    func testAbsentAndExplicitEveryoneAreTheShippedDefault() {
+        let key = ModulaPreferences.Key.creatorDefaultAudience
+        let d = scratch()
+        let previous = ModulaPreferences.store
+        ModulaPreferences.store = d
+        defer { ModulaPreferences.store = previous }
+        XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, .everyone)
+        XCTAssertTrue(SettingsChangedDefaults.changed(in: d).isEmpty)
+        d.set("public", forKey: key)
+        XCTAssertEqual(ModulaPreferences.creatorDefaultAudience, .everyone)
+        XCTAssertTrue(SettingsChangedDefaults.changed(in: d).isEmpty, "the default is not a change")
+        XCTAssertFalse(SettingsChangedDefaults.isKeptFromReset(entry(key), in: d))
+        XCTAssertEqual(SettingsChangedDefaults.describe(.string("public")), "Everyone")
+        XCTAssertEqual(SettingsChangedDefaults.describe(.string("private")), "Only Me")
+    }
+
+    /// Direction-aware: narrower than the default is kept, wider is reset
+    /// back to the safer default, ordinary preferences reset as before.
+    func testResetAllKeepsNarrowerChoicesAndResetsTheRest() {
+        let d = scratch()
+        let keptKeys = [ModulaPreferences.Key.creatorDefaultAudience, ModulaPreferences.Key.chatsLinkPreviews,
+                        ModulaPreferences.Key.chatsReadReceiptsDisplay, ModulaPreferences.Key.sharingIncludeHandle]
+        d.set("private", forKey: ModulaPreferences.Key.creatorDefaultAudience)
+        d.set(false, forKey: ModulaPreferences.Key.chatsLinkPreviews)
+        d.set(false, forKey: ModulaPreferences.Key.chatsReadReceiptsDisplay)
+        d.set(false, forKey: ModulaPreferences.Key.sharingIncludeHandle)
+        // Wider than shipped: resetting stops photo metadata leaving the device.
+        d.set(true, forKey: ModulaPreferences.Key.mediaSaveOriginals)
+        d.set(true, forKey: ModulaPreferences.Key.batteryDataSaver)
+        d.set("for-you", forKey: ModulaPreferences.Key.feedDefaultMode)
+        XCTAssertEqual(Set(SettingsChangedDefaults.kept(in: d).map(\.key)), Set(keptKeys))
+        XCTAssertEqual(SettingsChangedDefaults.resettable(in: d).count, 3)
+        XCTAssertEqual(Set(SettingsChangedDefaults.resetAll(in: d).map(\.key)), Set(keptKeys))
+        XCTAssertEqual(Set(SettingsChangedDefaults.changed(in: d).map(\.key)), Set(keptKeys))
+        XCTAssertEqual(d.string(forKey: ModulaPreferences.Key.creatorDefaultAudience), "private")
+        for key in keptKeys.dropFirst() { XCTAssertEqual(d.object(forKey: key) as? Bool, false, key) }
+        XCTAssertNil(d.object(forKey: ModulaPreferences.Key.mediaSaveOriginals))
+        // A second Reset All has nothing to do and still keeps them.
+        XCTAssertTrue(SettingsChangedDefaults.resettable(in: d).isEmpty)
+        XCTAssertEqual(Set(SettingsChangedDefaults.resetAll(in: d).map(\.key)), Set(keptKeys))
+    }
+
+    func testCoverageCopyNamesWhatIsMissingAndCountsTheList() {
+        let note = SettingsChangedDefaults.coverageNote
+        XCTAssertTrue(note.contains("\(SettingsChangedDefaults.entries.count) device preferences"), note)
+        XCTAssertTrue(note.contains("does not cover everything in Settings"), note)
+        for missing in ["appearance", "browser data", "digests", "Nodus backup", "chat effects", "server settings"] {
+            XCTAssertTrue(note.contains(missing), missing)
+        }
+        XCTAssertFalse(note.contains("Everything is on its default"))
+        XCTAssertTrue(SettingsChangedDefaults.keptNote.contains("never widens your default audience"))
+    }
+
+    /// The boundary the device export already drew (#545) is the one reset
+    /// respects: none of these may travel in an export file either.
+    func testKeptKeysStayOutOfTheExportAllowlist() {
+        let exported = Set(DeviceSettingsBackup.fields.map(\.key))
+        for key in [ModulaPreferences.Key.creatorDefaultAudience, ModulaPreferences.Key.chatsLinkPreviews,
+                    ModulaPreferences.Key.sharingIncludeHandle, ModulaPreferences.Key.mediaSaveOriginals] {
+            XCTAssertFalse(exported.contains(key), key)
+        }
+    }
+
+    func testWronglyTypedOrdinaryPreferenceIsListedAndResettable() {
+        let d = scratch()
+        d.set("yes", forKey: ModulaPreferences.Key.batteryDataSaver)
+        XCTAssertEqual(SettingsChangedDefaults.changed(in: d).map(\.key),
+                       [ModulaPreferences.Key.batteryDataSaver])
+        XCTAssertTrue(SettingsChangedDefaults.resetAll(in: d).isEmpty)
+        XCTAssertTrue(SettingsChangedDefaults.changed(in: d).isEmpty)
+    }
 }
