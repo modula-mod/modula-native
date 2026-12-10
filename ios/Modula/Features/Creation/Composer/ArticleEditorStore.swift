@@ -157,7 +157,9 @@ final class ArticleEditorStore {
             feed: nil,
             text: mode == .longPost ? draft.longPostText : previewArticle.excerpt,
             kind: mode == .longPost ? .longPost : .article,
-            visibility: .public,
+            // Not hardcoded public: a private draft previewed as public,
+            // and an unknown audience previews as unknown.
+            visibility: PostVisibility(parsing: AudienceSelection.known(greenfield: draft.audience)?.greenfieldValue),
             audience: draft.audience,
             media: [],
             link: nil,
@@ -343,7 +345,9 @@ final class ArticleEditorStore {
     }
 
     private func publishBody() -> JSONValue {
-        let audienceValue = draft.audience
+        // Through the picker the person is looking at, never the raw
+        // stored string: unknown sends private, not itself and not public.
+        let audienceValue = audience.greenfieldValue
         if mode == .longPost {
             // The server accepts only kind "long" (10,000-char cap).
             return .object([

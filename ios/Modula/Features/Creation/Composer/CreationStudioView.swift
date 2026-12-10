@@ -1049,10 +1049,11 @@ struct CreationStudioView: View {
             created.publishError = "Sign in to compose. Drafts stay with your account."
         }
         created.start()
-        // Reels → Create: Reels only lists public posts, so start the draft public.
-        if postsToReels, created.draft.audience != .everyone, created.draft.media.isEmpty, created.draft.trimmedText.isEmpty {
-            created.draft.audience = .everyone
-        }
+        // Reels Create does not widen the audience. Reels only lists
+        // public posts, but a private or followers default is their
+        // choice: the picker is right there to change it, and
+        // publishing narrower already says only public videos appear
+        // in Reels.
         store = created
         Task { await created.refreshComposerCapabilities() }
         // Photo / video entries open straight into their media stage. The editor stays

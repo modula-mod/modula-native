@@ -35,7 +35,10 @@ final class PostStateStore {
                 feed: post.feed ?? existing.feed,
                 text: post.text ?? existing.text,
                 kind: post.kind == .unknown ? existing.kind : post.kind,
-                visibility: post.visibility == .unknown ? existing.visibility : post.visibility,
+                // An omitted audience keeps what an earlier payload proved;
+                // a present one wins even when unknown, so a future or
+                // corrupt audience never keeps rendering as stale public.
+                visibility: post.audience == nil ? existing.visibility : post.visibility,
                 audience: post.audience ?? existing.audience,
                 media: post.media.isEmpty ? existing.media : post.media,
                 link: post.link ?? existing.link,
