@@ -110,9 +110,14 @@ final class CreationStudioStore {
     }
 
     func startNew() {
-        if let restoreCandidate {
-            drafts.discardPost(id: restoreCandidate.id)
-        }
+        // I05: starting new is not deleting. This used to discard the
+        // restore candidate — by definition the person's latest draft,
+        // local media and synced server copy included, with no undo and no
+        // wording that said so. The draft stays in Drafts, where Discard is
+        // separately named and confirmed; the fresh draft below has its own
+        // id, so typing in it can never overwrite the kept one. Leaving the
+        // new composer empty means the kept draft is offered again next
+        // time, which is true: it is still unfinished.
         restoreCandidate = nil
         showRestorePrompt = false
         var fresh = CreationDraft.fresh(

@@ -115,9 +115,10 @@ struct CreationStudioView: View {
         }
         .confirmationDialog("Continue your draft?", isPresented: restoreBinding(store), titleVisibility: .visible) {
             Button("Continue Draft") { store.continueDraft() }
-            Button("Start New", role: .destructive) { store.startNew() }
+            // Not destructive: starting new keeps the draft (I05).
+            Button("Start New") { store.startNew() }
         } message: {
-            Text(store.restoreCandidate?.preview ?? "You have an unfinished post.")
+            Text((store.restoreCandidate?.preview ?? "You have an unfinished post.") + "\n\nStarting new keeps this draft in Drafts.")
         }
         .confirmationDialog("Save this draft?", isPresented: exitBinding(store), titleVisibility: .visible) {
             Button("Save Draft") {
