@@ -200,6 +200,75 @@ enum ShareOutboundMessage {
     }
 }
 
+/// One client message id per share attempt — a recipient plus the exact
+/// outbound text — for as long as the share sheet lives (audit 15).
+///
+/// The server dedupes a plaintext send on (conversation, sender,
+/// clientMessageId) and returns the original message, without comparing
+/// the text. That contract decides every rule here:
+///
+/// - A retry of the same recipient and same text reuses the id, so a send
+///   that committed but lost its response is recognised, not duplicated.
+///   The id is keyed by recipient, never by conversation, so it survives
+///   the conversation being created or rediscovered between attempts.
+/// - Changed text is a different attempt with a fresh id. Reusing the old
+///   id would make the server answer with the earlier message and silently
+///   drop the edit. Editing back to an earlier text reuses that text's id,
+///   because that earlier send may still have committed unseen.
+/// - Two recipients never share an id, even for identical text.
+/// - A confirmed success forgets the attempt. Server dedupe has no expiry,
+///   so keeping it would swallow a deliberate second share of the same
+///   text to the same person later in the same sheet.
+///
+/// Deliberately sheet-lifetime only, never persisted and never derived
+/// from the content: a durable or deterministic id would make every later
+/// intentional reshare of the same link a silent no-op. The cost, stated
+/// plainly, is that dismissing the sheet (or the app dying) after a lost
+/// response and sharing again can still duplicate.
+///
+/// Plaintext only. The E2EE relay assigns envelope ids itself and accepts
+/// no client identity, and a retry re-encrypts under an advanced ratchet,
+/// so no id held here can dedupe an encrypted share. That needs a server
+/// envelope identity first; see the audit 15 pull request.
+struct ShareAttemptLedger: Equatable, Sendable {
+    private struct Attempt: Hashable, Sendable {
+        var recipientKey: String
+        var text: String
+    }
+
+    private var ids: [Attempt: String] = [:]
+
+    /// The text as it goes on the wire: MessagingStore trims before sending,
+    /// so whitespace-only edits are the same message, not a new attempt.
+    private static func attempt(recipientKey: String, text: String) -> Attempt {
+        Attempt(
+            recipientKey: recipientKey,
+            text: text.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    /// The id for this recipient and text, minted on first use. `mint` is a
+    /// test seam; production ids are UUIDs, inside the server's 8-64
+    /// URL-safe character rule for clientMessageId.
+    mutating func attemptID(
+        recipientKey: String,
+        text: String,
+        mint: () -> String = { UUID().uuidString }
+    ) -> String {
+        let key = Self.attempt(recipientKey: recipientKey, text: text)
+        if let existing = ids[key] { return existing }
+        let minted = mint()
+        ids[key] = minted
+        return minted
+    }
+
+    /// Drops a confirmed attempt so an intentional reshare sends for real.
+    /// Failures keep their id: a failure may only be a lost response.
+    mutating func forget(recipientKey: String, text: String) {
+        ids[Self.attempt(recipientKey: recipientKey, text: text)] = nil
+    }
+}
+
 /// One person on the share sheet. `conversationID` is set only when a direct chat already exists.
 struct ShareRecipient: Identifiable, Hashable, Sendable {
     let personID: String

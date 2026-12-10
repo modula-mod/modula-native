@@ -794,3 +794,117 @@ final class CollectionsDraftsShareTests: XCTestCase {
         XCTAssertEqual(ModulaPullDestination.allCases.map(\.title), ["Command", "Refresh", "Search", "AI Mode"])
     }
 }
+
+/// Audit 15: share retry idempotency. The server dedupes a plaintext send
+/// on (conversation, sender, clientMessageId) without comparing text, so
+/// these pin exactly when an id is reused, rotated and forgotten.
+final class ShareAttemptLedgerTests: XCTestCase {
+    /// Deterministic mint: attempt-1, attempt-2, ... in mint order.
+    private final class Minter {
+        private var count = 0
+        func next() -> String {
+            count += 1
+            return "attempt-\(count)"
+        }
+    }
+
+    func testRetryOfSameRecipientAndTextReusesTheAttemptID() {
+        var ledger = ShareAttemptLedger()
+        let minter = Minter()
+        let first = ledger.attemptID(recipientKey: "ada", text: "Look\nhttps://modula.digital/post/p1", mint: minter.next)
+        // A lost response, then Send again: the same id, so the server
+        // answers with the original message instead of a duplicate.
+        let retry = ledger.attemptID(recipientKey: "ada", text: "Look\nhttps://modula.digital/post/p1", mint: minter.next)
+        XCTAssertEqual(first, "attempt-1")
+        XCTAssertEqual(retry, first)
+    }
+
+    func testChangedTextRotatesAndEditingBackReusesTheEarlierAttempt() {
+        var ledger = ShareAttemptLedger()
+        let minter = Minter()
+        let original = ledger.attemptID(recipientKey: "ada", text: "One\nhttps://modula.digital/post/p1", mint: minter.next)
+        // The server never compares text, so an edit under the old id would
+        // be silently answered with the earlier message.
+        let edited = ledger.attemptID(recipientKey: "ada", text: "Two\nhttps://modula.digital/post/p1", mint: minter.next)
+        XCTAssertNotEqual(edited, original)
+        // Editing back: that earlier send may have committed unseen.
+        XCTAssertEqual(
+            ledger.attemptID(recipientKey: "ada", text: "One\nhttps://modula.digital/post/p1", mint: minter.next),
+            original
+        )
+        XCTAssertEqual(
+            ledger.attemptID(recipientKey: "ada", text: "Two\nhttps://modula.digital/post/p1", mint: minter.next),
+            edited
+        )
+    }
+
+    func testRecipientsNeverShareAnAttemptID() {
+        var ledger = ShareAttemptLedger()
+        let minter = Minter()
+        let text = "https://modula.digital/post/p1"
+        let ada = ledger.attemptID(recipientKey: "ada", text: text, mint: minter.next)
+        let marcus = ledger.attemptID(recipientKey: "marcus", text: text, mint: minter.next)
+        XCTAssertNotEqual(ada, marcus)
+        // One failing and the other succeeding leaves the failure retryable
+        // under its own id.
+        ledger.forget(recipientKey: "marcus", text: text)
+        XCTAssertEqual(ledger.attemptID(recipientKey: "ada", text: text, mint: minter.next), ada)
+    }
+
+    func testConfirmedSuccessForgetsSoADeliberateReshareSendsForReal() {
+        var ledger = ShareAttemptLedger()
+        let minter = Minter()
+        let text = "https://modula.digital/post/p1"
+        let first = ledger.attemptID(recipientKey: "ada", text: text, mint: minter.next)
+        ledger.forget(recipientKey: "ada", text: text)
+        // Server dedupe has no expiry: keeping the id would swallow this.
+        XCTAssertNotEqual(ledger.attemptID(recipientKey: "ada", text: text, mint: minter.next), first)
+    }
+
+    func testAttemptIDIsKeyedByRecipientNotConversation() {
+        // New chat, then rediscovery: the id is taken before any
+        // conversation exists, and the conversation turning up between
+        // attempts cannot change it, because no conversation is an input.
+        var ledger = ShareAttemptLedger()
+        let minter = Minter()
+        let text = ShareOutboundMessage.text(
+            note: "For you",
+            payload: .post(id: "p1", authorName: nil, excerpt: nil, hasMedia: false)
+        )
+        let beforeChatExisted = ledger.attemptID(recipientKey: "ada", text: text, mint: minter.next)
+        let afterRediscovery = ledger.attemptID(recipientKey: "ada", text: text, mint: minter.next)
+        XCTAssertEqual(afterRediscovery, beforeChatExisted)
+    }
+
+    func testWhitespaceOnlyDifferenceIsTheSameWireMessage() {
+        var ledger = ShareAttemptLedger()
+        let minter = Minter()
+        let first = ledger.attemptID(recipientKey: "ada", text: "https://modula.digital/post/p1", mint: minter.next)
+        // MessagingStore trims before sending, so this is not a new attempt.
+        XCTAssertEqual(
+            ledger.attemptID(recipientKey: "ada", text: "  https://modula.digital/post/p1\n", mint: minter.next),
+            first
+        )
+    }
+
+    func testProductionAttemptIDFitsTheServerClientMessageIDRule() {
+        var ledger = ShareAttemptLedger()
+        let id = ledger.attemptID(recipientKey: "ada", text: "https://modula.digital/post/p1")
+        // Server: 8-64 of [A-Za-z0-9._:-]; the repository drops anything
+        // outside 8...64, which would silently lose the dedupe.
+        XCTAssertTrue((8...64).contains(id.count))
+        XCTAssertTrue(id.allSatisfy { $0.isLetter || $0.isNumber || "._:-".contains($0) })
+        let body = GreenfieldMessagingRepository.sendBody(
+            MessageDraft(conversationID: "c1", text: "https://modula.digital/post/p1", clientMessageId: id)
+        )
+        XCTAssertEqual(body["clientMessageId"], .string(id))
+        // A retry builds the identical body.
+        let retryID = ledger.attemptID(recipientKey: "ada", text: "https://modula.digital/post/p1")
+        XCTAssertEqual(
+            GreenfieldMessagingRepository.sendBody(
+                MessageDraft(conversationID: "c1", text: "https://modula.digital/post/p1", clientMessageId: retryID)
+            ),
+            body
+        )
+    }
+}
