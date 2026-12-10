@@ -20,6 +20,14 @@ enum ChatPendingStickers {
         return tokens.joined(separator: " ") + (tokens.isEmpty || typed.isEmpty ? "" : "\n") + typed
     }
 
+    /// Whether the strip holds anything the send payload would carry
+    /// (audit I13). Derived from combinedText itself, not the strip
+    /// count, so the Send gate and the payload can never disagree: a
+    /// pending item with no local token contributes nothing to either.
+    static func hasSendableStickers(_ stickers: [PendingChatSticker]) -> Bool {
+        !combinedText(typed: "", stickers: stickers).isEmpty
+    }
+
     /// Pulls tokens back out of a stored draft: the strip owns them again and
     /// the field shows only the typed text. Runs on every draft load, so a
     /// failed send, an edit, or a conversation switch never surfaces raw tokens.

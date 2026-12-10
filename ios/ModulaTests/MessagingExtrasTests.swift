@@ -258,4 +258,93 @@ final class ChatPendingStickersTests: XCTestCase {
         XCTAssertNil(ChatPendingStickers.stickerToken("{{sticker:unknown:x}}"))
         XCTAssertNil(ChatPendingStickers.stickerToken("hello"))
     }
+
+    // MARK: - Audit I13: a sticker-only chat can send
+
+    private func localSticker() -> PendingChatSticker {
+        PendingChatSticker(sticker: ModulaLocalSticker(kind: .emoji, value: unicorn).asSticker)
+    }
+
+    /// The exact gate both chat hosts pass the composer, for one strip.
+    private func gate(text: String = "", stickers: [PendingChatSticker],
+                      isEnabled: Bool = true, isSending: Bool = false,
+                      attachments: [ModulaComposerAttachment] = [],
+                      characterLimit: Int? = nil) -> ModulaComposerState {
+        ModulaComposerState(text: text, isEnabled: isEnabled, isSending: isSending,
+                            attachments: attachments, characterLimit: characterLimit,
+                            hasSendableStagedContent: ChatPendingStickers.hasSendableStickers(stickers))
+    }
+
+    func testStickerOnlyMessageCanSendAndIsContent() {
+        let state = gate(stickers: [localSticker()])
+        XCTAssertTrue(state.hasContent)
+        XCTAssertTrue(state.canSend)
+        // The payload the send paths read is the token alone: non-empty
+        // ordinary message text, which is all the server requires.
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: "", stickers: [localSticker()]),
+                       "{{sticker:emoji:" + unicorn + "}}")
+    }
+
+    func testStickerWithOnlyWhitespaceTypedCanSend() {
+        XCTAssertTrue(gate(text: "  \n ", stickers: [localSticker()]).canSend)
+    }
+
+    func testNothingStagedAndNothingTypedStillCannotSend() {
+        XCTAssertFalse(gate(stickers: []).hasContent)
+        XCTAssertFalse(gate(stickers: []).canSend)
+        XCTAssertFalse(gate(text: "  \n ", stickers: []).canSend)
+        // Text and shared attachments keep their existing answers.
+        XCTAssertTrue(gate(text: "hello", stickers: []).canSend)
+        XCTAssertTrue(gate(stickers: [],
+                           attachments: [.init(id: "a", title: "File", systemImage: "doc")]).canSend)
+    }
+
+    func testRemovingTheLastStickerClosesTheGateAgain() {
+        var strip = [localSticker(), localSticker()]
+        XCTAssertTrue(gate(stickers: strip).canSend)
+        strip.removeFirst()
+        XCTAssertTrue(gate(stickers: strip).canSend)
+        strip.removeAll()
+        XCTAssertFalse(gate(stickers: strip).canSend)
+    }
+
+    func testAPendingItemWithNoLocalTokenNeverOpensTheGate() {
+        // Server-pack stickers stay emoji text and never enter the strip;
+        // if one ever did, combinedText would drop it, so the gate must
+        // drop it too rather than enable a Send with an empty payload.
+        let server = PendingChatSticker(sticker: ModulaSticker(id: "s1", packID: "server.pack", emoji: unicorn, label: "Wave"))
+        let broken = PendingChatSticker(sticker: ModulaSticker(id: "not-a-token", packID: "local.emoji", emoji: unicorn, label: "Broken"))
+        for strip in [[server], [broken], [server, broken]] {
+            XCTAssertTrue(ChatPendingStickers.combinedText(typed: "", stickers: strip).isEmpty)
+            XCTAssertFalse(ChatPendingStickers.hasSendableStickers(strip))
+            XCTAssertFalse(gate(stickers: strip).canSend)
+        }
+        // One real sticker beside a tokenless item still sends the real one.
+        XCTAssertTrue(gate(stickers: [server, localSticker()]).canSend)
+    }
+
+    func testStagedStickersNeverOverrideTheComposerGuards() {
+        let strip = [localSticker()]
+        // Capability off, already sending, over the limit: still no.
+        XCTAssertFalse(gate(stickers: strip, isEnabled: false).canSend)
+        XCTAssertFalse(gate(stickers: strip, isSending: true).canSend)
+        XCTAssertFalse(gate(text: "abcd", stickers: strip, characterLimit: 3).canSend)
+        // A shared attachment still uploading or failed blocks Send even
+        // though the sticker alone would be sendable.
+        XCTAssertFalse(gate(stickers: strip,
+                            attachments: [.init(id: "a", title: "Photo", systemImage: "photo", progress: 0.5)]).canSend)
+        XCTAssertFalse(gate(stickers: strip,
+                            attachments: [.init(id: "a", title: "Photo", systemImage: "photo", failed: true)]).canSend)
+        // At the limit exactly is not over it.
+        XCTAssertTrue(gate(text: "abc", stickers: strip, characterLimit: 3).canSend)
+    }
+
+    func testRestoredStickerOnlyDraftCanSend() {
+        // A stored sticker-only draft reloads as an empty field plus the
+        // strip; that reload must not strand it unsendable.
+        let (stickers, text) = ChatPendingStickers.extractDraft("{{sticker:emoji:" + unicorn + "}}")
+        XCTAssertTrue(text.isEmpty)
+        XCTAssertEqual(stickers.count, 1)
+        XCTAssertTrue(gate(text: text, stickers: stickers).canSend)
+    }
 }
