@@ -1408,6 +1408,7 @@ enum ProductUILayout {
     /// number at `valuePath` (default "progress") on the row record, the
     /// selected record, or the first bound record. Values above 1 are
     /// read as percentages. Nil when nothing real is bound.
+    @MainActor
     static func progressValue(node: JSONValue, record: ProductUIRecord?, runtime: ProductUIRuntime) -> Double? {
         if let literal = node["value"]?.number { return fraction(literal) }
         let path = node["valuePath"]?.string ?? "progress"
@@ -1425,6 +1426,7 @@ enum ProductUILayout {
     /// The http(s) URL an `image`/`media` node should load, from the
     /// node's own `url` or from URL-shaped fields on its bound record.
     /// Nil when the data holds no real image URL.
+    @MainActor
     static func imageURL(node: JSONValue, record: ProductUIRecord?, runtime: ProductUIRuntime) -> URL? {
         func httpURL(_ string: String?) -> URL? {
             guard let string, let url = URL(string: string),

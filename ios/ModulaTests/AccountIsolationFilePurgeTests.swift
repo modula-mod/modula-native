@@ -164,6 +164,7 @@ final class AccountIsolationFilePurgeTests: XCTestCase {
         defaults.removePersistentDomain(forName: name)
     }
 
+    @MainActor
     func testCameraEffectSelectionsPurgeRemovesBothKeys() {
         let name = "camera.effects.purge.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
