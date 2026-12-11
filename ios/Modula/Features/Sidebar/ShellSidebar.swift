@@ -597,7 +597,9 @@ struct ShellSidebarView: View {
         if GubicFeature.enabled() {
             items.append(.init(id: "games", title: "GUBIC", symbol: "gamecontroller", route: .productHub(.gubic), requiresSignIn: false, keywords: "games"))
         }
-        items.append(.init(id: "moliboos", title: "Moliboos", symbol: "sparkles", route: .settings(.moliboo), requiresSignIn: false, keywords: "mascot pet"))
+        // Always in the primary list, and named for the place it opens:
+        // "Moliboos" did not tell anyone this was Moliboo World.
+        items.append(.init(id: "moliboos", title: MolibooWorldEntry.title, symbol: "pawprint", route: MolibooWorldEntry.route, requiresSignIn: false, keywords: "moliboo world mascot pet companion care studio stickers home"))
         // Premium is developer-only and off in Release. The upsell row appears
         // only when the surface is enabled and the account is not already paid.
         if PremiumFeatureFlags.premiumEnabled(), !PremiumEntitlementStore.shared.plan.isPaid {
