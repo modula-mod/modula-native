@@ -347,4 +347,171 @@ final class ChatPendingStickersTests: XCTestCase {
         XCTAssertEqual(stickers.count, 1)
         XCTAssertTrue(gate(text: text, stickers: stickers).canSend)
     }
+
+    // MARK: - New chat: the strip is restored and flushed, not stranded
+
+    /// The flush DirectMessageView runs on every pick and removal. A
+    /// sticker with no words beside it reaches the store, words already
+    /// stored are kept, and the tokens in the store are replaced by the
+    /// strip rather than added to, so nothing doubles or lingers.
+    func testStoredDraftFlushesTheStripAndKeepsTheWords() {
+        let token = "{{sticker:emoji:" + unicorn + "}}"
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: "", stickers: [localSticker()]),
+                       token)
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: "hi there", stickers: [localSticker()]),
+                       token + "\nhi there")
+        // Removing the last sticker leaves the words, or nothing.
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: token + "\nhi there", stickers: []),
+                       "hi there")
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: token, stickers: []), "")
+        // Flushing a restored strip is stable, never a second copy.
+        let restored = ChatPendingStickers.extractDraft(token + "\nhi there").stickers
+        XCTAssertEqual(ChatPendingStickers.storedDraft(keepingTextFrom: token + "\nhi there", stickers: restored),
+                       token + "\nhi there")
+    }
+
+    /// The whole leave-and-return shape, in the existing draft store and
+    /// under the pending-direct key: what a pick flushes is what a later
+    /// arrival restores, sticker-only included, and a removal leaves no
+    /// invisible token behind in storage.
+    @MainActor
+    func testNewChatStickerDraftSurvivesTheExistingDraftStore() {
+        let name = "newchat.sticker.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let key = MessagingStore.pendingDirectKey("@Sophia")
+        let token = "{{sticker:emoji:" + unicorn + "}}"
+
+        MessagingDraftStore.save(
+            [key: ChatPendingStickers.storedDraft(keepingTextFrom: "", stickers: [localSticker()])],
+            defaults)
+        let stored = MessagingDraftStore.load(defaults)[key]
+        XCTAssertEqual(stored, token)
+        let (stickers, text) = ChatPendingStickers.extractDraft(stored ?? "")
+        XCTAssertEqual(stickers.count, 1)
+        XCTAssertTrue(text.isEmpty)
+        XCTAssertTrue(gate(text: text, stickers: stickers).canSend)
+
+        MessagingDraftStore.save(
+            [key: ChatPendingStickers.storedDraft(keepingTextFrom: stored ?? "", stickers: [])],
+            defaults)
+        XCTAssertNil(MessagingDraftStore.load(defaults)[key])
+        XCTAssertNil(defaults.object(forKey: MessagingDraftStore.key))
+    }
+
+    func testRestoredDuplicateStickersAreTwoStripItems() {
+        let token = "{{sticker:emoji:" + unicorn + "}}"
+        let stickers = ChatPendingStickers.extractDraft(token + " " + token).stickers
+        XCTAssertEqual(stickers.count, 2)
+        XCTAssertNotEqual(stickers[0].id, stickers[1].id)
+    }
+
+    /// An opener chip replaces the words; the staged sticker it is
+    /// combined with stays in the stored draft.
+    func testOpenerShapeKeepsAStagedSticker() {
+        XCTAssertEqual(ChatPendingStickers.combinedText(typed: "Hey!", stickers: [localSticker()]),
+                       "{{sticker:emoji:" + unicorn + "}}\nHey!")
+    }
+
+    /// Fail closed across an account change: the defaults purge removes
+    /// the key, and the in-memory reset means the next account can
+    /// neither restore the previous drafts nor save them back.
+    @MainActor
+    func testAccountChangeClearsDraftsInMemory() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        store.drafts = [
+            MessagingStore.pendingDirectKey("sophia"): "{{sticker:emoji:" + unicorn + "}}",
+            "c-existing": "Previous account words",
+        ]
+        store.resetForAccountChange()
+        XCTAssertTrue(store.drafts.isEmpty)
+    }
+
+    /// PR 569 review blocker, at the store seam the dock actually writes
+    /// through: a composer loaded under the previous account still holds
+    /// its words and sticker token in view state when the reset unmounts
+    /// it, and its parting or debounced write must be refused, not
+    /// resurrect the draft after the purge. The next account's own
+    /// generation writes normally, and a second reset refuses that one
+    /// in turn.
+    @MainActor
+    func testStaleAccountGenerationDraftWriteIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let previous = store.accountGeneration
+        let parting = "{{sticker:emoji:" + unicorn + "}}\nPrevious account words"
+        XCTAssertTrue(store.writeDraft(parting, for: "c-existing", generation: previous))
+        XCTAssertEqual(store.drafts["c-existing"], parting)
+
+        store.resetForAccountChange()
+        // Both lifecycle orderings the review traced: the full field plus
+        // tokens, and the token alone after the stored-draft change
+        // cleared only the text.
+        XCTAssertFalse(store.writeDraft(parting, for: "c-existing", generation: previous))
+        XCTAssertFalse(store.writeDraft("{{sticker:emoji:" + unicorn + "}}",
+                                        for: "c-existing", generation: previous))
+        XCTAssertTrue(store.drafts.isEmpty)
+
+        let current = store.accountGeneration
+        XCTAssertNotEqual(current, previous)
+        XCTAssertTrue(store.writeDraft("Next account words", for: "c-existing", generation: current))
+        XCTAssertEqual(store.drafts["c-existing"], "Next account words")
+        // A stale clear cannot erase the next account's draft either.
+        XCTAssertFalse(store.writeDraft("", for: "c-existing", generation: previous))
+        XCTAssertEqual(store.drafts["c-existing"], "Next account words")
+
+        store.resetForAccountChange()
+        XCTAssertFalse(store.writeDraft("Next account words", for: "c-existing", generation: current))
+        XCTAssertTrue(store.drafts.isEmpty)
+    }
+
+    /// The same parting-write family in the combined reset: a nickname
+    /// editor still mounted across the reset must not save the previous
+    /// account's nickname back on disappear.
+    @MainActor
+    func testStaleAccountGenerationNicknameWriteIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let previous = store.accountGeneration
+        store.setNickname("Old name", for: "c-existing", generation: previous)
+        XCTAssertEqual(store.nicknames["c-existing"], "Old name")
+        store.resetForAccountChange()
+        store.setNickname("Old name", for: "c-existing", generation: previous)
+        XCTAssertNil(store.nicknames["c-existing"])
+        store.setNickname("New name", for: "c-existing", generation: store.accountGeneration)
+        XCTAssertEqual(store.nicknames["c-existing"], "New name")
+        store.resetForAccountChange()
+    }
+
+    /// PR 569 review 6287492160, at the store seam: the thread scroll
+    /// view closures close over the items snapshot that rendered them,
+    /// so the parting onDisappear after an account reset still holds
+    /// the previous account newest message, and the cleared anchor
+    /// guarantees the inequality guard passes. The stale generation
+    /// must be refused, never resurrect that conversation and message
+    /// pair for the next account. A fresh conversation id is the state
+    /// the PR 545 read-anchor clear leaves, so this holds on this
+    /// branch alone and combined; the final refusal is asserted as
+    /// not-the-stale-value because the exact remainder is PR 545 clear
+    /// (nothing) versus this branch (the next account own anchor).
+    @MainActor
+    func testStaleAccountGenerationReadAnchorWriteIsRefused() {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: nil))
+        let conversation = "c-read-anchor-" + UUID().uuidString
+        let previous = store.accountGeneration
+        store.resetForAccountChange()
+        store.markReadLocally("m-previous-newest", in: conversation, generation: previous)
+        XCTAssertNil(store.lastReadIDs[conversation])
+
+        let current = store.accountGeneration
+        XCTAssertNotEqual(current, previous)
+        store.markReadLocally("m-next-account", in: conversation, generation: current)
+        XCTAssertEqual(store.lastReadIDs[conversation], "m-next-account")
+        // A late parting write cannot overwrite the next account anchor.
+        store.markReadLocally("m-previous-newest", in: conversation, generation: previous)
+        XCTAssertEqual(store.lastReadIDs[conversation], "m-next-account")
+
+        store.resetForAccountChange()
+        store.markReadLocally("m-stale-in-turn", in: conversation, generation: current)
+        XCTAssertNotEqual(store.lastReadIDs[conversation], "m-stale-in-turn")
+    }
 }

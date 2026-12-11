@@ -36,6 +36,15 @@ enum ChatPendingStickers {
         return (local.map { PendingChatSticker(sticker: $0.asSticker) }, clean)
     }
 
+    /// The stored draft after the strip changed: the typed words already
+    /// in the store are kept, and only the tokens are
+    /// replaced. This is what lets a host flush a pick or a removal the
+    /// moment it happens, including a sticker with no words beside it,
+    /// without owning a copy of the field.
+    static func storedDraft(keepingTextFrom stored: String, stickers: [PendingChatSticker]) -> String {
+        combinedText(typed: extractDraft(stored).text, stickers: stickers)
+    }
+
     /// A recent-token chip (or any plain string) that is exactly one sticker
     /// token becomes a strip item; anything else stays draft text.
     static func stickerToken(_ piece: String) -> ModulaLocalSticker? {

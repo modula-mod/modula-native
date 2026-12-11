@@ -1083,7 +1083,8 @@ struct ConversationListView: View {
                         let inside = folder.conversationIDs.contains(conversation.id)
                         Button {
                             let ids = inside ? folder.conversationIDs.filter { $0 != conversation.id } : folder.conversationIDs + [conversation.id]
-                            Task { await app.messaging.setFolderChats(folder, ids) }
+                            let generation = app.messaging.accountGeneration
+                            Task { await app.messaging.setFolderChats(folder, ids, generation: generation) }
                         } label: {
                             Label(folder.name, systemImage: inside ? "checkmark" : "folder")
                         }
@@ -2412,6 +2413,13 @@ struct ConversationView: View {
     @ViewBuilder
     private var thread: some View {
         let items = app.messaging.messages(for: conversationID)
+        // Captured with the snapshot, in the same evaluation: every
+        // closure below that closes over items (scroll, appear, the
+        // parting onDisappear, items change) writes its read anchor
+        // under this generation, so a branch rendered for the previous
+        // account can never write that account anchor back after a
+        // reset cleared the thread and the anchor.
+        let threadGeneration = app.messaging.accountGeneration
         // C1: skeleton / error / starter ↔ thread crossfades instead of popping when the thread loads.
         Group {
         switch app.messaging.threadState[conversationID] ?? .idle {
@@ -2611,7 +2619,7 @@ struct ConversationView: View {
                         isAtBottom = atBottom
                         if atBottom { unseenCount = 0 }
                     }
-                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
+                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
                 }
                 // Bool output: the action runs only when crossing the 280 pt line, not every frame.
                 .onScrollGeometryChange(for: Bool.self) { geo in
@@ -2629,11 +2637,11 @@ struct ConversationView: View {
                     resolvedUnread = true
                     firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
                     if firstUnreadID == nil, let last = items.last?.id {
-                        app.messaging.markReadLocally(last, in: conversationID)
+                        app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration)
                     }
                 }
                 .onDisappear {
-                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID) }
+                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
                 }
                 // Follow the conversation only when the reader is already at the end or just sent:
                 // never yank someone reading history (respect for the user's place = control).
@@ -2651,7 +2659,7 @@ struct ConversationView: View {
                     guard let last = items.last else { return }
                     if last.isOwn || isAtBottom {
                         scrollToLatest(items, proxy: proxy)
-                        app.messaging.markReadLocally(last.id, in: conversationID)
+                        app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration)
                     } else {
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { unseenCount += 1 }
                     }
@@ -3490,6 +3498,9 @@ struct ConversationComposerDock: View {
     @State private var mentionQuery: String?
     @State private var schedulingText: String?
     @State private var showsScheduled = false
+    /// The account generation this field and strip were loaded under.
+    /// Nil until the first load, so nothing is ever written unowned.
+    @State private var draftGeneration: Int?
 
     private var f4: MessagingFeatures4 { app.messaging.capabilities.features4 }
 
@@ -3520,7 +3531,9 @@ struct ConversationComposerDock: View {
                             if await app.messaging.schedule(draft.text, in: conversationID, at: date) {
                                 text = ""
                                 pendingStickers = []
-                                app.messaging.drafts[conversationID] = ""
+                                if let draftGeneration {
+                                    app.messaging.writeDraft("", for: conversationID, generation: draftGeneration)
+                                }
                             }
                         }
                     }
@@ -3797,6 +3810,10 @@ struct ConversationComposerDock: View {
     }
 
     private func loadDraftIntoComposer() {
+        // Adopt the current generation only together with the current
+        // account's stored draft: the field never carries one account's
+        // words under another account's generation.
+        draftGeneration = app.messaging.accountGeneration
         let (stickers, clean) = ChatPendingStickers.extractDraft(app.messaging.drafts[conversationID] ?? "")
         text = clean
         pendingStickers = stickers
@@ -3819,21 +3836,24 @@ struct ConversationComposerDock: View {
 
     private func scheduleDraft(_ value: String) {
         saveTask?.cancel()
+        // Captured now, checked by the store at the write: an account
+        // reset inside the 280 ms window refuses this save outright.
+        guard let generation = draftGeneration else { return }
         saveTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled else { return }
             let combined = ChatPendingStickers.combinedText(typed: value, stickers: pendingStickers)
-            if app.messaging.drafts[conversationID] ?? "" != combined {
-                app.messaging.drafts[conversationID] = combined
-            }
+            app.messaging.writeDraft(combined, for: conversationID, generation: generation)
         }
     }
 
     private func flushDraft() {
         saveTask?.cancel()
-        if app.messaging.drafts[conversationID] ?? "" != combinedDraft {
-            app.messaging.drafts[conversationID] = combinedDraft
-        }
+        // The parting flush is the dangerous one: after an account reset
+        // this field and strip are the previous account's, and the store
+        // refuses the write instead of resurrecting them.
+        guard let generation = draftGeneration else { return }
+        app.messaging.writeDraft(combinedDraft, for: conversationID, generation: generation)
     }
 
     private func flushAndSend() {
@@ -5396,8 +5416,7 @@ struct DirectMessageView: View {
                 onPickSticker: { addSticker($0) },
                 requestedPanelTab: $panelTabRequest,
             ) {
-                let typed = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
-                app.messaging.drafts[key] = ChatPendingStickers.combinedText(typed: typed, stickers: pendingStickers)
+                flushPendingStickers()
                 // Audit I02: the draft and its stickers change hands now,
                 // not when the request settles, so a sticker picked or a
                 // word typed while it is away belongs to the next message.
@@ -5411,10 +5430,34 @@ struct DirectMessageView: View {
                 }
             }
         }
+        // The stored draft is the truth on arrival, tokens included: a
+        // sticker left in a chat that does not exist yet comes back in
+        // the strip, visible and removable, instead of staying hidden
+        // in the draft for the next keystroke to overwrite. A change of
+        // person reloads for the same reason; one strip never carries
+        // another chat's stickers.
+        .onAppear { restorePendingStickers() }
+        .onChange(of: key) { _, _ in restorePendingStickers() }
+    }
+
+    private func restorePendingStickers() {
+        pendingStickers = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").stickers
+    }
+
+    /// Write the strip into the existing draft store now, not on
+    /// disappear. Every strip change calls this, so leaving, relaunching
+    /// or a sticker with no words beside it needs no parting flush --
+    /// and there is deliberately none: after a first send succeeds the
+    /// store carries any next draft into the real chat and clears this
+    /// key, and a disappear flush would write its stickers back here.
+    private func flushPendingStickers() {
+        app.messaging.drafts[key] = ChatPendingStickers.storedDraft(
+            keepingTextFrom: app.messaging.drafts[key] ?? "", stickers: pendingStickers)
     }
 
     private func removePendingSticker(_ pending: PendingChatSticker) {
         pendingStickers.removeAll { $0.id == pending.id }
+        flushPendingStickers()
     }
 
     /// Local stickers wait in the strip; server-pack stickers stay emoji text.
@@ -5422,6 +5465,7 @@ struct DirectMessageView: View {
         if ModulaLocalSticker.from(sticker) != nil {
             guard pendingStickers.count < ChatPendingStickers.maxStickers else { return }
             pendingStickers.append(PendingChatSticker(sticker: sticker))
+            flushPendingStickers()
             HapticEngine.shared.play(.selection)
         } else {
             let current = ChatPendingStickers.extractDraft(app.messaging.drafts[key] ?? "").text
@@ -5474,7 +5518,11 @@ struct DirectMessageView: View {
                         HStack(spacing: 8) {
                             ForEach(Array(["👋", "Hey!", "How’s it going?"].enumerated()), id: \.element) { index, opener in
                                 Button {
-                                    app.messaging.drafts[key] = opener
+                                    // An opener replaces the words, as it
+                                    // always did; a staged sticker is not
+                                    // words and stays staged.
+                                    app.messaging.drafts[key] = ChatPendingStickers.combinedText(
+                                        typed: opener, stickers: pendingStickers)
                                     composerFocused = true
                                     HapticEngine.shared.play(.selection)
                                 } label: {
@@ -5735,6 +5783,7 @@ struct ChatInfoSheet: View {
     @State private var confirmBlock = false
     @State private var blocked = false
     @State private var showSchedule = false
+    @State private var nicknameGeneration: Int?
 
     private var conversation: Conversation? { app.messaging.conversation(id: conversationID) }
     private var messages: [Message] { app.messaging.messages(for: conversationID) }
@@ -5975,8 +6024,15 @@ struct ChatInfoSheet: View {
             }
             .modulaSheetStyle()
         }
-        .onAppear { nickname = app.messaging.nicknames[conversationID] ?? "" }
-        .onDisappear { app.messaging.setNickname(nickname, for: conversationID) }
+        .onAppear {
+            nicknameGeneration = app.messaging.accountGeneration
+            nickname = app.messaging.nicknames[conversationID] ?? ""
+        }
+        .onDisappear {
+            if let nicknameGeneration {
+                app.messaging.setNickname(nickname, for: conversationID, generation: nicknameGeneration)
+            }
+        }
         .accessibilityIdentifier("messages.info")
     }
 
@@ -7740,6 +7796,7 @@ struct FolderChatsPicker: View {
     let folder: ChatFolder
     @Environment(AppEnvironment.self) private var app
     @State private var chosen: Set<ConversationID> = []
+    @State private var accountGeneration: Int?
 
     var body: some View {
         List(app.messaging.visibleConversations) { conversation in
@@ -7762,11 +7819,20 @@ struct FolderChatsPicker: View {
         }
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { chosen = Set(folder.conversationIDs) }
+        .onAppear {
+            accountGeneration = app.messaging.accountGeneration
+            chosen = Set(folder.conversationIDs)
+        }
         .onDisappear {
+            // Never send the previous account's folder edit under the
+            // next account's session. The captured generation travels
+            // into the store, which re-checks it when the Task runs and
+            // again after the request, so a reset in between is caught.
+            guard let generation = accountGeneration,
+                  generation == app.messaging.accountGeneration else { return }
             let ids = Array(chosen)
             guard Set(ids) != Set(folder.conversationIDs) else { return }
-            Task { await app.messaging.setFolderChats(folder, ids) }
+            Task { await app.messaging.setFolderChats(folder, ids, generation: generation) }
         }
     }
 }
