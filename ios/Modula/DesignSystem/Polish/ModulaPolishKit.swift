@@ -224,7 +224,7 @@ private struct ScrollTopHook: UIViewRepresentable {
             let top = CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top)
             guard scroll.contentOffset.y > top.y + 1 else { return }
             scroll.setContentOffset(top, animated: animated)
-            UISelectionFeedbackGenerator().selectionChanged()
+            HapticEngine.shared.play(.selection)
         }
     }
 }

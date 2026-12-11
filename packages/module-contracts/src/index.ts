@@ -136,4 +136,6 @@ export function validateManifest(manifest: ModuleManifest): void {
       || !satisfies(BRIDGE_VERSION, manifest.minBridgeVersion)) throw new Error('Incompatible module manifest');
 }
 
-export type HostAction = 'navigation.open' | 'haptics.selection' | 'diagnostics.ready' | 'diagnostics.dataReady' | 'diagnostics.fail' | 'backend.records.list' | 'backend.records.get' | 'backend.records.create' | 'backend.records.update' | 'backend.records.delete';
+/** finance.* and haptics.confirmation are grantable only to digital.modula.finance (host-enforced). */
+export type HostAction = 'navigation.open' | 'haptics.selection' | 'diagnostics.ready' | 'diagnostics.dataReady' | 'diagnostics.fail' | 'backend.records.list' | 'backend.records.get' | 'backend.records.create' | 'backend.records.update' | 'backend.records.delete'
+  | 'finance.overview' | 'finance.activity.list' | 'finance.creator.get' | 'finance.creator.entries' | 'finance.settings.get' | 'finance.settings.update' | 'finance.entries.create' | 'finance.entries.get' | 'finance.entries.update' | 'finance.entries.delete' | 'finance.invoices.list' | 'finance.invoices.get' | 'finance.invoices.create' | 'finance.invoices.update' | 'finance.invoices.delete' | 'finance.invoices.markSent' | 'finance.invoices.void' | 'finance.invoices.recordPayment' | 'finance.invoices.voidPayment' | 'finance.invoices.share' | 'finance.invoices.shareRevoke' | 'finance.biometric.confirm' | 'finance.preferences.get' | 'finance.preferences.update' | 'haptics.confirmation';

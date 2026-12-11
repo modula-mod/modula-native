@@ -485,6 +485,7 @@ struct ChatNicknameEditor: View {
     let conversationID: ConversationID
     @Environment(AppEnvironment.self) private var app
     @State private var nickname = ""
+    @State private var nicknameGeneration: Int?
 
     var body: some View {
         List {
@@ -498,8 +499,15 @@ struct ChatNicknameEditor: View {
         .modulaSoftScrollEdge()
         .navigationTitle("Nicknames")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { nickname = app.messaging.nicknames[conversationID] ?? "" }
-        .onDisappear { app.messaging.setNickname(nickname, for: conversationID) }
+        .onAppear {
+            nicknameGeneration = app.messaging.accountGeneration
+            nickname = app.messaging.nicknames[conversationID] ?? ""
+        }
+        .onDisappear {
+            if let nicknameGeneration {
+                app.messaging.setNickname(nickname, for: conversationID, generation: nicknameGeneration)
+            }
+        }
         .accessibilityIdentifier("messages.nicknames")
     }
 }

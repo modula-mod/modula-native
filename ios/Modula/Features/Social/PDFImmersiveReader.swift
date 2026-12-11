@@ -226,10 +226,10 @@ struct ModulaPDFImmersiveReader: View {
         .statusBarHidden(!model.chromeVisible)
         .persistentSystemOverlays(model.chromeVisible ? .automatic : .hidden)
         .animation(motion, value: model.chromeVisible)
-        .sensoryFeedback(.selection, trigger: model.pageTick)
-        .sensoryFeedback(.impact(weight: .light), trigger: model.zoomTick)
-        .sensoryFeedback(.success, trigger: model.bookmarkTick)
-        .sensoryFeedback(.success, trigger: copiedTick)
+        .modulaSensoryFeedback(.selection, trigger: model.pageTick)
+        .modulaSensoryFeedback(.impact(weight: .light), trigger: model.zoomTick)
+        .modulaSensoryFeedback(.success, trigger: model.bookmarkTick)
+        .modulaSensoryFeedback(.success, trigger: copiedTick)
         .sheet(isPresented: $showsGrid) {
             Group {
                 // Shared-sheet step 5.
@@ -403,7 +403,7 @@ struct ModulaPDFImmersiveReader: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         let page = PDFReadingMath.page(forFraction: value.location.x / max(proxy.size.width, 1), pageCount: model.pageCount)
-                        if page != scrubPage { scrubPage = page }
+                        if page != scrubPage { scrubPage = page; HapticEngine.shared.play(.selection) }
                     }
                     .onEnded { _ in
                         if let scrubPage { model.go(to: scrubPage) }
@@ -414,7 +414,6 @@ struct ModulaPDFImmersiveReader: View {
         .frame(height: 30)
         .padding(.horizontal, ModulaSpacing.md)
         .modulaGlass(in: Capsule(), interactive: false)
-        .sensoryFeedback(.selection, trigger: scrubPage)
         .accessibilityElement()
         .accessibilityIdentifier("pdf.reader.scrubber")
         .accessibilityLabel("Page scrubber")

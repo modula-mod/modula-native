@@ -199,226 +199,7 @@ struct SettingsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-                if isSearching {
-                    // Atlas v5 09.002: grouped matches, each with its breadcrumb; unavailable
-                    // destinations say so instead of looking like working settings.
-                    // Speed: one registry search per render (it ran twice: once for isEmpty, once to group).
-                    let groups = searchGroups
-                    if groups.isEmpty {
-                        SettingsGroup(title: "Results") {
-                            ModulaEmptyState(title: "No settings for “\(debouncedQuery)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
-                                .frame(minHeight: 220)
-                            SettingsDidYouMean(query: query) { query = $0 }
-                        }
-                    } else {
-                        let totalResults = groups.reduce(0) { $0 + $1.items.count }
-                        Text("\(totalResults) result\(totalResults == 1 ? "" : "s")")
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            .contentTransition(.numericText())
-                            .accessibilityIdentifier("settings.search.count")
-                        ForEach(Array(groups.enumerated()), id: \.element.category) { gi, group in
-                            SettingsGroup(title: group.category) {
-                                ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol, highlight: query) {
-                                        SettingsRecentSearches.add(query)
-                                        openSearchResult(item)
-                                    }
-                                    if index < group.items.count - 1 { SettingsDivider() }
-                                }
-                            }
-                            .modulaAppear(delay: Double(min(gi, 5)) * 0.04)
-                        }
-                    }
-                } else if searchPresented {
-                    suggestedSearches
-                } else {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Settings")
-                            .font(.largeTitle.bold())
-                            .opacity(collapse > 0.55 ? 0 : 1)
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Personalise your Modula experience.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .opacity(collapse > 0.35 ? 0 : 1)
-                    }
-                    .accessibilityIdentifier("settings.heading")
-
-                    settingsHeader
-
-                    if identityAvatarURL == nil, app.auth.account != nil {
-                        SettingsGroup(title: "") {
-                            SettingsTileRow(title: "Set Profile Photo", symbol: "camera.fill") { openProfileEdit() }
-                        }
-                    }
-
-                    // Atlas v5 08.01 / 09.001: one pinned 2D Moliboo feature card, launch shortcuts,
-                    // then the numbered categories, each destination listed once.
-                    molibooHero
-
-                    SettingsGroup(title: "Account & Membership") {
-                        SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
-                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
-                        SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
-                            app.navigation.open(.settings(.creator(.insights)))
-                        }
-                        if PremiumFeatureFlags.premiumEnabled() {
-                            SettingsDivider()
-                            SettingsTileRow(title: "Modula Premium", value: PremiumEntitlementStore.shared.plan.shortTitle, symbol: "sun.horizon.fill") {
-                                app.navigation.open(.settings(.premium(.root)))
-                            }
-                            .accessibilityIdentifier("settings.premium")
-                        }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Verification", symbol: "checkmark.seal.fill") {
-                            app.navigation.open(.settings(.verification))
-                        }
-                        .accessibilityIdentifier("settings.verification.open")
-                    }
-
-                    if query.isEmpty { SettingsRecentsCard() }
-
-                    SettingsGroup(title: "Appearance & Accessibility") {
-                            // A plain row into the Appearance page (the inline preview block is gone).
-                            SettingsTileRow(title: "Appearance", value: themeValue, symbol: "paintbrush.fill") { app.navigation.open(.settings(.appearance(.root))) }
-                                .accessibilityIdentifier("settings.appearance")
-                            SettingsDivider()
-                            SettingsTileRow(title: "Personalisation", symbol: "slider.horizontal.3") { app.navigation.open(.settings(.personalisation(.root))) }
-                            SettingsDivider()
-                            SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
-                            SettingsDivider()
-                            SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
-                    }
-
-                    SettingsGroup(title: "Notifications & Communication") {
-                        SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill") { app.navigation.open(.settings(.chats(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill") { app.navigation.open(.settings(.audio(.root))) }
-                    }
-
-                    SettingsGroup(title: "Privacy & Security") {
-                        SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
-                            .accessibilityIdentifier("settings.security-center.open")
-                        SettingsDivider()
-                        SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
-                            .accessibilityIdentifier("settings.family-centre.open")
-                        SettingsDivider()
-                        SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
-                            .accessibilityIdentifier("settings.privacy-dashboard.open")
-                    }
-
-                    SettingsGroup(title: "Content, Social & Activity") {
-                        SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount > 0 ? "\(app.activity.state(for: .all).unreadCount) new" : nil, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled") { app.navigation.open(.settings(.media(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
-                    }
-
-                    SettingsGroup(title: "Modules & Intelligence") {
-                        SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
-                    }
-
-                    SettingsGroup(title: "Devices, Storage & Sync") {
-                        SettingsTileRow(title: "Devices", symbol: "laptopcomputer") { app.navigation.open(.settings(.account(.sessions))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Data and Storage", symbol: "internaldrive.fill") { app.navigation.open(.settings(.dataStorage(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
-                        SettingsDivider()
-                        // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
-                        SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
-                            .accessibilityHint("Move your account to another GreenField node. Explanation only for now.")
-                            .accessibilityIdentifier("settings.migration")
-                    }
-
-                    SettingsGroup(title: "Help, Legal & About") {
-                        SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "What’s New", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "About", value: shortVersion, symbol: "info.circle.fill") { app.navigation.open(.settings(.about(.root))) }
-                        SettingsDivider()
-                        SettingsTileRow(title: "Changed Settings", value: changedCount == 0 ? "None" : "\(changedCount)", symbol: "arrow.uturn.backward.circle.fill") { showsChanged = true }
-                            .accessibilityHint("Settings on this device that differ from their defaults")
-                            .accessibilityIdentifier("settings.changed.open")
-                    }
-
-                    #if DEBUG
-                    SettingsGroup(title: "Developer", subtitle: "Debug builds only — includes previews of features without a backend.") {
-                        row("Developer", "hammer.fill", value: nil, .developer(.root))
-                        SettingsDivider()
-                        row("Labs", "flask.fill", value: nil, .labs(.root))
-                        SettingsDivider()
-                        SettingsTileRow(title: "Component Catalog", symbol: "square.grid.3x3.fill") { app.navigation.open(.developer(.components)) }
-                        SettingsDivider()
-                        row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
-                            .accessibilityIdentifier("settings.runtime")
-                        SettingsDivider()
-                        tinted("Glass Privacy (preview)", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
-                        SettingsDivider()
-                        tinted("Connectors & Integrations (preview)", "link.circle.fill", .blue, .connectors(.root))
-                        SettingsDivider()
-                        tinted("Monetisation (preview)", "creditcard.fill", .green, .monetisation(.root))
-                        SettingsDivider()
-                        tinted("Widgets & Location (preview)", "location.square.fill", .purple, .widgets(.root))
-                    }
-                    #endif
-
-                    // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
-                    // The Account page keeps its own copies; this is the findable one.
-                    if app.auth.account != nil {
-                        SettingsGroup(title: "Session") {
-                            Button("Sign Out", role: .destructive) {
-                                confirmSignOut = true
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            .disabled(app.auth.busy)
-                            .accessibilityIdentifier("settings.sign-out")
-                            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                                Button("Sign Out", role: .destructive) {
-                                    Task { await app.performSignOut() }
-                                }
-                                Button("Cancel", role: .cancel) {}
-                            } message: {
-                                Text("Signing out clears the session on this device. You can sign back in any time.")
-                            }
-                            SettingsDivider()
-                            SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
-                                app.navigation.open(.settings(.account(.deleteAccount)))
-                            }
-                            .accessibilityIdentifier("settings.delete-account")
-                        }
-                    }
-
-                    Text(versionSummary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
-                        // Long-press to copy the exact version/build for bug reports.
-                        .contextMenu {
-                            Button {
-                                UIPasteboard.general.string = versionSummary
-                                HapticEngine.shared.play(.success)
-                            } label: { Label("Copy version", systemImage: "doc.on.doc") }
-                        }
-                        .accessibilityIdentifier("settings.footer.version")
-                }
+            settingsCanvasContent
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
             // Only -280…150 drives anything (stretch / collapse); past that, stop re-rendering.
@@ -542,6 +323,257 @@ struct SettingsView: View {
         }
         #endif
         .accessibilityIdentifier("settings.root")
+    }
+
+    // Build repair: the canvas content is split into opaque ViewBuilder
+    // stages because the compiler could not type-check the whole body
+    // expression in reasonable time. Same views, same order; ViewBuilder
+    // stages keep the LazyVStack children flat.
+    @ViewBuilder
+    private var settingsCanvasContent: some View {
+        if isSearching {
+            settingsSearchResults
+        } else if searchPresented {
+            suggestedSearches
+        } else {
+            settingsHomeTop
+            settingsHomeMiddle
+            settingsHomeBottom
+        }
+    }
+
+    @ViewBuilder
+    private var settingsSearchResults: some View {
+                    // Atlas v5 09.002: grouped matches, each with its breadcrumb; unavailable
+                    // destinations say so instead of looking like working settings.
+                    // Speed: one registry search per render (it ran twice: once for isEmpty, once to group).
+                    let groups: [(category: String, items: [SettingsSearchItem])] = searchGroups
+                    if groups.isEmpty {
+                        SettingsGroup(title: "Results") {
+                            ModulaEmptyState(title: "No settings for “\(debouncedQuery)”", message: "Try a broader word, like privacy or theme.", symbol: "magnifyingglass")
+                                .frame(minHeight: 220)
+                            SettingsDidYouMean(query: query) { query = $0 }
+                        }
+                    } else {
+                        let totalResults = groups.reduce(0) { $0 + $1.items.count }
+                        Text("\(totalResults) result\(totalResults == 1 ? "" : "s")")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .contentTransition(.numericText())
+                            .accessibilityIdentifier("settings.search.count")
+                        ForEach(Array(groups.enumerated()), id: \.element.category) { gi, group in
+                            SettingsGroup(title: group.category) {
+                                ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category), symbol: item.symbol, highlight: query) {
+                                        SettingsRecentSearches.add(query)
+                                        openSearchResult(item)
+                                    }
+                                    if index < group.items.count - 1 { SettingsDivider() }
+                                }
+                            }
+                            .modulaAppear(delay: Double(min(gi, 5)) * 0.04)
+                        }
+                    }
+    }
+
+    @ViewBuilder
+    private var settingsHomeTop: some View {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Settings")
+                            .font(.largeTitle.bold())
+                            .opacity(collapse > 0.55 ? 0 : 1)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Personalise your Modula experience.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .opacity(collapse > 0.35 ? 0 : 1)
+                    }
+                    .accessibilityIdentifier("settings.heading")
+
+                    settingsHeader
+
+                    if identityAvatarURL == nil, app.auth.account != nil {
+                        SettingsGroup(title: "") {
+                            SettingsTileRow(title: "Set Profile Photo", symbol: "camera.fill") { openProfileEdit() }
+                        }
+                    }
+
+                    // Atlas v5 08.01 / 09.001: one pinned 2D Moliboo feature card, launch shortcuts,
+                    // then the numbered categories, each destination listed once.
+                    molibooHero
+
+                    SettingsGroup(title: "Account & Membership") {
+                        SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
+                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
+                        SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Your Stats", symbol: "chart.line.uptrend.xyaxis") {
+                            app.navigation.open(.settings(.creator(.insights)))
+                        }
+                        if PremiumFeatureFlags.premiumEnabled() {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Modula Premium", value: PremiumEntitlementStore.shared.plan.shortTitle, symbol: "sun.horizon.fill") {
+                                app.navigation.open(.settings(.premium(.root)))
+                            }
+                            .accessibilityIdentifier("settings.premium")
+                        }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Verification", symbol: "checkmark.seal.fill") {
+                            app.navigation.open(.settings(.verification))
+                        }
+                        .accessibilityIdentifier("settings.verification.open")
+                    }
+
+                    if query.isEmpty { SettingsRecentsCard() }
+
+                    SettingsGroup(title: "Appearance & Accessibility") {
+                            // A plain row into the Appearance page (the inline preview block is gone).
+                            SettingsTileRow(title: "Appearance", value: themeValue, symbol: "paintbrush.fill") { app.navigation.open(.settings(.appearance(.root))) }
+                                .accessibilityIdentifier("settings.appearance")
+                            SettingsDivider()
+                            SettingsTileRow(title: "Personalisation", symbol: "slider.horizontal.3") { app.navigation.open(.settings(.personalisation(.root))) }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
+                    }
+    }
+
+    @ViewBuilder
+    private var settingsHomeMiddle: some View {
+                    SettingsGroup(title: "Notifications & Communication") {
+                        SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill") { app.navigation.open(.settings(.chats(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill") { app.navigation.open(.settings(.audio(.root))) }
+                    }
+
+                    SettingsGroup(title: "Privacy & Security") {
+                        SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Security Center", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
+                            .accessibilityIdentifier("settings.security-center.open")
+                        if SettingsEligibility.decision(forRoute: .family(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
+                                .accessibilityIdentifier("settings.family-centre.open")
+                        }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
+                            .accessibilityIdentifier("settings.privacy-dashboard.open")
+                    }
+
+                    SettingsGroup(title: "Content, Social & Activity") {
+                        SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil }, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled") { app.navigation.open(.settings(.media(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
+                    }
+
+                    SettingsGroup(title: "Modules & Intelligence") {
+                        SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
+                    }
+
+                    SettingsGroup(title: "Devices, Storage & Sync") {
+                        SettingsTileRow(title: "Devices", symbol: "laptopcomputer") { app.navigation.open(.settings(.account(.sessions))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Data and Storage", symbol: "internaldrive.fill") { app.navigation.open(.settings(.dataStorage(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Power Saving", value: dataSaver ? "On" : "Off", symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                        // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
+                        // Listable as an honest explanation, never a working command.
+                        if SettingsEligibility.decision(forRoute: .migration(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
+                            SettingsDivider()
+                            SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
+                                .accessibilityHint("Explanation only. Moving your account to another GreenField node is not available yet.")
+                                .accessibilityIdentifier("settings.migration")
+                        }
+                    }
+    }
+
+    @ViewBuilder
+    private var settingsHomeBottom: some View {
+                    SettingsGroup(title: "Help, Legal & About") {
+                        SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "What’s New", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "About", value: shortVersion, symbol: "info.circle.fill") { app.navigation.open(.settings(.about(.root))) }
+                        SettingsDivider()
+                        SettingsTileRow(title: "Changed Settings", value: changedCount == 0 ? "None" : "\(changedCount)", symbol: "arrow.uturn.backward.circle.fill") { showsChanged = true }
+                            .accessibilityHint("Settings on this device that differ from their defaults")
+                            .accessibilityIdentifier("settings.changed.open")
+                    }
+
+                    #if DEBUG
+                    SettingsGroup(title: "Developer", subtitle: "Debug builds only — includes previews of features without a backend.") {
+                        row("Developer", "hammer.fill", value: nil, .developer(.root))
+                        SettingsDivider()
+                        row("Labs", "flask.fill", value: nil, .labs(.root))
+                        SettingsDivider()
+                        SettingsTileRow(title: "Component Catalog", symbol: "square.grid.3x3.fill") { app.navigation.open(.developer(.components)) }
+                        SettingsDivider()
+                        row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
+                            .accessibilityIdentifier("settings.runtime")
+                        SettingsDivider()
+                        tinted("Glass Privacy (preview)", "eye.slash.circle.fill", .teal, .privacy(.glassPrivacy))
+                        SettingsDivider()
+                        tinted("Connectors & Integrations (preview)", "link.circle.fill", .blue, .connectors(.root))
+                        SettingsDivider()
+                        tinted("Monetisation (preview)", "creditcard.fill", .green, .monetisation(.root))
+                        SettingsDivider()
+                        tinted("Widgets & Location (preview)", "location.square.fill", .purple, .widgets(.root))
+                    }
+                    #endif
+
+                    // Pack 3.5.2: sign out / delete at the bottom, red, with confirmation.
+                    // The Account page keeps its own copies; this is the findable one.
+                    if app.auth.account != nil {
+                        SettingsGroup(title: "Session") {
+                            Button("Sign Out", role: .destructive) {
+                                confirmSignOut = true
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                            .disabled(app.auth.busy)
+                            .accessibilityIdentifier("settings.sign-out")
+                            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                                Button("Sign Out", role: .destructive) {
+                                    Task { await app.performSignOut() }
+                                }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text("Signing out clears the session on this device. You can sign back in any time.")
+                            }
+                            SettingsDivider()
+                            SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
+                                app.navigation.open(.settings(.account(.deleteAccount)))
+                            }
+                            .accessibilityIdentifier("settings.delete-account")
+                        }
+                    }
+
+                    Text(versionSummary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
+                        // Long-press to copy the exact version/build for bug reports.
+                        .contextMenu {
+                            Button {
+                                UIPasteboard.general.string = versionSummary
+                                HapticEngine.shared.play(.success)
+                            } label: { Label("Copy version", systemImage: "doc.on.doc") }
+                        }
+                        .accessibilityIdentifier("settings.footer.version")
     }
 
     /// 0 → 1 as the hero name scrolls under the nav bar.
@@ -718,26 +750,16 @@ struct SettingsView: View {
     }
 
     private func searchItems(for query: String) -> [SettingsSearchItem] {
-        var items = SettingsRegistry.search(query: query, includeDeveloper: {
-            #if DEBUG
-            true
-            #else
-            false
-            #endif
-        }()).filter { entry in
-            #if DEBUG
-            return true
-            #else
-            return !SettingsAudit.previewOnly(entry.route)
-            #endif
-        }.map {
-            SettingsSearchItem($0.title, $0.subtitle, $0.symbol, $0.route, $0.anchor, unavailable: $0.availability == .capabilityUnavailable)
+        // Eligibility (developer-only, preview, unavailable) is decided
+        // once in SettingsEligibility, inside the registry search.
+        var items = SettingsRegistry.search(query: query, includeDeveloper: SettingsEligibility.currentDeveloperMode).map {
+            SettingsSearchItem($0.title, $0.subtitle, $0.symbol, $0.route, $0.anchor, unavailable: SettingsEligibility.decision(for: $0, developerMode: SettingsEligibility.currentDeveloperMode) == .unavailable)
         }
         // Saved and Recent Activity are root rows, not settings pages, so the registry
         // never covers them — without these, "saved" and "activity" found nothing.
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.count >= 3, "saved".contains(q) {
-            items.append(SettingsSearchItem(appRoute: .saved(.root), title: "Saved", subtitle: "Posts, modules and links you kept", symbol: "bookmark.fill", category: "Content, Social & Activity"))
+            items.append(SettingsSearchItem(appRoute: .saved(.root), title: "Saved", subtitle: "Posts you kept", symbol: "bookmark.fill", category: "Content, Social & Activity"))
         }
         if q.count >= 3, ("recent activity".contains(q) || "activity".contains(q)) {
             items.append(SettingsSearchItem(appRoute: .activity(.all), title: "Recent Activity", subtitle: "Likes, follows, comments and mentions", symbol: "clock.fill", category: "Content, Social & Activity"))
@@ -909,10 +931,18 @@ struct SettingsView: View {
         .accessibilityIdentifier("settings.search.suggested")
     }
 
-    private static let suggestions: [(String, String)] = [
-        ("Privacy", "lock.fill"), ("Notifications", "bell.fill"), ("Appearance", "paintbrush.fill"),
-        ("Moliboo", "pawprint.fill"), ("Storage", "internaldrive.fill"), ("Accessibility", "accessibility")
-    ]
+    /// Each suggestion names the destination it searches for, so a
+    /// suggestion is only offered while that destination is available.
+    private static var suggestions: [(String, String)] {
+        let all: [(String, String, SettingsRoute)] = [
+            ("Privacy", "lock.fill", .privacy(.root)), ("Notifications", "bell.fill", .notifications(.root)),
+            ("Appearance", "paintbrush.fill", .appearance(.root)), ("Moliboo", "pawprint.fill", .moliboo),
+            ("Storage", "internaldrive.fill", .dataStorage(.root)), ("Accessibility", "accessibility", .accessibility(.root))
+        ]
+        return all.filter {
+            SettingsEligibility.decision(forRoute: $0.2, developerMode: SettingsEligibility.currentDeveloperMode) == .available
+        }.map { ($0.0, $0.1) }
+    }
 
     /// Opens a search result: a top-level route for Saved / Recent Activity, else the
     /// settings page (with the focus anchor when the destination can scroll to it).

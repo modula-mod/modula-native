@@ -374,7 +374,7 @@ private struct LiveBroadcasterRoomView: View {
 
     @State private var comments: [LiveChatMessage] = []
     @State private var hearts: [FloatingHeart] = []
-    @State private var draft = ""
+    @State private var chat = LiveChatSendState()
     @State private var viewerCount: Int?
     @State private var peakViewers = 0
     @State private var confirmEnd = false
@@ -540,36 +540,49 @@ private struct LiveBroadcasterRoomView: View {
     }
 
     private var inputBar: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            TextField("Add a comment…", text: $draft)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .frame(height: 42)
-                .modulaGlass(in: Capsule(), interactive: false)
-                .submitLabel(.send)
-                .onSubmit(sendComment)
-                .disabled(chatMode == .off)
-                .accessibilityIdentifier("live.comment.input")
-        }
-        .padding(.horizontal, ModulaSpacing.sm)
-        .padding(.bottom, 10)
-        .padding(.top, ModulaSpacing.xs)
+        LiveChatInputBar(
+            state: $chat,
+            enabled: chatMode != .off,
+            showsCommentsOff: chatMode == .off,
+            inputIdentifier: "live.comment.input",
+            sendIdentifier: "live.comment.send",
+            onSend: sendComment,
+            onSendAgain: sendCommentAgain
+        )
     }
 
     private func sendComment() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = ""
-        stats.comments += 1
+        guard let attempt = chat.begin(streamId: stream.id) else { return }
+        HapticEngine.shared.play(.selection)
+        deliver(attempt)
+    }
+
+    private func sendCommentAgain(_ failedId: UUID) {
+        guard let attempt = chat.beginAgain(failedId: failedId) else { return }
+        HapticEngine.shared.play(.selection)
+        deliver(attempt)
+    }
+
+    /// I07: the attempt owns the words, the summary counts the comment only
+    /// once the server has acknowledged it (it used to count at the tap and
+    /// never undo), and a failure holds the comment in the bar instead of
+    /// replacing it with an error string.
+    private func deliver(_ attempt: LiveChatSendState.Attempt) {
         Task {
             do {
-                let message = try await repository.sendChat(id: stream.id, body: text)
-                merge(messages: [message])
+                let message = try await repository.sendChat(id: attempt.streamId, body: attempt.text)
+                if chat.succeed(attempt) {
+                    stats.comments += 1
+                    merge(messages: [message])
+                }
             } catch {
-                modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't send that comment."
+                let failure = (error as? LiveError) ?? .underlying(.invalidResponse)
+                if chat.fail(attempt, message: failure.chatUserFacingMessage,
+                             outcomeUnknown: failure.chatOutcomeUnknown) {
+                    HapticEngine.shared.play(.failure)
+                }
             }
         }
-        HapticEngine.shared.play(.selection)
     }
 
     private func sendHeart() {
@@ -665,33 +678,40 @@ private struct LiveModerationSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text(message.body)
-                    Text(message.authorHandle.isEmpty ? "viewer" : message.authorHandle)
-                        .font(.caption).foregroundStyle(.secondary)
+        // Audit 13: a scrollable list whose comment text has no length
+        // cap, so .form rather than a measured sizing (a List is greedy
+        // and cannot be measured). It still opens at .medium; .large is
+        // now reachable for a long comment or larger text, and the
+        // shared chrome replaces the bare system sheet.
+        ModulaSheet(sizing: .form, contentScrolls: true) {
+            NavigationStack {
+                List {
+                    Section {
+                        Text(message.body)
+                        Text(message.authorHandle.isEmpty ? "viewer" : message.authorHandle)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Section {
+                        Button("Delete comment", role: .destructive) {
+                            Task { await onDelete(); dismiss() }
+                        }
+                        Button("Mute for 10 minutes") {
+                            Task { await onMute(); dismiss() }
+                        }
+                        Button("Ban from this live", role: .destructive) {
+                            Task { await onBan(); dismiss() }
+                        }
+                    }
                 }
-                Section {
-                    Button("Delete comment", role: .destructive) {
-                        Task { await onDelete(); dismiss() }
+                .navigationTitle("Moderate")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
                     }
-                    Button("Mute for 10 minutes") {
-                        Task { await onMute(); dismiss() }
-                    }
-                    Button("Ban from this live", role: .destructive) {
-                        Task { await onBan(); dismiss() }
-                    }
-                }
-            }
-            .navigationTitle("Moderate")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
                 }
             }
         }
-        .presentationDetents([.medium])
+        .modulaSheetStyle()
     }
 }

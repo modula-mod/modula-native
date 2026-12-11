@@ -324,13 +324,12 @@ struct MolibooInventoryView: View {
 
     private func chip(_ title: String, _ s: MolibooWearableSlot?) -> some View {
         let on = slot == s
-        return Button(title) { slot = s }
+        return Button(title) { if slot != s { HapticEngine.shared.play(.selection) }; slot = s }
             .font(.callout.weight(.semibold))
             .padding(.horizontal, 14).frame(minHeight: 36)
             // Selected = solid black/white (same as the segmented control).
             .foregroundStyle(on ? Color(uiColor: .systemBackground) : .primary)
             .modulaGlass(in: Capsule(), interactive: true, tint: on ? Color.primary : nil, prominent: on)
-            .sensoryFeedback(.selection, trigger: on)
             .accessibilityAddTraits(on ? .isSelected : [])
     }
 
