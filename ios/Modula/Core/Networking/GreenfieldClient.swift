@@ -203,6 +203,10 @@ struct CatalogueProduct: Codable, Sendable, Identifiable, Hashable {
     let platforms: [String]
     let betaClassification: String?
     let installability: Installability?
+    /// Server-verified publisher trust (`firstParty`, `verifiedPublisher`,
+    /// `reviewedCommunity`, …). The only basis for a verified seal on a
+    /// card; absent means no seal, never a guessed one.
+    var trustLevel: String? = nil
     /// Registry art for the latest published version (`presentation` on list items).
     var presentation: CataloguePresentation? = nil
     struct Installability: Codable, Sendable, Hashable { let status: String; let reasonCode: String?; let reason: String? }

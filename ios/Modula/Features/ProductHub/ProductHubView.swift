@@ -1786,19 +1786,23 @@ extension AppEnvironment {
     }
 }
 
-/// Renders a remote https image from the registry; `placeholder` covers missing art,
+/// Renders a remote https image from the registry through the shared,
+/// downsampling, cached pipeline (the Hub used raw `AsyncImage`, decoding
+/// full-size covers per appearance). `placeholder` covers missing art,
 /// loading and failures so artwork never shows a broken state.
 struct ModuleArtImage<Placeholder: View>: View {
     let source: ModuleArtSource?
     var contentMode: ContentMode = .fill
+    var maximumPixelSize: CGFloat = 800
     @ViewBuilder var placeholder: () -> Placeholder
 
     var body: some View {
         switch source {
         case .remote(let url):
-            AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
+            ModulaRemoteImage(url: url, cacheKey: "hub-art:\(url.absoluteString)",
+                              maximumPixelSize: maximumPixelSize) { phase in
                 if case .success(let image) = phase {
-                    image.resizable().aspectRatio(contentMode: contentMode)
+                    Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
                 } else {
                     placeholder()
                 }
@@ -1809,6 +1813,8 @@ struct ModuleArtImage<Placeholder: View>: View {
     }
 }
 
+/// Product icon. No coloured shadow: an offscreen pass per icon in every
+/// shelf bought nothing the artwork was not already saying.
 struct ProductArtwork: View {
     let product: CatalogueProduct
     var size = 66.0
@@ -1816,11 +1822,10 @@ struct ProductArtwork: View {
 
     var body: some View {
         let art = app.moduleArtwork(product.moduleId, product: product)
-        ModuleArtImage(source: art.icon) { placeholder }
+        ModuleArtImage(source: art.icon, maximumPixelSize: max(192, size * 3)) { placeholder }
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous).stroke(Color.primary.opacity(0.08), lineWidth: 0.5))
-            .shadow(color: baseColor.opacity(0.28), radius: size * 0.16, y: size * 0.08)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(product.name) icon")
             .accessibilityIdentifier("artwork.\(product.moduleId)")
@@ -1832,9 +1837,6 @@ struct ProductArtwork: View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
                 .fill(LinearGradient(colors: [baseColor, baseColor.opacity(0.78)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
-                .padding(size * 0.06)
             Text(product.name.prefix(1).uppercased())
                 .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
@@ -1844,6 +1846,9 @@ struct ProductArtwork: View {
     private var baseColor: Color { Color(hex: "#343752") }
 }
 
+/// Cover art, and only cover art. Text never sits on it in the Hub: covers
+/// are uncontrolled (the pale Vault Notes document made white hero text
+/// half-illegible), so titles live on canvas beside or below the art.
 struct ProductBackdrop: View {
     let product: CatalogueProduct
     @Environment(AppEnvironment.self) private var app
@@ -1851,7 +1856,7 @@ struct ProductBackdrop: View {
     var body: some View {
         let art = app.moduleArtwork(product.moduleId, product: product)
         GeometryReader { proxy in
-            ModuleArtImage(source: art.cover) { placeholder(proxy.size) }
+            ModuleArtImage(source: art.cover, maximumPixelSize: 1200) { placeholder(proxy.size) }
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
         }
@@ -1870,191 +1875,44 @@ struct ProductBackdrop: View {
             if let sprout = SproutIllustration.matching(text: "\(product.name) \(product.moduleId) \(product.productKind)") {
                 SproutIllustrationView(illustration: sprout, height: min(size.height * 0.62, 220))
                     .padding(.horizontal, 28)
-            } else {
-                ForEach(0..<4, id: \.self) { index in
-                    Capsule()
-                        .fill(Color.white.opacity(0.07 + Double(index) * 0.025))
-                        .frame(width: size.width * (0.46 - Double(index) * 0.055), height: 7)
-                        .rotationEffect(.degrees(-22))
-                        .offset(x: -size.width * 0.25, y: CGFloat(index * 27) - 18)
-                }
             }
         }
     }
 }
 
-struct ProductBadge: View {
-    var title: String
-    var body: some View { ModulaBadge(title: title, symbol: "checkmark.seal") }
-}
-
+/// Publisher name, with the seal only when the server verified the
+/// publisher. This used to draw `checkmark.seal.fill` for everyone.
 struct PublisherLabel: View {
     var name: String
+    var verified = false
     var body: some View {
-        Label(name, systemImage: "checkmark.seal.fill")
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-    }
-}
-
-struct ModuleHealthBadge: View {
-    var available: Bool
-    var body: some View {
-        ModulaBadge(title: available ? "Available" : "Coming Soon", symbol: available ? "checkmark.circle" : "clock")
-    }
-}
-
-struct ProductMetadata: View {
-    let product: CatalogueProduct
-    var body: some View {
-        ModulaMetadataRail(values: [
-            (product.latestVersion ?? "—", "Version"),
-            (product.platforms.contains("ios") ? "iOS" : "—", "Platform"),
-            (product.status.capitalized, "Status")
-        ])
-    }
-}
-
-struct InstallStateButton: View {
-    let product: CatalogueProduct
-    let installed: Bool
-    var open: () -> Void
-
-    var body: some View {
-        if installed {
-            ModulaButton(title: "Open", symbol: "arrow.up.forward.app", action: open)
-                .accessibilityIdentifier("module.open")
-        } else if product.installable {
-            Button("Available to install", systemImage: "arrow.down.circle") {}
-                .buttonStyle(.modulaSecondary)
-                .disabled(true)
-                .frame(maxWidth: .infinity, minHeight: 44)
-        } else {
-            Button("Coming Soon", systemImage: "clock") {}
-                .buttonStyle(.modulaSecondary)
-                .disabled(true)
-                .frame(maxWidth: .infinity, minHeight: 44)
+        HStack(spacing: 4) {
+            Text(name)
+            if verified {
+                Image(systemName: "checkmark.seal.fill")
+                    .accessibilityLabel("Verified publisher")
+            }
         }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
     }
 }
 
+/// Registry product card for surfaces outside the Hub (Search, Discover,
+/// publisher). Same cell language as the Hub's: flat, honest, one state.
 struct ProductCard: View {
     let product: CatalogueProduct
     let installed: Bool
     var action: () -> Void
     @Environment(AppEnvironment.self) private var app
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.modulaHeroScope) private var heroScope
 
     var body: some View {
-        Button {
-            ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "product", key: product.id), for: .productHub(.module(product.id, .overview)))
-            action()
-        } label: {
-            HStack(spacing: 15) {
-                ProductArtwork(product: product, size: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(product.name).font(.headline).foregroundStyle(.primary)
-                    Text(product.displayDescription)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    PublisherLabel(name: product.publisherName)
-                }
-                Spacer(minLength: 6)
-                ProductGetOpenControl(product: product, installed: installed)
-                    .accessibilityHidden(true)
-            }
-            .padding(14)
-            .background {
-                let surface = ModulaPalette.resolve(app.appearance, scheme: scheme).surface
-                ZStack {
-                    RoundedRectangle(cornerRadius: 21, style: .continuous).fill(surface)
-                    // Faint accent wash from the icon side ties the card to its artwork.
-                    RoundedRectangle(cornerRadius: 21, style: .continuous)
-                        .fill(LinearGradient(colors: [app.appearance.liveAccent.opacity(scheme == .dark ? 0.10 : 0.06), .clear], startPoint: .leading, endPoint: .center))
-                }
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 21, style: .continuous)
-                    .stroke(LinearGradient(colors: [.primary.opacity(0.10), .primary.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-            .modulaHeroSource("product", key: product.id)
-        }
-        .buttonStyle(.modulaPress)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(product.name), \(product.publisherName)")
-        .accessibilityValue(installed ? "Installed" : (product.installable ? "Available" : "Coming soon"))
-        .accessibilityIdentifier("product.\(product.moduleId)")
-    }
-}
-
-
-struct ProductGetOpenControl: View {
-    let product: CatalogueProduct
-    let installed: Bool
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var spin = false
-    private var busy: Bool {
-        switch app.catalogue.operations[product.id] {
-        case .installing, .updating: true
-        default: false
-        }
-    }
-    var body: some View {
-        let accent = app.appearance.liveAccent
-        ZStack {
-            if busy {
-                Circle().trim(from: 0, to: 0.72)
-                    .stroke(accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .frame(width: 36, height: 36)
-                    .rotationEffect(.degrees(spin ? 360 : 0))
-                    .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false), value: spin)
-                    .onAppear { spin = true }.onDisappear { spin = false }
-                Image(systemName: "arrow.down").font(.caption.weight(.bold)).foregroundStyle(.primary)
-            } else {
-                Group {
-                    if installed || product.installable {
-                        Text(installed ? "Open" : "Get")
-                    } else {
-                        Label("Soon", systemImage: "clock").labelStyle(.titleAndIcon)
-                    }
-                }
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(product.installable || installed ? accent : Color.primary.opacity(0.6))
-                    .padding(.horizontal, ModulaSpacing.sm).padding(.vertical, ModulaSpacing.xxs)
-                    .modulaGlass(in: Capsule(), interactive: false, tint: (product.installable || installed) ? accent.opacity(0.14) : nil)
-            }
-        }
-        .frame(minWidth: 52, minHeight: 36)
-        .accessibilityLabel(busy ? "Installing" : (installed ? "Open" : (product.installable ? "Get" : "Coming soon")))
-    }
-}
-
-struct ProductCategoryChips: View {
-    let products: [CatalogueProduct]
-    var selected: String? = nil
-    var onOpen: (String) -> Void
-    @Environment(AppEnvironment.self) private var app
-    private var kinds: [String] {
-        var seen = Set<String>(); var out: [String] = []
-        for p in products {
-            let k = p.productKind.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !k.isEmpty, seen.insert(k).inserted else { continue }
-            out.append(k)
-        }
-        return out
-    }
-    var body: some View {
-        // No kinds → no orphan "Categories" header. Shared segmented control (no thumb until one is chosen).
-        if !kinds.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                ModulaSectionHeader(title: "Categories")
-                ModulaSegmentedControl("Categories", selection: Binding(get: { selected ?? "" }, set: { onOpen($0) }),
-                                       options: kinds, identifier: { "product-hub.category.\($0)" }) { $0.capitalized }
-            }
+        let item = ProductHubCatalogue.cardItem(
+            product, installed: installed,
+            installation: app.catalogue.installations[product.id])
+        if let item {
+            ProductHubItemCard(item: item, onOpen: { _ in action() })
         }
     }
 }
@@ -2067,24 +1925,24 @@ struct ProductShelf: View {
     var action: (CatalogueProduct) -> Void
 
     var body: some View {
-        // Round 52 speed: lazy, so a long "All Modules" shelf builds cards as they scroll in (it built
-        // every ProductCard up front). Outside a scroll view this lays out like the old VStack.
         LazyVStack(alignment: .leading, spacing: 12) {
             ModulaSectionHeader(title: title, subtitle: subtitle)
-            ForEach(Array(products.enumerated()), id: \.element.id) { index, product in
+            ForEach(products) { product in
                 ProductCard(product: product, installed: installedIDs.contains(product.id)) { action(product) }
-                    .modulaScrollReveal(depth: true)
-                    .modulaPageEntrance(delay: min(Double(index), 6) * 0.04)
             }
         }
     }
 }
 
+/// A large product card for Discover: cover art in its own area, every word
+/// below it on a flat surface. No "TODAY", no "Read story", no featured
+/// claim — there is no editorial signal behind any of those words.
 struct ProductHero: View {
     let product: CatalogueProduct
     var marksFeatured = true
     var action: () -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.modulaHeroScope) private var heroScope
 
     var body: some View {
@@ -2092,118 +1950,149 @@ struct ProductHero: View {
             ModulaHeroMorph.arm(ModulaHeroMorph.sourceID(scope: heroScope, kind: "product-hero", key: product.id), for: .productHub(.module(product.id, .overview)))
             action()
         } label: {
-            ZStack(alignment: .bottomLeading) {
+            VStack(alignment: .leading, spacing: 0) {
                 ProductBackdrop(product: product)
-                    .modulaHeroSheen(intensity: 0.55)
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.35), location: 0.38), .init(color: .black.opacity(0.9), location: 1)], startPoint: .top, endPoint: .bottom)
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("TODAY")
-                            .font(.caption2.weight(.bold))
-                            .tracking(1.2)
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .modulaGlass(in: Capsule(), interactive: false, tint: .white.opacity(0.14))
-                        Spacer()
-                        ProductArtwork(product: product, size: 44)
-                            .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                    .frame(height: 190)
+                    .clipped()
+                HStack(spacing: 14) {
+                    ProductArtwork(product: product, size: 56)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(product.name).font(.title3.bold()).foregroundStyle(.primary).lineLimit(2)
+                        Text(product.displayDescription).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        PublisherLabel(name: product.publisherName,
+                                       verified: ProductHubHonesty.isVerified(trust: product.trustLevel))
                     }
-                    Spacer(minLength: 12)
-                    Text(product.name).font(.largeTitle.bold()).foregroundStyle(.white).lineLimit(2)
-                        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
-                    Text(product.displayDescription).font(.subheadline).foregroundStyle(.white.opacity(0.88)).lineLimit(3).padding(.top, 6)
-                    HStack(spacing: 8) {
-                        Text(product.publisherName).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
-                        Spacer()
-                        Text("Read story").font(.caption.weight(.bold)).foregroundStyle(.white)
-                        Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.8))
-                    }.padding(.top, 14)
-                }.padding(20)
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                }
+                .padding(16)
             }
-            .frame(height: 340)
+            .background(ModulaPalette.resolve(app.appearance, scheme: scheme).surface)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
-            )
-            .shadow(color: app.appearance.liveAccent.opacity(0.22), radius: 18, y: 10)
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(Color.primary.opacity(0.07), lineWidth: 0.75))
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .modulaHeroSource("product-hero", key: product.id)
         }
-        .buttonStyle(.modulaPressTilt)
-        .modulaScrollReveal(depth: true)
-        .accessibilityLabel("Featured module, \(product.name)")
-        .accessibilityIdentifier(marksFeatured ? "product-hub.featured" : "product-hub.card.\(product.moduleId)")
+        .buttonStyle(.modulaPress)
+        .accessibilityLabel("\(product.name), \(ProductHubKinds.singular(ProductHubKinds.normalize(product.productKind)))")
+        .accessibilityIdentifier(marksFeatured ? "product-hub.hero" : "product-hub.card.\(product.moduleId)")
     }
 }
 
+// MARK: - The Hub
+
+/// One continuous place. Place, kind, search and sort are layers of one
+/// session (`ProductHubSession`), not different screens: switching kind
+/// crossfades content under chrome that stays put, search is a lens on the
+/// shelf, a product zooms out of its exact cell into its detail, and back
+/// returns to the same shelf, query, filters and scroll position because
+/// this view never unmounts underneath.
+///
+/// Registry products and Gubic games render from one deduped item list, so
+/// shelves, search and counts read the same loaded list, and a failed or
+/// truncated source is said where it affects the surface. Sections earn their
+/// place (`ProductHubSections`): today's small catalogue is one honest list,
+/// each product once — no Featured, no Recommended, no hero carousel.
 struct ProductHubView: View {
     let route: ProductHubRoute
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
-    @AppStorage("modula.productHub.layout") private var layoutRaw = ProductHubLayout.story.rawValue
-    @State private var query = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage(ProductHubSpinePreferences.sideKey) private var spineSide = ProductHubSpineSide.right.rawValue
+    @AppStorage(ProductHubSpinePreferences.hapticsKey) private var spineHaptics = true
+    // Andrei asked for the sound effects, so the tick is on until turned
+    // off in Settings > Gestures; ambient audio means the silent switch
+    // still wins (see ProductHubSpineTick).
+    @AppStorage(ProductHubSpinePreferences.soundsKey) private var spineSounds = true
+    @State private var session: ProductHubSession
+    @State private var gubic: GubicStore?
+    @State private var gubicAccount: String??
     @State private var isSearchPresented = false
-    @State private var categoryFilter: String?
-    @State private var segment = ProductHubSpaceSegment.discover
-
-    private var layout: ProductHubLayout { ProductHubLayout(rawValue: layoutRaw) ?? .story }
-    /// Installed and Updates routes use the space layout so the segment matches the route.
-    private var presentedLayout: ProductHubLayout {
-        switch route {
-        case .collection(.installed), .collection(.updates): .space
-        default: layout
-        }
-    }
+    @State private var spinePanelOpen = false
+    @State private var appliedRoute = false
 
     init(route: ProductHubRoute) {
         self.route = route
-        let initial: String?
-        if case .category(let id) = route { initial = id } else { initial = nil }
-        _categoryFilter = State(initialValue: initial)
+        // Only the tab's own Hub shares the session that remembers where you
+        // left it. A pushed Hub (Installed, a kind, search) gets its own, so
+        // it can never mutate the Hub underneath or need restoring.
+        _session = State(initialValue: route == .featured ? .shared : ProductHubSession())
     }
 
-    private var visible: [CatalogueProduct] {
-        // Round 11: every word, any order, name matches first (see ProductHubSearch).
-        ProductHubSearch.rank(app.catalogue.products, query: query)
+    private var items: [ProductHubItem] {
+        ProductHubCatalogue.items(
+            products: app.catalogue.products,
+            // Library games ride along too: a game past the discover
+            // page is still yours, and dedupe by id keeps it one item.
+            games: (gubic?.allGames ?? []) + (gubic?.library ?? []).compactMap(\.game),
+            installations: app.catalogue.installations,
+            libraryIDs: Set((gubic?.library ?? []).map(\.gameId)))
     }
 
     var body: some View {
+        let all = items
+        let spine = spineState(all)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                Text("Modules that extend Modula, installed to your account.")
+            LazyVStack(alignment: .leading, spacing: 20) {
+                Text("Modules, games and everything else Modula can gain — in one place.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 sessionState
-                catalogueContent
-                // Gubic lives at the bottom of the hub now: the mockup's top flow is the
-                // featured carousel, chips, recommended and installed — the games entry
-                // stays reachable, it just no longer pushes the carousel down.
-                GubicProductHubEntry()
-                MiniAppsProductHubEntry()
+                chrome(all, spine: spine)
+                content(all, spinePresent: spine != nil)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
+            // The shelf reserves the spine's width, so no cell, price or
+            // button is ever underneath its nodes.
+            .padding(.leading, spine?.side == .left ? 64 : 0)
+            .padding(.trailing, spine?.side == .right ? 64 : 0)
             .padding(.top, 10)
-            // Clear the tab bar + floating Tools accessory with the shared shell metrics
-            // (same source Home uses), not a magic number: +72 keeps the previous 140
-            // of clearance for the standard chrome and grows if the chrome grows, so the
-            // last section is never cut off by the tab bar.
+            // Clear the floating tab capsule with the shared shell metrics,
+            // so the last section is never trapped under it. No blur band.
             .padding(.bottom, shellChromeMetrics.contentBottomInset + 72)
             .modulaPullContentEffects()
-            // Roadmap #16: re-tapping the Modules tab scrolls back to the top, like the other tabs.
             .modulaScrollsToTopOnReselect(.modules)
         }
+        // Outside tap dismisses the district panel (EDGE-REEL 3.3:
+        // nothing is modal). Simultaneous, so the shelf keeps every
+        // scroll and tap — this only closes the panel. The spine and
+        // panel sit in the overlay above, so their touches never
+        // reach it.
+        .simultaneousGesture(TapGesture().onEnded { spinePanelOpen = false })
+        .overlay {
+            if let spine, !isSearchPresented {
+                HStack(spacing: 0) {
+                    if spine.side == .right { Spacer() }
+                    ProductHubDistrictSpine(
+                        districts: spine.districts, currentIndex: spine.index,
+                        side: spine.side, query: session.query,
+                        haptics: spineHaptics, sounds: spineSounds,
+                        panelOpen: $spinePanelOpen) { district in
+                        withAnimation(reduceMotion ? .easeInOut(duration: 0.18) : .snappy) {
+                            session.select(district.place)
+                            session.kind = district.kind
+                        }
+                    }
+                    if spine.side == .left { Spacer() }
+                }
+                .padding(.leading, spine.side == .left ? spine.side.edgeClearance : 0)
+                .padding(.trailing, spine.side == .right ? spine.side.edgeClearance : 0)
+                // Physical sides, not leading/trailing: a left-handed
+                // person in an RTL language is still left-handed.
+                .environment(\.layoutDirection, .leftToRight)
+            }
+        }
         .modulaSoftScrollEdge()
-        .modulaShellPullActions { await app.catalogue.load() }
+        .modulaShellPullActions { await reload() }
         .environment(\.modulaHeroScope, "hub.\(String(describing: route))")
         .navigationTitle("Product Hub")
         .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $query, isPresented: $isSearchPresented, prompt: "Search Product Hub")
+        .searchable(text: Binding(get: { session.query }, set: { session.query = $0 }),
+                    isPresented: $isSearchPresented, prompt: "Search everything")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                // Search first, options last: the search entry is an explicit
-                // button here, not the system-minimised search icon — the system
-                // icon sat after the menu in the same capsule with no separator.
                 ModulaHeaderActionGroup {
                     Button {
                         isSearchPresented = true
@@ -2213,29 +2102,6 @@ struct ProductHubView: View {
                     .accessibilityLabel("Search Product Hub")
                     .accessibilityIdentifier("product-hub.search")
                     Menu {
-                        Section("Library") {
-                            Button("Installed", systemImage: "checkmark.circle") {
-                                app.navigation.open(.productHub(.collection(.installed)))
-                            }
-                            Button("Updates", systemImage: "arrow.triangle.2.circlepath") {
-                                app.navigation.open(.productHub(.collection(.updates)))
-                            }
-                        }
-                        Section("Layout") {
-                            ForEach(ProductHubLayout.allCases) { item in
-                                Button {
-                                    layoutRaw = item.rawValue
-                                    HapticEngine.shared.play(.selection)
-                                } label: {
-                                    if layout == item {
-                                        Label(item.title, systemImage: "checkmark")
-                                    } else {
-                                        Text(item.title)
-                                    }
-                                }
-                                .accessibilityIdentifier("product-hub.layout.\(item.rawValue)")
-                            }
-                        }
                         Section("Manage") {
                             Button("Module Settings", systemImage: "gearshape") {
                                 app.navigation.open(.settings(.modules(.root)))
@@ -2246,10 +2112,9 @@ struct ProductHubView: View {
                                 app.navigation.open(.developer(.studio))
                             }
                             .accessibilityIdentifier("product-hub.developer-studio")
-                            Button("Web Studio", systemImage: "safari") {
-                                app.openDeveloperStudio()
-                            }
-                            .accessibilityIdentifier("product-hub.web-studio")
+                            // No Web Studio row: it opened 127.0.0.1, a dead
+                            // link on a phone. It returns when a real hosted
+                            // studio exists.
                         }
                     } label: {
                         Image(systemName: "ellipsis")
@@ -2260,96 +2125,438 @@ struct ProductHubView: View {
         }
         .accessibilityIdentifier("product-hub")
         .modulaCanvas()
-        .onAppear {
-            if case .collection(.installed) = route { segment = .installed }
-            if case .collection(.updates) = route { segment = .updates }
-            if case .category(let kind) = route { categoryFilter = kind }
-            if case .search(let text) = route, query.isEmpty, let text { query = text; isSearchPresented = true }
+        .onAppear { prepare() }
+        // The panel never outlives the state it named.
+        .onChange(of: session.place) { spinePanelOpen = false }
+        .onChange(of: session.kind) { spinePanelOpen = false }
+        .onChange(of: session.query) { spinePanelOpen = false }
+        .onChange(of: isSearchPresented) { spinePanelOpen = false }
+        .task(id: app.auth.account?.accountId) {
+            prepare()
+            await loadGubic()
+        }
+    }
+
+    // MARK: Chrome — stays put while content changes
+
+    @ViewBuilder private func chrome(_ all: [ProductHubItem], spine: (districts: [ProductHubDistrict], index: Int, side: ProductHubSpineSide)?) -> some View {
+        let yours = ProductHubSections.counted(all, place: .yours, query: "", waitingOnly: false).count
+        let updates = ProductHubSections.counted(all, place: .updates, query: "", waitingOnly: false).count
+        let relevant = placeItems(all)
+        if let spine {
+            // One control, not two: the spine is the rail stood on end,
+            // so the chrome only names where you are.
+            Text(spine.districts[spine.index].title)
+                .font(.title3.weight(.bold))
+                .accessibilityIdentifier("product-hub.district-title")
+        } else {
+            ModulaSegmentedControl(
+                "Product Hub",
+                selection: Binding(get: { session.place }, set: { place in
+                    withAnimation(reduceMotion ? nil : .snappy) { session.select(place) }
+                }),
+                segments: [
+                    (ProductHubPlace.discover, "Discover"),
+                    (ProductHubPlace.yours, yours > 0 ? "Yours \(yours)" : "Yours"),
+                    (ProductHubPlace.updates, updates > 0 ? "Updates \(updates)" : "Updates"),
+                ])
+            .accessibilityIdentifier("product-hub.places")
+
+            let counts = Dictionary(grouping: relevant, by: \.kind).mapValues(\.count)
+            ProductHubKindRail(
+                kinds: ProductHubKinds.rail(present: Set(all.map(\.kind))),
+                counts: counts,
+                total: relevant.count,
+                selected: session.kind
+            ) { kind in
+                withAnimation(reduceMotion ? nil : .snappy) { session.kind = kind }
+            }
+        }
+
+        if relevant.count > 1 || session.hasFilters {
+            HStack(spacing: 12) {
+                Menu {
+                    ForEach(ProductHubSort.allCases) { sort in
+                        Button {
+                            session.sort = sort
+                        } label: {
+                            if session.sort == sort { Label(sort.title, systemImage: "checkmark") } else { Text(sort.title) }
+                        }
+                    }
+                } label: {
+                    Label("Sort: \(session.sort.title)", systemImage: "arrow.up.arrow.down")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .contentShape(Capsule())
+                }
+                .accessibilityIdentifier("product-hub.sort")
+                Spacer()
+                if session.hasFilters {
+                    Button("Clear") {
+                        withAnimation(reduceMotion ? nil : .snappy) { session.clearFilters() }
+                        HapticEngine.shared.play(.selection)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.clear-filters")
+                }
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The spine renders only when it can be honest: turned on, at
+    /// least four real districts, the current place is one of them
+    /// (Coming soon and an empty routed kind are not), and type is not
+    /// at an accessibility size where the flag would cover the shelf it
+    /// names. Otherwise segment + rail return, same state, same order.
+    private func spineState(_ all: [ProductHubItem])
+        -> (districts: [ProductHubDistrict], index: Int, side: ProductHubSpineSide)? {
+        let side = ProductHubSpineSide(rawValue: spineSide) ?? .right
+        guard side != .off, !session.isWaiting, !all.isEmpty,
+              dynamicTypeSize < .accessibility1 else { return nil }
+        let districts = ProductHubDistricts.make(
+            items: all, query: session.query, gubicEnabled: GubicFeature.enabled())
+        guard ProductHubDistricts.meetsMinimum(districts: districts, items: all),
+              let index = ProductHubDistricts.index(of: districts, place: session.place, kind: session.kind)
+        else { return nil }
+        return (districts, index, side)
+    }
+
+    /// The collection counts describe: this place, under the active query
+    /// and waiting filter (`ProductHubSections.counted`). Saved bookmarks
+    /// and not-available records are shown in their labelled sections but
+    /// never counted as yours or as catalogue.
+    private func placeItems(_ all: [ProductHubItem]) -> [ProductHubItem] {
+        ProductHubSections.counted(all, place: session.place, query: session.query,
+                                   waitingOnly: session.waitingOnly)
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private func content(_ all: [ProductHubItem], spinePresent: Bool) -> some View {
+        let catalogueLoading = app.catalogue.loading && app.catalogue.products.isEmpty
+        if catalogueLoading && all.isEmpty {
+            ModulaLoadingState(title: "Loading Product Hub…")
+        } else if let error = app.catalogue.error, all.isEmpty {
+            ModulaErrorState(message: error) { Task { await reload() } }
+        } else {
+            let scoped = session.isWaiting ? all.filter { !$0.state.isBrowsable } : all
+            let sections = ProductHubSections.make(
+                items: scoped, place: session.place, kind: session.kind,
+                query: session.query, sort: session.sort,
+                recents: ProductHubRecents.load(), saved: ProductHubSaved.load())
+            if sections.isEmpty {
+                emptyState(spinePresent: spinePresent)
+                    .modifier(placeSwipe(spinePresent: spinePresent))
+                    .transition(contentTransition)
+            } else {
+                ForEach(sections) { section in
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        ModulaSectionHeader(title: section.title, subtitle: section.subtitle)
+                        ForEach(section.items) { item in
+                            ProductHubItemCard(item: item, launches: section.launches,
+                                               gubicStore: gubic, showsActions: true, onOpen: open)
+                        }
+                    }
+                    .accessibilityIdentifier("product-hub.section.\(section.id)")
+                    // Content only, never chrome or the kind rail; see
+                    // the conflict map in ProductHubLayouts.
+                    .modifier(placeSwipe(spinePresent: spinePresent))
+                    .transition(contentTransition)
+                }
+            }
+            sourceNotes
+            doors
+        }
+    }
+
+    private func placeSwipe(spinePresent: Bool) -> ProductHubPlaceSwipe {
+        ProductHubPlaceSwipe(place: session.place, enabled: !isSearchPresented) {
+            session.select($0, spinePresent: spinePresent)
+        }
+    }
+
+    /// Crossfade with a small rise; Reduce Motion is the fade alone.
+    private var contentTransition: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8))
+    }
+
+    /// A source that did not arrive: failed, not deployed, or signed out
+    /// while an account is present (a 401 is not an empty library).
+    private func sourceMissing(_ state: GubicLoadState?) -> Bool {
+        switch state {
+        case .failed, .notDeployed: true
+        case .signedOut: app.auth.account != nil
+        default: false
+        }
+    }
+
+    private var viewSourceFailed: Bool {
+        ProductHubEmptyContent.sourceFailed(
+            catalogue: app.catalogue.error != nil,
+            games: sourceMissing(gubic?.discoverState),
+            library: app.auth.account != nil && sourceMissing(gubic?.libraryState),
+            place: session.place, kind: session.kind)
+    }
+
+    /// Partial failure is never dressed as completeness (review #604.4):
+    /// every source that affects this surface says so where it affects it —
+    /// a catalogue error even when games loaded, games missing from All /
+    /// search / Yours (not only the Games kind), a failed library making
+    /// Yours uncertain, and the discover page limit. Each with a retry.
+    @ViewBuilder private var sourceNotes: some View {
+        if let error = app.catalogue.error {
+            sourceNote("Part of the Hub couldn’t be loaded, so this may be incomplete. \(error)",
+                       identifier: "product-hub.catalogue.incomplete") { await reload() }
+        }
+        if session.kind == nil || session.kind == "game", let gubic {
+            switch gubic.discoverState {
+            case .notDeployed:
+                sourceNote("Gubic isn’t live on this server yet, so games are missing from this list.",
+                           identifier: "product-hub.games.not-deployed") { await gubic.loadDiscover() }
+            case .failed(let message):
+                sourceNote("Games couldn’t be loaded, so this list may be incomplete. \(message)",
+                           identifier: "product-hub.games.incomplete") { await gubic.loadDiscover() }
+            case .loading:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Loading games…").font(.subheadline).foregroundStyle(.secondary)
+                }
+            case .loaded where gubic.allGames.count >= 100:
+                Text("Showing the first 100 games the server sent; there may be more.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("product-hub.games.truncated")
+            default:
+                EmptyView()
+            }
+            if app.auth.account != nil {
+                switch gubic.libraryState {
+                case .failed(let message):
+                    sourceNote("Your games library couldn’t be loaded, so what is yours may be incomplete. \(message)",
+                               identifier: "product-hub.library.incomplete") { await gubic.loadLibrary() }
+                case .notDeployed:
+                    sourceNote("Your games library isn’t live on this server yet.",
+                               identifier: "product-hub.library.not-deployed") { await gubic.loadLibrary() }
+                default:
+                    EmptyView()
+                }
+            }
+        }
+    }
+
+    private func sourceNote(_ message: String, identifier: String, retry: @escaping () async -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { Task { await retry() } }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+        .accessibilityIdentifier(identifier)
+    }
+
+    /// The real doors at the end of Discover: Gubic itself when games are in
+    /// view, Apps, and the work threshold. Quiet rows, not shelves.
+    @ViewBuilder private var doors: some View {
+        if session.place == .discover, session.query.isEmpty, !session.isWaiting {
+            if session.kind == "game", GubicFeature.enabled() {
+                NavigationLink {
+                    GubicHubView(client: app.client)
+                } label: {
+                    doorRow(symbol: nil, title: "Open Gubic",
+                            message: "Your games, lobbies, achievements and creating.")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("product-hub.gubic")
+            }
+            if session.kind == nil {
+                MiniAppsProductHubEntry()
+                Button {
+                    app.navigation.open(.developer(.studio))
+                } label: {
+                    doorRow(symbol: "hammer", title: "Make something for Modula",
+                            message: "Developer Studio — your projects, in work mode.")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("product-hub.studio-door")
+            }
+        }
+    }
+
+    private func doorRow(symbol: String?, title: String, message: String) -> some View {
+        HStack(spacing: 14) {
+            if let symbol {
+                Image(systemName: symbol).font(.title3).frame(width: 52, height: 52)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            } else {
+                GubicMark(size: 52)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline).foregroundStyle(.primary)
+                Text(message).font(.subheadline).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 6)
+            Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+    }
+
+    /// Failure and filter first (ProductHubEmptyContent): no confident
+    /// headline over a list that never fully arrived, and Coming soon
+    /// with nothing waiting says exactly that.
+    @ViewBuilder private func emptyState(spinePresent: Bool) -> some View {
+        let query = session.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch ProductHubEmptyContent.resolve(
+            place: session.place, kind: session.kind, query: session.query,
+            waitingOnly: session.isWaiting, sourceFailed: viewSourceFailed) {
+        case .sourceFailed:
+            VStack(spacing: 14) {
+                ModulaEmptyState(
+                    title: "This list couldn’t be loaded",
+                    message: "Part of the Hub is missing, so Modula can’t say whether anything is here yet.",
+                    symbol: "exclamationmark.triangle")
+                Button("Try again") { Task { await reload() } }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.incomplete.retry")
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("product-hub.incomplete.empty")
+        case .noMatches:
+            // Filtered to nothing is not an empty catalogue, and says so.
+            VStack(spacing: 14) {
+                ModulaEmptyState(
+                    title: "Nothing matches",
+                    message: "Nothing in the Hub matches “\(query)” with these filters.",
+                    symbol: "magnifyingglass")
+                Button("Clear search and filters") { session.clearFilters() }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.search.clear")
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("product-hub.search.empty")
+        case .nothingWaiting:
+            VStack(spacing: 14) {
+                ModulaEmptyState(
+                    title: "Nothing waiting",
+                    message: session.kind.map {
+                        "No \(ProductHubKinds.plural($0).lowercased()) are waiting to become available right now."
+                    } ?? "Nothing is waiting to become available right now. What is published is in the Hub.",
+                    symbol: "clock")
+                Button("Browse the Hub") {
+                    withAnimation(reduceMotion ? nil : .snappy) { session.waitingOnly = false }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("product-hub.waiting.empty")
+        case .updates:
+            ModulaEmptyState(
+                title: "No updates offered",
+                message: "Nothing in this view has a newer version on offer right now. Products whose version is unknown, and games without update information, are not counted here.",
+                symbol: "checkmark.circle")
+            .accessibilityIdentifier("product-hub.updates.empty")
+        case .yours:
+            VStack(spacing: 14) {
+                ModulaEmptyState(
+                    title: session.kind.map { "No \(ProductHubKinds.plural($0).lowercased()) of yours yet" } ?? "Nothing of yours yet",
+                    message: "What you install will live here, on your version, under your control.",
+                    symbol: "square.and.arrow.down")
+                Button("Browse the Hub") {
+                    withAnimation(reduceMotion ? nil : .snappy) {
+                        session.select(.discover, spinePresent: spinePresent)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("product-hub.yours.empty")
+        case .kind(let kind):
+            ModulaEmptyState(
+                title: "No \(ProductHubKinds.plural(kind).lowercased()) yet",
+                message: ProductHubKinds.emptyMessage(kind),
+                symbol: ProductHubKinds.symbol(kind))
+            .accessibilityIdentifier("product-hub.kind.empty.\(kind)")
+        case .hub:
+            VStack(spacing: 14) {
+                ModulaEmptyState(
+                    title: "The Hub is empty",
+                    message: "Nothing is published right now. When the first products arrive, they will live here.",
+                    symbol: "shippingbox",
+                    illustration: .builder)
+                Button("Try again") { Task { await reload() } }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.empty.retry")
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("product-hub.empty")
         }
     }
 
     @ViewBuilder private var sessionState: some View {
         if app.auth.busy {
             ProgressView("Restoring secure session…")
-        } else if app.auth.account != nil {
-            // Signed-in state no longer needs a chip; the account lives in the menu.
-            EmptyView()
-        } else {
-            // The only action available while signed out, so it gets the shared accent CTA.
+        } else if app.auth.account == nil {
             ModulaButton(title: "Sign in to Modula", symbol: "person.crop.circle") { app.navigation.open(.auth(.login)) }
         }
     }
 
-    @ViewBuilder private var catalogueContent: some View {
-        if app.catalogue.loading && app.catalogue.products.isEmpty {
-            ModulaLoadingState(title: "Loading Product Hub…")
-        } else if let error = app.catalogue.error, app.catalogue.products.isEmpty {
-            ModulaErrorState(message: error) { Task { await app.catalogue.load() } }
-        } else if app.catalogue.products.isEmpty {
-            // Loaded but nothing in the catalogue: one designed state, not three empty section headers.
-            VStack(spacing: 14) {
-                ModulaEmptyState(
-                    title: "No modules yet",
-                    message: "Nothing is in the Product Hub right now. Check back soon.",
-                    symbol: "shippingbox",
-                    illustration: .builder
-                )
-                Button {
-                    HapticEngine.shared.play(.selection)
-                    Task { await app.catalogue.load() }
-                } label: {
-                    Label("Try again", systemImage: "arrow.clockwise")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 18).frame(height: 44)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .modulaGlass(in: Capsule(), interactive: true)
-                .accessibilityIdentifier("product-hub.empty.retry")
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 24)
-            .accessibilityIdentifier("product-hub.empty")
-        } else if query.isEmpty, case .collection(.comingSoon) = route {
-            let waiting = ProductHubCatalogue.comingSoon(app.catalogue.products)
-            if waiting.isEmpty {
-                ModulaEmptyState(title: "Nothing coming soon", message: "Every published module in the registry is installable.", symbol: "clock")
-                    .accessibilityIdentifier("product-hub.coming-soon.empty")
-            } else {
-                ProductShelf(title: "Coming soon", products: waiting, installedIDs: app.catalogue.installedIDs, action: open)
-            }
-        } else if query.isEmpty {
-            ProductHubVariantView(
-                layout: presentedLayout,
-                products: app.catalogue.products,
-                installedIDs: app.catalogue.installedIDs,
-                installations: app.catalogue.installations,
-                category: categoryFilter,
-                segment: $segment,
-                onCategory: { kind in
-                    withAnimation(.snappy) { categoryFilter = categoryFilter == kind ? nil : kind }
-                },
-                onOpen: open,
-                onWhatsNew: { product in
-                    app.navigation.open(.productHub(.module(product.id, .whatsNew)))
-                },
-                onUpdates: { app.navigation.open(.productHub(.collection(.updates))) }
-            )
-        } else if visible.isEmpty {
-            ModulaEmptyState(
-                title: "No results",
-                message: "No modules match “\(query)”. Try a different name.",
-                symbol: "magnifyingglass",
-                illustration: SproutIllustration.matching(text: query)
-            )
-            .padding(.top, 24)
-            .accessibilityIdentifier("product-hub.search.empty")
-        } else {
-            if let sprout = SproutIllustration.matching(text: query) {
-                SproutIllustrationView(illustration: sprout, height: 120)
-            }
-            ProductShelf(title: "Results", products: visible, installedIDs: app.catalogue.installedIDs, action: open)
+    // MARK: Routing and loading
+
+    /// Identity first, then route (review #604.5): adopting a different
+    /// account resets the session, so the route is applied on the clean
+    /// session — never wiped by the adopt that follows it. Every specific
+    /// route defines every layer (`ProductHubSession.apply`).
+    private func prepare() {
+        if session.adopt(accountID: app.auth.account?.accountId) {
+            appliedRoute = false
         }
+        guard !appliedRoute else { return }
+        appliedRoute = true
+        if session.apply(route) { isSearchPresented = true }
+    }
+
+    /// Gubic data for the unified list, respecting the existing feature
+    /// flag. A fresh store per identity, so one account's library can never
+    /// mark another account's games as yours.
+    private func loadGubic() async {
+        guard GubicFeature.enabled() else { return }
+        let account = app.auth.account?.accountId
+        if gubic == nil || gubicAccount != account {
+            gubic = GubicStore(client: app.client)
+            gubicAccount = account
+        }
+        guard let gubic else { return }
+        // Idle OR failed: revisiting the Hub retries a failed source
+        // instead of keeping the failure for the session.
+        func needsLoad(_ state: GubicLoadState) -> Bool {
+            switch state { case .idle, .failed, .notDeployed: true; default: false }
+        }
+        async let discover: Void = needsLoad(gubic.discoverState) ? await gubic.loadDiscover() : ()
+        async let library: Void = account != nil && needsLoad(gubic.libraryState) ? await gubic.loadLibrary() : ()
+        await discover
+        await library
+    }
+
+    private func reload() async {
+        async let catalogue: Void = app.catalogue.load()
+        if let gubic {
+            async let games: Void = gubic.loadDiscover()
+            async let library: Void = app.auth.account != nil ? await gubic.loadLibrary() : ()
+            await games
+            await library
+        }
+        await catalogue
     }
 
     private func open(_ product: CatalogueProduct) {
@@ -2358,6 +2565,7 @@ struct ProductHubView: View {
         app.navigation.open(.productHub(.module(product.id, .overview)))
     }
 }
+
 
 /// Chooses frontend bytes only when they are the verified release file.
 /// Re-encoded JSON from the API envelope is not that file, even when it parses.
@@ -2388,7 +2596,9 @@ extension CatalogueProduct {
     var displayDescription: String {
         let lower = description.lowercased()
         if lower.contains("placeholder") || lower.contains("planned first-party") || description.isEmpty {
-            return installable ? "A first-party Modula module." : "Coming soon from Modula."
+            // Neutral: the old copy claimed "first-party Modula" for any
+            // publisher whose seed row lacked a description.
+            return ""
         }
         return description
     }

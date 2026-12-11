@@ -837,6 +837,10 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage("settings.focus.hideBadges") private var hideBadges = false
     @AppStorage("settings.focus.dimActivity") private var dimActivity = true
     @AppStorage("settings.focus.allowMentions") private var allowMentions = true
+    /// The Product Hub District Spine, the same stored values the Hub reads.
+    @AppStorage(ProductHubSpinePreferences.sideKey) private var hubSpineSide = ProductHubSpineSide.right.rawValue
+    @AppStorage(ProductHubSpinePreferences.hapticsKey) private var hubSpineHaptics = true
+    @AppStorage(ProductHubSpinePreferences.soundsKey) private var hubSpineSounds = true
 
     var body: some View {
         SettingsScrollCanvas {
@@ -850,6 +854,25 @@ struct GeneralBehaviourSettingsPage: View {
                     }
                 SettingsDivider()
                 SettingsTileToggle(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
+                SettingsDivider()
+                HStack(spacing: 12) {
+                    SettingsIconTile(symbol: "square.grid.2x2")
+                    Text("Product Hub edge reel")
+                    Spacer()
+                    Picker("Product Hub edge reel", selection: $hubSpineSide) {
+                        ForEach(ProductHubSpineSide.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                }
+                .frame(minHeight: 52)
+                .accessibilityIdentifier("settings.gestures.hubSpine")
+                SettingsDivider()
+                SettingsTileToggle(title: "Edge reel haptics", symbol: "iphone.radiowaves.left.and.right", isOn: $hubSpineHaptics)
+                    .accessibilityIdentifier("settings.gestures.hubSpineHaptics")
+                SettingsDivider()
+                SettingsTileToggle(title: "Edge reel sounds", symbol: "speaker.wave.2.fill", isOn: $hubSpineSounds)
+                    .accessibilityIdentifier("settings.gestures.hubSpineSounds")
                 SettingsDivider()
                 SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo).settingsAnchor("settings.gestures.shakeUndo")
                 SettingsDivider()
