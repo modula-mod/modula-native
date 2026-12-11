@@ -3038,6 +3038,38 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         attachScreenshot(app, name: "home-feed-switcher-swipe")
     }
 
+    /// PR #595 review B1: a recognised accessory drag owns its touch.
+    /// The drag starts near Feeds' trailing edge and releases 55 pt
+    /// later, still inside the Feeds cell (about 85 pt on a 375 pt
+    /// phone, wider beyond) — under a simultaneous gesture that
+    /// release would also tap Feeds and present its sheet over the
+    /// switched context. It must switch context only, and the next
+    /// plain tap on Feeds must still act, so ownership cannot leak
+    /// into the following touch. Long-press and panel-header cases
+    /// share the same high-priority recognisers and stay on the phone
+    /// checklist: Command Center has no stable identifier to assert,
+    /// and a synthetic flick's velocity is not a contract.
+    func testAccessoryDragInsideButtonDoesNotTapIt() throws {
+        let app = try launchOnFollowing()
+        showAccessoryToolsPage(app)
+        let feeds = app.buttons["accessory.feeds"].firstMatch
+        XCTAssertTrue(feeds.waitForExistence(timeout: 10), "Accessory opens on Tools on Home")
+        let start = feeds.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        start.press(forDuration: 0.1,
+                    thenDragTo: start.withOffset(CGVector(dx: -55, dy: 0)),
+                    withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.buttons["accessory.hub"].waitForExistence(timeout: 5),
+                      "A drag ending inside Feeds still switches context")
+        let sheet = app.descendants(matching: .any)["modula.sheet"].firstMatch
+        _ = sheet.waitForExistence(timeout: 1)
+        XCTAssertFalse(sheet.exists, "The drag's release does not also tap Feeds")
+        app.descendants(matching: .any)["tab.accessory"].firstMatch.swipeRight()
+        XCTAssertTrue(feeds.waitForExistence(timeout: 5), "Swiping back returns to Tools")
+        feeds.tap()
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5),
+                      "The next plain tap on Feeds still acts once")
+    }
+
     func testFeedSwitcherCollapsesToPillOnScroll() throws {
         let app = try launchOnFollowing()
         // Scrolling down collapses the pinned switcher into the compact

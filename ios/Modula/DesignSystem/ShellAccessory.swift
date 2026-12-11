@@ -853,31 +853,47 @@ struct AccessoryBarView: View {
         // Origin decides owner: this drag begins on the accessory bar, so
         // it is the bar's — the Modules summon stays on the tab capsule
         // only, the 6 pt gap between them carries no hit area, and no
-        // drag is ever re-decided mid-flight.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
-                .onEnded { value in
-                    switch AccessoryBarGesture.outcome(translation: value.translation,
-                                                       velocity: value.velocity) {
-                    case .expand:
-                        onExpand()
-                    case .switchContext(let step):
-                        if let next = AccessoryBarCustomization.neighbour(
-                            of: current, step: step, in: contexts) {
-                            onSelect(next)
-                        }
-                    case nil:
-                        break
-                    }
+        // drag is ever re-decided mid-flight. Once recognised, the
+        // gesture also owns the whole touch: high priority, never
+        // simultaneous, because a flick commits at the 14 pt recognition
+        // distance, well inside a 63-86 pt action cell, and a
+        // simultaneous drag or hold would still fire the button under
+        // the finger on release — the Home door needs its release latch
+        // for exactly that behaviour. The long-press is exclusive before
+        // the drag: it fails past its 10 pt tolerance, before the drag
+        // recognises at 14 pt, so a hold, a drag and a tap each have one
+        // owner. A recognised drag cancels the button even when it ends
+        // inside the cell or under commit (returning to resting is no
+        // action, not a tap), a recognised hold opens Command Center
+        // only — or, while Quick is disabled, nothing rather than a
+        // delayed tap — and a touch that recognises neither is the
+        // button's plain tap. Ownership is the recognisers', scoped to the touch
+        // itself, so no latch can swallow the next genuine tap.
+        .highPriorityGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in
+                    // The tray's long-press, kept — but only while Quick is
+                    // enabled, so the gesture always has its visible door.
+                    guard contexts.contains(.quick) else { return }
+                    PresentationCoordinator.present(.commandCenter, in: app.navigation)
                 }
-        )
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                // The tray's long-press, kept — but only while Quick is
-                // enabled, so the gesture always has its visible door.
-                guard contexts.contains(.quick) else { return }
-                PresentationCoordinator.present(.commandCenter, in: app.navigation)
-            }
+                .exclusively(before:
+                    DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
+                        .onEnded { value in
+                            switch AccessoryBarGesture.outcome(translation: value.translation,
+                                                               velocity: value.velocity) {
+                            case .expand:
+                                onExpand()
+                            case .switchContext(let step):
+                                if let next = AccessoryBarCustomization.neighbour(
+                                    of: current, step: step, in: contexts) {
+                                    onSelect(next)
+                                }
+                            case nil:
+                                break
+                            }
+                        }
+                )
         )
         .modulaGlass(in: Capsule(), interactive: false)
         .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion,
@@ -1063,7 +1079,13 @@ struct AccessoryBarPanel: View {
             .accessibilityFocused($headerFocused)
         }
         .contentShape(Rectangle())
-        .simultaneousGesture(
+        // High priority for the bar's reason: a flick down commits at
+        // 14 pt, inside a context name or the close chevron, and a
+        // simultaneous drag would also tap the button it ends in. Once
+        // the drag recognises it owns the touch — committed it closes
+        // only, under commit it does nothing — and a touch under the
+        // recognition distance stays the button's plain tap.
+        .highPriorityGesture(
             DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
                 .onEnded { value in
                     if AccessoryBarGesture.closesPanel(translation: value.translation,
