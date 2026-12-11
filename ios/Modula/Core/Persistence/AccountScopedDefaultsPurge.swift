@@ -182,6 +182,10 @@ enum AccountScopedDefaultsPurge {
         // Comment composer drafts, one slot per acting actor + post
         // (company-pages §3.3 per-actor keying)
         "comments.draft.",
+        // The reply/quote half of those drafts (I04), deliberately outside
+        // the draft-text family above so text export never includes the
+        // quoted excerpt; purged with the account all the same.
+        "comments.draft-context.",
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",

@@ -4,6 +4,87 @@ import UIKit
 import Translation
 import UniformTypeIdentifiers
 
+/// I04: what one comment send submitted, so its completion can only touch
+/// composer state it still owns. Text and reply/quote context are identified
+/// by revision (not by value: typing B and deleting back to A is still a new
+/// edit the send never saw), media by the exact staging ids in the request.
+struct CommentSendOwnership: Equatable {
+    struct SuccessPlan: Equatable {
+        var clearsDraft: Bool
+        var clearsContext: Bool
+        var mediaIDsToRemove: Set<String>
+    }
+
+    var draftRevision: Int
+    var contextRevision: Int
+    var mediaIDs: Set<String>
+
+    /// Success removes exactly the submitted media, clears the text only if
+    /// it was not edited in flight, and clears reply/quote context only if
+    /// nothing newer (edited text, a different target, or media added in
+    /// flight) still needs that context. Anything newer is left entirely
+    /// alone rather than partially merged: keeping a line the user can edit
+    /// beats guessing which part of it was already sent.
+    func successPlan(draftRevision currentDraft: Int, contextRevision currentContext: Int, mediaIDs currentMedia: Set<String>) -> SuccessPlan {
+        let draftUnchanged = currentDraft == draftRevision
+        let contextUnchanged = currentContext == contextRevision
+        let noNewMedia = currentMedia.subtracting(mediaIDs).isEmpty
+        return SuccessPlan(
+            clearsDraft: draftUnchanged,
+            clearsContext: draftUnchanged && contextUnchanged && noNewMedia,
+            mediaIDsToRemove: mediaIDs
+        )
+    }
+}
+
+/// I04: the reply/quote half of a comment draft, persisted next to the text
+/// so a restored draft never silently reads as a new top-level comment.
+/// Only what the composer shows and the send needs (target id, its parent,
+/// author label, excerpt) is kept; the server re-validates the target on
+/// send, so a comment deleted meanwhile fails honestly with the draft kept.
+/// Keyed outside the "comments.draft." text family (see draftContextKey) so
+/// draft-text export allowlists never pick another person's excerpt up;
+/// account purge covers the context family explicitly.
+struct CommentDraftContext: Codable, Equatable {
+    enum Kind: String, Codable { case reply, quote }
+    var kind: Kind
+    var commentID: SocialCommentID
+    var parentID: SocialCommentID?
+    var authorID: String?
+    var authorHandle: String?
+    var authorName: String?
+    var text: String
+
+    init(kind: Kind, comment: SocialComment) {
+        self.kind = kind
+        commentID = comment.id
+        parentID = comment.parentID
+        authorID = comment.author?.id
+        authorHandle = comment.author?.handle
+        authorName = comment.author?.displayName
+        text = comment.text
+    }
+
+    /// Composer-only stand-in for the target. Counts, reactions and media
+    /// are deliberately absent: this never renders as a comment row, only
+    /// as the "Replying to / Quoting" strip and the send's target ids.
+    func comment(postID: SocialPostID) -> SocialComment {
+        SocialComment(
+            id: commentID,
+            postID: postID,
+            author: authorID.map { SocialAuthor(id: $0, handle: authorHandle ?? "", displayName: authorName ?? "", avatarURL: nil) },
+            createdAt: Date(timeIntervalSince1970: 0),
+            editedAt: nil,
+            text: text,
+            parentID: parentID,
+            replyCount: 0,
+            liked: false,
+            likeCount: 0,
+            isPending: false
+        )
+    }
+}
+
 @MainActor @Observable
 final class PostCommentsStore {
     private let repository: GreenfieldPostRepository
@@ -20,7 +101,16 @@ final class PostCommentsStore {
     /// Autosaved per post so an unsent comment survives closing the sheet or the app.
     /// Round 50 speed: saved ~0.4 s after the last keystroke (it wrote UserDefaults on every
     /// character, on the main thread). Clearing saves at once; closing the sheet flushes.
-    var draft = "" { didSet { scheduleDraftSave() } }
+    var draft = "" {
+        didSet {
+            if draft != oldValue { draftRevision += 1 }
+            scheduleDraftSave()
+        }
+    }
+    /// I04: bumped on every real text / context change so a send completion
+    /// can tell "still what I submitted" from "edited while I was away".
+    @ObservationIgnored private(set) var draftRevision = 0
+    @ObservationIgnored private(set) var contextRevision = 0
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
 
     private func scheduleDraftSave() {
@@ -45,8 +135,25 @@ final class PostCommentsStore {
         UserDefaults.standard.set(draft.isEmpty ? nil : draft, forKey: draftKey)
     }
     var composerError: String?
-    var replyingTo: SocialComment?
-    var quoting: SocialComment?
+    var replyingTo: SocialComment? {
+        didSet { if replyingTo?.id != oldValue?.id { contextDidChange() } }
+    }
+    var quoting: SocialComment? {
+        didSet { if quoting?.id != oldValue?.id { contextDidChange() } }
+    }
+
+    private func contextDidChange() {
+        contextRevision += 1
+        // Reply wins over quote, matching the composer strip and the send
+        // (the repository drops a quote id when a parent is present).
+        let context = replyingTo.map { CommentDraftContext(kind: .reply, comment: $0) }
+            ?? quoting.map { CommentDraftContext(kind: .quote, comment: $0) }
+        if let context, let data = try? JSONEncoder().encode(context) {
+            UserDefaults.standard.set(data, forKey: draftContextKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: draftContextKey)
+        }
+    }
     private(set) var hashtagSuggestions: [String] = []
     private var hashtagTask: Task<Void, Never>?
     /// Handle of the post's author (pinning is theirs).
@@ -56,7 +163,17 @@ final class PostCommentsStore {
     /// id — a draft composed as a page never surfaces in the personal
     /// composer, or vice versa.
     private let actingActorId: String?
-    private var draftKey: String { "comments.draft.\(actingActorId ?? "primary").\(postID)" }
+    private var draftKey: String { Self.draftKey(actingActorId: actingActorId, postID: postID) }
+    /// Same account (via purge) + acting-actor + post scope as the text, but
+    /// NOT under "comments.draft.": the excerpt is someone else's words and
+    /// must stay out of any draft-text export allowlist.
+    private var draftContextKey: String { Self.draftContextKey(actingActorId: actingActorId, postID: postID) }
+    static func draftKey(actingActorId: String?, postID: SocialPostID) -> String {
+        "comments.draft.\(actingActorId ?? "primary").\(postID)"
+    }
+    static func draftContextKey(actingActorId: String?, postID: SocialPostID) -> String {
+        "comments.draft-context.v1.\(actingActorId ?? "primary").\(postID)"
+    }
     /// Photos/videos (uploading or uploaded) and GIFs queued for the next comment.
     private(set) var pendingMedia: [PendingCommentMedia] = []
     private(set) var mentionSuggestions: [ModulaComposerMention] = []
@@ -68,13 +185,47 @@ final class PostCommentsStore {
     /// Top-level comments on the server's first page that this sheet hasn't shown yet.
     private(set) var newCommentCount = 0
 
-    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production, actingActorId: String? = nil) {
+    /// Test seam for the one network call send() makes, so delayed success
+    /// and failure can be exercised against the real store. Nil in the app:
+    /// the repository call below is the production path, unchanged.
+    @ObservationIgnored private let createCommentOverride: (@MainActor (SocialPostID, String, SocialCommentID?, [JSONValue], SocialCommentID?) async throws -> SocialComment)?
+
+    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production, actingActorId: String? = nil, createCommentOverride: (@MainActor (SocialPostID, String, SocialCommentID?, [JSONValue], SocialCommentID?) async throws -> SocialComment)? = nil) {
         self.repository = GreenfieldPostRepository(client: client, capabilities: capabilities)
         self.client = client
         self.postState = postState
         self.postID = postID
         self.actingActorId = actingActorId
-        self.draft = UserDefaults.standard.string(forKey: "comments.draft.\(actingActorId ?? "primary").\(postID)") ?? ""
+        self.createCommentOverride = createCommentOverride
+        self.draft = UserDefaults.standard.string(forKey: Self.draftKey(actingActorId: actingActorId, postID: postID)) ?? ""
+        // I04: reply/quote context returns with the text (didSet does not
+        // run in init, so restoring neither bumps the revision nor rewrites
+        // the stored context). Unreadable data restores as no context
+        // rather than blocking the sheet.
+        if let data = UserDefaults.standard.data(forKey: Self.draftContextKey(actingActorId: actingActorId, postID: postID)),
+           let context = try? JSONDecoder().decode(CommentDraftContext.self, from: data) {
+            switch context.kind {
+            case .reply: self.replyingTo = context.comment(postID: postID)
+            case .quote: self.quoting = context.comment(postID: postID)
+            }
+        }
+    }
+
+    /// I04: an assistant suggestion may only take over an idle composer.
+    /// Staging it over live text, media or a reply/quote target would
+    /// discard the user's work (and send their attachments with the
+    /// suggestion), so that case refuses and says why instead.
+    func stageAssistantReply(text: String, comment: SocialComment?, quietly: Bool = false) -> Bool {
+        guard !isSending,
+              draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              pendingMedia.isEmpty, replyingTo == nil, quoting == nil else {
+            // Auto-send skips silently; a tapped suggestion says why.
+            if !quietly { composerError = "Finish or clear your comment first — the suggested reply wasn't added." }
+            return false
+        }
+        draft = text
+        replyingTo = comment
+        return true
     }
 
     /// Last first page per post (memory only) so reopening a sheet paints instantly,
@@ -155,17 +306,44 @@ final class PostCommentsStore {
         let text = (localTokens.joined(separator: " ") + (localTokens.isEmpty || typed.isEmpty ? "" : "\n") + typed)
         let media = pendingMedia.compactMap(\.payload)
         guard !text.isEmpty || !media.isEmpty, !isSending, pendingMedia.allSatisfy(\.isReady) else { return false }
+        // I04: the editor and attachments stay live while this runs, so the
+        // request owns only this snapshot. Its completion must not discard
+        // text, context or media that arrived after the snapshot.
+        // No retry identity is minted here: the server comment route has no
+        // dedupe today (the contract type names an idempotencyKey, but the
+        // route and service ignore it and always insert a fresh row), so a
+        // client retry after a lost response would duplicate the comment.
+        let submitted = CommentSendOwnership(
+            draftRevision: draftRevision,
+            contextRevision: contextRevision,
+            mediaIDs: Set(pendingMedia.map(\.id))
+        )
+        let parent = parentID ?? replyingTo.map { $0.parentID ?? $0.id }
+        let quotedID = quoting?.id
         isSending = true
         composerError = nil
         do {
-            let parent = parentID ?? replyingTo.map { $0.parentID ?? $0.id }
-            let comment = try await repository.createComment(postID: postID, text: text, parentID: parent, media: media, quotedCommentID: quoting?.id)
-            pendingMedia = []
-            quoting = nil
+            let comment: SocialComment
+            if let createCommentOverride {
+                comment = try await createCommentOverride(postID, text, parent, media, quotedID)
+            } else {
+                comment = try await repository.createComment(postID: postID, text: text, parentID: parent, media: media, quotedCommentID: quotedID)
+            }
+            // Acknowledged. Only now may anything be cleared, and only what
+            // this send still owns.
+            let plan = submitted.successPlan(
+                draftRevision: draftRevision,
+                contextRevision: contextRevision,
+                mediaIDs: Set(pendingMedia.map(\.id))
+            )
+            pendingMedia.removeAll { plan.mediaIDsToRemove.contains($0.id) }
             items.insert(comment, at: 0)
             if let parent { expandedReplies.insert(parent) }
-            draft = ""
-            replyingTo = nil
+            if plan.clearsDraft { draft = "" }
+            if plan.clearsContext {
+                replyingTo = nil
+                quoting = nil
+            }
             postState.adjustReplyCount(postID: postID, delta: 1)
             isSending = false
             HapticEngine.shared.play(.success)
@@ -173,7 +351,8 @@ final class PostCommentsStore {
             ModulaMascotEvent.post(.comment)
             return true
         } catch {
-            // Preserve draft on failure.
+            // Preserve everything on failure, including edits made in flight:
+            // the completion writes no draft, context or media state at all.
             composerError = (error as? APIError)?.userFacingMessage ?? "Couldn't send comment."
             isSending = false
             HapticEngine.shared.play(.failure)
@@ -231,7 +410,7 @@ final class PostCommentsStore {
 
     func addSticker(_ sticker: ModulaSticker) {
         guard pendingMedia.count < 4 else { return }
-        pendingMedia.append(PendingCommentMedia(id: "sticker:\(sticker.id):\(UUID().uuidString.prefix(4))", kind: .sticker, sticker: sticker))
+        pendingMedia.append(PendingCommentMedia(id: "sticker:\(sticker.id):\(UUID().uuidString)", kind: .sticker, sticker: sticker))
     }
 
     func addPoll(question: String, options: [String], hours: Int?) {
@@ -268,7 +447,9 @@ final class PostCommentsStore {
 
     func addGif(_ gif: ModulaGif) {
         guard pendingMedia.count < 4 else { return }
-        pendingMedia.append(PendingCommentMedia(id: "gif:\(gif.id)", kind: .gif, previewURL: gif.previewURL, gif: gif))
+        // Unique per staging, not per GIF: the same GIF removed and re-added
+        // while a send is in flight is new work, not the submitted item.
+        pendingMedia.append(PendingCommentMedia(id: "gif:\(gif.id):\(UUID().uuidString)", kind: .gif, previewURL: gif.previewURL, gif: gif))
         HapticEngine.shared.play(.selection)
     }
 
@@ -796,12 +977,12 @@ struct PostCommentsView: View {
                     MascotAssistantDraftSheet(
                         draft: draft,
                         onSend: { text in
-                            guard let store else { return }
-                            store.draft = text
-                            store.replyingTo = store.items.first { $0.id == draft.commentID }
+                            guard let store,
+                                  store.stageAssistantReply(text: text, comment: store.items.first { $0.id == draft.commentID })
+                            else { return }
                             Task {
-                                _ = await store.send()
-                                assistantBrain.react(.celebrate)
+                                // I01: celebrate only once the server acknowledged.
+                                if await store.send() { assistantBrain.react(.celebrate) }
                             }
                         },
                         onDiscard: {
@@ -862,11 +1043,12 @@ struct PostCommentsView: View {
                 mascotRaw: assistant.kindRaw
             )
             if assistant.autoSend {
-                // Explicit opt-in path — still surfaces briefly then sends.
-                store.draft = draftText
-                store.replyingTo = comment
-                _ = await store.send()
-                assistantBrain.react(.celebrate)
+                // Explicit opt-in path — still surfaces briefly then sends,
+                // but never over a comment the user is writing (I04), and
+                // never celebrates a send that failed (I01).
+                if store.stageAssistantReply(text: draftText, comment: comment, quietly: true), await store.send() {
+                    assistantBrain.react(.celebrate)
+                }
             } else {
                 assistantDraft = draft
             }
@@ -1629,6 +1811,18 @@ struct PostCommentsView: View {
                 if let store, let restoredDraft {
                     CommentRestoredDraftChip(store: store, restored: restoredDraft) { self.restoredDraft = nil }
                 }
+                // I04: text and reply/quote context are saved per actor +
+                // post; staged media is not (uploads, polls, stickers and
+                // locations live only in this sheet). Say so while it is
+                // staged, not after it has been lost.
+                if store?.pendingMedia.isEmpty == false {
+                    Text("Attachments aren't saved in the draft — send them before closing.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, ModulaSpacing.md)
+                        .accessibilityIdentifier("post.comment.attachments-not-saved")
+                }
                 if let error = store?.composerError {
                     Text(error)
                         .font(.caption)
@@ -1735,10 +1929,20 @@ struct PostCommentsView: View {
                     },
                     editorController: editor,
                     onSend: {
-                        // The send starts immediately; the island effect is decorative.
-                        // Failures still surface through the composer error / island toast.
-                        IslandSendEffect.shared.fire(store?.replyingTo == nil ? "Comment sent" : "Reply sent", accent: app.appearance.liveAccent)
-                        Task { _ = await store?.send() }
+                        // I01: no success island, haptic or wording until the
+                        // server acknowledged this exact send. The composer
+                        // sending state is the in-flight feedback; a failure
+                        // surfaces through the composer error alone. The
+                        // reply/comment wording is captured at submit, so
+                        // retargeting the composer in flight cannot relabel it.
+                        guard let store else { return }
+                        let wasReply = store.replyingTo != nil
+                        let accent = app.appearance.liveAccent
+                        Task {
+                            if await store.send() {
+                                IslandSendEffect.shared.fire(wasReply ? "Reply sent" : "Comment sent", accent: accent)
+                            }
+                        }
                     }
                 )
                 .padding(.horizontal, ModulaSpacing.sm)
