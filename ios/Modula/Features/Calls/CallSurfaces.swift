@@ -42,6 +42,30 @@ enum CallDetailCopy {
         }
     }
 
+    /// When this one call happened, date and time together. Every row carries its own, so no
+    /// row is ever dated by a header taken from a different (the latest) call.
+    nonisolated static func when(_ record: CallRecord) -> String {
+        record.createdAt.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// Whether the two sides ever actually connected. The server's connected timestamp is the
+    /// evidence; a positive talk time or a live active/reconnecting state also proves it. A
+    /// brief connected call can round to no duration, so duration alone must not decide this.
+    nonisolated static func didConnect(_ record: CallRecord) -> Bool {
+        record.connectedAt != nil || (record.durationMs ?? 0) > 0
+            || record.state == .active || record.state == .reconnecting
+    }
+
+    /// The connection line under the date: connected (with the time, when the server recorded
+    /// one), not connected yet for a call still ringing, or plainly not connected.
+    nonisolated static func connection(_ record: CallRecord) -> String {
+        if let connectedAt = record.connectedAt {
+            return "Connected at \(connectedAt.formatted(date: .omitted, time: .shortened))"
+        }
+        if didConnect(record) { return "Connected" }
+        return record.state.isTerminal ? "Not connected" : "Not connected yet"
+    }
+
     /// Talk time when the call connected, otherwise the outcome ("No answer", "Cancelled").
     nonisolated static func outcome(_ record: CallRecord) -> String {
         if let ms = record.durationMs, ms > 0 { return CallCopy.duration(ms: ms) }
@@ -50,13 +74,15 @@ enum CallDetailCopy {
         case .cancelled: return record.direction == .incoming ? "Missed" : "Cancelled"
         case .declined: return "Declined"
         case .failed: return "Failed"
-        default: return "Not connected"
+        case .ended: return didConnect(record) ? "Ended" : "Not connected"
+        case .ringing, .connecting, .active, .reconnecting: return "In progress"
         }
     }
 
-    /// Calls worth calling back: anything that didn't connect, newest first.
+    /// Calls worth calling back first: finished calls that never connected. A brief call that
+    /// did connect (no rounded duration) is not one of them.
     nonisolated static func needsCallBack(_ record: CallRecord) -> Bool {
-        (record.durationMs ?? 0) == 0 && record.state.isTerminal
+        !didConnect(record) && record.state.isTerminal
     }
 }
 
@@ -276,13 +302,24 @@ struct CallFlipCameraEffect: ViewModifier {
 
 // MARK: - Call details
 
-/// Every call in a Recents row (a group of consecutive calls), with outcome, talk time, your note,
-/// and Call back (voice / video) and Message. Calling back uses the same gated path as the row.
+/// Every call in a Recents row (a group of consecutive calls), each with its own date and time,
+/// whether it connected, outcome or talk time, and your note (editable here). Call back dials
+/// the way the latest call was made (voice stays voice, video stays video), the other kind sits
+/// beside it when the server allows it, and Message opens the chat. The contact card is reached
+/// from inside, the way the iPhone does it; the info button in Recents opens this sheet.
+/// Calling goes through the same gated path as the row, and a kind the server does not allow is
+/// absent rather than a live-looking button that only flashes a toast.
 struct CallDetailSheet: View {
     let records: [CallRecord]
+    /// The person, for the contact card inside (favourite, profile, block live there).
+    var contact: CallsContact? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsContact = false
+    @State private var noteFor: CallRecord?
+    @State private var noteText = ""
+    private var notes: CallNotesStore { CallNotesStore.shared }
 
     private var latest: CallRecord? { records.first }
 
@@ -303,17 +340,42 @@ struct CallDetailSheet: View {
                         }
                         actions(latest)
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(latest.createdAt.formatted(date: .complete, time: .omitted))
+                            Text("Calls shown")
                                 .font(.footnote.weight(.semibold))
                                 .foregroundStyle(.secondary)
                                 .padding(.bottom, 8)
+                                .accessibilityAddTraits(.isHeader)
                             ForEach(records) { record in
                                 row(record)
                                 if record.id != records.last?.id { Divider().opacity(0.4) }
                             }
+                            // Recents holds the first loaded page only, and this sheet is one
+                            // grouped row of it. Say so; never let it read as all history.
+                            Text("Only the calls grouped in this Recents row, from the history loaded on this iPhone.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 10)
                         }
                         .padding(16)
                         .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+                        if contact != nil {
+                            Button { showsContact = true } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "person.crop.circle").frame(width: 22)
+                                    Text("View Contact").fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                                }
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 52)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
+                            .accessibilityIdentifier("calls.detail.contact")
+                        }
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.vertical, 16)
@@ -326,27 +388,78 @@ struct CallDetailSheet: View {
             }
         }
         .accessibilityIdentifier("calls.detail")
+        .sheet(isPresented: $showsContact) {
+            if let contact {
+                Group {
+                    ModulaSheet(sizing: .full) {
+                        CallsContactCard(contact: contact)
+                    }
+                }
+                .modulaSheetStyle()
+            }
+        }
+        .alert("Call Note", isPresented: Binding(get: { noteFor != nil }, set: { if !$0 { noteFor = nil } }), presenting: noteFor) { record in
+            TextField("What was it about?", text: $noteText, axis: .vertical)
+            Button("Save") {
+                withAnimation(reduceMotion ? nil : .snappy) { notes.set(noteText, for: record.id) }
+                HapticEngine.shared.play(.success)
+            }
+            if notes.note(for: record.id) != nil {
+                Button("Remove Note", role: .destructive) { notes.set("", for: record.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { record in
+            Text("Only you can see notes. Saved on this iPhone for your call with \(record.other.name).")
+        }
     }
 
     private func actions(_ record: CallRecord) -> some View {
-        HStack(spacing: 12) {
-            actionButton("Call back", symbol: "phone.fill", primary: record.mediaKind == .audio) {
-                dismiss()
-                CallsActions.call(record.conversationID, kind: .audio, app: app)
+        // Call back is the latest call's own kind; before this, "Call back" always dialled
+        // voice, even under a video call, and Video merely wore the primary fill.
+        let callBack = record.mediaKind
+        let other: CallMediaKind = callBack == .video ? .audio : .video
+        let callBackAllowed = app.calls.capabilities.allows(callBack)
+        let otherAllowed = app.calls.capabilities.allows(other)
+        let onCall = app.calls.session != nil
+        return VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                if callBackAllowed {
+                    actionButton("Call back", symbol: callBack == .video ? "video.fill" : "phone.fill",
+                                 primary: true, enabled: !onCall, identifier: "calls.detail.callBack") {
+                        dismiss()
+                        CallsActions.call(record.conversationID, kind: callBack, app: app)
+                    }
+                }
+                if otherAllowed {
+                    actionButton(other == .video ? "Video" : "Voice", symbol: other == .video ? "video.fill" : "phone.fill",
+                                 primary: !callBackAllowed, enabled: !onCall, identifier: "calls.detail.otherKind") {
+                        dismiss()
+                        CallsActions.call(record.conversationID, kind: other, app: app)
+                    }
+                }
+                actionButton("Message", symbol: "message.fill", primary: false,
+                             identifier: "calls.detail.message") {
+                    dismiss()
+                    app.navigation.push(.messages(.conversation(record.conversationID)))
+                }
             }
-            actionButton("Video", symbol: "video.fill", primary: record.mediaKind == .video) {
-                dismiss()
-                CallsActions.call(record.conversationID, kind: .video, app: app)
-            }
-            actionButton("Message", symbol: "message.fill", primary: false) {
-                dismiss()
-                app.navigation.push(.messages(.conversation(record.conversationID)))
+            if onCall, callBackAllowed || otherAllowed {
+                Text("You’re on a call now, so calling back waits until it ends.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !callBackAllowed, !otherAllowed {
+                Text("Calling isn’t available right now. You can still message.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     /// Black/white for the way they last called (the primary call back), glass for the others.
-    private func actionButton(_ title: String, symbol: String, primary: Bool, action: @escaping () -> Void) -> some View {
+    private func actionButton(_ title: String, symbol: String, primary: Bool, enabled: Bool = true,
+                              identifier: String, action: @escaping () -> Void) -> some View {
         Button {
             HapticEngine.shared.play(.selection)
             action()
@@ -361,11 +474,15 @@ struct CallDetailSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(CallPressStyle())
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: !primary)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: !primary && enabled)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityIdentifier(identifier)
     }
 
     private func row(_ record: CallRecord) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let note = notes.note(for: record.id)
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: record.mediaKind == .video ? "video" : (record.direction == .outgoing ? "phone.arrow.up.right" : "phone.arrow.down.left"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -374,13 +491,26 @@ struct CallDetailSheet: View {
                 Text(CallDetailCopy.title(record))
                     .font(.subheadline.weight(CallCopy.isMissed(record) ? .bold : .regular))
                     .fixedSize(horizontal: false, vertical: true)
-                Text(record.createdAt.formatted(date: .omitted, time: .shortened))
+                Text(CallDetailCopy.when(record))
                     .font(.caption).foregroundStyle(.secondary)
-                if let note = CallNotesStore.shared.note(for: record.id) {
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(CallDetailCopy.connection(record))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let note {
                     Label(note, systemImage: "note.text")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                Button(note == nil ? "Add note" : "Edit note") {
+                    noteText = note ?? ""
+                    noteFor = record
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(minHeight: 32, alignment: .leading)
+                .accessibilityLabel("\(note == nil ? "Add note" : "Edit note") for \(CallDetailCopy.title(record)), \(CallDetailCopy.when(record))")
+                .accessibilityIdentifier("calls.detail.note.\(record.id)")
             }
             Spacer(minLength: 8)
             Text(CallDetailCopy.outcome(record))
@@ -389,7 +519,7 @@ struct CallDetailSheet: View {
                 .fixedSize()
         }
         .padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 

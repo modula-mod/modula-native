@@ -1382,7 +1382,6 @@ struct CallsRecentsList: View {
     @AppStorage("calls.recents.kind") private var kindFilterRaw = ""
     @State private var editing = false
     @State private var confirmClear = false
-    @State private var detail: CallsContact?
     /// Round 12: Call Details for one Recents row (all the calls it groups).
     @State private var callDetail: CallsRecentGroup?
     @State private var noteFor: CallRecord?
@@ -1505,20 +1504,11 @@ struct CallsRecentsList: View {
                 }
             }
         }
-        .sheet(item: $detail) { contact in 
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .full) {
-                    CallsContactCard(contact: contact)
-                }
-            }
-            .modulaSheetStyle()
-        }
         .sheet(item: $callDetail) { group in 
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    CallDetailSheet(records: group.records)
+                    CallDetailSheet(records: group.records, contact: contact(for: group.latest))
                 }
             }
             .modulaSheetStyle()
@@ -1583,11 +1573,14 @@ struct CallsRecentsList: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("Calls back")
-            Button { detail = contact(for: record) } label: {
+            // The iPhone convention, and the flow asked for: info is this call's details
+            // (when, connected or not, call back, message); the contact card is inside it.
+            Button { callDetail = group } label: {
                 Image(systemName: "info.circle").font(.title3).foregroundStyle(.primary).frame(width: 36, height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Details for \(record.other.name)")
+            .accessibilityLabel("Call details for \(record.other.name)")
+            .accessibilityIdentifier("calls.recent.details.\(record.id)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("calls.recent.\(record.id)")
