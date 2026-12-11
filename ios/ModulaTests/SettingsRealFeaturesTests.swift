@@ -1136,3 +1136,35 @@ final class SettingsS12RootSummaryTests: XCTestCase {
         }
     }
 }
+
+/// Addition-1 Step M correctness: the catalogue latest version can never be
+/// presented as the installed version. The helper takes no latest version at
+/// all, so the only way to show one would be to change its signature.
+final class ModuleInstalledVersionTests: XCTestCase {
+    func testAccountInstallationWins() {
+        XCTAssertEqual(ModuleInstalledVersion.installed(installationVersion: "1.2.0",
+                                                        activeReleaseVersion: "1.1.0",
+                                                        manifestVersion: "1.0.0"), "1.2.0")
+    }
+
+    func testActiveReleaseBeforeBundledManifest() {
+        XCTAssertEqual(ModuleInstalledVersion.installed(installationVersion: nil,
+                                                        activeReleaseVersion: "1.1.0",
+                                                        manifestVersion: "1.0.0"), "1.1.0")
+        XCTAssertEqual(ModuleInstalledVersion.installed(installationVersion: "",
+                                                        activeReleaseVersion: "1.1.0",
+                                                        manifestVersion: "1.0.0"), "1.1.0")
+    }
+
+    func testBundledOnlyAndUnknown() {
+        XCTAssertEqual(ModuleInstalledVersion.installed(installationVersion: nil,
+                                                        activeReleaseVersion: nil,
+                                                        manifestVersion: "1.0.0"), "1.0.0")
+        XCTAssertNil(ModuleInstalledVersion.installed(installationVersion: nil,
+                                                      activeReleaseVersion: nil,
+                                                      manifestVersion: nil))
+        XCTAssertNil(ModuleInstalledVersion.installed(installationVersion: "",
+                                                      activeReleaseVersion: "",
+                                                      manifestVersion: ""))
+    }
+}
