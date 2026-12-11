@@ -572,6 +572,54 @@ final class PostCommentsStore {
         HapticEngine.shared.play(.selection)
     }
 
+    /// A media pick from a module's panel tab. The URL is module-declared,
+    /// so it is never staged as a GIF: the server only accepts real Giphy
+    /// items there (a Giphy host and a short id), which a module URL can
+    /// never be. Instead the image comes through the same bounded,
+    /// validated download creation uses and then the normal comment
+    /// attachment upload, so the staged payload is a real attachment id.
+    /// The slot is reserved before the download, failures release it and
+    /// are said plainly, and a row removed mid-download is never
+    /// resurrected or uploaded for. `downloadOverride` is a test seam.
+    func addPanelMedia(_ url: URL, downloadOverride: (@MainActor (URL) async throws -> URL)? = nil) async {
+        guard let id = reserveMediaSlot(kind: .image) else { return }
+        let file: URL
+        do {
+            if let downloadOverride {
+                file = try await downloadOverride(url)
+            } else {
+                file = try await PanelExtensionMediaDownload.download(url)
+            }
+        } catch let failure as PanelExtensionMediaDownload.Failure {
+            guard pendingMedia.contains(where: { $0.id == id }) else { return }
+            releaseSlot(id: id)
+            composerError = switch failure {
+            case .tooLarge: "That extension image is too large to add."
+            case .unsupportedType, .notAnImage: "That extension image isn’t a supported image."
+            case .insecureURL, .badResponse: "Couldn’t download that extension image."
+            }
+            return
+        } catch {
+            guard pendingMedia.contains(where: { $0.id == id }) else { return }
+            releaseSlot(id: id)
+            composerError = "Couldn’t download that extension image."
+            return
+        }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard pendingMedia.contains(where: { $0.id == id }) else { return }
+        guard let data = await Self.readOffMain(file) else {
+            guard pendingMedia.contains(where: { $0.id == id }) else { return }
+            releaseSlot(id: id)
+            composerError = "Couldn’t add that extension image. Try again."
+            return
+        }
+        guard pendingMedia.contains(where: { $0.id == id }) else { return }
+        // The generated filename's extension is the validated type; the
+        // declared URL contributes no name, type or path component.
+        let type = UTType(filenameExtension: file.pathExtension) ?? .jpeg
+        await upload(data: data, type: type, kind: .image, fileName: file.lastPathComponent, reservedID: id)
+    }
+
     func removeMedia(id: String) {
         // Removing a row cancels its registered upload and invalidates
         // its claim, so an attempt still reading or writing can never
@@ -2259,8 +2307,10 @@ struct PostCommentsView: View {
                         case .text(let piece):
                             if !editor.insert(piece), !editor.hasMarkedText { store?.draft.append(piece) }
                         case .media(let url):
-                            store?.addGif(ModulaGif(id: url.absoluteString, title: nil, url: url, previewURL: url, width: nil, height: nil))
+                            // Bounded download + the normal attachment
+                            // upload, never a staged GIF (see addPanelMedia).
                             mediaPanelActive = false
+                            Task { await store?.addPanelMedia(url) }
                         }
                     }
                 )

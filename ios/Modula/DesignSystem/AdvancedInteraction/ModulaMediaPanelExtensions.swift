@@ -245,7 +245,8 @@ struct ModulaPanelExtensionItemGrid: View {
                                 // sees the request — but only after the person
                                 // opens this enabled module's tab. Picking the
                                 // item downloads through the bounded, validated
-                                // path in creation, never this preview.
+                                // path in creation and comments (chat inserts
+                                // the URL as text), never this preview.
                                 AsyncImage(url: url) { phase in
                                     switch phase {
                                     case .success(let image): image.resizable().scaledToFit()

@@ -49,6 +49,18 @@ struct ModulaComposerMediaPanel: View {
             available.first { $0.persistedValue == value }
         }
 
+        /// The selection that may actually render and insert, given the tabs
+        /// available right now. A refresh can disable, quarantine, toggle
+        /// off or remove the selected extension while the panel is open, or
+        /// replace its items under the same id: the stale value held in
+        /// state must never render. A surviving id resolves to the fresh
+        /// tab from `available` (never the held copy); an absent one fails
+        /// closed to a built-in.
+        static func reconciled(_ selected: PanelTab, available: [PanelTab]) -> PanelTab {
+            if let fresh = available.first(where: { $0.id == selected.id }) { return fresh }
+            return available.first { $0 == .builtIn(.emoji) } ?? available.first ?? .builtIn(.emoji)
+        }
+
         func hash(into hasher: inout Hasher) { hasher.combine(id) }
         static func == (lhs: PanelTab, rhs: PanelTab) -> Bool { lhs.id == rhs.id }
     }
@@ -94,6 +106,12 @@ struct ModulaComposerMediaPanel: View {
                 .map(PanelTab.extensionTab)
     }
 
+    /// What renders: the held selection reconciled against the tabs
+    /// available on this render, so a tab a refresh just removed cannot
+    /// stay on screen with a live pick handler even for one frame, and a
+    /// same-id update renders its fresh items, not the held ones.
+    private var selectedTab: PanelTab { PanelTab.reconciled(tab, available: tabs) }
+
     /// Last-used tab for this surface wins over the initial tab; the initial
     /// tab applies only on the first open, before anything is persisted.
     private func restoredTab() -> PanelTab {
@@ -119,7 +137,7 @@ struct ModulaComposerMediaPanel: View {
             // ModulaSegmentedControl), plus the + that opens the panel extensions.
             if tabs.count > 1 {
                 HStack(spacing: 8) {
-                    ModulaSegmentedControl("Panel tabs", selection: $tab, options: tabs, symbol: { $0.systemImage }, identifier: { "composer.panel.\($0.id.lowercased())" }) { $0.title }
+                    ModulaSegmentedControl("Panel tabs", selection: Binding(get: { selectedTab }, set: { tab = $0 }), options: tabs, symbol: { $0.systemImage }, identifier: { "composer.panel.\($0.id.lowercased())" }) { $0.title }
                         .symmetricEdgeFade()
                     Button {
                         showingExtensions = true
@@ -144,7 +162,7 @@ struct ModulaComposerMediaPanel: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: searchActive)
             }
             Group {
-                switch tab {
+                switch selectedTab {
                 case .builtIn(.emoji): ModulaEmojiGrid(onPick: onEmoji, searchActive: $searchActive)
                 case .builtIn(.kaomoji): ModulaKaomojiGrid(onPick: onEmoji)
                 case .builtIn(.stickers): ModulaStickerPicker(client: client, initialSection: initialStickerSection) { onSticker?($0) }
@@ -193,10 +211,18 @@ struct ModulaComposerMediaPanel: View {
         }
         .clipShape(shape)
         .modulaGlass(in: shape, interactive: false)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: tab)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selectedTab)
         .transition(reduceMotion ? .opacity : .offset(y: 40).combined(with: .opacity))
         .onAppear { tab = restoredTab() }
         .task { await PanelExtensionFeedStore.shared.refreshIfNeeded(client: client) }
+        // A refresh that removes the selected tab also cleans the held
+        // state (and, through onChange(of: tab), the persisted value), so
+        // closing and reopening cannot restore a tab that is gone.
+        // Rendering never waits for this: selectedTab reconciles every body.
+        .onChange(of: tabs.map(\.id)) { _, _ in
+            let reconciled = PanelTab.reconciled(tab, available: tabs)
+            if reconciled.id != tab.id { tab = reconciled }
+        }
         .onChange(of: tab) { _, new in
             if let key = persistTabKey { UserDefaults.standard.set(new.persistedValue, forKey: key) }
             // Leaving the emoji tab ends the search morph (the grid rebuilds on tab change,

@@ -64,6 +64,28 @@ final class ModulaMediaPanelTests: XCTestCase {
         XCTAssertEqual(a.hashValue, b.hashValue)
     }
 
+    func testReconciledSelectionFailsClosedWhenRefreshRemovesTheTab() {
+        typealias PanelTab = ModulaComposerMediaPanel.PanelTab
+        let ext = makeExtension()
+        let withExt: [PanelTab] = [.builtIn(.emoji), .builtIn(.kaomoji), .extensionTab(ext)]
+        let withoutExt: [PanelTab] = [.builtIn(.emoji), .builtIn(.kaomoji)]
+        // Still offered: the selection stands.
+        XCTAssertEqual(PanelTab.reconciled(.extensionTab(ext), available: withExt), .extensionTab(ext))
+        // Disabled, quarantined, toggled off or removed by a refresh: the
+        // stale tab can never render or insert; a built-in takes over.
+        XCTAssertEqual(PanelTab.reconciled(.extensionTab(ext), available: withoutExt), .builtIn(.emoji))
+        // Same id, fresh registration: the fresh tab wins, not the held
+        // copy with its stale items.
+        let fresh = PanelTab.reconciled(.extensionTab(makeExtension(title: "Old")),
+                                        available: [.builtIn(.emoji), .extensionTab(makeExtension(title: "New"))])
+        XCTAssertEqual(fresh.title, "New")
+        // A built-in this surface no longer offers fails closed too, and
+        // an empty list never invents an extension tab.
+        XCTAssertEqual(PanelTab.reconciled(.builtIn(.gifs), available: withoutExt), .builtIn(.emoji))
+        XCTAssertEqual(PanelTab.reconciled(.extensionTab(ext), available: []), .builtIn(.emoji))
+        XCTAssertEqual(PanelTab.reconciled(.builtIn(.kaomoji), available: withoutExt), .builtIn(.kaomoji))
+    }
+
     func testSegmentedControlDefaultsToGlassTrack() {
         let control = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")])
         XCTAssertTrue(control.showsTrack, "The glass track is the default for every existing caller")
@@ -450,6 +472,69 @@ final class PanelExtensionMediaDownloadTests: XCTestCase {
             try await PanelExtensionMediaDownload.download(URL(string: "https://example.com/x.png")!,
                                                            configuration: self.configuration())
         }
+    }
+}
+
+/// A comments media pick from a module tab: bounded download, then the
+/// normal comment attachment upload. The server accepts a gif item only
+/// from a Giphy host with a short id, so the staged payload must be a
+/// real attachment, never the module URL dressed up as a Giphy item.
+@MainActor
+final class CommentPanelMediaTests: XCTestCase {
+    @MainActor
+    private final class Capture { var uploaded: [PreparedMedia] = [] }
+
+    private func makeStore(_ capture: Capture) -> PostCommentsStore {
+        PostCommentsStore(
+            client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")),
+            postState: PostStateStore(),
+            postID: "post-\(UUID().uuidString)",
+            uploadOverride: { media in
+                capture.uploaded.append(media)
+                return "attachment-1"
+            }
+        )
+    }
+
+    func testModuleMediaStagesARealAttachmentNotAFakeGiphyItem() async throws {
+        let capture = Capture()
+        let store = makeStore(capture)
+        await store.addPanelMedia(URL(string: "https://modules.example.com/deep/path/cat.png?x=1")!) { _ in
+            // What the bounded download returns: a generated name whose
+            // extension is the validated type.
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            return file
+        }
+        XCTAssertEqual(capture.uploaded.count, 1)
+        XCTAssertEqual(capture.uploaded.first?.mimeType, "image/png")
+        XCTAssertEqual(capture.uploaded.first?.kind, .image)
+        XCTAssertTrue(capture.uploaded.first?.filename.hasPrefix("panel-extension-") == true)
+        XCTAssertFalse(capture.uploaded.first?.filename.contains("example") == true)
+        XCTAssertEqual(store.pendingMedia.count, 1)
+        XCTAssertEqual(store.pendingMedia.first?.kind, .image)
+        XCTAssertNil(store.pendingMedia.first?.gif)
+        XCTAssertTrue(store.pendingMedia.first?.isReady == true)
+        XCTAssertEqual(store.pendingMedia.first?.payload,
+                       .object(["type": .string("attachment"), "attachmentId": .string("attachment-1")]))
+        XCTAssertNil(store.composerError)
+    }
+
+    func testFailedModuleMediaDownloadReleasesTheSlotAndSaysWhy() async {
+        let capture = Capture()
+        let store = makeStore(capture)
+        await store.addPanelMedia(URL(string: "https://modules.example.com/huge.png")!) { _ in
+            throw PanelExtensionMediaDownload.Failure.tooLarge
+        }
+        XCTAssertTrue(store.pendingMedia.isEmpty, "no dead row is left staged")
+        XCTAssertTrue(capture.uploaded.isEmpty, "nothing uploads for a refused download")
+        XCTAssertEqual(store.composerError, "That extension image is too large to add.")
+        await store.addPanelMedia(URL(string: "https://modules.example.com/anim.gif")!) { _ in
+            throw PanelExtensionMediaDownload.Failure.unsupportedType
+        }
+        XCTAssertTrue(store.pendingMedia.isEmpty)
+        XCTAssertEqual(store.composerError, "That extension image isn’t a supported image.")
     }
 }
 
