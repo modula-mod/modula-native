@@ -656,7 +656,7 @@ struct ShellChromeMetrics: Equatable, Sendable {
 
     var occupiedBottomHeight: CGFloat { bottomBarHeight + accessoryHeight }
     var contentBottomInset: CGFloat {
-        // RootView reserves the whole occupied region (Tools row included), so
+        // RootView reserves the whole occupied region (tools handle included), so
         // a screen adding the accessory height again would double-count it.
         containerReservesOccupiedRegion ? opticalClearance : occupiedBottomHeight + opticalClearance
     }
@@ -665,13 +665,20 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// RootView adds it to the reserved region only while it is shown.
     static let actingPillHeight: CGFloat = 28
 
+    /// Net height of the tools handle on the capsule's top edge. The tools
+    /// themselves expand inside the capsule as a tray, over the content,
+    /// for as long as the user keeps them open — only the handle is
+    /// permanent chrome, so only the handle is reserved.
+    static let toolsHandleHeight: CGFloat = 16
+
     static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true) -> Self {
         Self(
             // The custom bar, not the retired 49 pt system bar: 56 pt row
             // plus the chrome's 2 pt top and 4 pt bottom padding.
             bottomBarHeight: policy.bottomBarVisible ? 62 : 0,
-            // 48 pt Tools row plus its 4 pt top and 2 pt bottom padding.
-            accessoryHeight: policy.shellAccessoryVisible ? 54 : 0,
+            // The tools handle only: the full-width Tools row is gone
+            // (2026-12-11), its actions live in the capsule's tray.
+            accessoryHeight: policy.shellAccessoryVisible ? toolsHandleHeight : 0,
             containerReservesOccupiedRegion: containerReservesOccupiedRegion,
             opticalClearance: policy.bottomBarVisible ? 16 : 8
         )

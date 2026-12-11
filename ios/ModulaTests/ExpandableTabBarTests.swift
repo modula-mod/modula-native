@@ -33,6 +33,25 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(store.state, .resting)
     }
 
+    func testToolsTraySharesTheCapsule() {
+        let store = ExpandableTabBarStore()
+        store.toggleTools()
+        XCTAssertEqual(store.state, .tools)
+        store.openPanel()
+        XCTAssertEqual(store.state, .tools, "Panel and tray are never open at once")
+        store.dismiss()
+        XCTAssertEqual(store.state, .resting, "One outside tap closes the tray")
+        store.toggleTools()
+        store.toggleTools()
+        XCTAssertEqual(store.state, .resting, "The handle toggles")
+        store.toggleTools()
+        store.collapse()
+        XCTAssertEqual(store.state, .resting, "Navigation/keyboard collapse the tray")
+        store.applyPolicy(bottomBarVisible: false)
+        store.toggleTools()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
+    }
+
     func testCollapseGoesStraightToResting() {
         let store = ExpandableTabBarStore()
         store.openPanel()

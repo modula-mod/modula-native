@@ -64,6 +64,7 @@ private func homeFeedMode(_ route: String) -> String? {
 
 @MainActor
 private func selectHomeFeed(_ app: XCUIApplication, route: String, mode: String) {
+    showAccessoryToolsPage(app)
     let feeds = app.buttons["accessory.feeds"].firstMatch
     XCTAssertTrue(feeds.waitForExistence(timeout: 5), "Feeds control is missing for \(route)")
     feeds.tap()
@@ -205,6 +206,7 @@ final class N2PolishAccessibilityUITests: XCTestCase {
         showAccessoryToolsPage(app)
         XCTAssertTrue(app.descendants(matching: .any)["accessory.feeds"].firstMatch.isHittable
             || app.descendants(matching: .any)["tab.accessory"].firstMatch.exists)
+        app.buttons["tabbar.toolsHandle"].firstMatch.tap() // tray closed: its scrim covers content
         XCTAssertTrue(app.tabBars.buttons["Home"].firstMatch.isHittable)
         XCTAssertTrue(app.descendants(matching: .any)["shell.edge-loop"].firstMatch.isHittable)
         scrubEdgePicker(app, to: "/home/for-you")
@@ -1749,7 +1751,8 @@ final class N3AActivityAuthUITests: XCTestCase {
         scrubEdgePicker(app, to: "/activity/all", forward: false)
 
         // Accessory tools (when signed in) — Search must not be required on Activity.
-        XCTAssertTrue(app.descendants(matching: .any)["tab.accessory"].exists)
+        app.buttons["tabbar.toolsHandle"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["tab.accessory"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["accessory.more"].exists)
 
         app.descendants(matching: .any)["accessory.more"].firstMatch.tap()
@@ -2065,6 +2068,7 @@ final class N3CHomeUITests: XCTestCase {
         scrubEdgePicker(app, to: "/home/for-you")
         XCTAssertEqual(app.descendants(matching: .any)["native.home"].firstMatch.value as? String, "/home/for-you")
 
+        showAccessoryToolsPage(app)
         let summary = app.buttons["accessory.summary"].firstMatch
         XCTAssertTrue(summary.waitForExistence(timeout: 4))
         summary.tap()
@@ -2454,6 +2458,12 @@ final class POST03CatalogUITests: XCTestCase {
 /// accessibility action) until the tools are on screen.
 @MainActor
 func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    // The tools live in the tab capsule's tray now (2026-12-11): open it
+    // from the handle if it is not already open.
+    if !app.descendants(matching: .any)["tab.accessory"].firstMatch.exists {
+        let handle = app.buttons["tabbar.toolsHandle"].firstMatch
+        if handle.waitForExistence(timeout: 5) { handle.tap() }
+    }
     let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
     if feeds.exists && feeds.isHittable { return }
     let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
@@ -2992,6 +3002,7 @@ final class HomeFeedSwitcherShellUITests: XCTestCase {
         // unit tests. What Home can prove: the edge-loop swipe still
         // pages, paging does not change the feed, and the switcher still
         // switches feeds.
+        showAccessoryToolsPage(app)
         let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
         XCTAssertTrue(accessory.waitForExistence(timeout: 10), "Shell accessory is present")
         XCTAssertTrue(app.buttons["accessory.feeds"].waitForExistence(timeout: 10),

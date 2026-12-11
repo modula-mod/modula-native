@@ -547,7 +547,6 @@ struct HomeView: View {
         let scene = (hour >= 20 || hour < 6) ? "SceneMoonLake" : "SceneMountainLake"
         let kind = ModulaMascotKind(rawValue: mascotKindRaw)
         let dayMood = MolibooDayMood.resolve(now: now, kind: kind, streak: MascotProgressStore.shared.streak)
-        let briefing = MolibooBriefing.snapshot(app: app, kind: kind, now: now)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
@@ -571,59 +570,64 @@ struct HomeView: View {
                         .font(.system(size: 40, weight: .heavy, design: .rounded))
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
-                .accessibilityHint("Opens your profile")
+                .accessibilityHint("Opens your identity")
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
                     .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                // One line in the Moliboo's voice, with room kept for the
+                // figure beside it. The composed briefing sentence that
+                // used to sit under it repeated the glance chips' counts
+                // and the streak chip ("A whole week" beside "16-day
+                // streak", 2026-12-11 video) — the chips and the briefing
+                // card below carry those facts once, tappably.
                 Text(dayMood.line)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, 88)
                     .accessibilityIdentifier("home.greeting.molibooMood")
-                if let briefingLine = MolibooBriefing.line(for: briefing, kind: kind) {
-                    Text(briefingLine)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .accessibilityIdentifier("home.greeting.briefing")
-                }
-                if MascotProgressStore.shared.streak > 1 {
-                    Label("\(MascotProgressStore.shared.streak)-day streak", systemImage: "flame.fill")
-                        .font(.caption.weight(.bold))
+                HStack(spacing: 6) {
+                    if MascotProgressStore.shared.streak > 1 {
+                        Label("\(MascotProgressStore.shared.streak)-day streak", systemImage: "flame.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .symbolRenderingMode(.multicolor)
+                            .padding(.horizontal, 10).frame(height: 26)
+                            .modulaGlass(in: Capsule(), interactive: false, tint: .orange.opacity(0.35))
+                            .accessibilityIdentifier("home.greeting.streak")
+                    }
+                    Spacer(minLength: 0)
+                    // A quiet chip, not a permanent billboard button: What's
+                    // new is a settings page, and the hero is about today.
+                    Button {
+                        app.navigation.open(.settings(.whatsNew(.root)))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("What’s new")
+                            Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                        }
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
-                        .symbolRenderingMode(.multicolor)
-                        .padding(.horizontal, 10).frame(height: 26)
-                        .modulaGlass(in: Capsule(), interactive: false, tint: .orange.opacity(0.35))
-                        .accessibilityIdentifier("home.greeting.streak")
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .modulaGlass(in: Capsule(), interactive: true)
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("home.greeting.whats-new")
                 }
                 HomeGlanceChips()
                 HomeBriefingCard()
-                Button {
-                    app.navigation.open(.settings(.whatsNew(.root)))
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    HStack(spacing: 8) {
-                        Text("What’s new")
-                        Image(systemName: "arrow.right")
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.black.opacity(0.85))
-                    .padding(.horizontal, 16)
-                    .frame(height: 40)
-                    .background(.white, in: Capsule())
-                    .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
-                    .frame(minHeight: 44)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 6)
-                .accessibilityIdentifier("home.greeting.whats-new")
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.top, ModulaLayout.contentInset)
             .padding(.bottom, ModulaLayout.contentInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, minHeight: 210, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .background {
             ZStack {
                 LinearGradient(colors: [app.appearance.liveAccent, Color(hex: "#1B3A4B")], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -634,14 +638,16 @@ struct HomeView: View {
                 LinearGradient(colors: [.black.opacity(0.42), .black.opacity(0.05), .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
             }
         }
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: .topTrailing) {
+            // Beside the name and mood line, whose trailing space is kept
+            // for it — never over the briefing card below.
             Image(HomeMolibooGreeting.sprout(hour: hour))
                 .resizable()
                 .scaledToFit()
-                .frame(width: 120, height: 120)
+                .frame(width: 92, height: 92)
                 .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
-                .padding(.trailing, 12)
-                .offset(y: -6)
+                .padding(.trailing, 10)
+                .padding(.top, 34)
                 .accessibilityHidden(true)
         }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
@@ -2299,46 +2305,108 @@ private struct HomeComposerPrompt: View {
     }
 }
 
-/// Modules hero banner: installed count + one tap to the Modules sheet (same as swipe-up).
+/// Your modules, on Home: the installed modules themselves, recent first,
+/// one tap to open — not a banner advertising a count while a second section
+/// below showed the same modules again (2026-12-11 video: two "Your modules"
+/// cards in one screen). This is the one modules section; Pinned modules
+/// shows only actual pins. The Dock door stays in the header.
 private struct HomeModulesBanner: View {
     @Environment(AppEnvironment.self) private var app
 
+    /// Installed, recent first (the Hub's own recents), the rest by name.
+    private var products: [CatalogueProduct] {
+        let installed = app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.moduleId) }
+        let recent = ProductHubRecents.load()
+        let head = recent.compactMap { id in installed.first { $0.moduleId == id } }
+        let tail = installed.filter { !recent.contains($0.moduleId) }.sorted { $0.name < $1.name }
+        return head + tail
+    }
+
     var body: some View {
-        let accent = app.appearance.liveAccent
-        let count = app.catalogue.installedIDs.count
-        Button {
-            HapticEngine.shared.play(.contextOpen)
-            app.navigation.openModulesDock()
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(accent.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Your modules")
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                    Text(count == 0 ? "Explore what you can add to Modula" : (count == 1 ? "1 installed · swipe up on the bar anytime" : "\(count) installed · swipe up on the bar anytime"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+        let products = products
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Your modules").font(.headline).accessibilityAddTraits(.isHeader)
+                if !products.isEmpty {
+                    Text("\(products.count) installed").font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.up")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                Button {
+                    HapticEngine.shared.play(.contextOpen)
+                    app.navigation.openModulesDock()
+                } label: {
+                    Label("Dock", systemImage: "chevron.up")
+                        .font(.caption.weight(.semibold))
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityHint("Opens the Modules Dock")
+                .accessibilityIdentifier("home.modules.dock")
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                LinearGradient(colors: [accent.opacity(0.14), accent.opacity(0.03)], startPoint: .leading, endPoint: .trailing),
-                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-            )
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true)
+            if products.isEmpty {
+                Button {
+                    app.navigation.open(.productHub(.featured))
+                    HapticEngine.shared.play(.navigation)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(app.catalogue.installedIDs.isEmpty ? "Explore what you can add to Modula" : "\(app.catalogue.installedIDs.count) installed")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
+                    }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 14) {
+                        ForEach(products) { product in
+                            Button {
+                                ProductHubRecents.note(product.moduleId)
+                                app.navigation.open(.module(product.moduleId, localPath: nil))
+                                HapticEngine.shared.play(.navigation)
+                            } label: {
+                                VStack(spacing: 6) {
+                                    ProductArtwork(product: product, size: 52)
+                                    Text(product.name).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                                        .lineLimit(2).multilineTextAlignment(.center)
+                                        .frame(width: 72)
+                                }
+                            }
+                            .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
+                            .accessibilityIdentifier("home.modules.\(product.moduleId)")
+                        }
+                        Button {
+                            app.navigation.open(.productHub(.featured))
+                            HapticEngine.shared.play(.navigation)
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 52, height: 52)
+                                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                Text("Add").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            }
+                            .frame(width: 72)
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
+                        .accessibilityLabel("Add modules")
+                        .accessibilityIdentifier("home.modules.add")
+                    }
+                    .padding(.vertical, 2)
+                }
+                .scrollIndicators(.hidden)
+                .modulaHorizontalRail()
+            }
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.modules.banner")
     }
 }
@@ -2763,7 +2831,23 @@ struct HomeExtraSection: View {
     private var opt: HomeSectionOptions.Value { HomeSectionOptions.value(section, in: optionsRaw) }
     private var scale: CGFloat { opt.density == .compact ? 0.8 : opt.density == .large ? 1.2 : 1 }
 
+    /// Only actual pins. With no pins this section is nothing at all — it
+    /// used to fall back to every installed module under a second
+    /// "Your modules" header, duplicating the modules shelf above it.
+    private var pinnedProducts: [CatalogueProduct] {
+        ModulesDockPrefs.decode(pinnedRaw)
+            .compactMap { id in app.catalogue.products.first { $0.moduleId == id } }
+    }
+
     var body: some View {
+        if section == .pinnedModules, pinnedProducts.isEmpty {
+            EmptyView()
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         Group {
             switch section {
             case .board: HomeBoardRail()
@@ -2789,15 +2873,10 @@ struct HomeExtraSection: View {
     }
 
     private var pinnedModules: some View {
-        let installed = app.catalogue.installedIDs
-        let pinned = ModulesDockPrefs.decode(pinnedRaw)
-        let ids = pinned.isEmpty ? Array(installed).sorted() : pinned
-        let products = ids.compactMap { id in app.catalogue.products.first { $0.moduleId == id } }
+        let products = pinnedProducts
         return VStack(alignment: .leading, spacing: 10) {
-            header(pinned.isEmpty ? "Your modules" : "Pinned modules", action: "All", route: .productHub(.collection(.installed)))
-            if products.isEmpty {
-                Text("Pin modules from the Modules dock to keep them here.").font(.footnote).foregroundStyle(.secondary)
-            } else {
+            header("Pinned modules", action: "All", route: .productHub(.collection(.installed)))
+            Group {
                 ScrollView(.horizontal) {
                     HStack(spacing: 14) {
                         ForEach(products) { product in

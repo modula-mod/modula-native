@@ -20,6 +20,10 @@ import SwiftUI
 /// navigation or a policy change; Suppressed restores Resting only.
 enum ExpandableBarState: Equatable, Sendable {
     case resting
+    /// The route's tools, expanded inside the same capsule. Not a second
+    /// bar: the capsule grows, exactly as it does for the identity panel,
+    /// and the two expansions can never be open at once.
+    case tools
     case panel
     case menu
     case suppressed
@@ -37,6 +41,14 @@ final class ExpandableTabBarStore {
     /// confirmed (DESIGN §2.2 failure honesty).
     var actingIdentityName: String?
     var actingIdentityAvatarURL: URL?
+
+    func toggleTools() {
+        switch state {
+        case .resting: state = .tools
+        case .tools: state = .resting
+        case .panel, .menu, .suppressed: break
+        }
+    }
 
     func openPanel() {
         guard state == .resting else { return }
@@ -58,14 +70,14 @@ final class ExpandableTabBarStore {
     func dismiss() {
         switch state {
         case .menu: state = .panel
-        case .panel: state = .resting
+        case .panel, .tools: state = .resting
         case .resting, .suppressed: break
         }
     }
 
     /// Straight to Resting (navigation, spatial surface opening, keyboard).
     func collapse() {
-        if state == .panel || state == .menu { state = .resting }
+        if state == .panel || state == .menu || state == .tools { state = .resting }
     }
 
     /// The policy is the only decider: hidden policy suppresses, and a
@@ -447,10 +459,14 @@ struct ActingAsPill: View {
 
 // MARK: - Bottom chrome host
 
-/// The shell's bottom chrome: the existing accessory host above the one
-/// expandable bar, mirroring `ModulaBottomChrome`'s outer layout. The bar
-/// itself is the floating glass capsule; the accessory dock keeps its own
-/// chrome, exactly as it did over the old bar.
+/// The shell's bottom chrome: ONE floating glass capsule (tab-bar DESIGN
+/// §1.1). Until 2026-12-11 a full-width Tools bar was stacked permanently
+/// above it — two bars, 116 pt of chrome, and content legible through both
+/// in Andrei's phone video. The route's tools now live inside the capsule:
+/// a small handle on its top edge expands them as a tray in the same glass
+/// surface (the identity panel's own pattern), so at rest the shell is one
+/// capsule and nothing else. No action was removed — the tray hosts the
+/// same `ShellAccessoryHost`, pages and gestures included, with labels.
 struct ExpandableBottomChrome: View {
     let route: AppRoute
     var showsAccessory = true
@@ -460,12 +476,6 @@ struct ExpandableBottomChrome: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsAccessory {
-                ShellAccessoryDock(route: route)
-                    .padding(.horizontal, ModulaSpacing.xs)
-                    .padding(.top, ModulaSpacing.xxs)
-                    .padding(.bottom, ModulaSpacing.hairline)
-            }
             // The persistent acting-as label (company-pages DESIGN §3):
             // while the acting actor is a saved non-primary identity the
             // shell says so, verbatim, above the bar — the anti-wrong-
@@ -502,7 +512,10 @@ struct ExpandableBottomChrome: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("shell.actingAsFallback")
             }
-            ExpandableTabBar(store: store)
+            if showsAccessory, store.state == .resting || store.state == .tools {
+                toolsHandle
+            }
+            ExpandableTabBar(route: route, showsAccessory: showsAccessory, store: store)
         }
         .padding(.horizontal, ModulaSpacing.xs)
         .padding(.bottom, ModulaSpacing.xxs)
@@ -513,11 +526,39 @@ struct ExpandableBottomChrome: View {
         // The shared bottom edge blur fades it out before it reaches them.
         .background { ModulaEdgeBlur(edge: .bottom, solid: 0.82).padding(.top, -24) }
     }
+
+    /// The tools door: a centred glass handle merged into the capsule's top
+    /// edge. Net height is `ShellChromeMetrics.toolsHandleHeight` (the 32 pt
+    /// hit frame is pulled in by negative padding, so it stays easy to tap
+    /// without stealing a row of content or overlapping the tab targets
+    /// below it). VoiceOver gets a named button, not a gesture.
+    private var toolsHandle: some View {
+        let open = store.state == .tools
+        return Button {
+            store.toggleTools()
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Image(systemName: open ? "chevron.down" : "ellipsis")
+                .font(.system(size: 10, weight: .heavy))
+                .foregroundStyle(.secondary)
+                .frame(width: 54, height: 18)
+                .modulaGlass(in: Capsule(), interactive: true)
+                .frame(width: 96, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -8)
+        .accessibilityLabel(open ? "Hide tools" : "Tools")
+        .accessibilityHint(open ? "" : "Shows this screen's tools in the bar")
+        .accessibilityIdentifier("tabbar.toolsHandle")
+    }
 }
 
 // MARK: - The bar
 
 struct ExpandableTabBar: View {
+    let route: AppRoute
+    var showsAccessory = true
     let store: ExpandableTabBarStore
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -549,10 +590,21 @@ struct ExpandableTabBar: View {
                     panelContent
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
+                if store.state == .tools, showsAccessory {
+                    // The route's tools as a tray in this same capsule: same
+                    // host, same pages (Tools / Modules / Quick), same
+                    // swipe and long-press — labelled, and gone the moment
+                    // the user navigates, taps outside or taps the handle.
+                    VStack(spacing: 0) {
+                        ShellAccessoryHost(route: route, embedded: true)
+                        Divider().padding(.horizontal, ModulaSpacing.md)
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+                }
                 bottomRow
             }
             .modulaGlass(
-                in: RoundedRectangle(cornerRadius: expanded ? 28 : 32, style: .continuous),
+                in: RoundedRectangle(cornerRadius: expanded || store.state == .tools ? 28 : 32, style: .continuous),
                 interactive: false,
                 specular: true
             )
