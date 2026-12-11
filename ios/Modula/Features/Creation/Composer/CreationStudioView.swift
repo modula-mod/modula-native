@@ -770,9 +770,23 @@ struct CreationStudioView: View {
     /// it goes through the bounded, validated download — never the GIF path,
     /// which trusts its first-party id as a filename — and every failure is
     /// said plainly with the draft untouched.
+    /// Bound to the picking account, like comments: the download is
+    /// a long unauthenticated wait, and landing it afterwards would
+    /// import the image into the previous account's draft and persist
+    /// that whole draft — text included — into whoever is signed in
+    /// by then, where draft sync could push it under the new account.
+    /// The validated image attach below has no suspension of its own
+    /// (only audio and video load a duration), and DraftStore refuses
+    /// a draft that is not the current account's besides.
     private func attachPanelMedia(_ url: URL, _ store: CreationStudioStore) async {
+        guard let pickingAccount = await app.client.currentAccountBinding(),
+              pickingAccount.accountID == store.draft.accountID else { return }
         do {
             let file = try await PanelExtensionMediaDownload.download(url)
+            guard await app.client.isCurrent(pickingAccount) else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
             let before = store.draft.media.count
             await store.attachFiles([file])
             try? FileManager.default.removeItem(at: file)

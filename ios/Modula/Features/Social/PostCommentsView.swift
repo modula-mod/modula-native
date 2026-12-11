@@ -196,6 +196,20 @@ final class PostCommentsStore {
     /// Nil in the app: the off-main file calls below are production.
     @ObservationIgnored private let retryReadOverride: (@MainActor (URL) async -> Data?)?
     @ObservationIgnored private let tempWriteOverride: (@MainActor (Data, URL) async -> Bool)?
+    /// Test seam for the signed-in account binding, so a change
+    /// during a panel download can be exercised without a session.
+    /// Nil in the app: the client's own binding below is production.
+    @ObservationIgnored private let accountBindingOverride: (@MainActor () async -> GreenfieldClient.AccountBinding?)?
+
+    private func currentAccountBinding() async -> GreenfieldClient.AccountBinding? {
+        if let accountBindingOverride { return await accountBindingOverride() }
+        return await client.currentAccountBinding()
+    }
+
+    private func isCurrentAccount(_ binding: GreenfieldClient.AccountBinding) async -> Bool {
+        if let accountBindingOverride { return await accountBindingOverride() == binding }
+        return await client.isCurrent(binding)
+    }
 
     static let mediaLimit = 4
     var remainingMediaCapacity: Int { max(0, Self.mediaLimit - pendingMedia.count) }
@@ -216,6 +230,9 @@ final class PostCommentsStore {
         var kind: CreationMedia.Kind
         var mimeType: String
         var filename: String
+        /// A panel pick's picking account, kept so Retry is bound
+        /// exactly as the first attempt was.
+        var expectedAccount: GreenfieldClient.AccountBinding?
     }
     @ObservationIgnored private var uploadRetries: [String: UploadRetry] = [:]
     /// One claim per attachment id, taken synchronously before the
@@ -249,7 +266,7 @@ final class PostCommentsStore {
         if ownsUpload(id: id, claim: claim) { uploadClaims[id] = nil }
     }
 
-    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production, actingActorId: String? = nil, createCommentOverride: (@MainActor (SocialPostID, String, SocialCommentID?, [JSONValue], SocialCommentID?) async throws -> SocialComment)? = nil, uploadOverride: (@MainActor (PreparedMedia) async throws -> String)? = nil, retryReadOverride: (@MainActor (URL) async -> Data?)? = nil, tempWriteOverride: (@MainActor (Data, URL) async -> Bool)? = nil) {
+    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production, actingActorId: String? = nil, createCommentOverride: (@MainActor (SocialPostID, String, SocialCommentID?, [JSONValue], SocialCommentID?) async throws -> SocialComment)? = nil, uploadOverride: (@MainActor (PreparedMedia) async throws -> String)? = nil, retryReadOverride: (@MainActor (URL) async -> Data?)? = nil, tempWriteOverride: (@MainActor (Data, URL) async -> Bool)? = nil, accountBindingOverride: (@MainActor () async -> GreenfieldClient.AccountBinding?)? = nil) {
         self.repository = GreenfieldPostRepository(client: client, capabilities: capabilities)
         self.client = client
         self.postState = postState
@@ -259,6 +276,7 @@ final class PostCommentsStore {
         self.uploadOverride = uploadOverride
         self.retryReadOverride = retryReadOverride
         self.tempWriteOverride = tempWriteOverride
+        self.accountBindingOverride = accountBindingOverride
         self.draft = UserDefaults.standard.string(forKey: Self.draftKey(actingActorId: actingActorId, postID: postID)) ?? ""
         // I04: reply/quote context returns with the text (didSet does not
         // run in init, so restoring neither bumps the revision nor rewrites
@@ -581,8 +599,21 @@ final class PostCommentsStore {
     /// The slot is reserved before the download, failures release it and
     /// are said plainly, and a row removed mid-download is never
     /// resurrected or uploaded for. `downloadOverride` is a test seam.
+    /// The picking account (id and session epoch) is captured before
+    /// the download and threaded through the temp-file write to the
+    /// upload-session creation: the download is a long unauthenticated
+    /// wait in front of an authenticated write, this store is not in
+    /// the account-change reset list, and closing the sheet does not
+    /// cancel the pick, so without the binding a sign-out and sign-in
+    /// during it would upload the previous account's pick under the
+    /// new one. A change releases the slot silently — the sheet it
+    /// belonged to is gone — and the downloaded file goes with it.
     func addPanelMedia(_ url: URL, downloadOverride: (@MainActor (URL) async throws -> URL)? = nil) async {
         guard let id = reserveMediaSlot(kind: .image) else { return }
+        guard let pickingAccount = await currentAccountBinding() else {
+            releaseSlot(id: id)
+            return
+        }
         let file: URL
         do {
             if let downloadOverride {
@@ -617,7 +648,7 @@ final class PostCommentsStore {
         // The generated filename's extension is the validated type; the
         // declared URL contributes no name, type or path component.
         let type = UTType(filenameExtension: file.pathExtension) ?? .jpeg
-        await upload(data: data, type: type, kind: .image, fileName: file.lastPathComponent, reservedID: id)
+        await upload(data: data, type: type, kind: .image, fileName: file.lastPathComponent, reservedID: id, expectedAccount: pickingAccount)
     }
 
     func removeMedia(id: String) {
@@ -664,7 +695,7 @@ final class PostCommentsStore {
             releaseUploadClaim(id: id, claim: claim)
             return
         }
-        await performUpload(id: id, media: PreparedMedia(id: id, kind: retry.kind, data: data, mimeType: retry.mimeType, filename: retry.filename, altText: ""), claim: claim)
+        await performUpload(id: id, media: PreparedMedia(id: id, kind: retry.kind, data: data, mimeType: retry.mimeType, filename: retry.filename, altText: ""), claim: claim, expectedAccount: retry.expectedAccount)
     }
 
     private func discardUpload(id: String) {
@@ -675,7 +706,7 @@ final class PostCommentsStore {
         }
     }
 
-    private func upload(data: Data, type: UTType, kind: PendingCommentMedia.Kind, fileName: String? = nil, voice: ModulaVoiceNote? = nil, reservedID: String) async {
+    private func upload(data: Data, type: UTType, kind: PendingCommentMedia.Kind, fileName: String? = nil, voice: ModulaVoiceNote? = nil, reservedID: String, expectedAccount: GreenfieldClient.AccountBinding? = nil) async {
         let id = reservedID
         guard pendingMedia.contains(where: { $0.id == id }),
               let claim = claimUpload(id: id) else { return }
@@ -713,31 +744,51 @@ final class PostCommentsStore {
         case .file: mimeType == "application/pdf" ? .pdf : (mimeType.hasPrefix("audio/") ? .audio : .document)
         default: .image
         }
-        uploadRetries[id] = UploadRetry(localURL: localURL, kind: creationKind, mimeType: mimeType, filename: filename)
-        await performUpload(id: id, media: PreparedMedia(id: id, kind: creationKind, data: data, mimeType: mimeType, filename: filename, altText: ""), claim: claim)
+        uploadRetries[id] = UploadRetry(localURL: localURL, kind: creationKind, mimeType: mimeType, filename: filename, expectedAccount: expectedAccount)
+        await performUpload(id: id, media: PreparedMedia(id: id, kind: creationKind, data: data, mimeType: mimeType, filename: filename, altText: ""), claim: claim, expectedAccount: expectedAccount)
     }
 
-    private func performUpload(id: String, media: PreparedMedia, claim: UUID) async {
+    private func performUpload(id: String, media: PreparedMedia, claim: UUID, expectedAccount: GreenfieldClient.AccountBinding? = nil) async {
         guard ownsUpload(id: id, claim: claim),
               pendingMedia.contains(where: { $0.id == id }) else {
             releaseUploadClaim(id: id, claim: claim)
             return
         }
-        // Registered before the first suspension, under this claim, so
-        // removal always cancels the one attempt that can be running.
-        let task = Task { await self.runUpload(id: id, media: media, claim: claim) }
+        if let expectedAccount {
+            // After every wait this store controls — the download,
+            // the file read, the temp-file write, a retry's read —
+            // and before any upload starts. The client checks the
+            // same binding again on its actor at upload-session
+            // creation, so a change between here and there is
+            // refused there instead; either way the slot is released
+            // silently and its temp file removed.
+            guard await isCurrentAccount(expectedAccount) else {
+                releaseSlot(id: id)
+                return
+            }
+            guard ownsUpload(id: id, claim: claim),
+                  pendingMedia.contains(where: { $0.id == id }) else {
+                releaseUploadClaim(id: id, claim: claim)
+                return
+            }
+        }
+        // Registered under this claim before the upload itself can
+        // suspend (a removal during the account check above clears
+        // the claim, so nothing starts), so removal always cancels
+        // the one attempt that can be running.
+        let task = Task { await self.runUpload(id: id, media: media, claim: claim, expectedAccount: expectedAccount) }
         uploadTasks[id] = UploadHandle(claim: claim, task: task)
         await task.value
         releaseUploadClaim(id: id, claim: claim)
     }
 
-    private func runUpload(id: String, media: PreparedMedia, claim: UUID) async {
+    private func runUpload(id: String, media: PreparedMedia, claim: UUID, expectedAccount: GreenfieldClient.AccountBinding? = nil) async {
         do {
             let remoteID: String
             if let uploadOverride {
                 remoteID = try await uploadOverride(media)
             } else {
-                remoteID = try await GreenfieldMediaUploader(client: client).upload(media, progress: { value in
+                remoteID = try await GreenfieldMediaUploader(client: client, expectedAccount: expectedAccount).upload(media, progress: { value in
                     Task { @MainActor [weak self] in self?.setProgress(id: id, claim: claim, value) }
                 }, sessionCreated: { _, _ in }).remoteID
             }
@@ -752,6 +803,13 @@ final class PostCommentsStore {
             // Removed while uploading (CancellationError, or the
             // transport's own cancelled error); the row is gone.
             if Task.isCancelled || error is CancellationError { return }
+            if expectedAccount != nil, (error as? APIError) == .accountChanged {
+                // The picking account changed at or after session
+                // creation: no failed row, no error, no retry under
+                // whoever is signed in now.
+                if ownsUpload(id: id, claim: claim) { releaseSlot(id: id) }
+                return
+            }
             guard ownsUpload(id: id, claim: claim),
                   let index = pendingMedia.firstIndex(where: { $0.id == id }) else { return }
             pendingMedia[index].failed = true

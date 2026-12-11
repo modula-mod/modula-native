@@ -55,6 +55,13 @@ struct UploadedMedia: Sendable, Equatable {
 
 struct GreenfieldMediaUploader: MediaUploading {
     var client: GreenfieldClient
+    /// When set, every request this upload makes — the upload-session
+    /// creation first of all, then the status reads and the content
+    /// PUT and its retries — is refused by the client if the account
+    /// that picked the media is no longer the signed-in session.
+    /// Callers whose media waited on an unauthenticated download set
+    /// it; the rest keep the client's own epoch capture.
+    var expectedAccount: GreenfieldClient.AccountBinding? = nil
     var supportsProgress: Bool { true }
     var supportsCancellation: Bool { true }
     var supportsBackground: Bool { false }
@@ -87,7 +94,7 @@ struct GreenfieldMediaUploader: MediaUploading {
                 "size": .number(Double(media.byteCount)), "metadata": .object(metadata)
             ]
             if let checksum = media.checksum { request["checksum"] = .string(checksum) }
-            let session = try await client.authenticatedJSON("POST", path: "/v1/attachments/uploads", body: .object(request))
+            let session = try await client.authenticatedJSON("POST", path: "/v1/attachments/uploads", body: .object(request), expectedAccount: expectedAccount)
             guard let createdUploadID = session["uploadId"]?.string,
                   let attachmentID = session["attachmentId"]?.string else { throw APIError.invalidResponse }
             sessionCreated(createdUploadID, attachmentID)
@@ -99,7 +106,7 @@ struct GreenfieldMediaUploader: MediaUploading {
         if let existingUploadID = media.uploadSessionID,
            let pendingAttachmentID = media.pendingAttachmentID {
             do {
-                let value = try await client.authenticatedJSON("GET", path: "/v1/attachments/\(pendingAttachmentID)")
+                let value = try await client.authenticatedJSON("GET", path: "/v1/attachments/\(pendingAttachmentID)", expectedAccount: expectedAccount)
                 let attachment = value["attachment"] ?? value
                 switch attachment["status"]?.string {
                 case "ready":
@@ -134,7 +141,7 @@ struct GreenfieldMediaUploader: MediaUploading {
         for attempt in 1...Self.maxPutAttempts {
             if attempt > 1 {
                 do {
-                    let value = try await client.authenticatedJSON("GET", path: "/v1/attachments/\(attachmentID)")
+                    let value = try await client.authenticatedJSON("GET", path: "/v1/attachments/\(attachmentID)", expectedAccount: expectedAccount)
                     let attachment = value["attachment"] ?? value
                     if attachment["status"]?.string == "ready" {
                         return UploadedMedia(
@@ -146,6 +153,9 @@ struct GreenfieldMediaUploader: MediaUploading {
                     let created = try await createSession()
                     uploadID = created.uploadID
                     attachmentID = created.attachmentID
+                } catch APIError.accountChanged {
+                    // Never best-effort: the picking account is gone.
+                    throw APIError.accountChanged
                 } catch {
                     // Status check is best-effort; the re-PUT below surfaces a real failure.
                 }
@@ -153,7 +163,7 @@ struct GreenfieldMediaUploader: MediaUploading {
             }
             do {
                 let response = try await client.authenticatedUpload(
-                    path: "/v1/attachments/uploads/\(uploadID)/content", fileURL: sourceURL, progress: progress
+                    path: "/v1/attachments/uploads/\(uploadID)/content", fileURL: sourceURL, expectedAccount: expectedAccount, progress: progress
                 )
                 let attachment = response["attachment"] ?? response
                 guard let remoteID = attachment["id"]?.string else { throw APIError.invalidResponse }

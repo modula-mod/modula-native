@@ -482,9 +482,15 @@ final class PanelExtensionMediaDownloadTests: XCTestCase {
 @MainActor
 final class CommentPanelMediaTests: XCTestCase {
     @MainActor
-    private final class Capture { var uploaded: [PreparedMedia] = [] }
+    private final class Capture {
+        var uploaded: [PreparedMedia] = []
+        var binding: GreenfieldClient.AccountBinding? =
+            GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 1)
+        var tempFile: URL?
+    }
 
-    private func makeStore(_ capture: Capture) -> PostCommentsStore {
+    private func makeStore(_ capture: Capture,
+                           tempWriteOverride: (@MainActor (Data, URL) async -> Bool)? = nil) -> PostCommentsStore {
         PostCommentsStore(
             client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")),
             postState: PostStateStore(),
@@ -492,7 +498,9 @@ final class CommentPanelMediaTests: XCTestCase {
             uploadOverride: { media in
                 capture.uploaded.append(media)
                 return "attachment-1"
-            }
+            },
+            tempWriteOverride: tempWriteOverride,
+            accountBindingOverride: { capture.binding }
         )
     }
 
@@ -535,6 +543,115 @@ final class CommentPanelMediaTests: XCTestCase {
         }
         XCTAssertTrue(store.pendingMedia.isEmpty)
         XCTAssertEqual(store.composerError, "That extension image isn’t a supported image.")
+    }
+
+    /// The download is a long unauthenticated wait in front of an
+    /// authenticated upload, and this store is not reset on an
+    /// account change: a switch during it must upload nothing.
+    func testAccountChangeDuringTheDownloadUploadsNothing() async throws {
+        let capture = Capture()
+        let store = makeStore(capture)
+        var downloaded: URL?
+        await store.addPanelMedia(URL(string: "https://modules.example.com/cat.png")!) { _ in
+            capture.binding = GreenfieldClient.AccountBinding(accountID: "acct-b", epoch: 2)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            downloaded = file
+            return file
+        }
+        XCTAssertTrue(capture.uploaded.isEmpty, "the previous account's pick never uploads under the new one")
+        XCTAssertTrue(store.pendingMedia.isEmpty, "the slot is released, not left failed")
+        XCTAssertNil(store.composerError, "silently: the sheet it belonged to is gone")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(downloaded).path))
+    }
+
+    /// Not only a post-download check: the temp-file write awaits
+    /// too, so a change during it is still before the upload.
+    func testAccountChangeDuringTheTempWriteUploadsNothing() async throws {
+        let capture = Capture()
+        let store = makeStore(capture, tempWriteOverride: { data, url in
+            capture.binding = nil
+            capture.tempFile = url
+            return (try? data.write(to: url, options: .atomic)) != nil
+        })
+        await store.addPanelMedia(URL(string: "https://modules.example.com/cat.png")!) { _ in
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            return file
+        }
+        XCTAssertTrue(capture.uploaded.isEmpty)
+        XCTAssertTrue(store.pendingMedia.isEmpty)
+        XCTAssertNil(store.composerError)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(capture.tempFile).path),
+                       "the temp copy goes with the slot")
+    }
+
+    /// The same account signing out and back in is a different
+    /// session epoch, and the pick belonged to the old one.
+    func testSameAccountNewEpochUploadsNothing() async {
+        let capture = Capture()
+        let store = makeStore(capture)
+        await store.addPanelMedia(URL(string: "https://modules.example.com/cat.png")!) { _ in
+            capture.binding = GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 3)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("panel-extension-\(UUID().uuidString).png")
+            try Data([1, 2, 3]).write(to: file)
+            return file
+        }
+        XCTAssertTrue(capture.uploaded.isEmpty)
+        XCTAssertTrue(store.pendingMedia.isEmpty)
+        XCTAssertNil(store.composerError)
+    }
+
+    /// The binding is enforced by the client itself, on its actor,
+    /// at upload-session creation and at the content PUT — a store
+    /// check alone would leave a change between check and request.
+    func testClientRefusesABoundUploadForAnotherSession() async {
+        let client = GreenfieldClient(baseURL: URL(string: "https://api.modula.digital"))
+        let stale = GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 1)
+        do {
+            _ = try await client.authenticatedJSON(
+                "POST", path: "/v1/attachments/uploads", body: .object([:]), expectedAccount: stale)
+            XCTFail("a stale binding must not create an upload session")
+        } catch {
+            XCTAssertEqual(error as? APIError, .accountChanged)
+        }
+        do {
+            _ = try await client.authenticatedUpload(
+                path: "/v1/attachments/uploads/upload-1/content",
+                fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("panel.png"),
+                expectedAccount: stale, progress: { _ in })
+            XCTFail("a stale binding must not PUT content")
+        } catch {
+            XCTAssertEqual(error as? APIError, .accountChanged)
+        }
+    }
+
+    /// Creation, same class: a draft held across an account change
+    /// cannot land in the new account's store, where sync would
+    /// push it, nor in the signed-out legacy store.
+    func testDraftStoreRefusesAnotherAccountsDraft() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = DraftStore(
+            capabilities: DraftBackendCapabilities(),
+            fileStore: PrivateFileStore(domain: .drafts, rootURL: root),
+            autosaveMilliseconds: 1
+        )
+        let previous = PostDraft(id: "panel-draft", accountID: "acct-a",
+                                 text: "Previous account draft", mediaReferences: [], lastEdited: Date())
+        store.setAccountID("acct-b")
+        store.upsertPost(previous, debounce: false)
+        XCTAssertTrue(store.posts.isEmpty)
+        XCTAssertNil(store.postDraft(id: "panel-draft"))
+        store.setAccountID(nil)
+        store.upsertPost(previous, debounce: false)
+        XCTAssertTrue(store.posts.isEmpty, "nor the legacy store the next sign-in migrates")
+        // The current account's own draft still lands.
+        store.setAccountID("acct-a")
+        store.upsertPost(previous, debounce: false)
+        XCTAssertEqual(store.postDraft(id: "panel-draft")?.text, "Previous account draft")
     }
 }
 
