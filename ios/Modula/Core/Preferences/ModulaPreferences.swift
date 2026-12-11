@@ -164,11 +164,17 @@ enum ModulaPreferences {
 
     // MARK: Creator
 
+    /// Fail-closed (Settings audit S08): only a never-written key or an explicit
+    /// "public" means Everyone. A legacy, unrecognised or wrongly-typed stored
+    /// value used to fall through to Everyone, widening the composer default
+    /// without the person choosing it; it now means Only Me until they pick again
+    /// in Creator settings.
     static var creatorDefaultAudience: AudienceSelection {
-        switch string(Key.creatorDefaultAudience, "public") {
+        guard let object = store.object(forKey: Key.creatorDefaultAudience) else { return .everyone }
+        return switch object as? String {
+        case "public": .everyone
         case "followers": .followers
-        case "private", "close": .onlyMe
-        default: .everyone
+        default: .onlyMe
         }
     }
     static var creatorShowsInsightsHint: Bool { bool(Key.creatorShowInsightsHint, true) }

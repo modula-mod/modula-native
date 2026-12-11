@@ -9,6 +9,31 @@ import UIKit
 // longer replace the navigation route (which slid a new screen in, rebuilt this state, and made
 // Back from Requests go Home).
 
+/// The ONE selected destination in the Communication Dock (audit 9). The
+/// switcher always shows the active mode, but active mode and selected
+/// destination are different things: Chat's home is the inbox where the
+/// folder chips live, so Folders is the selected destination there and the
+/// switcher is not; the other modes' homes have no dock item, so the
+/// switcher itself is selected. Capsule and VoiceOver's selected trait both
+/// derive from this value, so exactly one dock element is ever selected.
+enum CommunicationDockSelection: Equatable, Sendable {
+    case modeHome
+    case item(CommunicationDockItem)
+
+    static func resolve(mode: CommunicationMode, item: CommunicationDockItem?) -> CommunicationDockSelection {
+        if let item, CommunicationDockItem.items(for: mode).contains(item) {
+            return .item(item)
+        }
+        // No tab (or a tab that belongs to another mode, which the hub also
+        // shows as this mode's home): Chat's home selects Folders.
+        return mode == .chat ? .item(.folders) : .modeHome
+    }
+
+    var switcherIsSelected: Bool { self == .modeHome }
+
+    func isSelected(_ item: CommunicationDockItem) -> Bool { self == .item(item) }
+}
+
 @MainActor @Observable
 final class CommunicationDockState {
     /// UserDefaults key for the persisted mode.
@@ -147,11 +172,9 @@ final class CommunicationDockState {
         UserDefaults.standard.set(tab.rawValue, forKey: CommunicationDock.callsTabKey)
     }
 
-    /// Which dock item is selected. Chat's home is the inbox, where the folder chips live, so it
-    /// selects Folders; the other modes' homes select only the switcher.
-    func selectedItem(route: AppRoute) -> CommunicationDockItem? {
-        if let item = tabs[mode] { return item }
-        return mode == .chat ? .folders : nil
+    /// The one selected dock destination (see `CommunicationDockSelection`).
+    var selection: CommunicationDockSelection {
+        CommunicationDockSelection.resolve(mode: mode, item: tabs[mode])
     }
 
     /// Open an In-Mail thread from a hub page.

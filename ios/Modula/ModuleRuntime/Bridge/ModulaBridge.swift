@@ -58,6 +58,16 @@ import UIKit
             }
             return
         }
+        if FinanceBridge.isScoped(action) {
+            // Second enforcement of the module-id scope (ModulePolicy is the
+            // first): Finance actions belong to the Finance module alone.
+            guard session.manifest.id == FinanceBridge.moduleID else {
+                runtime.reject("PERMISSION_DENIED")
+                completion(Self.reply(error: .permissionDenied)); return
+            }
+            finance(action: action, params: params, session: session, runtime: runtime, completion: completion)
+            return
+        }
         guard action == "navigation.open" || params.isEmpty else {
             runtime.reject("INVALID_PAYLOAD"); completion(Self.reply(error: .invalidPayload)); return
         }
@@ -83,6 +93,108 @@ import UIKit
     /// out when the shell's own session is actually gone.
     private func shellAuthenticationCheck(_ client: GreenfieldClient) async {
         if await client.hasSession() == false { authenticationInvalidated?() }
+    }
+
+    /// Finance dispatch. Backend actions go through the closed
+    /// `FinanceBackendRequest` vocabulary and the account-checked
+    /// `moduleRequest`; biometrics call the real system service and sharing
+    /// presents the real system sheet — never the capability broker, whose
+    /// biometrics/share answers are placeholders.
+    private func finance(action: String, params: [String: Any], session: ModuleSession,
+                         runtime: ModuleRuntimeController, completion: @escaping (String) -> Void) {
+        func invalid() {
+            runtime.reject("INVALID_PAYLOAD"); completion(Self.reply(error: .invalidPayload))
+        }
+        switch action {
+        case "haptics.confirmation":
+            guard params.isEmpty else { invalid(); return }
+            HapticEngine.shared.play(.confirmation)
+            completion(Self.reply())
+        case "finance.preferences.get":
+            guard params.isEmpty, let accountID = session.accountID else { invalid(); return }
+            completion(Self.reply(data: FinanceDevicePreferences.read(accountID: accountID)))
+        case "finance.preferences.update":
+            guard let accountID = session.accountID,
+                  let stored = FinanceDevicePreferences.write(params, accountID: accountID) else { invalid(); return }
+            completion(Self.reply(data: stored))
+        case "finance.biometric.confirm":
+            // The host chooses the prompt text from a closed set; JS never
+            // supplies what Face ID says.
+            let reasons = ["open": "Open Finance",
+                           "recordPayment": "Record this payment in Finance",
+                           "enable": "Turn on Face ID for Finance"]
+            guard Set(params.keys) == ["purpose"], let purpose = params["purpose"] as? String,
+                  let reason = reasons[purpose] else { invalid(); return }
+            let service = SystemBiometricAuthService()
+            switch service.availability() {
+            case .available:
+                Task {
+                    let result = await service.authenticate(reason: reason)
+                    guard runtime.authorize(session, renew: false) else {
+                        completion(Self.reply(error: .sessionRevoked)); return
+                    }
+                    let state = switch result {
+                    case .success: "confirmed"
+                    case .cancelled: "cancelled"
+                    case .unavailable: "unavailable"
+                    case .failed: "failed"
+                    }
+                    completion(Self.reply(data: ["confirmed": result == .success, "state": state]))
+                }
+            case .notEnrolled:
+                completion(Self.reply(data: ["confirmed": false, "state": "notEnrolled"]))
+            case .lockedOut:
+                completion(Self.reply(data: ["confirmed": false, "state": "lockedOut"]))
+            case .unavailable:
+                completion(Self.reply(data: ["confirmed": false, "state": "unavailable"]))
+            }
+        default:
+            guard let operation = FinanceBackendRequest.parse(action: action, params: params,
+                                                              moduleID: session.manifest.id),
+                  let accountID = session.accountID, let client else {
+                runtime.reject("INVALID_BACKEND_REQUEST")
+                completion(Self.reply(error: .invalidBackendRequest)); return
+            }
+            // The server creates or rotates the share link before the host can
+            // validate or present it (server-side ordering, separate fix), so
+            // refuse before the request when no sheet could be presented at
+            // all: a previous link is never revoked for a sheet nobody saw.
+            if operation.presentsShareSheet, !PostSharing.canPresentSystemSheet {
+                completion(Self.reply(data: ["presented": false, "linkUpdated": false, "expiresAt": NSNull()]))
+                return
+            }
+            Task {
+                do {
+                    let value = try await client.moduleRequest(method: operation.method, path: operation.path, body: operation.body, expectedAccountID: accountID)
+                    guard runtime.authorize(session, renew: false) else { completion(Self.reply(error: .sessionRevoked)); return }
+                    if operation.presentsShareSheet {
+                        // The one-time share token stays host-side. The reply
+                        // says only what the host knows: whether the sheet was
+                        // presented (the person may cancel it, so never
+                        // "shared") and that the server link was updated. A
+                        // rejected URL below has still rotated the link
+                        // server-side; the module reloads the invoice on error
+                        // so the active-link state it shows stays true.
+                        guard let raw = value["url"]?.string, let url = URL(string: raw),
+                              url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
+                              url.path.hasPrefix("/v1/finance/invoices/share/") else {
+                            completion(Self.reply(error: .backendRequestFailed)); return
+                        }
+                        let presented = PostSharing.presentSystemSheet(items: [url])
+                        let expiresAt: Any = value["expiresAt"]?.string.map { $0 as Any } ?? NSNull()
+                        completion(Self.reply(data: ["presented": presented, "linkUpdated": true,
+                                                      "expiresAt": expiresAt]))
+                        return
+                    }
+                    completion(Self.reply(data: value.foundation))
+                } catch {
+                    let code = HostErrorCode(error)
+                    if code == .backendUnauthenticated { await self.shellAuthenticationCheck(client) }
+                    guard runtime.authorize(session, renew: false) else { completion(Self.reply(error: .sessionRevoked)); return }
+                    completion(Self.reply(error: code))
+                }
+            }
+        }
     }
 
     static func route(_ params: [String: Any]) -> AppRoute? {

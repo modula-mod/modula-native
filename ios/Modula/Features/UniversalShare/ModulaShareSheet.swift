@@ -28,6 +28,9 @@ struct ModulaShareSheet: View {
     @State private var note = ""
     @State private var sending = false
     @State private var sendError: String?
+    /// Audit 15: attempt ids survive a failed send in this sheet, so the
+    /// retry carries the same clientMessageId the first attempt used.
+    @State private var attempts = ShareAttemptLedger()
 
     private var reduceMotion: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
     private var accent: Color { app.appearance.liveAccent }
@@ -551,24 +554,45 @@ struct ModulaShareSheet: View {
                 failed.append(key)
                 continue
             }
-            if let conversationID = conversationID(for: key) {
-                let ok = await app.messaging.sendPrepared(text: text, conversation: conversationID)
-                if ok {
-                    sent.append(key)
-                    sentConversations.append(conversationID)
-                } else {
-                    failed.append(person.displayName)
+            // Audit 15: the attempt id is taken before the conversation is
+            // known, and it is the same on every retry of this recipient
+            // and text, however the conversation turns up.
+            let attemptID = attempts.attemptID(recipientKey: key, text: text)
+            var resolvedConversationID = conversationID(for: key)
+            if resolvedConversationID == nil {
+                // Create or reuse the direct chat WITHOUT the text, then
+                // send below like any existing chat. The start route takes
+                // no clientMessageId and only writes its text when it
+                // creates the conversation, so the atomic form could not be
+                // made idempotent: a lost response followed by rediscovery
+                // of the new chat sent a second copy, and a chat that
+                // already existed beyond the loaded inbox pages silently
+                // dropped the text while reporting success. Starting empty
+                // is safe to repeat, and the send carries the attempt id.
+                // The cost is an empty chat if the send then fails and the
+                // person never retries.
+                if let conversation = await app.messaging.startConversation(handle: person.handle, text: nil) {
+                    resolvedConversationID = conversation.id
+                    known[key] = ShareRecipient(
+                        personID: person.personID,
+                        handle: person.handle,
+                        displayName: person.displayName,
+                        avatarURL: person.avatarURL,
+                        conversationID: conversation.id
+                    )
                 }
-            } else if let conversation = await app.messaging.startConversation(handle: person.handle, text: text) {
+            }
+            guard let conversationID = resolvedConversationID else {
+                failed.append(person.displayName)
+                continue
+            }
+            if await app.messaging.sendPrepared(text: text, conversation: conversationID, clientMessageId: attemptID) {
+                // Confirmed: forget the attempt, or a deliberate second
+                // share of the same text in this sheet would be deduped
+                // away by the server and still reported as sent.
+                attempts.forget(recipientKey: key, text: text)
                 sent.append(key)
-                sentConversations.append(conversation.id)
-                known[key] = ShareRecipient(
-                    personID: person.personID,
-                    handle: person.handle,
-                    displayName: person.displayName,
-                    avatarURL: person.avatarURL,
-                    conversationID: conversation.id
-                )
+                sentConversations.append(conversationID)
             } else {
                 failed.append(person.displayName)
             }

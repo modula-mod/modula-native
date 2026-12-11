@@ -4,6 +4,87 @@ import UIKit
 import Translation
 import UniformTypeIdentifiers
 
+/// I04: what one comment send submitted, so its completion can only touch
+/// composer state it still owns. Text and reply/quote context are identified
+/// by revision (not by value: typing B and deleting back to A is still a new
+/// edit the send never saw), media by the exact staging ids in the request.
+struct CommentSendOwnership: Equatable {
+    struct SuccessPlan: Equatable {
+        var clearsDraft: Bool
+        var clearsContext: Bool
+        var mediaIDsToRemove: Set<String>
+    }
+
+    var draftRevision: Int
+    var contextRevision: Int
+    var mediaIDs: Set<String>
+
+    /// Success removes exactly the submitted media, clears the text only if
+    /// it was not edited in flight, and clears reply/quote context only if
+    /// nothing newer (edited text, a different target, or media added in
+    /// flight) still needs that context. Anything newer is left entirely
+    /// alone rather than partially merged: keeping a line the user can edit
+    /// beats guessing which part of it was already sent.
+    func successPlan(draftRevision currentDraft: Int, contextRevision currentContext: Int, mediaIDs currentMedia: Set<String>) -> SuccessPlan {
+        let draftUnchanged = currentDraft == draftRevision
+        let contextUnchanged = currentContext == contextRevision
+        let noNewMedia = currentMedia.subtracting(mediaIDs).isEmpty
+        return SuccessPlan(
+            clearsDraft: draftUnchanged,
+            clearsContext: draftUnchanged && contextUnchanged && noNewMedia,
+            mediaIDsToRemove: mediaIDs
+        )
+    }
+}
+
+/// I04: the reply/quote half of a comment draft, persisted next to the text
+/// so a restored draft never silently reads as a new top-level comment.
+/// Only what the composer shows and the send needs (target id, its parent,
+/// author label, excerpt) is kept; the server re-validates the target on
+/// send, so a comment deleted meanwhile fails honestly with the draft kept.
+/// Keyed outside the "comments.draft." text family (see draftContextKey) so
+/// draft-text export allowlists never pick another person's excerpt up;
+/// account purge covers the context family explicitly.
+struct CommentDraftContext: Codable, Equatable {
+    enum Kind: String, Codable { case reply, quote }
+    var kind: Kind
+    var commentID: SocialCommentID
+    var parentID: SocialCommentID?
+    var authorID: String?
+    var authorHandle: String?
+    var authorName: String?
+    var text: String
+
+    init(kind: Kind, comment: SocialComment) {
+        self.kind = kind
+        commentID = comment.id
+        parentID = comment.parentID
+        authorID = comment.author?.id
+        authorHandle = comment.author?.handle
+        authorName = comment.author?.displayName
+        text = comment.text
+    }
+
+    /// Composer-only stand-in for the target. Counts, reactions and media
+    /// are deliberately absent: this never renders as a comment row, only
+    /// as the "Replying to / Quoting" strip and the send's target ids.
+    func comment(postID: SocialPostID) -> SocialComment {
+        SocialComment(
+            id: commentID,
+            postID: postID,
+            author: authorID.map { SocialAuthor(id: $0, handle: authorHandle ?? "", displayName: authorName ?? "", avatarURL: nil) },
+            createdAt: Date(timeIntervalSince1970: 0),
+            editedAt: nil,
+            text: text,
+            parentID: parentID,
+            replyCount: 0,
+            liked: false,
+            likeCount: 0,
+            isPending: false
+        )
+    }
+}
+
 @MainActor @Observable
 final class PostCommentsStore {
     private let repository: GreenfieldPostRepository
@@ -20,7 +101,16 @@ final class PostCommentsStore {
     /// Autosaved per post so an unsent comment survives closing the sheet or the app.
     /// Round 50 speed: saved ~0.4 s after the last keystroke (it wrote UserDefaults on every
     /// character, on the main thread). Clearing saves at once; closing the sheet flushes.
-    var draft = "" { didSet { scheduleDraftSave() } }
+    var draft = "" {
+        didSet {
+            if draft != oldValue { draftRevision += 1 }
+            scheduleDraftSave()
+        }
+    }
+    /// I04: bumped on every real text / context change so a send completion
+    /// can tell "still what I submitted" from "edited while I was away".
+    @ObservationIgnored private(set) var draftRevision = 0
+    @ObservationIgnored private(set) var contextRevision = 0
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
 
     private func scheduleDraftSave() {
@@ -45,8 +135,25 @@ final class PostCommentsStore {
         UserDefaults.standard.set(draft.isEmpty ? nil : draft, forKey: draftKey)
     }
     var composerError: String?
-    var replyingTo: SocialComment?
-    var quoting: SocialComment?
+    var replyingTo: SocialComment? {
+        didSet { if replyingTo?.id != oldValue?.id { contextDidChange() } }
+    }
+    var quoting: SocialComment? {
+        didSet { if quoting?.id != oldValue?.id { contextDidChange() } }
+    }
+
+    private func contextDidChange() {
+        contextRevision += 1
+        // Reply wins over quote, matching the composer strip and the send
+        // (the repository drops a quote id when a parent is present).
+        let context = replyingTo.map { CommentDraftContext(kind: .reply, comment: $0) }
+            ?? quoting.map { CommentDraftContext(kind: .quote, comment: $0) }
+        if let context, let data = try? JSONEncoder().encode(context) {
+            UserDefaults.standard.set(data, forKey: draftContextKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: draftContextKey)
+        }
+    }
     private(set) var hashtagSuggestions: [String] = []
     private var hashtagTask: Task<Void, Never>?
     /// Handle of the post's author (pinning is theirs).
@@ -56,7 +163,17 @@ final class PostCommentsStore {
     /// id — a draft composed as a page never surfaces in the personal
     /// composer, or vice versa.
     private let actingActorId: String?
-    private var draftKey: String { "comments.draft.\(actingActorId ?? "primary").\(postID)" }
+    private var draftKey: String { Self.draftKey(actingActorId: actingActorId, postID: postID) }
+    /// Same account (via purge) + acting-actor + post scope as the text, but
+    /// NOT under "comments.draft.": the excerpt is someone else's words and
+    /// must stay out of any draft-text export allowlist.
+    private var draftContextKey: String { Self.draftContextKey(actingActorId: actingActorId, postID: postID) }
+    static func draftKey(actingActorId: String?, postID: SocialPostID) -> String {
+        "comments.draft.\(actingActorId ?? "primary").\(postID)"
+    }
+    static func draftContextKey(actingActorId: String?, postID: SocialPostID) -> String {
+        "comments.draft-context.v1.\(actingActorId ?? "primary").\(postID)"
+    }
     /// Photos/videos (uploading or uploaded) and GIFs queued for the next comment.
     private(set) var pendingMedia: [PendingCommentMedia] = []
     private(set) var mentionSuggestions: [ModulaComposerMention] = []
@@ -68,13 +185,109 @@ final class PostCommentsStore {
     /// Top-level comments on the server's first page that this sheet hasn't shown yet.
     private(set) var newCommentCount = 0
 
-    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production, actingActorId: String? = nil) {
+    /// Test seam for the one network call send() makes, so delayed success
+    /// and failure can be exercised against the real store. Nil in the app:
+    /// the repository call below is the production path, unchanged.
+    @ObservationIgnored private let createCommentOverride: (@MainActor (SocialPostID, String, SocialCommentID?, [JSONValue], SocialCommentID?) async throws -> SocialComment)?
+    /// I10 test seam for the attachment upload, same pattern as above.
+    @ObservationIgnored private let uploadOverride: (@MainActor (PreparedMedia) async throws -> String)?
+    /// I10 test seams for the retry read and the temp write, so a slow
+    /// read and a failed write can be exercised deterministically.
+    /// Nil in the app: the off-main file calls below are production.
+    @ObservationIgnored private let retryReadOverride: (@MainActor (URL) async -> Data?)?
+    @ObservationIgnored private let tempWriteOverride: (@MainActor (Data, URL) async -> Bool)?
+
+    static let mediaLimit = 4
+    var remainingMediaCapacity: Int { max(0, Self.mediaLimit - pendingMedia.count) }
+    /// What a picker may offer: nil at zero capacity, so no picker is
+    /// presented offering one item that reservation would only refuse.
+    var mediaPickerMaxSelectionCount: Int? {
+        remainingMediaCapacity > 0 ? remainingMediaCapacity : nil
+    }
+    func noteMediaFull() {
+        composerError = "A comment can have up to \(Self.mediaLimit) attachments."
+    }
+
+    /// What a failed upload needs to run again without re-picking:
+    /// the bytes are already in the temp file the first attempt wrote,
+    /// so nothing large is held in memory.
+    private struct UploadRetry {
+        var localURL: URL
+        var kind: CreationMedia.Kind
+        var mimeType: String
+        var filename: String
+    }
+    @ObservationIgnored private var uploadRetries: [String: UploadRetry] = [:]
+    /// One claim per attachment id, taken synchronously before the
+    /// first await of an upload or a retry. The UUID is the identity
+    /// of that attempt: task registration, progress, completion and
+    /// cleanup all check it, so an older attempt can never clear,
+    /// overwrite or write state for a newer one, and a second Retry
+    /// tap during a slow temp-file read finds the id already claimed.
+    @ObservationIgnored private var uploadClaims: [String: UUID] = [:]
+    private struct UploadHandle {
+        var claim: UUID
+        var task: Task<Void, Never>
+    }
+    @ObservationIgnored private var uploadTasks: [String: UploadHandle] = [:]
+
+    private func claimUpload(id: String) -> UUID? {
+        guard uploadClaims[id] == nil else { return nil }
+        let claim = UUID()
+        uploadClaims[id] = claim
+        return claim
+    }
+
+    private func ownsUpload(id: String, claim: UUID) -> Bool {
+        uploadClaims[id] == claim
+    }
+
+    /// Identity-safe cleanup: only the attempt that still owns the id
+    /// removes its handle and claim.
+    private func releaseUploadClaim(id: String, claim: UUID) {
+        if uploadTasks[id]?.claim == claim { uploadTasks[id] = nil }
+        if ownsUpload(id: id, claim: claim) { uploadClaims[id] = nil }
+    }
+
+    init(client: GreenfieldClient, postState: PostStateStore, postID: SocialPostID, capabilities: PostBackendCapabilities = .production, actingActorId: String? = nil, createCommentOverride: (@MainActor (SocialPostID, String, SocialCommentID?, [JSONValue], SocialCommentID?) async throws -> SocialComment)? = nil, uploadOverride: (@MainActor (PreparedMedia) async throws -> String)? = nil, retryReadOverride: (@MainActor (URL) async -> Data?)? = nil, tempWriteOverride: (@MainActor (Data, URL) async -> Bool)? = nil) {
         self.repository = GreenfieldPostRepository(client: client, capabilities: capabilities)
         self.client = client
         self.postState = postState
         self.postID = postID
         self.actingActorId = actingActorId
-        self.draft = UserDefaults.standard.string(forKey: "comments.draft.\(actingActorId ?? "primary").\(postID)") ?? ""
+        self.createCommentOverride = createCommentOverride
+        self.uploadOverride = uploadOverride
+        self.retryReadOverride = retryReadOverride
+        self.tempWriteOverride = tempWriteOverride
+        self.draft = UserDefaults.standard.string(forKey: Self.draftKey(actingActorId: actingActorId, postID: postID)) ?? ""
+        // I04: reply/quote context returns with the text (didSet does not
+        // run in init, so restoring neither bumps the revision nor rewrites
+        // the stored context). Unreadable data restores as no context
+        // rather than blocking the sheet.
+        if let data = UserDefaults.standard.data(forKey: Self.draftContextKey(actingActorId: actingActorId, postID: postID)),
+           let context = try? JSONDecoder().decode(CommentDraftContext.self, from: data) {
+            switch context.kind {
+            case .reply: self.replyingTo = context.comment(postID: postID)
+            case .quote: self.quoting = context.comment(postID: postID)
+            }
+        }
+    }
+
+    /// I04: an assistant suggestion may only take over an idle composer.
+    /// Staging it over live text, media or a reply/quote target would
+    /// discard the user's work (and send their attachments with the
+    /// suggestion), so that case refuses and says why instead.
+    func stageAssistantReply(text: String, comment: SocialComment?, quietly: Bool = false) -> Bool {
+        guard !isSending,
+              draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              pendingMedia.isEmpty, replyingTo == nil, quoting == nil else {
+            // Auto-send skips silently; a tapped suggestion says why.
+            if !quietly { composerError = "Finish or clear your comment first — the suggested reply wasn't added." }
+            return false
+        }
+        draft = text
+        replyingTo = comment
+        return true
     }
 
     /// Last first page per post (memory only) so reopening a sheet paints instantly,
@@ -155,17 +368,45 @@ final class PostCommentsStore {
         let text = (localTokens.joined(separator: " ") + (localTokens.isEmpty || typed.isEmpty ? "" : "\n") + typed)
         let media = pendingMedia.compactMap(\.payload)
         guard !text.isEmpty || !media.isEmpty, !isSending, pendingMedia.allSatisfy(\.isReady) else { return false }
+        // I04: the editor and attachments stay live while this runs, so the
+        // request owns only this snapshot. Its completion must not discard
+        // text, context or media that arrived after the snapshot.
+        // No retry identity is minted here: the server comment route has no
+        // dedupe today (the contract type names an idempotencyKey, but the
+        // route and service ignore it and always insert a fresh row), so a
+        // client retry after a lost response would duplicate the comment.
+        let submitted = CommentSendOwnership(
+            draftRevision: draftRevision,
+            contextRevision: contextRevision,
+            mediaIDs: Set(pendingMedia.map(\.id))
+        )
+        let parent = parentID ?? replyingTo.map { $0.parentID ?? $0.id }
+        let quotedID = quoting?.id
         isSending = true
         composerError = nil
         do {
-            let parent = parentID ?? replyingTo.map { $0.parentID ?? $0.id }
-            let comment = try await repository.createComment(postID: postID, text: text, parentID: parent, media: media, quotedCommentID: quoting?.id)
-            pendingMedia = []
-            quoting = nil
+            let comment: SocialComment
+            if let createCommentOverride {
+                comment = try await createCommentOverride(postID, text, parent, media, quotedID)
+            } else {
+                comment = try await repository.createComment(postID: postID, text: text, parentID: parent, media: media, quotedCommentID: quotedID)
+            }
+            // Acknowledged. Only now may anything be cleared, and only what
+            // this send still owns.
+            let plan = submitted.successPlan(
+                draftRevision: draftRevision,
+                contextRevision: contextRevision,
+                mediaIDs: Set(pendingMedia.map(\.id))
+            )
+            pendingMedia.removeAll { plan.mediaIDsToRemove.contains($0.id) }
+            for id in plan.mediaIDsToRemove { discardUpload(id: id) }
             items.insert(comment, at: 0)
             if let parent { expandedReplies.insert(parent) }
-            draft = ""
-            replyingTo = nil
+            if plan.clearsDraft { draft = "" }
+            if plan.clearsContext {
+                replyingTo = nil
+                quoting = nil
+            }
             postState.adjustReplyCount(postID: postID, delta: 1)
             isSending = false
             HapticEngine.shared.play(.success)
@@ -173,7 +414,8 @@ final class PostCommentsStore {
             ModulaMascotEvent.post(.comment)
             return true
         } catch {
-            // Preserve draft on failure.
+            // Preserve everything on failure, including edits made in flight:
+            // the completion writes no draft, context or media state at all.
             composerError = (error as? APIError)?.userFacingMessage ?? "Couldn't send comment."
             isSending = false
             HapticEngine.shared.play(.failure)
@@ -188,14 +430,52 @@ final class PostCommentsStore {
         await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
     }
 
-    nonisolated static func writeOffMain(_ data: Data, to url: URL) async {
-        await Task.detached(priority: .utility) { try? data.write(to: url, options: .atomic) }.value
+    @discardableResult
+    nonisolated static func writeOffMain(_ data: Data, to url: URL) async -> Bool {
+        await Task.detached(priority: .utility) {
+            do {
+                try data.write(to: url, options: .atomic)
+                return true
+            } catch {
+                return false
+            }
+        }.value
+    }
+
+    /// I10: capacity is reserved synchronously, before any reading,
+    /// preparing or uploading. Every source (picker, camera, file,
+    /// voice, paste, and the synchronous sticker/poll/location/GIF
+    /// paths) counts the same rows, so concurrent adds can no longer
+    /// check a stale count and exceed the limit, and a slow item is
+    /// visible in the strip from the moment it was chosen.
+    @discardableResult
+    func reserveMediaSlot(kind: PendingCommentMedia.Kind) -> String? {
+        guard remainingMediaCapacity > 0 else {
+            noteMediaFull()
+            return nil
+        }
+        let id = UUID().uuidString
+        pendingMedia.append(PendingCommentMedia(id: id, kind: kind, progress: 0))
+        return id
+    }
+
+    private func releaseSlot(id: String) {
+        pendingMedia.removeAll { $0.id == id }
+        discardUpload(id: id)
     }
 
     func addPhotos(_ items: [PhotosPickerItem]) async {
-        for item in items.prefix(max(0, 4 - pendingMedia.count)) {
+        // Reserve every slot this pick gets, up front, in pick order.
+        var reserved: [(PhotosPickerItem, String, Bool)] = []
+        for item in items {
             let isVideo = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+            guard let id = reserveMediaSlot(kind: isVideo ? .video : .image) else { break }
+            reserved.append((item, id, isVideo))
+        }
+        for (item, id, isVideo) in reserved {
+            guard pendingMedia.contains(where: { $0.id == id }) else { continue }
             guard var data = try? await item.loadTransferable(type: Data.self) else {
+                releaseSlot(id: id)
                 composerError = "That photo couldn’t be read."
                 continue
             }
@@ -204,39 +484,49 @@ final class PostCommentsStore {
                 data = prepared.data
                 type = .jpeg
             }
-            await upload(data: data, type: type, kind: isVideo ? .video : .image)
+            await upload(data: data, type: type, kind: isVideo ? .video : .image, reservedID: id)
         }
     }
 
     func addVideoFile(_ url: URL) async {
-        guard pendingMedia.count < 4, let data = await Self.readOffMain(url) else { return }
-        await upload(data: data, type: .quickTimeMovie, kind: .video, fileName: "Video.mov")
+        guard let id = reserveMediaSlot(kind: .video) else { return }
+        guard let data = await Self.readOffMain(url) else { releaseSlot(id: id); return }
+        await upload(data: data, type: .quickTimeMovie, kind: .video, fileName: "Video.mov", reservedID: id)
     }
 
     func addCameraImage(_ image: UIImage) async {
-        guard pendingMedia.count < 4, let data = image.jpegData(compressionQuality: 0.86) else { return }
-        await upload(data: data, type: .jpeg, kind: .image)
+        guard let id = reserveMediaSlot(kind: .image) else { return }
+        guard let data = image.jpegData(compressionQuality: 0.86) else { releaseSlot(id: id); return }
+        await upload(data: data, type: .jpeg, kind: .image, reservedID: id)
     }
 
     /// Pasted or dropped image data.
     func addImageData(_ data: Data) async {
+        guard let id = reserveMediaSlot(kind: .image) else { return }
         // Speed: decode + re-encode off the main actor (and strip EXIF/GPS) instead of a full UIImage round-trip on main.
-        guard pendingMedia.count < 4,
-              let prepared = try? await MediaPreparation.jpegStrippingMetadata(data, maxPixel: 2048, quality: 0.86) else {
+        guard let prepared = try? await MediaPreparation.jpegStrippingMetadata(data, maxPixel: 2048, quality: 0.86) else {
+            releaseSlot(id: id)
             composerError = "Only images can be added here."
             return
         }
-        await upload(data: prepared.data, type: .jpeg, kind: .image)
+        await upload(data: prepared.data, type: .jpeg, kind: .image, reservedID: id)
     }
 
     func addSticker(_ sticker: ModulaSticker) {
-        guard pendingMedia.count < 4 else { return }
-        pendingMedia.append(PendingCommentMedia(id: "sticker:\(sticker.id):\(UUID().uuidString.prefix(4))", kind: .sticker, sticker: sticker))
+        guard remainingMediaCapacity > 0 else {
+            noteMediaFull()
+            return
+        }
+        pendingMedia.append(PendingCommentMedia(id: "sticker:\(sticker.id):\(UUID().uuidString)", kind: .sticker, sticker: sticker))
     }
 
     func addPoll(question: String, options: [String], hours: Int?) {
-        guard pendingMedia.count < 4, !pendingMedia.contains(where: { $0.kind == .poll }) else {
+        guard !pendingMedia.contains(where: { $0.kind == .poll }) else {
             composerError = "One poll per comment."
+            return
+        }
+        guard remainingMediaCapacity > 0 else {
+            noteMediaFull()
             return
         }
         pendingMedia.append(PendingCommentMedia(id: "poll:\(UUID().uuidString)", kind: .poll, poll: .init(question: question, options: options, hours: hours)))
@@ -244,78 +534,188 @@ final class PostCommentsStore {
 
     func addLocation(latitude: Double, longitude: Double, name: String?) {
         pendingMedia.removeAll { $0.kind == .location }
-        guard pendingMedia.count < 4 else { return }
+        guard remainingMediaCapacity > 0 else {
+            noteMediaFull()
+            return
+        }
         pendingMedia.append(PendingCommentMedia(id: "location:\(UUID().uuidString)", kind: .location, location: .init(latitude: latitude, longitude: longitude, name: name)))
         HapticEngine.shared.play(.success)
     }
 
     func addVoiceNote(_ note: ModulaVoiceNote) async {
-        guard pendingMedia.count < 4, let data = await Self.readOffMain(note.fileURL) else { return }
-        await upload(data: data, type: .mpeg4Audio, kind: .voice, fileName: "Voice note.m4a", voice: note)
+        guard let id = reserveMediaSlot(kind: .voice) else { return }
+        guard let data = await Self.readOffMain(note.fileURL) else { releaseSlot(id: id); return }
+        await upload(data: data, type: .mpeg4Audio, kind: .voice, fileName: "Voice note.m4a", voice: note, reservedID: id)
     }
 
     func addFile(_ url: URL) async {
-        guard pendingMedia.count < 4 else { return }
+        guard let id = reserveMediaSlot(kind: .file) else { return }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = await Self.readOffMain(url) else {
+            releaseSlot(id: id)
             composerError = "That file couldn’t be read."
             return
         }
         let type = UTType(filenameExtension: url.pathExtension) ?? .data
-        await upload(data: data, type: type, kind: .file, fileName: url.lastPathComponent)
+        await upload(data: data, type: type, kind: .file, fileName: url.lastPathComponent, reservedID: id)
     }
 
     func addGif(_ gif: ModulaGif) {
-        guard pendingMedia.count < 4 else { return }
-        pendingMedia.append(PendingCommentMedia(id: "gif:\(gif.id)", kind: .gif, previewURL: gif.previewURL, gif: gif))
+        guard remainingMediaCapacity > 0 else {
+            noteMediaFull()
+            return
+        }
+        // Unique per staging, not per GIF: the same GIF removed and re-added
+        // while a send is in flight is new work, not the submitted item.
+        pendingMedia.append(PendingCommentMedia(id: "gif:\(gif.id):\(UUID().uuidString)", kind: .gif, previewURL: gif.previewURL, gif: gif))
         HapticEngine.shared.play(.selection)
     }
 
     func removeMedia(id: String) {
-        pendingMedia.removeAll { $0.id == id }
+        // Removing a row cancels its registered upload and invalidates
+        // its claim, so an attempt still reading or writing can never
+        // start (or land) an upload for a discarded row. Cancellation
+        // is client-side only: if it lands after the server committed,
+        // it cannot guarantee the server created nothing.
+        uploadTasks[id]?.task.cancel()
+        releaseSlot(id: id)
     }
 
-    private func upload(data: Data, type: UTType, kind: PendingCommentMedia.Kind, fileName: String? = nil, voice: ModulaVoiceNote? = nil) async {
-        let id = UUID().uuidString
+    /// I10: a failed attachment retries in place from the temp file
+    /// its first attempt wrote — same row, same slot, no re-picking.
+    func retryMedia(id: String) async {
+        guard let index = pendingMedia.firstIndex(where: { $0.id == id }),
+              pendingMedia[index].failed, let retry = uploadRetries[id],
+              let claim = claimUpload(id: id) else { return }
+        // Claimed synchronously, before any await, and the row stops
+        // offering Retry in the same turn: a second tap during a slow
+        // temp-file read can neither pass the failed check nor the claim.
+        pendingMedia[index].failed = false
+        pendingMedia[index].progress = 0
+        composerError = nil
+        let data: Data?
+        if let retryReadOverride {
+            data = await retryReadOverride(retry.localURL)
+        } else {
+            data = await Self.readOffMain(retry.localURL)
+        }
+        // Removed during the read: removal invalidated the claim (and
+        // deleted the temp file), so nothing uploads for a gone row.
+        guard ownsUpload(id: id, claim: claim) else { return }
+        guard let index = pendingMedia.firstIndex(where: { $0.id == id }) else {
+            releaseUploadClaim(id: id, claim: claim)
+            return
+        }
+        guard let data else {
+            // The bytes are gone: the row is failed again, honestly,
+            // and the claim is released rather than latched.
+            pendingMedia[index].failed = true
+            pendingMedia[index].progress = nil
+            composerError = "That attachment is no longer on this iPhone. Remove it and add it again."
+            releaseUploadClaim(id: id, claim: claim)
+            return
+        }
+        await performUpload(id: id, media: PreparedMedia(id: id, kind: retry.kind, data: data, mimeType: retry.mimeType, filename: retry.filename, altText: ""), claim: claim)
+    }
+
+    private func discardUpload(id: String) {
+        uploadTasks[id] = nil
+        uploadClaims[id] = nil
+        if let retry = uploadRetries.removeValue(forKey: id) {
+            try? FileManager.default.removeItem(at: retry.localURL)
+        }
+    }
+
+    private func upload(data: Data, type: UTType, kind: PendingCommentMedia.Kind, fileName: String? = nil, voice: ModulaVoiceNote? = nil, reservedID: String) async {
+        let id = reservedID
+        guard pendingMedia.contains(where: { $0.id == id }),
+              let claim = claimUpload(id: id) else { return }
         let isVideo = kind == .video
         var mimeType = type.preferredMIMEType ?? (isVideo ? "video/mp4" : "image/jpeg")
         if kind == .voice { mimeType = "audio/mp4" }
         let filename = fileName ?? "\(id).\(type.preferredFilenameExtension ?? (isVideo ? "mp4" : "jpg"))"
         let localURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id)-\(filename)")
-        await Self.writeOffMain(data, to: localURL)
-        var pending = PendingCommentMedia(id: id, kind: kind, previewURL: kind == .image ? localURL : nil, progress: 0)
-        pending.fileName = fileName
-        pending.voice = voice
-        pendingMedia.append(pending)
+        let wrote: Bool
+        if let tempWriteOverride {
+            wrote = await tempWriteOverride(data, localURL)
+        } else {
+            wrote = await Self.writeOffMain(data, to: localURL)
+        }
+        guard ownsUpload(id: id, claim: claim),
+              let index = pendingMedia.firstIndex(where: { $0.id == id }) else {
+            // Removed during the write; the claim is already invalidated.
+            try? FileManager.default.removeItem(at: localURL)
+            releaseUploadClaim(id: id, claim: claim)
+            return
+        }
+        guard wrote else {
+            // No temp copy means no retry-in-place, so do not start an
+            // upload whose failure could only offer a dead Retry.
+            releaseSlot(id: id)
+            composerError = "That attachment couldn’t be kept on this iPhone. Try adding it again."
+            return
+        }
+        pendingMedia[index].previewURL = kind == .image ? localURL : nil
+        pendingMedia[index].fileName = fileName
+        pendingMedia[index].voice = voice
         let creationKind: CreationMedia.Kind = switch kind {
         case .video: .video
         case .voice: .audio
         case .file: mimeType == "application/pdf" ? .pdf : (mimeType.hasPrefix("audio/") ? .audio : .document)
         default: .image
         }
-        let uploader = GreenfieldMediaUploader(client: client)
-        let media = PreparedMedia(id: id, kind: creationKind, data: data, mimeType: mimeType, filename: filename, altText: "")
+        uploadRetries[id] = UploadRetry(localURL: localURL, kind: creationKind, mimeType: mimeType, filename: filename)
+        await performUpload(id: id, media: PreparedMedia(id: id, kind: creationKind, data: data, mimeType: mimeType, filename: filename, altText: ""), claim: claim)
+    }
+
+    private func performUpload(id: String, media: PreparedMedia, claim: UUID) async {
+        guard ownsUpload(id: id, claim: claim),
+              pendingMedia.contains(where: { $0.id == id }) else {
+            releaseUploadClaim(id: id, claim: claim)
+            return
+        }
+        // Registered before the first suspension, under this claim, so
+        // removal always cancels the one attempt that can be running.
+        let task = Task { await self.runUpload(id: id, media: media, claim: claim) }
+        uploadTasks[id] = UploadHandle(claim: claim, task: task)
+        await task.value
+        releaseUploadClaim(id: id, claim: claim)
+    }
+
+    private func runUpload(id: String, media: PreparedMedia, claim: UUID) async {
         do {
-            let uploaded = try await uploader.upload(media, progress: { value in
-                Task { @MainActor [weak self] in self?.setProgress(id: id, value) }
-            }, sessionCreated: { _, _ in })
+            let remoteID: String
+            if let uploadOverride {
+                remoteID = try await uploadOverride(media)
+            } else {
+                remoteID = try await GreenfieldMediaUploader(client: client).upload(media, progress: { value in
+                    Task { @MainActor [weak self] in self?.setProgress(id: id, claim: claim, value) }
+                }, sessionCreated: { _, _ in }).remoteID
+            }
+            // A superseded or removed attempt writes no row state.
+            guard ownsUpload(id: id, claim: claim) else { return }
             if let index = pendingMedia.firstIndex(where: { $0.id == id }) {
-                pendingMedia[index].attachmentID = uploaded.remoteID
+                pendingMedia[index].attachmentID = remoteID
                 pendingMedia[index].progress = nil
+                pendingMedia[index].failed = false
             }
         } catch {
-            if let index = pendingMedia.firstIndex(where: { $0.id == id }) {
-                pendingMedia[index].failed = true
-                pendingMedia[index].progress = nil
-            }
-            composerError = (error as? APIError)?.userFacingMessage ?? "Upload failed. Remove it and try again."
+            // Removed while uploading (CancellationError, or the
+            // transport's own cancelled error); the row is gone.
+            if Task.isCancelled || error is CancellationError { return }
+            guard ownsUpload(id: id, claim: claim),
+                  let index = pendingMedia.firstIndex(where: { $0.id == id }) else { return }
+            pendingMedia[index].failed = true
+            pendingMedia[index].progress = nil
+            composerError = (error as? APIError)?.userFacingMessage ?? "Upload failed. Tap Retry to send it again."
             HapticEngine.shared.play(.failure)
         }
     }
 
-    private func setProgress(id: String, _ value: Double) {
-        guard let index = pendingMedia.firstIndex(where: { $0.id == id }), pendingMedia[index].attachmentID == nil else { return }
+    private func setProgress(id: String, claim: UUID, _ value: Double) {
+        guard ownsUpload(id: id, claim: claim),
+              let index = pendingMedia.firstIndex(where: { $0.id == id }), pendingMedia[index].attachmentID == nil else { return }
         pendingMedia[index].progress = min(max(value, 0), 0.99)
     }
 
@@ -555,6 +955,8 @@ struct PostCommentsView: View {
     @State private var store: PostCommentsStore?
     @FocusState private var composerFocused: Bool
     @State private var mediaPanelActive = false
+    /// Owned here so panel emoji insert at the caret, not the end (I12).
+    @State private var editor = ModulaRichEditorController()
     @State private var attachTrayOpen = false
     @State private var mediaPanelTab: ModulaComposerMediaPanel.Tab = .emoji
     @State private var showsPhotoPicker = false
@@ -669,7 +1071,9 @@ struct PostCommentsView: View {
             }
         }
         .modulaCanvas()
-        .photosPicker(isPresented: $showsPhotoPicker, selection: $photoSelection, maxSelectionCount: 4, matching: .any(of: [.images, .videos]))
+        // Never presented at zero capacity; the 1 is only the dismissed
+        // modifier's placeholder count, not an item anyone can pick.
+        .photosPicker(isPresented: Binding(get: { showsPhotoPicker && store?.mediaPickerMaxSelectionCount != nil }, set: { showsPhotoPicker = $0 }), selection: $photoSelection, maxSelectionCount: store?.mediaPickerMaxSelectionCount ?? 1, matching: .any(of: [.images, .videos]))
         .onChange(of: photoSelection) { _, items in
             guard !items.isEmpty else { return }
             photoSelection = []
@@ -794,12 +1198,12 @@ struct PostCommentsView: View {
                     MascotAssistantDraftSheet(
                         draft: draft,
                         onSend: { text in
-                            guard let store else { return }
-                            store.draft = text
-                            store.replyingTo = store.items.first { $0.id == draft.commentID }
+                            guard let store,
+                                  store.stageAssistantReply(text: text, comment: store.items.first { $0.id == draft.commentID })
+                            else { return }
                             Task {
-                                _ = await store.send()
-                                assistantBrain.react(.celebrate)
+                                // I01: celebrate only once the server acknowledged.
+                                if await store.send() { assistantBrain.react(.celebrate) }
                             }
                         },
                         onDiscard: {
@@ -860,11 +1264,12 @@ struct PostCommentsView: View {
                 mascotRaw: assistant.kindRaw
             )
             if assistant.autoSend {
-                // Explicit opt-in path — still surfaces briefly then sends.
-                store.draft = draftText
-                store.replyingTo = comment
-                _ = await store.send()
-                assistantBrain.react(.celebrate)
+                // Explicit opt-in path — still surfaces briefly then sends,
+                // but never over a comment the user is writing (I04), and
+                // never celebrates a send that failed (I01).
+                if store.stageAssistantReply(text: draftText, comment: comment, quietly: true), await store.send() {
+                    assistantBrain.react(.celebrate)
+                }
             } else {
                 assistantDraft = draft
             }
@@ -1596,10 +2001,19 @@ struct PostCommentsView: View {
         return options
     }
 
+    /// Quote post, Contact, Event and the link and code snippets, at
+    /// the caret as a block on its own line (I12), replacing a
+    /// selection. The editor commit writes the draft through the
+    /// binding; the no-editor fallback is the same pure block insertion
+    /// at the end, which is what this used to append by hand, and
+    /// nothing inserts over an IME composition.
     private func insertIntoDraft(_ snippet: String) {
-        guard let store else { return }
-        let current = store.draft
-        store.draft = current.isEmpty ? snippet : current + (current.hasSuffix("\n") ? "" : "\n") + snippet
+        guard let store, !snippet.isEmpty else { return }
+        if !editor.insertBlock(snippet) {
+            guard !editor.hasMarkedText else { return }
+            let edit = ModulaCaretText.blockInsertion(of: snippet, in: store.draft, selection: nil)
+            store.draft = (store.draft as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+        }
         composerFocused = true
         HapticEngine.shared.play(.selection)
     }
@@ -1618,6 +2032,18 @@ struct PostCommentsView: View {
                 if let store, let restoredDraft {
                     CommentRestoredDraftChip(store: store, restored: restoredDraft) { self.restoredDraft = nil }
                 }
+                // I04: text and reply/quote context are saved per actor +
+                // post; staged media is not (uploads, polls, stickers and
+                // locations live only in this sheet). Say so while it is
+                // staged, not after it has been lost.
+                if store?.pendingMedia.isEmpty == false {
+                    Text("Attachments aren't saved in the draft — send them before closing.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, ModulaSpacing.md)
+                        .accessibilityIdentifier("post.comment.attachments-not-saved")
+                }
                 if let error = store?.composerError {
                     Text(error)
                         .font(.caption)
@@ -1625,23 +2051,41 @@ struct PostCommentsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, ModulaSpacing.md)
                 }
-                if mediaStage.isExpanded {
+                // I10: a failed attachment retries in place; the member
+                // never has to find and pick it again.
+                if let store {
+                    ForEach(store.pendingMedia.filter(\.failed)) { item in
+                        HStack(spacing: ModulaSpacing.xs) {
+                            Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
+                            Text("\(item.composerAttachment.title) didn’t upload.")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Button("Retry") { Task { await store.retryMedia(id: item.id) } }
+                                .font(.caption.weight(.semibold))
+                                .accessibilityIdentifier("post.comment.attachment.retry.\(item.id)")
+                            Button("Remove") { store.removeMedia(id: item.id) }
+                                .font(.caption)
+                        }
+                        .padding(.horizontal, ModulaSpacing.md)
+                    }
+                }
+                if mediaStage.isExpanded, let store, let pickerCapacity = store.mediaPickerMaxSelectionCount {
                     ComposeMediaAttachStage(
                         stage: $mediaStage,
                         accent: app.appearance.liveAccent,
                         idPrefix: "comment.media",
                         height: 300,
-                        maxSelectionCount: 4,
+                        maxSelectionCount: pickerCapacity,
                         matching: .any(of: [.images, .videos]),
                         cameraModes: [.photo, .video],
                         onPhotosPicked: { items in
-                            Task { await store?.addPhotos(items) }
+                            Task { await store.addPhotos(items) }
                         },
                         onCameraPhoto: { image in
-                            Task { await store?.addCameraImage(image) }
+                            Task { await store.addCameraImage(image) }
                         },
                         onCameraVideo: { url in
-                            Task { await store?.addVideoFile(url) }
+                            Task { await store.addVideoFile(url) }
                         }
                     )
                     .padding(.horizontal, ModulaSpacing.sm)
@@ -1722,11 +2166,22 @@ struct PostCommentsView: View {
                         attachTrayOpen = open
                         if open { onExpand?() }
                     },
+                    editorController: editor,
                     onSend: {
-                        // The send starts immediately; the island effect is decorative.
-                        // Failures still surface through the composer error / island toast.
-                        IslandSendEffect.shared.fire(store?.replyingTo == nil ? "Comment sent" : "Reply sent", accent: app.appearance.liveAccent)
-                        Task { _ = await store?.send() }
+                        // I01: no success island, haptic or wording until the
+                        // server acknowledged this exact send. The composer
+                        // sending state is the in-flight feedback; a failure
+                        // surfaces through the composer error alone. The
+                        // reply/comment wording is captured at submit, so
+                        // retargeting the composer in flight cannot relabel it.
+                        guard let store else { return }
+                        let wasReply = store.replyingTo != nil
+                        let accent = app.appearance.liveAccent
+                        Task {
+                            if await store.send() {
+                                IslandSendEffect.shared.fire(wasReply ? "Reply sent" : "Comment sent", accent: accent)
+                            }
+                        }
                     }
                 )
                 .padding(.horizontal, ModulaSpacing.sm)
@@ -1773,7 +2228,11 @@ struct PostCommentsView: View {
                     client: app.client,
                     initialTab: mediaPanelTab,
                     initialStickerSection: stickerSection,
-                    onEmoji: { store?.draft.append($0) },
+                    onEmoji: { emoji in
+                        // At the caret, verbatim (I12); appending only when
+                        // there is no editor, never over an IME composition.
+                        if !editor.insert(emoji), !editor.hasMarkedText { store?.draft.append(emoji) }
+                    },
                     onGif: { gif in
                         store?.addGif(gif)
                         mediaPanelActive = false
@@ -1810,10 +2269,12 @@ struct PostCommentsView: View {
     private func handleAttachmentOption(_ option: ModulaComposerAttachmentOption) {
         switch option.id {
         case "photos":
+            guard store?.mediaPickerMaxSelectionCount != nil else { store?.noteMediaFull(); return }
             composerFocused = false
             mediaPanelActive = false
             withAnimation(.easeOut(duration: 0.22)) { mediaStage = .library }
         case "camera":
+            guard store?.mediaPickerMaxSelectionCount != nil else { store?.noteMediaFull(); return }
             composerFocused = false
             mediaPanelActive = false
             withAnimation(.easeOut(duration: 0.22)) { mediaStage = .camera }

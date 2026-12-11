@@ -43,4 +43,52 @@ final class Round59Tests: XCTestCase {
         state.adopt(.messages(.requests))
         XCTAssertEqual(state.page, .mailInbox)
     }
+
+    // Audit 9 (selection only): capsule and VoiceOver's selected trait both
+    // derive from CommunicationDockSelection, so one destination is selected.
+    func testChatHomeSelectsFoldersNotTheSwitcher() {
+        let selection = CommunicationDockSelection.resolve(mode: .chat, item: nil)
+        XCTAssertEqual(selection, .item(.folders))
+        XCTAssertFalse(selection.switcherIsSelected)
+        XCTAssertTrue(selection.isSelected(.folders))
+    }
+
+    func testOtherHomesSelectOnlyTheSwitcher() {
+        for mode in [CommunicationMode.inMail, .voice] {
+            let selection = CommunicationDockSelection.resolve(mode: mode, item: nil)
+            XCTAssertEqual(selection, .modeHome, mode.rawValue)
+            XCTAssertTrue(selection.switcherIsSelected)
+            XCTAssertFalse(CommunicationDockItem.items(for: mode).contains { selection.isSelected($0) })
+        }
+    }
+
+    func testExactlyOneDockElementSelectedInEveryState() {
+        for mode in CommunicationMode.allCases {
+            // No tab, every tab of this mode, and tabs belonging to other
+            // modes (the hub shows those as this mode's home).
+            let items: [CommunicationDockItem?] = [nil] + CommunicationDockItem.allCases.map { $0 }
+            for item in items {
+                let selection = CommunicationDockSelection.resolve(mode: mode, item: item)
+                let selected = (selection.switcherIsSelected ? 1 : 0)
+                    + CommunicationDockItem.items(for: mode).filter { selection.isSelected($0) }.count
+                XCTAssertEqual(selected, 1, "\(mode.rawValue) / \(item?.rawValue ?? "home")")
+            }
+        }
+    }
+
+    func testDockStateSelectionFollowsThePage() {
+        let state = CommunicationDockState()
+        state.adopt(.messages(.inbox))
+        XCTAssertEqual(state.selection, .item(.folders))
+        state.show(.requests, in: .chat)
+        XCTAssertEqual(state.selection, .item(.requests))
+        state.showHome(.chat)
+        XCTAssertEqual(state.selection, .item(.folders), "back on the inbox, Folders again - never both")
+        state.showHome(.inMail)
+        XCTAssertEqual(state.selection, .modeHome)
+        state.show(.sent, in: .inMail)
+        XCTAssertEqual(state.selection, .item(.sent))
+        state.showHome(.voice)
+        XCTAssertEqual(state.selection, .modeHome)
+    }
 }

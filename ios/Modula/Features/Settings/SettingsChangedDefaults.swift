@@ -1,9 +1,18 @@
 import SwiftUI
 
-/// Round 47: "Changed by you": every device preference whose stored value differs from the
-/// shipped default (keys and defaults come from `ModulaPreferences.Key`, the one source of truth),
+/// Round 47: "Changed by you": the device preferences named in `entries` whose stored value
+/// differs from the shipped default (keys and defaults come from `ModulaPreferences.Key`),
 /// so you can see at a glance what you've tuned, jump to it, or put it back.
 /// Device-local only: nothing here talks to the server.
+///
+/// Settings audit S08 (2026-12-10): this list is NOT every setting — appearance, browser
+/// data, digests, Nodus backup, chat effects and account or server settings are not in it —
+/// so the page says exactly what it covers instead of claiming everything is on its default.
+/// Reset also used to remove the default-audience key, whose shipped fallback is Everyone:
+/// one Reset All could silently widen a Followers or Only Me composer default (the composer
+/// really reads it, through `DraftStore.lastAudience()`), and turn link previews and read
+/// receipts back on. Reset now keeps a choice that is narrower than the default; changing
+/// one takes opening the setting itself and choosing, never a bulk reset.
 @MainActor
 enum SettingsChangedDefaults {
     enum Value: Equatable {
@@ -104,7 +113,10 @@ enum SettingsChangedDefaults {
     }
 
     static func isChanged(_ entry: Entry, in defaults: UserDefaults = .standard) -> Bool {
-        guard let value = current(entry, in: defaults) else { return false }
+        guard defaults.object(forKey: entry.key) != nil else { return false }
+        // A stored value of the wrong type is not the default either: list it,
+        // rather than pretending the setting was never touched.
+        guard let value = current(entry, in: defaults) else { return true }
         return value != entry.fallback
     }
 
@@ -112,14 +124,65 @@ enum SettingsChangedDefaults {
         entries.filter { isChanged($0, in: defaults) }
     }
 
-    /// Removing the key puts every `@AppStorage` / `ModulaPreferences` reader back on its default.
-    static func reset(_ entry: Entry, in defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: entry.key)
-        if entry.key == K.gesturesEdgeBack || entry.key == K.gesturesShakeUndo { ModulaRuntimePreferences.apply() }
+    /// What this page covers, in the page's own words (S08). The count is the
+    /// list itself, so adding an entry can never make the copy stale.
+    static var coverageNote: String {
+        "This list covers \(entries.count) device preferences. It does not cover everything in Settings — appearance, browser data, digests, Nodus backup, chat effects and account or server settings are changed on their own pages."
     }
 
-    static func resetAll(in defaults: UserDefaults = .standard) {
-        changed(in: defaults).forEach { reset($0, in: defaults) }
+    static let keptNote = "Reset never widens your default audience or turns link previews, read receipts or your share handle back on. Those stay as you set them — open the setting itself to change one."
+
+    /// S08, fail-closed and direction-aware: a stored choice NARROWER than the
+    /// shipped default is never reset from here, individually or in bulk.
+    ///
+    /// - Default audience: anything stored that is not exactly "public" is kept,
+    ///   including legacy and unrecognised values and a value of the wrong type,
+    ///   because removing the key falls back to Everyone. The reader
+    ///   (`ModulaPreferences.creatorDefaultAudience`) fails closed the same way.
+    /// - Link previews, read receipts and the share handle ship On, so Off is kept.
+    ///   The same keys (audience, link previews, share handle) are the ones the
+    ///   device export allowlist in `DeviceSettingsBackup` refuses to carry.
+    /// - Keep Original File Data ships Off, so resetting it can only stop photo
+    ///   location and camera metadata leaving the device: that direction is safe
+    ///   and stays resettable, as is every ordinary preference.
+    static func isKeptFromReset(_ entry: Entry, in defaults: UserDefaults = .standard) -> Bool {
+        switch entry.key {
+        case K.creatorDefaultAudience:
+            guard let object = defaults.object(forKey: entry.key) else { return false }
+            return (object as? String) != "public"
+        case K.chatsLinkPreviews, K.chatsReadReceiptsDisplay, K.sharingIncludeHandle:
+            return current(entry, in: defaults) == .bool(false)
+        default:
+            return false
+        }
+    }
+
+    static func kept(in defaults: UserDefaults = .standard) -> [Entry] {
+        changed(in: defaults).filter { isKeptFromReset($0, in: defaults) }
+    }
+
+    static func resettable(in defaults: UserDefaults = .standard) -> [Entry] {
+        changed(in: defaults).filter { !isKeptFromReset($0, in: defaults) }
+    }
+
+    /// Removing the key puts every `@AppStorage` / `ModulaPreferences` reader back on its
+    /// default — unless the stored choice is kept from reset (above), in which case
+    /// nothing is written and this returns false.
+    @discardableResult
+    static func reset(_ entry: Entry, in defaults: UserDefaults = .standard) -> Bool {
+        guard !isKeptFromReset(entry, in: defaults) else { return false }
+        defaults.removeObject(forKey: entry.key)
+        if entry.key == K.gesturesEdgeBack || entry.key == K.gesturesShakeUndo { ModulaRuntimePreferences.apply() }
+        return true
+    }
+
+    /// Resets everything resettable and returns what was kept, so no caller can
+    /// report a bulk reset as having put every setting back.
+    @discardableResult
+    static func resetAll(in defaults: UserDefaults = .standard) -> [Entry] {
+        let kept = kept(in: defaults)
+        resettable(in: defaults).forEach { reset($0, in: defaults) }
+        return kept
     }
 
     static func describe(_ value: Value) -> String {
@@ -127,9 +190,12 @@ enum SettingsChangedDefaults {
         case .bool(let on): return on ? "On" : "Off"
         case .double(let number): return number.formatted(.number.precision(.fractionLength(0...2))) + "×"
         case .string(let raw):
+            if raw.isEmpty { return "Not recognised" }
             let names = [
                 "c": "Celsius", "f": "Fahrenheit", "heic": "HEIC", "jpeg": "JPEG", "for-you": "For You",
-                "onlyMe": "Only Me", "close": "Close Friends"
+                // The audience picker's own words, and what the reader makes of
+                // legacy values: "close" and "onlyMe" both mean Only Me here.
+                "public": "Everyone", "private": "Only Me", "onlyMe": "Only Me", "close": "Only Me"
             ]
             if let name = names[raw] { return name }
             return raw.replacingOccurrences(of: "-", with: " ").capitalized
@@ -145,15 +211,22 @@ struct SettingsChangedDefaultsSheet: View {
     @State private var changed = SettingsChangedDefaults.changed()
     @State private var confirmsResetAll = false
 
+    private var kept: [SettingsChangedDefaults.Entry] {
+        changed.filter { SettingsChangedDefaults.isKeptFromReset($0) }
+    }
+    private var resettable: [SettingsChangedDefaults.Entry] {
+        changed.filter { !SettingsChangedDefaults.isKeptFromReset($0) }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if changed.isEmpty {
-                        ModulaEmptyState(title: "Everything is on its default", message: "Settings you change on this device show up here, so you can find them again or put them back.", symbol: "checkmark.seal")
+                        ModulaEmptyState(title: "No changed device preferences", message: "Preferences in this list that you change on this device show up here, so you can find them again or put them back. " + SettingsChangedDefaults.coverageNote, symbol: "checkmark.seal")
                             .frame(minHeight: 280)
                     } else {
-                        SettingsGroup(title: "Changed by You", subtitle: "Only this device. Resetting puts a setting back to how Modula ships.") {
+                        SettingsGroup(title: "Changed by You", subtitle: "Only this device. " + SettingsChangedDefaults.coverageNote + (kept.isEmpty ? "" : " " + SettingsChangedDefaults.keptNote)) {
                             ForEach(changed) { entry in
                                 row(entry)
                                 if entry.id != changed.last?.id { SettingsDivider() }
@@ -161,15 +234,17 @@ struct SettingsChangedDefaultsSheet: View {
                         }
                         .accessibilityIdentifier("settings.changed.list")
 
-                        Button(role: .destructive) { confirmsResetAll = true } label: {
-                            Text("Reset All \(changed.count) to Default")
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 48)
+                        if !resettable.isEmpty {
+                            Button(role: .destructive) { confirmsResetAll = true } label: {
+                                Text(kept.isEmpty ? "Reset All \(resettable.count) to Default" : "Reset \(resettable.count) to Default")
+                                    .font(.body.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 48)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.primary)
+                            .modulaGlass(in: Capsule(), interactive: true)
+                            .accessibilityIdentifier("settings.changed.resetAll")
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.primary)
-                        .modulaGlass(in: Capsule(), interactive: true)
-                        .accessibilityIdentifier("settings.changed.resetAll")
                     }
                 }
                 .padding(16)
@@ -180,18 +255,21 @@ struct SettingsChangedDefaultsSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .confirmationDialog("Reset \(changed.count) settings to their defaults?", isPresented: $confirmsResetAll, titleVisibility: .visible) {
-                Button("Reset All", role: .destructive) {
+            .confirmationDialog(resettable.count == 1 ? "Reset 1 setting to its default?" : "Reset \(resettable.count) settings to their defaults?", isPresented: $confirmsResetAll, titleVisibility: .visible) {
+                Button(kept.isEmpty ? "Reset All" : "Reset", role: .destructive) {
                     SettingsChangedDefaults.resetAll()
                     HapticEngine.shared.play(.success)
                     changed = SettingsChangedDefaults.changed()
                 }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(kept.isEmpty ? "This only changes the device preferences in this list." : SettingsChangedDefaults.keptNote)
             }
         }
     }
 
     private func row(_ entry: SettingsChangedDefaults.Entry) -> some View {
-        let now = SettingsChangedDefaults.current(entry).map(SettingsChangedDefaults.describe) ?? "—"
+        let now = SettingsChangedDefaults.current(entry).map(SettingsChangedDefaults.describe) ?? "Not recognised"
         let shipped = SettingsChangedDefaults.describe(entry.fallback)
         return HStack(spacing: 12) {
             Button {
@@ -219,17 +297,29 @@ struct SettingsChangedDefaultsSheet: View {
             .accessibilityLabel("\(entry.title), \(now), default \(shipped)")
             .accessibilityHint("Opens this setting")
 
-            Button("Reset") {
-                SettingsChangedDefaults.reset(entry)
-                HapticEngine.shared.play(.selection)
-                changed = SettingsChangedDefaults.changed()
+            if SettingsChangedDefaults.isKeptFromReset(entry) {
+                // No Reset button to tap by accident: the row itself opens the
+                // setting, where widening it is an explicit choice.
+                Label("Kept", systemImage: "lock.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .accessibilityLabel("\(entry.title) is kept. Reset never changes it here; open the setting to change it.")
+                    .accessibilityIdentifier("settings.changed.kept.\(entry.key)")
+            } else {
+                Button("Reset") {
+                    SettingsChangedDefaults.reset(entry)
+                    HapticEngine.shared.play(.selection)
+                    changed = SettingsChangedDefaults.changed()
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .modulaGlass(in: Capsule(), interactive: true)
+                .accessibilityLabel("Reset \(entry.title)")
             }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .accessibilityLabel("Reset \(entry.title)")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

@@ -171,7 +171,7 @@ struct ArticleReaderView: View {
         .task { await loadFullArticleIfNeeded() }
         .onDisappear { model.savePosition() }
         .animation(motion, value: model.chromeVisible)
-        .sensoryFeedback(.success, trigger: model.copiedTick)
+        .modulaSensoryFeedback(.success, trigger: model.copiedTick)
         .accessibilityIdentifier("article.reader")
         .sheet(isPresented: $model.showsOutline) {
             Group {

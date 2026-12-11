@@ -32,7 +32,16 @@ final class DraftFamilySyncTests: XCTestCase {
 
         XCTAssertEqual(store.inMailDraft()?.syncState, .synced)
         XCTAssertEqual(store.stories.first?.syncState, .synced)
-        XCTAssertEqual(store.stories.first?.media?.remoteAttachmentID, "attachment-1")
+        // Capture the bound id instead of assuming it (audit 18): the fake
+        // mints every server id from one shared counter, so whichever draft
+        // syncs first takes -1 and the attachment is normally attachment-2,
+        // not attachment-1. The contract under test is that an attachment
+        // was bound and that the same binding comes back after sign-out,
+        // not the order two concurrent syncs happened to run in.
+        let boundAttachmentID = try XCTUnwrap(store.stories.first?.media?.remoteAttachmentID)
+        XCTAssertTrue(boundAttachmentID.hasPrefix("attachment-"), boundAttachmentID)
+        let serverStories = try await remoteA.allStoryDrafts()
+        XCTAssertEqual(serverStories.first?.mediaAttachmentID, boundAttachmentID)
         let serverInMails = try await remoteA.allInMailDrafts()
         XCTAssertEqual(serverInMails.count, 1)
         XCTAssertEqual(serverInMails.first?.body, "Draft body")
@@ -59,7 +68,7 @@ final class DraftFamilySyncTests: XCTestCase {
         XCTAssertEqual(storeA2.inMailDraft()?.body, "Draft body")
         XCTAssertEqual(storeA2.inMailDraft()?.syncState, .synced)
         XCTAssertEqual(storeA2.stories.first?.caption, "Launch day")
-        XCTAssertEqual(storeA2.stories.first?.media?.remoteAttachmentID, "attachment-1")
+        XCTAssertEqual(storeA2.stories.first?.media?.remoteAttachmentID, boundAttachmentID)
         XCTAssertEqual(storeA2.stories.first?.syncState, .synced)
     }
 
@@ -181,9 +190,10 @@ final class DraftFamilySyncTests: XCTestCase {
         await remote.setFailUploads(false)
         await settle(store)
         XCTAssertEqual(store.stories.first?.syncState, .synced)
-        XCTAssertEqual(store.stories.first?.media?.remoteAttachmentID, "attachment-1")
+        let boundAttachmentID = try XCTUnwrap(store.stories.first?.media?.remoteAttachmentID)
+        XCTAssertTrue(boundAttachmentID.hasPrefix("attachment-"), boundAttachmentID)
         let syncedStories = try await remote.allStoryDrafts()
-        XCTAssertEqual(syncedStories.first?.mediaAttachmentID, "attachment-1")
+        XCTAssertEqual(syncedStories.first?.mediaAttachmentID, boundAttachmentID)
     }
 
     // MARK: - Helpers

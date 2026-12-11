@@ -420,7 +420,7 @@ struct MolibooWardrobeSheet2D: View {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(results, id: \.id) { item in
                         let on = session.preview.contains(item)
-                        Button { session.tryOn(item) } label: {
+                        Button { HapticEngine.shared.play(.selection); session.tryOn(item) } label: {
                             VStack(spacing: ModulaSpacing.xs) {
                                 ZStack {
                                     RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
@@ -450,7 +450,6 @@ struct MolibooWardrobeSheet2D: View {
                             .animation(.snappy(duration: 0.2), value: on)
                         }
                         .buttonStyle(MolibooSpringPressStyle())
-                        .sensoryFeedback(.selection, trigger: on)
                         .accessibilityIdentifier("wardrobe.item.\(item.id)")
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }

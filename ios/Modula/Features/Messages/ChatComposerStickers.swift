@@ -20,12 +20,29 @@ enum ChatPendingStickers {
         return tokens.joined(separator: " ") + (tokens.isEmpty || typed.isEmpty ? "" : "\n") + typed
     }
 
+    /// Whether the strip holds anything the send payload would carry
+    /// (audit I13). Derived from combinedText itself, not the strip
+    /// count, so the Send gate and the payload can never disagree: a
+    /// pending item with no local token contributes nothing to either.
+    static func hasSendableStickers(_ stickers: [PendingChatSticker]) -> Bool {
+        !combinedText(typed: "", stickers: stickers).isEmpty
+    }
+
     /// Pulls tokens back out of a stored draft: the strip owns them again and
     /// the field shows only the typed text. Runs on every draft load, so a
     /// failed send, an edit, or a conversation switch never surfaces raw tokens.
     static func extractDraft(_ stored: String) -> (stickers: [PendingChatSticker], text: String) {
         let (local, clean) = ModulaLocalSticker.extract(stored)
         return (local.map { PendingChatSticker(sticker: $0.asSticker) }, clean)
+    }
+
+    /// The stored draft after the strip changed: the typed words already
+    /// in the store are kept, and only the tokens are
+    /// replaced. This is what lets a host flush a pick or a removal the
+    /// moment it happens, including a sticker with no words beside it,
+    /// without owning a copy of the field.
+    static func storedDraft(keepingTextFrom stored: String, stickers: [PendingChatSticker]) -> String {
+        combinedText(typed: extractDraft(stored).text, stickers: stickers)
     }
 
     /// A recent-token chip (or any plain string) that is exactly one sticker

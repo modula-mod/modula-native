@@ -582,18 +582,22 @@ struct ProfileIdentityBlock: View {
                     .accessibilityLabel(profile.effectiveBadge.accessibilityLabel)
                     .accessibilityHint("Shows what this badge means")
                     .sheet(isPresented: $showsBadgeExplainer) {
-                        NavigationStack {
+                        // Audit 13: short, non-scrolling explainer text, so
+                        // the sheet hugs its measured height instead of
+                        // sitting in a half-empty .medium detent with no
+                        // shared chrome. .content() rather than .card: the
+                        // cap is .large, so larger text sizes grow the sheet
+                        // instead of clipping the identity wording. The old
+                        // NavigationStack was greedy (measured height ==
+                        // given height), so it is gone; ModulaSheet owns the
+                        // header and its close button dismisses.
+                        ModulaSheet(sizing: .content(), title: "Verification") {
                             VerificationBadgeExplainerView(badge: profile.effectiveBadge)
-                                .padding()
-                                .navigationTitle("Verification")
-                                .navigationBarTitleDisplayMode(.inline)
-                                .toolbar {
-                                    ToolbarItem(placement: .cancellationAction) {
-                                        Button("Done") { showsBadgeExplainer = false }
-                                    }
-                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, ModulaLayout.contentInset)
+                                .padding(.bottom, ModulaSpacing.lg)
                         }
-                        .presentationDetents([.medium])
+                        .modulaSheetStyle()
                     }
                 }
                 if showsFollowsYou && profile.followsViewer {
