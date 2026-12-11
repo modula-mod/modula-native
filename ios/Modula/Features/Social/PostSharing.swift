@@ -68,10 +68,13 @@ enum PostSharing {
 
     /// True only when a presenter existed and presentation was requested.
     /// Presentation is not sharing: the person may still cancel the sheet.
+    /// onComplete runs when the sheet finishes (or immediately if it cannot be shown), so
+    /// callers sharing a temporary file can delete it instead of leaving a copy behind.
     @discardableResult
-    static func presentSystemSheet(items: [Any]) -> Bool {
-        guard let presenter = topViewController() else { return false }
+    static func presentSystemSheet(items: [Any], onComplete: (() -> Void)? = nil) -> Bool {
+        guard let presenter = topViewController() else { onComplete?(); return false }
         let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in onComplete?() }
         if let popover = controller.popoverPresentationController {
             popover.sourceView = presenter.view
             popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)

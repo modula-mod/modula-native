@@ -1733,6 +1733,7 @@ private struct ModulaReaderView: View {
     @AppStorage("browser.reader.theme") private var themeRaw = ReaderTheme.auto.rawValue
     @AppStorage("browser.reader.font") private var fontRaw = ReaderFont.serif.rawValue
     @AppStorage("browser.reader.size") private var sizeStep = 0.0
+    @AppStorage(ModulaBrowserRetention.defaultsKey) private var keepBrowsingData = false
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress: Double = 0
@@ -1924,12 +1925,18 @@ private struct ModulaReaderView: View {
                         ForEach(ReaderTheme.allCases) { Text($0.title).tag($0.rawValue) }
                     }
                     if !domain.isEmpty {
-                        Toggle(isOn: Binding(get: { autoReader }, set: { on in
-                            autoReader = on
-                            ModulaReaderAutoDomains.set(on, for: domain)
-                            HapticEngine.shared.play(.selection)
-                        })) {
-                            Label("Always use Reader on \(domain)", systemImage: "doc.plaintext")
+                        if keepBrowsingData {
+                            Toggle(isOn: Binding(get: { autoReader }, set: { on in
+                                autoReader = on
+                                ModulaReaderAutoDomains.set(on, for: domain)
+                                HapticEngine.shared.play(.selection)
+                            })) {
+                                Label("Always use Reader on \(domain)", systemImage: "doc.plaintext")
+                            }
+                        } else {
+                            // No dead toggle: this site cannot be remembered
+                            // while browsing-data retention is off.
+                            Text("Turn on Keep browsing data to always use Reader on a site")
                         }
                     }
                     Section {
@@ -1972,7 +1979,10 @@ private struct ModulaReaderView: View {
     }
 }
 
-/// Local, private history of pages opened in the in-app browser (never synced or sent anywhere).
+/// Local history of pages opened in the in-app browser (never synced or sent anywhere).
+/// Saved only while Settings, Links, Keep browsing data is on; while it is
+/// off, reads return nothing and writes save nothing, even if stale data
+/// from an older build has not been wiped yet.
 enum ModulaBrowserHistory {
     struct Entry: Codable, Hashable, Identifiable {
         var url: URL
@@ -1996,6 +2006,7 @@ enum ModulaBrowserHistory {
     @MainActor private static var cached: [Entry]?
 
     @MainActor static func load() -> [Entry] {
+        guard ModulaBrowserRetention.isEnabled() else { cached = []; return [] }
         if let cached { return cached }
         let decoded = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
         cached = decoded
@@ -2003,12 +2014,18 @@ enum ModulaBrowserHistory {
     }
 
     @MainActor private static func store(_ items: [Entry]) {
+        guard ModulaBrowserRetention.isEnabled() else {
+            cached = []
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
         cached = items
         if let data = try? JSONEncoder().encode(items) { UserDefaults.standard.set(data, forKey: key) }
     }
 
     @MainActor static func record(_ url: URL, title: String?) {
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        guard ModulaBrowserRetention.isEnabled(),
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         var items = load().filter { $0.url != url }
         items.insert(Entry(url: url, title: title, visitedAt: .now), at: 0)
         store(Array(items.prefix(150)))
@@ -2050,6 +2067,7 @@ private struct ModulaBrowserHistoryView: View {
     @State private var entries = ModulaBrowserHistory.load()
     @State private var query = ""
     @State private var confirmsClear = false
+    @AppStorage(ModulaBrowserRetention.defaultsKey) private var keepBrowsingData = false
     @Environment(\.dismiss) private var dismiss
 
     /// Search by title or address (local only).
@@ -2063,7 +2081,7 @@ private struct ModulaBrowserHistoryView: View {
         NavigationStack {
             List {
                 if entries.isEmpty {
-                    ContentUnavailableView("No history yet", systemImage: "clock", description: Text("Pages you open in Modula stay on this device only."))
+                    ContentUnavailableView("No history yet", systemImage: "clock", description: Text(keepBrowsingData ? "Pages you open in Modula stay on this device only." : "Keep browsing data is off, so Modula does not save your history."))
                 } else if shown.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
@@ -2270,6 +2288,35 @@ private struct ModulaLinkPeek: View {
 
 // MARK: - Warm-up, tracker blocking, per-site text size
 
+/// The one browsing-data retention policy behind Settings, Links, Keep
+/// browsing data (off by default).
+///
+/// Retained browsing data is everything site-identifying the in-app
+/// browser would otherwise save: persistent WebKit website data (cookies,
+/// cache and site storage), history, reading positions, per-site text
+/// size, sites set to always use Reader, and browser-extension site
+/// permissions. While the setting is off none of it is saved: each store
+/// checks this policy itself, so no call site can forget, reads ignore
+/// any stale value, website data lives only in the in-memory store, and
+/// extension site permissions live only in memory. Turning it off, and
+/// the launch check for people who already had it off, erase what an
+/// older build or an earlier on period saved (see ModulaBrowserWarmup).
+///
+/// Deliberately outside retention: Reader appearance (theme, font, size)
+/// and which browser extensions are installed. Neither names a site the
+/// person visited; both are explicit choices, the Settings copy says
+/// they stay, and Clear browsing data removes them too.
+enum ModulaBrowserRetention {
+    static let defaultsKey = "settings.links.keepBrowsingData"
+    /// Reader appearance only. Sites set to always use Reader are
+    /// retained browsing data and live under their own key.
+    static let readerSettingsKeys = ["browser.reader.theme", "browser.reader.font", "browser.reader.size"]
+
+    static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: defaultsKey)
+    }
+}
+
 /// Speed: the first WKWebView in a process pays for spinning up the WebContent/Networking
 /// processes. One static `sharedProcessPool` is used by every browser configuration (see
 /// `makeConfiguration()`) and by the warm-up view, so the warm view's process IS the page's
@@ -2280,7 +2327,7 @@ enum ModulaBrowserWarmup {
     /// UserDefaults key behind Settings → Links → "Keep browsing data".
     /// The settings toggle (`@AppStorage` with this same key) and this
     /// accessor must stay in sync — `BrowserCacheSwitchTests` asserts the value.
-    static let keepBrowsingDataDefaultsKey = "settings.links.keepBrowsingData"
+    static let keepBrowsingDataDefaultsKey = ModulaBrowserRetention.defaultsKey
 
     /// The private store: in-memory only, nothing written to disk.
     /// Today's behaviour, and the default while the switch is off.
@@ -2290,8 +2337,8 @@ enum ModulaBrowserWarmup {
     private(set) static var privateStore: WKWebsiteDataStore = .nonPersistent()
 
     /// The persistent store: cookies and cached pages written to disk, shared
-    /// across launches. Used only while the switch is on. Created once and
-    /// kept, so turning the switch back on finds the data it left behind.
+    /// across launches. Used only while the switch is on, and wiped when it
+    /// is turned off, so turning it back on starts empty.
     static let persistentStore: WKWebsiteDataStore = .default()
 
     /// Whether the persistent-cache switch is on. Read live from UserDefaults
@@ -2299,7 +2346,7 @@ enum ModulaBrowserWarmup {
     /// a relaunch — and the choice survives relaunches, because it IS the
     /// persisted setting.
     static var persistentCacheEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: keepBrowsingDataDefaultsKey) }
+        get { ModulaBrowserRetention.isEnabled() }
         set { UserDefaults.standard.set(newValue, forKey: keepBrowsingDataDefaultsKey) }
     }
 
@@ -2331,23 +2378,102 @@ enum ModulaBrowserWarmup {
     /// Test seam: asserts the warm view really runs in the shared pool.
     static var warmedViewProcessPool: WKProcessPool? { warmView?.configuration.processPool }
 
-    /// Settings → Links → "Clear browsing data": history, remembered per-site
-    /// text sizes, and website data from BOTH stores. Toggling the switch off
-    /// never wipes the persistent store by itself — its data stays on disk
-    /// (and comes back if the switch is turned on again) until this runs.
-    /// So this is the escape hatch in either mode: in private mode it clears
-    /// this session's store, and it also erases anything the persistent
-    /// store still holds from when the switch was on.
+    /// Wipes are serialised: the launch check, a toggle change and Clear
+    /// can overlap, and a slow earlier wipe must never land after a later
+    /// one has finished and new browsing has begun.
+    private static var wipeTask: Task<Void, Never>?
+
+    /// The Settings toggle changed (the new value is already saved).
+    /// Off erases the retained browsing data, persistent WebKit store
+    /// included, rather than merely stopping new opens from using it.
+    /// On first waits out any wipe still running, then drops extension
+    /// site permissions chosen in memory while off, so a private-period
+    /// choice is never written to disk by a later save.
+    static func applyKeepBrowsingDataChange(enabled: Bool) async {
+        // A held preload was built with the old store and may still be
+        // loading into it; it must not survive the change either way.
+        ModulaBrowserPreload.discard()
+        if enabled {
+            await wipeTask?.value
+            ModulaBrowserExtensions.shared.clearSiteDecisions()
+            return
+        }
+        await wipeRetainedBrowsingData()
+    }
+
+    /// Launch check. The toggle defaults off, so most people never turn
+    /// it off themselves, yet older builds saved history, reading
+    /// positions, per-site text size and auto-Reader sites regardless,
+    /// and an earlier on period may have left the persistent store full.
+    /// While off, erase that at launch; reads already ignore it, so
+    /// nothing can use it in the meantime.
+    static func enforceRetentionPolicy() async {
+        guard !persistentCacheEnabled else { return }
+        await wipeRetainedBrowsingData()
+    }
+
+    /// Settings, Links, Clear browsing data: everything the in-app
+    /// browser saved, in either mode and whether links open in Modula or
+    /// Safari. That is the retained data below, plus the two choices
+    /// retention deliberately leaves alone: Reader settings and installed
+    /// browser extensions (with their site permissions). Also the
+    /// It cannot clear Safari or data held by websites, and the
+    /// Settings copy says so.
     static func clearBrowsingData() async {
-        ModulaBrowserHistory.clear()
-        UserDefaults.standard.removeObject(forKey: "browser.siteZoom.v1")
-        await privateStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        await persistentStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        // Drop the in-memory store itself: emptying it is not enough for an
-        // account change, because every browser view in this process shares
-        // this one instance. The next `makeConfiguration()` (browser views and
-        // the speculative preload alike) gets a fresh store with no cookies.
+        await clearBrowsingData(includeReaderSettings: true)
+    }
+
+    /// The account-change funnel: the same erase, including the
+    /// in-memory extension state the defaults purge cannot reach, except
+    /// Reader appearance, which is a device preference and survives an
+    /// account change like the retention toggle itself.
+    static func clearBrowsingDataForAccountChange() async {
+        await clearBrowsingData(includeReaderSettings: false)
+    }
+
+    private static func clearBrowsingData(includeReaderSettings: Bool) async {
+        ModulaBrowserPreload.discard()
+        if includeReaderSettings { resetReaderSettings() }
+        ModulaBrowserExtensions.shared.clearAll()
+        await wipeRetainedBrowsingData()
+    }
+
+    /// Reader appearance and sites set to always use Reader.
+    static func resetReaderSettings() {
+        for key in ModulaBrowserRetention.readerSettingsKeys {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+        ModulaReaderAutoDomains.clear()
+    }
+
+    private static func wipeRetainedBrowsingData() async {
+        ModulaBrowserPreload.discard()
+        let previous = wipeTask
+        let task = Task { @MainActor in
+            await previous?.value
+            await Self.performWipeRetainedBrowsingData()
+        }
+        wipeTask = task
+        await task.value
+    }
+
+    private static func performWipeRetainedBrowsingData() async {
+        // Again, inside the serialised wipe: a preload requested while an
+        // earlier wipe ran must not load into a store about to be erased,
+        // or hand its page over afterwards.
+        ModulaBrowserPreload.discard()
+        ModulaBrowserHistory.clear() // history and reading positions
+        ModulaBrowserSiteZoom.clear()
+        ModulaReaderAutoDomains.clear()
+        ModulaBrowserExtensions.shared.clearSiteDecisions()
+        // Drop the in-memory store itself before erasing it: emptying it
+        // is not enough for an account change, because every browser view
+        // in this process shares this one instance, and swapping first
+        // means a browser opened during the erase gets the fresh store.
+        let oldPrivateStore = privateStore
         privateStore = .nonPersistent()
+        await oldPrivateStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        await persistentStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
 
     static func warm() {
@@ -2404,22 +2530,24 @@ enum ModulaBrowserWarmup {
 enum ModulaBrowserSiteZoom {
     private static let key = "browser.siteZoom.v1"
     static func zoom(for host: String?) -> CGFloat {
-        guard let host else { return 1 }
+        guard ModulaBrowserRetention.isEnabled(), let host else { return 1 }
         let all = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
         return CGFloat(all[host.replacingOccurrences(of: "www.", with: "")] ?? 1)
     }
     static func set(_ zoom: CGFloat, for host: String?) {
-        guard let host else { return }
+        // Off: the page still zooms for this visit; the site is not saved.
+        guard ModulaBrowserRetention.isEnabled(), let host else { return }
         var all = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
         let id = host.replacingOccurrences(of: "www.", with: "")
         if abs(zoom - 1) < 0.01 { all[id] = nil } else { all[id] = Double(zoom) }
         if all.count > 200, let drop = all.keys.first(where: { $0 != id }) { all[drop] = nil }
         UserDefaults.standard.set(all, forKey: key)
     }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
 /// "Resume reading": where you stopped on a long page, remembered per page (no fragment), most
-/// recent first, capped. Stays on device; the browser's own website data is still non-persistent.
+/// recent first, capped. Stays on device, and saved only while Keep browsing data is on.
 enum ModulaBrowserReadingPosition {
     static let key = "browser.readingPositions.v1"
     /// Below this the page is treated as "at the top" and nothing is kept.
@@ -2456,7 +2584,8 @@ enum ModulaBrowserReadingPosition {
     }
 
     static func load(_ defaults: UserDefaults = .standard) -> [Entry] {
-        guard let data = defaults.data(forKey: key) else { return [] }
+        guard ModulaBrowserRetention.isEnabled(defaults),
+              let data = defaults.data(forKey: key) else { return [] }
         return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
     }
 
@@ -2466,7 +2595,7 @@ enum ModulaBrowserReadingPosition {
     }
 
     static func save(_ url: URL, offset: Double, contentHeight: Double, _ defaults: UserDefaults = .standard) {
-        guard let page = pageKey(url) else { return }
+        guard ModulaBrowserRetention.isEnabled(defaults), let page = pageKey(url) else { return }
         let next = updated(load(defaults), page: page, offset: offset, contentHeight: contentHeight)
         defaults.set(try? JSONEncoder().encode(next), forKey: key)
     }
@@ -2671,17 +2800,21 @@ private struct ModulaBrowserQRSheet: View {
 }
 
 
-/// Sites the user asked to always open in Reader (this device only).
+/// Sites the user asked to always open in Reader (this device only, and
+/// only while Keep browsing data is on: the list names visited sites).
 enum ModulaReaderAutoDomains {
     private static let key = "browser.reader.autoDomains"
     static func contains(_ domain: String) -> Bool {
-        !domain.isEmpty && (UserDefaults.standard.stringArray(forKey: key) ?? []).contains(domain)
+        ModulaBrowserRetention.isEnabled() && !domain.isEmpty
+            && (UserDefaults.standard.stringArray(forKey: key) ?? []).contains(domain)
     }
     static func set(_ on: Bool, for domain: String) {
+        guard ModulaBrowserRetention.isEnabled() else { return }
         var all = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
         if on { all.insert(domain) } else { all.remove(domain) }
         UserDefaults.standard.set(Array(all).sorted(), forKey: key)
     }
+    static func clear() { UserDefaults.standard.removeObject(forKey: key) }
 }
 
 // MARK: - Browser extensions (declarative modules, manifest-only v1)
@@ -2778,6 +2911,25 @@ final class ModulaBrowserExtensions {
     }
 
     func resetForAccountChange() { probed = false; enabled = false; catalog = [] }
+
+    /// Site permissions name visited sites, so they are retained browsing
+    /// data: erased when retention is turned off, at launch while it is
+    /// off, and by Clear. Installed extensions stay.
+    func clearSiteDecisions() {
+        siteDecisions = [:]
+        UserDefaults.standard.removeObject(forKey: "browser.extensions.sites")
+    }
+
+    /// Clear browsing data and account change: installed extensions and
+    /// their site permissions, in memory as well as in defaults. The
+    /// account defaults purge alone left this singleton holding the
+    /// previous account's choices for the rest of the process.
+    func clearAll() {
+        installedIDs = []
+        compiled = [:]
+        UserDefaults.standard.removeObject(forKey: "browser.extensions.installed")
+        clearSiteDecisions()
+    }
 
     // MARK: Install / permissions
 
@@ -2908,12 +3060,21 @@ final class ModulaBrowserExtensions {
     }
 
     private static func loadDecisions() -> [String: [String: SiteDecision]] {
-        guard let data = UserDefaults.standard.data(forKey: "browser.extensions.sites"),
+        guard ModulaBrowserRetention.isEnabled(),
+              let data = UserDefaults.standard.data(forKey: "browser.extensions.sites"),
               let value = try? JSONDecoder().decode([String: [String: SiteDecision]].self, from: data) else { return [:] }
         return value
     }
 
     private func saveDecisions() {
+        // While retention is off the permission works for this session
+        // only and is never written down. Turning retention on drops
+        // those in-memory choices first (applyKeepBrowsingDataChange),
+        // so they cannot be saved by a later decision either.
+        guard ModulaBrowserRetention.isEnabled() else {
+            UserDefaults.standard.removeObject(forKey: "browser.extensions.sites")
+            return
+        }
         if let data = try? JSONEncoder().encode(siteDecisions) { UserDefaults.standard.set(data, forKey: "browser.extensions.sites") }
     }
 }

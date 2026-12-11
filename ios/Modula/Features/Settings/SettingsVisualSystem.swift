@@ -24,7 +24,37 @@ struct SettingsSearchEntry: Identifiable, Hashable, Sendable {
 extension SettingsRegistry {
     static func searchEntries(query: String, includeDeveloper: Bool) -> [SettingsSearchEntry] {
         search(query: query, includeDeveloper: includeDeveloper).map {
-            SettingsSearchEntry(destination: $0, anchor: $0.anchor)
+            SettingsSearchEntry(destination: $0, anchor: SettingsAnchorResolver.anchor(for: $0.route, registered: $0.anchor, query: query))
+        }
+    }
+}
+
+/// Which control a search result should land on (S07). Most destinations are
+/// their own page and need no anchor; the registry carries one only where
+/// several routes share a page (Appearance, the behaviour page, Privacy).
+/// Battery and Network share a page AND one destination covers several
+/// named controls, so the words the person typed choose the control: a
+/// search for the data saver must not land on Low Power, and a plain
+/// "battery" search lands at the top rather than guessing. Pure, so the
+/// matrix is unit-tested without a device.
+enum SettingsAnchorResolver {
+    static func anchor(for route: SettingsRoute, registered: String?, query: String) -> String? {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch route {
+        case .battery(_):
+            if q.contains("data saver") { return "battery.dataSaver" }
+            if q.contains("low power") { return "battery.lowPower" }
+            if q.contains("cellular") { return "network.autoplayCellular" }
+            if q.contains("motion") { return "settings.battery.reduceMotionExtra" }
+            if q.contains("autoplay") { return "battery.lowPower" }
+            return nil
+        case .network(_):
+            if q.contains("cellular") || q.contains("autoplay") { return "network.autoplayCellular" }
+            if q.contains("preload") { return "settings.network.preloadMedia" }
+            if q.contains("wi-fi") || q.contains("wifi") || q.contains("upload") { return "settings.network.preferWiFiUploads" }
+            return registered
+        default:
+            return registered
         }
     }
 }
@@ -34,6 +64,9 @@ struct SettingsAnchorHighlight: ViewModifier {
     let anchor: String
     @Environment(AppEnvironment.self) private var app
     @State private var emphasized = false
+    @AccessibilityFocusState private var assistiveFocused: Bool
+
+    private var policy: ModulaMotionPolicy { .current(systemReduceMotion: reduceMotion) }
 
     func body(content: Content) -> some View {
         content
@@ -42,18 +75,55 @@ struct SettingsAnchorHighlight: ViewModifier {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(app.appearance.liveAccent.opacity(emphasized ? 0.18 : 0))
             }
-            .onAppear { flashIfNeeded() }
-            .onChange(of: app.navigation.settingsFocusAnchor) { _, _ in flashIfNeeded() }
+            // M05: the landing is not visual only. VoiceOver (and Switch
+            // Control) focus moves to the control the person searched for,
+            // after the scroll has settled so focus is not placed off-screen.
+            .accessibilityFocused($assistiveFocused)
+            .onAppear { landIfNeeded() }
+            .onChange(of: app.navigation.settingsFocusAnchor) { _, _ in landIfNeeded() }
     }
 
-    private func flashIfNeeded() {
+    private func landIfNeeded() {
         guard app.navigation.settingsFocusAnchor == anchor else { return }
-        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.86)) { emphasized = true }
-        Task {
-            try? await Task.sleep(for: .milliseconds(900))
-            withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.9)) { emphasized = false }
+        withAnimation(policy.animation(.spring(response: 0.35, dampingFraction: 0.86))) { emphasized = true }
+        let reduced = policy.isReduced
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(reduced ? 50 : 400))
+            guard app.navigation.settingsFocusAnchor == anchor else { return }
+            assistiveFocused = true
+            try? await Task.sleep(for: .milliseconds(1200))
+            withAnimation(policy.animation(.spring(response: 0.4, dampingFraction: 0.9))) { emphasized = false }
             if app.navigation.settingsFocusAnchor == anchor {
                 app.navigation.settingsFocusAnchor = nil
+            }
+        }
+    }
+}
+
+/// Scrolls a Settings page to the searched-for anchor, and expires an anchor
+/// whose target never appeared so a stale one cannot fire on a later page
+/// (S07). Reduced motion means no animated scroll at all, not the 0.12 s
+/// positional ease-out ModulaMotion timing would give.
+struct SettingsAnchorScrolling: ViewModifier {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.task(id: app.navigation.settingsFocusAnchor) {
+                guard let anchor = app.navigation.settingsFocusAnchor else { return }
+                // One runloop of layout first: scrolling in onAppear can run
+                // before a lazy stack knows its content.
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled, app.navigation.settingsFocusAnchor == anchor else { return }
+                let policy = ModulaMotionPolicy.current(systemReduceMotion: reduceMotion)
+                let animation = policy.isReduced ? nil
+                    : ModulaMotion.animation(.navigation, personality: app.appearance.motion, reduceMotion: reduceMotion)
+                withAnimation(animation) { proxy.scrollTo(anchor, anchor: .center) }
+                try? await Task.sleep(for: .seconds(3))
+                if app.navigation.settingsFocusAnchor == anchor {
+                    app.navigation.settingsFocusAnchor = nil
+                }
             }
         }
     }
@@ -62,6 +132,15 @@ struct SettingsAnchorHighlight: ViewModifier {
 extension View {
     func settingsAnchor(_ anchor: String) -> some View {
         modifier(SettingsAnchorHighlight(anchor: anchor))
+    }
+
+    @ViewBuilder
+    func settingsAnchor(ifPresent anchor: String?) -> some View {
+        if let anchor { settingsAnchor(anchor) } else { self }
+    }
+
+    func settingsAnchorScrolling() -> some View {
+        modifier(SettingsAnchorScrolling())
     }
 }
 
