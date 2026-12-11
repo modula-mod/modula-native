@@ -2476,9 +2476,12 @@ final class POST03CatalogUITests: XCTestCase {
 func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     // The tools are a temporary card above the bar (2026-12-11): open
     // them with a long-press on Home if they are not already open.
+    // Held well past the old 0.6 s suppression window on purpose: the
+    // release of a long hold must not reselect Home and collapse the
+    // tray it just opened.
     if !app.descendants(matching: .any)["tab.accessory"].firstMatch.exists {
         let home = app.buttons["tab.home"].firstMatch
-        if home.waitForExistence(timeout: 5) { home.press(forDuration: 0.7) }
+        if home.waitForExistence(timeout: 5) { home.press(forDuration: 1.3) }
     }
     let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
     if feeds.exists && feeds.isHittable { return }

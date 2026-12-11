@@ -277,7 +277,19 @@ private struct ModulaSoftScrollEdgeModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.soft, for: edges ?? (shellSuppressesBottom ? .top : [.top, .bottom]))
+            if let edges {
+                content.scrollEdgeEffectStyle(.soft, for: edges)
+            } else if shellSuppressesBottom {
+                // Styling only the top does not turn the bottom off: it
+                // would stay at the system automatic default. Hide the
+                // bottom effect outright so content scrolls sharp behind
+                // the floating bar (Andrei: no blur on the bottom).
+                content
+                    .scrollEdgeEffectStyle(.soft, for: .top)
+                    .scrollEdgeEffectHidden(true, for: .bottom)
+            } else {
+                content.scrollEdgeEffectStyle(.soft, for: [.top, .bottom])
+            }
         } else {
             content
         }

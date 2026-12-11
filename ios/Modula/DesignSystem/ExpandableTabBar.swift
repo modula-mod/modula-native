@@ -594,10 +594,12 @@ struct ExpandableTabBar: View {
     @State private var dndOptionsOpen = false
     @Namespace private var glassMorph
     @Namespace private var selectionThumb
-    /// When the Home long-press last fired, so the button release that may
-    /// follow it does not also navigate/reselect. A short window, not a
-    /// latch: if no release arrives, the next real tap still works.
-    @State private var homeLongPressAt: Date?
+    /// Latched by the Home long-press and consumed by the next Home
+    /// button action, so the release of that same touch never also
+    /// navigates/reselects however long the finger stays down. A timed
+    /// window expired mid-hold: holding past about 1.05 s collapsed the
+    /// tray the long-press had just opened.
+    @State private var homeReleaseSuppressed = false
 
     private var navigation: NavigationCoordinator { app.navigation }
     private var expanded: Bool { store.state == .panel || store.state == .menu }
@@ -642,15 +644,20 @@ struct ExpandableTabBar: View {
                     // Focus) and hiding navigation to pretend the bar
                     // "became" it would be worse, not calmer. No dimming
                     // scrim: RootView's outside-tap catcher is clear.
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        panelContent
-                            .frame(maxWidth: ShellTabBarMetrics.panelMaximumWidth)
-                            .modulaGlass(
-                                in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
-                                interactive: false
-                            )
-                    }
+                    // No Spacer beside the panel: a maxWidth cap is not a
+                    // width claim against a Spacer, and the two flexible
+                    // children would split the row roughly in half. The
+                    // flexible panel stack claims up to the cap first,
+                    // then a full-width trailing frame anchors it to the
+                    // identity side: 340 pt at both 375 pt (351 pt inside
+                    // the 12 pt margins) and 440 pt (416 pt inside).
+                    panelContent
+                        .frame(maxWidth: ShellTabBarMetrics.panelMaximumWidth)
+                        .modulaGlass(
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
+                            interactive: false
+                        )
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 if store.state == .tools, showsAccessory {
@@ -872,7 +879,7 @@ struct ExpandableTabBar: View {
                 enabled: tab == .home && showsAccessory,
                 isOpen: store.state == .tools,
                 longPress: {
-                    homeLongPressAt = Date()
+                    homeReleaseSuppressed = true
                     toggleTools()
                 },
                 toggle: { toggleTools() }
@@ -981,8 +988,8 @@ struct ExpandableTabBar: View {
     private func select(_ tab: AppTab, custom: TabBarCustomization) {
         // The release after a Home long-press is the tools door closing
         // its own gesture, not a tap: it must not reselect or pop Home.
-        if tab == .home, let at = homeLongPressAt, Date().timeIntervalSince(at) < 0.6 {
-            homeLongPressAt = nil
+        if tab == .home, homeReleaseSuppressed {
+            homeReleaseSuppressed = false
             return
         }
         store.collapse()
