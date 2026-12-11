@@ -1,21 +1,10 @@
 import XCTest
 @testable import Modula
 
+/// The one-Hub model (overhaul 2026-12-11): unified registry + Gubic items,
+/// sections that earn their place, honesty thresholds and human permissions.
+/// The old Featured/Recommended derivation tests are gone with the labels.
 final class ProductHubLayoutTests: XCTestCase {
-    func testFeaturedPrefersAnInstallableModuleYouDoNotHave() {
-        let notes = product("digital.modula.vault-notes", name: "Vault Notes", installable: true)
-        let echo = product("digital.modula.basic-echo", name: "Basic Echo", installable: true)
-        let featured = ProductHubCatalogue.featured(in: [notes, echo], installed: [notes.id])
-        XCTAssertEqual(featured?.moduleId, echo.moduleId)
-    }
-
-    func testFeaturedFallsBackToVaultNotesWhenEverythingInstallableIsInstalled() {
-        let notes = product("digital.modula.vault-notes", name: "Vault Notes", installable: true)
-        let echo = product("digital.modula.basic-echo", name: "Basic Echo", installable: false)
-        let featured = ProductHubCatalogue.featured(in: [echo, notes], installed: [notes.id])
-        XCTAssertEqual(featured?.moduleId, notes.moduleId)
-    }
-
     func testUpdatesRequireBothVersionsAndANewerRegistryRelease() {
         let notes = product("digital.modula.vault-notes", name: "Vault Notes", installable: true, version: "2.0.2")
         let same = product("digital.modula.basic-echo", name: "Basic Echo", installable: true, version: "1.0.0")
@@ -38,7 +27,7 @@ final class ProductHubLayoutTests: XCTestCase {
         let purposes = ProductHubCatalogue.purposes(in: products)
         XCTAssertEqual(purposes.map(\.kind), ["module", "game"])
         XCTAssertEqual(purposes.map(\.count), [2, 1])
-        XCTAssertFalse(purposes.contains { $0.title == "Entertainment" })
+        XCTAssertEqual(purposes.map(\.title), ["Modules", "Games"])
     }
 
     func testComingSoonIsOnlyNotInstallable() {
@@ -47,7 +36,7 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertEqual(ProductHubCatalogue.comingSoon([ready, later]).map(\.id), [later.id])
     }
 
-    func testPlaceholdersAreNotBrowsableRecommendedOrCollected() {
+    func testPlaceholdersAreNotBrowsable() {
         let notes = product("digital.modula.vault-notes", name: "Vault Notes", installable: true)
         let crm = product("crm", name: "CRM", installable: false)
         let tasks = product("tasks", name: "Tasks", installable: false)
@@ -55,9 +44,6 @@ final class ProductHubLayoutTests: XCTestCase {
         let all = [crm, notes, tasks, installedLater]
         XCTAssertEqual(ProductHubCatalogue.browsable(all, installed: [installedLater.id]).map(\.id), [notes.id, installedLater.id])
         XCTAssertEqual(ProductHubCatalogue.discoverable(all, installed: [installedLater.id]).map(\.id), [notes.id])
-        XCTAssertEqual(ProductHubCatalogue.featured(in: [crm, tasks], installed: [])?.id, nil)
-        XCTAssertFalse(ProductHubCollections.make(all).contains { $0.id == "soon" })
-        // Still reachable where the label is honest.
         XCTAssertEqual(ProductHubCatalogue.comingSoon(all).map(\.id), [crm.id, tasks.id, installedLater.id])
     }
 
@@ -66,6 +52,171 @@ final class ProductHubLayoutTests: XCTestCase {
         let game = product("digital.modula.game", name: "Vault Game", kind: "game")
         let matched = ProductHubCatalogue.matching([notes, game], query: "vault", kind: "module")
         XCTAssertEqual(matched.map(\.id), [notes.id])
+    }
+
+    // MARK: Unified items
+
+    func testGameInRegistryAndGubicIsOneItem() {
+        let registry = product("game-1", name: "Orbit", kind: "game", installable: true)
+        let items = ProductHubCatalogue.items(
+            products: [registry], games: [game("game-1", title: "Orbit"), game("game-2", title: "Drift")],
+            installations: [:], libraryIDs: [])
+        XCTAssertEqual(items.map(\.id), ["game-1", "game-2"])
+        XCTAssertNotNil(items[0].product)
+        XCTAssertNotNil(items[0].game)
+        XCTAssertNil(items[1].product)
+    }
+
+    func testItemStateIsYoursUpdateOrNotAvailable() {
+        let notes = product("notes", name: "Notes", version: "2.1.0")
+        let echo = product("echo", name: "Echo", version: "1.0.0")
+        let crm = product("crm", name: "CRM", installable: false, version: nil)
+        let items = ProductHubCatalogue.items(
+            products: [notes, echo, crm], games: [game("g", title: "Game")],
+            installations: [
+                "notes": ModuleInstallation(moduleId: "notes", status: "enabled", version: "2.0.2"),
+                "echo": ModuleInstallation(moduleId: "echo", status: "enabled", version: "1.0.0"),
+            ],
+            libraryIDs: ["g"])
+        XCTAssertEqual(items[0].state, .updateOffered)
+        XCTAssertEqual(items[0].yourVersion, "2.0.2", "your version, never the latest dressed as yours")
+        XCTAssertEqual(items[1].state, .yours)
+        XCTAssertFalse(items[2].state.isBrowsable)
+        XCTAssertEqual(items[3].state, .yours, "a Gubic library game is yours")
+    }
+
+    func testVerifiedSealOnlyForServerVerifiedTrust() {
+        XCTAssertTrue(ProductHubHonesty.isVerified(trust: "firstParty"))
+        XCTAssertTrue(ProductHubHonesty.isVerified(trust: "verifiedPublisher"))
+        XCTAssertFalse(ProductHubHonesty.isVerified(trust: "reviewedCommunity"))
+        XCTAssertFalse(ProductHubHonesty.isVerified(trust: nil))
+        var impostor = product("x", name: "X")
+        impostor = CatalogueProduct(moduleId: impostor.moduleId, productKind: "module", name: "X",
+                                    description: "", publisherId: "p", publisherName: "Modula Labs",
+                                    latestVersion: "1.0.0", status: "published", installable: true,
+                                    platforms: ["ios"], betaClassification: nil, installability: nil)
+        let item = ProductHubCatalogue.items(products: [impostor], games: [], installations: [:], libraryIDs: [])[0]
+        XCTAssertFalse(item.publisherVerified, "a name containing Modula earns no seal")
+    }
+
+    // MARK: Sections earn their place
+
+    func testSmallCatalogueIsOneListEachProductOnce() {
+        let items = ProductHubCatalogue.items(
+            products: [product("notes", name: "Vault Notes"), product("echo", name: "Basic Echo"),
+                       product("crm", name: "CRM", installable: false, version: nil)],
+            games: [], installations: ["notes": ModuleInstallation(moduleId: "notes", status: "enabled", version: "1.0.0")],
+            libraryIDs: [])
+        let sections = ProductHubSections.make(items: items, place: .discover, kind: nil, query: "",
+                                               sort: .name, recents: ["notes"], saved: ["notes"])
+        XCTAssertEqual(sections.map(\.id), ["hub", "waiting"])
+        let shown = sections.flatMap { $0.items.map(\.id) }
+        XCTAssertEqual(shown.count, Set(shown).count, "no product twice on one surface")
+        XCTAssertFalse(sections.contains { $0.title.contains("Recommended") || $0.title.contains("Featured") })
+    }
+
+    func testKindShelvesOnlyWhenThereIsEnoughToShelve() {
+        let modules = (0..<7).map { product("m\($0)", name: "Module \($0)") }
+        let items = ProductHubCatalogue.items(
+            products: modules, games: [game("g1", title: "One"), game("g2", title: "Two")],
+            installations: [:], libraryIDs: [])
+        let sections = ProductHubSections.make(items: items, place: .discover, kind: nil, query: "",
+                                               sort: .name, recents: [], saved: [])
+        XCTAssertEqual(sections.map(\.id), ["kind.module", "kind.game"])
+    }
+
+    func testEmptyKindHasNoSectionsAndAnHonestSentence() {
+        let items = ProductHubCatalogue.items(products: [product("n", name: "Notes")], games: [],
+                                              installations: [:], libraryIDs: [])
+        let sections = ProductHubSections.make(items: items, place: .discover, kind: "theme", query: "",
+                                               sort: .name, recents: [], saved: [])
+        XCTAssertTrue(sections.isEmpty)
+        XCTAssertEqual(ProductHubKinds.emptyMessage("theme"), "No themes are published yet.")
+        XCTAssertTrue(ProductHubKinds.rail(present: ["module"]).contains("game"))
+    }
+
+    func testSearchSpansRegistryAndGamesAndRespectsKind() {
+        let items = ProductHubCatalogue.items(
+            products: [product("notes", name: "Vault Notes")],
+            games: [game("g", title: "Vault Racer", genre: "racing")],
+            installations: [:], libraryIDs: [])
+        let all = ProductHubSections.make(items: items, place: .discover, kind: nil, query: "vault",
+                                          sort: .name, recents: [], saved: [])
+        XCTAssertEqual(Set(all.flatMap { $0.items.map(\.id) }), ["notes", "g"])
+        let gamesOnly = ProductHubSections.make(items: items, place: .discover, kind: "game", query: "racing",
+                                                sort: .name, recents: [], saved: [])
+        XCTAssertEqual(gamesOnly.flatMap { $0.items.map(\.id) }, ["g"], "genre is searchable, kind still scopes")
+    }
+
+    func testYoursContinueLaunchesAndNeverRepeats() {
+        let items = ProductHubCatalogue.items(
+            products: [product("a", name: "A"), product("b", name: "B"), product("c", name: "C")],
+            games: [],
+            installations: ["a": ModuleInstallation(moduleId: "a", status: "enabled", version: "1.0.0"),
+                            "b": ModuleInstallation(moduleId: "b", status: "enabled", version: "1.0.0")],
+            libraryIDs: [])
+        let sections = ProductHubSections.make(items: items, place: .yours, kind: nil, query: "",
+                                               sort: .name, recents: ["a"], saved: ["c"])
+        XCTAssertEqual(sections.map(\.id), ["continue", "yours", "saved"])
+        XCTAssertTrue(sections[0].launches)
+        let shown = sections.flatMap { $0.items.map(\.id) }
+        XCTAssertEqual(shown.count, Set(shown).count)
+    }
+
+    // MARK: Honesty thresholds
+
+    func testRatingAndChartThresholds() {
+        XCTAssertFalse(ProductHubHonesty.showsRating(count: 1, average: 5.0), "one rating is not a 5.0")
+        XCTAssertFalse(ProductHubHonesty.showsRating(count: 9, average: 5.0))
+        XCTAssertTrue(ProductHubHonesty.showsRating(count: 10, average: 4.8))
+        XCTAssertFalse(ProductHubHonesty.showsChart(rank: 1, total: 1), "a chart of one is not a chart")
+        XCTAssertFalse(ProductHubHonesty.showsChart(rank: 1, total: nil))
+        XCTAssertTrue(ProductHubHonesty.showsChart(rank: 3, total: 40))
+    }
+
+    // MARK: Human permissions
+
+    func testPermissionsGroupByMeaningWithoutRawIdentifiers() {
+        let permissions = ["backend.records.list", "backend.records.create", "backend.records.delete",
+                           "finance.invoices.delete", "diagnostics.dataReady", "mystery.capability"]
+            .map { ModuleListing.Permission(permission: $0, risk: "low", reason: "") }
+        let groups = ProductHubPermissionLanguage.groups(permissions)
+        XCTAssertEqual(groups.map(\.title), ["Data in your account", "Your Finance", "Inside Modula", "Other capabilities"])
+        XCTAssertEqual(groups[0].line, "Read, create and delete the data it stores in your account.")
+        for group in groups {
+            XCTAssertFalse(group.line.contains("backend."), "raw identifiers stay in Technical details")
+            XCTAssertFalse(group.title.contains("."))
+        }
+        XCTAssertTrue(groups[3].line.contains("can't describe yet"))
+    }
+
+    func testReadOnlyProductNeverClaimsItCanDelete() {
+        let groups = ProductHubPermissionLanguage.groups(
+            [ModuleListing.Permission(permission: "backend.records.get", risk: "low", reason: "")])
+        XCTAssertEqual(groups.first?.line, "Read the data it stores in your account.")
+    }
+
+    @MainActor
+    func testSessionPersistsAndResetsPerIdentity() {
+        let session = ProductHubSession()
+        session.adopt(accountID: "a")
+        session.place = .yours
+        session.kind = "game"
+        session.query = "orbit"
+        session.adopt(accountID: "a")
+        XCTAssertEqual(session.kind, "game", "same identity keeps its Hub")
+        session.adopt(accountID: "b")
+        XCTAssertEqual(session.place, .discover)
+        XCTAssertNil(session.kind)
+        XCTAssertTrue(session.query.isEmpty, "nothing of the previous identity lingers")
+    }
+
+    private func game(_ id: String, title: String, genre: String = "") -> GubicGame {
+        GubicGame(json: .object([
+            "gameId": .string(id), "title": .string(title), "genre": .string(genre),
+            "availability": .string("available"),
+            "publisher": .object(["displayName": .string("Studio"), "verified": .bool(true)]),
+        ]))!
     }
 
     private func product(_ id: String, name: String, kind: String = "module", installable: Bool = true, version: String? = "1.0.0") -> CatalogueProduct {

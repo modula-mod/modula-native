@@ -1,15 +1,19 @@
 import SwiftUI
 
-/// App Store–style module page: hero cover, icon, live Install/Open/Update state,
-/// stats strip, screenshots, description, What's New, ratings, privacy, permissions and
-/// information. Listing data (and artwork) comes from the registry only; neutral
-/// placeholders cover anything missing. Bundled module code never supplies artwork.
+/// One product, in the Hub's continuous flow: the cell you tapped zooms
+/// into this header, install / versions / permissions are answered here,
+/// and back returns to the exact shelf. Kind-aware over one skeleton —
+/// art in its own area, one title, one primary action, proof only when
+/// real, what it can access in human language, your version under your
+/// control. Listing data and artwork come from the registry only; sections
+/// with nothing true to say do not render. The lifecycle actions below
+/// (permission review, package plans, version switch, uninstall step-up)
+/// are the existing engine, unchanged.
 struct ModuleDetailV2View: View {
     let moduleID: String
     let section: ModuleDetailSection
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
-    @State private var headerProgress: CGFloat = 0
     @State private var confirmInstall = false
     @State private var confirmRedownload = false
     @State private var confirmUninstall = false
@@ -17,7 +21,6 @@ struct ModuleDetailV2View: View {
     @State private var uninstallNotice: String?
     @State private var expandedDescription = false
     @State private var zoomedShot: ModuleScreenshot?
-    @State private var showAllPermissions = false
     @State private var grantFetch = ModuleDetailFetch<[String]>()
     @State private var allowingPermissions = false
     @State private var versionTarget: ModuleVersionOption?
@@ -44,9 +47,9 @@ struct ModuleDetailV2View: View {
             if let product {
                 content(product)
             } else if app.catalogue.loading || !app.catalogue.loaded {
-                ModulaLoadingState(title: "Loading module…")
+                ModulaLoadingState(title: "Loading…")
             } else {
-                ModulaErrorState(message: "This module couldn’t be found.") {
+                ModulaErrorState(message: "This product couldn’t be found.") {
                     Task { await app.catalogue.load() }
                 }
             }
@@ -237,50 +240,41 @@ struct ModuleDetailV2View: View {
         let art = app.moduleArtwork(moduleID)
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    hero(product, state: state)
-                    // The info card straddles the hero: it renders 28 pt higher than its
-                    // layout slot and gives the 28 back below, so the sections underneath
-                    // sit exactly where they would without the overlap.
-                    infoCard(product)
-                        .padding(.horizontal, ModulaLayout.contentInset)
-                        .offset(y: -28)
-                        .padding(.bottom, -28)
-                    VStack(alignment: .leading, spacing: 22) {
-                        if let message = app.catalogue.lifecycleErrors[moduleID] {
-                            lifecycleNotice(message)
-                        }
-                        whatsNew(product, scroll: proxy).id(ModuleDetailSection.whatsNew)
-                        if installed {
-                            versions(state).id(ModuleDetailSection.versionHistory)
-                        }
-                        screenshots(art).id(ModuleDetailSection.screenshots)
-                        about(product)
-                        ratings.id("module.ratings")
-                        privacy.id(ModuleDetailSection.privacy)
-                        permissions.id(ModuleDetailSection.permissions)
-                        if let listing, !listing.dependencies.isEmpty {
-                            dependencies(listing).id(ModuleDetailSection.dependencies)
-                        }
-                        information(product, state: state).id(ModuleDetailSection.information)
-                        if state.canUninstall { uninstallButton }
+                // Lazy: sections below the fold are not built until they are
+                // scrolled to, and nothing writes scroll position to state
+                // per frame (the old collapsing hero re-ran this whole body
+                // on every scroll frame).
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    header(product, state: state, art: art)
+                    if let message = app.catalogue.lifecycleErrors[moduleID] {
+                        lifecycleNotice(message)
                     }
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.top, 18)
-                    // Clear the floating bottom action bar.
-                    .padding(.bottom, 112)
+                    if !art.screenshots.isEmpty {
+                        screenshots(art).id(ModuleDetailSection.screenshots)
+                    }
+                    about(product)
+                    if product.latestVersion != nil {
+                        whatsNew(product, scroll: proxy).id(ModuleDetailSection.whatsNew)
+                    }
+                    if installed {
+                        versions(state).id(ModuleDetailSection.versionHistory)
+                    }
+                    if let listing, ProductHubHonesty.showsRating(count: listing.ratingCount, average: listing.ratingAverage) {
+                        ratings.id("module.ratings")
+                    }
+                    privacy.id(ModuleDetailSection.privacy)
+                    permissions.id(ModuleDetailSection.permissions)
+                    if let listing, !listing.dependencies.isEmpty {
+                        dependencies(listing).id(ModuleDetailSection.dependencies)
+                    }
+                    information(product, state: state).id(ModuleDetailSection.information)
+                    if state.canUninstall { uninstallButton }
                 }
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.top, 8)
+                .padding(.bottom, 48)
             }
-            .ignoresSafeArea(edges: .top)
             .modulaSoftScrollEdge()
-            .safeAreaInset(edge: .bottom) {
-                bottomActionBar(product, state: state, scroll: proxy)
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, offset in
-                // Saturates at 140 pt: no per-frame body passes once the header is collapsed.
-                let progress = ModulaScrollProgress.progress(offsetY: max(0, offset), collapseDistance: 140)
-                if progress != headerProgress { headerProgress = progress }
-            }
             .refreshable {
                 await app.catalogue.load()
                 await app.catalogue.loadListing(moduleID, force: true)
@@ -301,7 +295,9 @@ struct ModuleDetailV2View: View {
             }
         }
         .modulaCanvas()
-        .navigationTitle(product.name)
+        // One title, in the content. The nav bar used to repeat it, the hero
+        // repeated it again, and the info card a third time.
+        .navigationTitle("")
         .accessibilityElement(children: .contain)
     }
 
@@ -318,154 +314,199 @@ struct ModuleDetailV2View: View {
         }
     }
 
-    private func hero(_ product: CatalogueProduct, state: ModuleDetailPresentation) -> some View {
-        FullBleedHero(height: 320, scrollProgress: headerProgress) {
-            ProductBackdrop(product: product)
-        } overlay: {
-            VStack(alignment: .leading, spacing: 10) {
-                Spacer()
-                Text((listing?.category ?? product.productKind).uppercased())
-                    .font(.caption2.weight(.bold))
-                    .tracking(1.2)
-                    .foregroundStyle(.white.opacity(0.9))
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .modulaGlass(in: Capsule(), interactive: false, tint: .white.opacity(0.14))
-                Text(product.name)
-                    .font(.largeTitle.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
-                    // The name is announced once, as the header, from the info card below.
-                    .accessibilityHidden(true)
-                Text(product.displayDescription)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.88))
-                    .lineLimit(3)
-                HStack(spacing: 10) {
-                    primaryButton(state)
-                    if state.primaryAction == .update {
-                        // Secondary to the accent Update CTA: one strong action per screen
-                        // (Von Restorff); the alternative reads as neutral glass so the
-                        // choice is obvious (Hick's law).
-                        Button { open() } label: {
-                            Text("Open")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, ModulaSpacing.md)
-                                .frame(minHeight: ModulaLayout.minimumTouch)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.white)
-                        .modulaGlass(in: Capsule(), interactive: true)
-                        .accessibilityIdentifier("module.open")
-                    }
+    /// The header the cell zoomed into: real cover art in its own area (only
+    /// when the registry actually published one), then every word on canvas.
+    /// One title, one primary action, the seal only when verified, and a
+    /// quiet facts line instead of a stats theatre.
+    private func header(_ product: CatalogueProduct, state: ModuleDetailPresentation, art: ModuleArtwork) -> some View {
+        let kind = ProductHubKinds.normalize(product.productKind)
+        return VStack(alignment: .leading, spacing: 16) {
+            if art.cover != nil {
+                ProductBackdrop(product: product)
+                    .frame(height: 200)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(Color.primary.opacity(0.07), lineWidth: 0.75))
+            }
+            HStack(alignment: .top, spacing: 16) {
+                ProductArtwork(product: product, size: 88)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text([ProductHubKinds.singular(kind), listing?.category].compactMap { $0 }.joined(separator: " · ").uppercased())
+                        .font(.caption2.weight(.bold))
+                        .tracking(1.1)
+                        .foregroundStyle(.secondary)
+                    Text(product.name)
+                        .font(.title.bold())
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                     Button {
-                        isSaved = ProductHubSaved.toggle(moduleID)
-                        HapticEngine.shared.play(.selection)
+                        app.navigation.open(.productHub(.publisher(product.publisherId)))
                     } label: {
-                        Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .modulaGlass(in: Circle(), interactive: true)
+                        PublisherLabel(name: listing?.publisherName ?? product.publisherName,
+                                       verified: ProductHubHonesty.isVerified(trust: listing?.trust ?? product.trustLevel))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isSaved ? "Remove \(product.name) from Saved" : "Save \(product.name)")
+                    .accessibilityLabel("Publisher \(listing?.publisherName ?? product.publisherName)")
+                    if let line = stateLine(product, state: state) {
+                        Text(line)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(state.updateAvailable && installed ? app.appearance.liveAccent : Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 20)
-            // Clear the info card overlapping the hero's bottom edge.
-            .padding(.bottom, 48)
+            if !product.displayDescription.isEmpty {
+                Text(product.displayDescription)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = kindNote(kind) {
+                Text(note).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                primaryButton(product, state: state)
+                if state.primaryAction == .update {
+                    // Updating is an offer; opening your version stays one tap
+                    // away, in neutral dress so the choice is obvious.
+                    Button { open() } label: {
+                        Text(kind == "game" ? "Play" : "Open")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, ModulaSpacing.md)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .background(Color.primary.opacity(0.07), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("module.open")
+                }
+                Button {
+                    isSaved = ProductHubSaved.toggle(moduleID)
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                        .background(Color.primary.opacity(0.07), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isSaved ? "Remove \(product.name) from Saved" : "Save \(product.name)")
+                Spacer(minLength: 0)
+            }
+            if let installFeedback {
+                Text(installFeedback)
+                    .font(.footnote)
+                    .foregroundStyle(ModulaColor.accent)
+                    .accessibilityIdentifier("module.install.notice")
+            }
+            if let uninstallNotice {
+                Text(uninstallNotice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("module.uninstall.notice")
+            }
+            facts(product)
         }
     }
 
-    /// The white info card straddling the hero: icon, name, category, verified
-    /// publisher, Installed pill, and the stats row. The primary action lives in
-    /// the hero above and the floating bar below, not here.
-    private func infoCard(_ product: CatalogueProduct) -> some View {
-        ModulaCard {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 14) {
-                    ProductArtwork(product: product, size: 72)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(product.name)
-                            .font(.title3.bold())
-                            .accessibilityAddTraits(.isHeader)
-                        Text(listing?.category ?? product.productKind.capitalized)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        Button {
-                            app.navigation.open(.productHub(.publisher(product.publisherId)))
-                        } label: {
-                            PublisherLabel(name: listing?.publisherName ?? product.publisherName)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Developer \(listing?.publisherName ?? product.publisherName)")
-                    }
-                    Spacer(minLength: 8)
-                    if installed {
-                        Label("Installed", systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 10).frame(height: 26)
-                            .background(Color.green.opacity(0.12), in: Capsule())
-                            .accessibilityLabel("Installed")
-                    }
-                }
-                Divider()
-                infoCardStats(product)
-                if let installFeedback {
-                    Text(installFeedback)
-                        .font(.footnote)
-                        .foregroundStyle(ModulaColor.accent)
-                        .accessibilityIdentifier("module.install.notice")
-                }
-                if let uninstallNotice {
-                    Text(uninstallNotice)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("module.uninstall.notice")
-                }
+    /// Where this product stands with you, in one line of words.
+    private func stateLine(_ product: CatalogueProduct, state: ModuleDetailPresentation) -> String? {
+        if installed {
+            if state.updateAvailable, let latest = product.latestVersion {
+                return "Your version \(installedVersion ?? "—") · \(latest) is available"
             }
+            return installedVersion.map { "Yours · version \($0)" } ?? "Yours"
         }
-        .accessibilitySortPriority(90)
+        if !product.installable { return ProductHubCatalogue.unavailableReason(product) }
+        if bundled { return "Bundled with Modula — install to add it to your account" }
+        return nil
     }
 
-    /// The stats row inside the info card: rating, age, chart, developer — the four
-    /// cells from the reference design, in that order (value, then detail, then
-    /// caption). Size, installs and version already live in Information below.
-    private func infoCardStats(_ product: CatalogueProduct) -> some View {
-        let items = statItems(product)
-        return HStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 { Divider().frame(height: 40) }
-                VStack(spacing: 3) {
-                    if let symbol = item.symbol {
-                        Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(.secondary)
-                    } else {
-                        Text(item.value).font(.headline).foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.6)
-                    }
-                    Text(item.detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
-                    Text(item.caption).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 4)
-                .accessibilityIdentifier("module.stat.\(item.id)")
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(item.caption.capitalized): \(item.value) \(item.detail)")
-            }
+    /// What this kind is, only where the kind needs a sentence. Modules are
+    /// the familiar case and get none.
+    private func kindNote(_ kind: String) -> String? {
+        switch kind {
+        case "game": "A Gubic game, inside the Hub — the same install, versions and permissions as everything else."
+        case "panel": "A panel: a quick utility that lives inside another surface."
+        case "tool": "A Power-Up: it adds abilities to the module it is for, and installs under that module."
+        case "plugin": "A plugin: it works automatically inside its host. It has no screen of its own."
+        case "extension": "A browser extension: declarative rules, no code, and you approve each site."
+        case "widget": "A widget for your Board."
+        case "connector": "A connector to an outside service. What leaves Modula and what returns is below."
+        case "theme": "A theme. It can change colours and type — never your accessibility settings."
+        case "addon": "An add-on for another product."
+        default: nil
         }
     }
 
-    private func primaryButton(_ state: ModuleDetailPresentation) -> some View {
+    /// Quiet facts, each with provenance: version, size and date when the
+    /// registry published them, a rating only past the stated threshold, a
+    /// chart only in a category large enough to mean something. The old
+    /// card showed 5.0 from one rating and #1 of one.
+    @ViewBuilder private func facts(_ product: CatalogueProduct) -> some View {
+        let items = factItems(product)
+        if !items.isEmpty {
+            HStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider().frame(height: 36) }
+                    VStack(spacing: 2) {
+                        Text(item.value).font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                        Text(item.caption).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .lineLimit(2).multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 4)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(item.caption): \(item.value)")
+                }
+            }
+            .padding(.vertical, 12)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityIdentifier("module.stats")
+        }
+    }
+
+    private struct Fact: Identifiable { let id: String; let value: String; let caption: String }
+
+    private func factItems(_ product: CatalogueProduct) -> [Fact] {
+        var items: [Fact] = []
+        if installed, let version = installedVersion {
+            items.append(Fact(id: "version", value: version, caption: "Your version"))
+        } else if let version = product.latestVersion {
+            items.append(Fact(id: "version", value: version, caption: "Version"))
+        }
+        if let listing, ProductHubHonesty.showsRating(count: listing.ratingCount, average: listing.ratingAverage),
+           let average = listing.ratingAverage {
+            items.append(Fact(id: "rating", value: String(format: "%.1f", average),
+                              caption: "\(listing.ratingCount) ratings"))
+        }
+        if let listing, ProductHubHonesty.showsChart(rank: listing.chartRank, total: listing.chartTotal),
+           let rank = listing.chartRank, let category = listing.chartCategory {
+            items.append(Fact(id: "chart", value: "#\(rank)", caption: "in \(category)"))
+        }
+        if let bytes = listing?.sizeBytes {
+            items.append(Fact(id: "size", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file),
+                              caption: "Size"))
+        }
+        if listing?.offlineSupport == true {
+            items.append(Fact(id: "offline", value: "Yes", caption: "Works offline"))
+        }
+        return Array(items.prefix(4))
+    }
+
+    private func primaryButton(_ product: CatalogueProduct, state: ModuleDetailPresentation) -> some View {
         let action = state.primaryAction
+        // A game is played, not opened; the action underneath is identical.
+        let title = action == .open && ProductHubKinds.normalize(product.productKind) == "game" ? "Play" : action.title
         return Button {
             perform(action)
         } label: {
             HStack(spacing: 8) {
                 if action.isBusy { ProgressView().controlSize(.small).tint(Color.modulaOnPrimary) }
-                Text(action.title)
+                Text(title)
                     .font(.subheadline.weight(.bold))
             }
             .padding(.horizontal, ModulaSpacing.lg)
@@ -476,83 +517,9 @@ struct ModuleDetailV2View: View {
         .modulaPrimaryCTA()
         .disabled(!action.isEnabled)
         .animation(reduceMotion ? nil : .snappy, value: action)
-        .accessibilityLabel(action.title)
+        .accessibilityLabel(title)
         .accessibilityHint(action == .install ? "Installs to your Modula account" : "")
         .accessibilityIdentifier("module.primary")
-    }
-
-    /// The floating bottom action bar: Open (the same primary action as the hero),
-    /// Ratings (scrolls to the section — there is no rating-submission route, so it
-    /// does not pretend to submit one), Share, More. It replaces the tab bar on this
-    /// page: the shell policy hides the tab bar and the Tools accessory here.
-    private func bottomActionBar(_ product: CatalogueProduct, state: ModuleDetailPresentation, scroll: ScrollViewProxy) -> some View {
-        HStack(spacing: 6) {
-            Button {
-                perform(state.primaryAction)
-            } label: {
-                HStack(spacing: 6) {
-                    if state.primaryAction.isBusy {
-                        ProgressView().controlSize(.small).tint(Color.modulaOnPrimary)
-                    } else {
-                        Image(systemName: state.primaryAction == .open ? "play.fill" : "arrow.down.circle")
-                            .font(.caption.weight(.bold))
-                    }
-                    Text(state.primaryAction.title)
-                        .font(.subheadline.weight(.bold))
-                }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .modulaPrimaryCTA()
-            .disabled(!state.primaryAction.isEnabled)
-            .accessibilityLabel(state.primaryAction.title)
-            .accessibilityIdentifier("module.bottom.primary")
-            Button {
-                withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("module.ratings", anchor: .top) }
-                HapticEngine.shared.play(.selection)
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "star").font(.system(size: 17, weight: .semibold))
-                    Text("Ratings").font(.caption2.weight(.semibold))
-                }
-                .frame(width: 52, height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .accessibilityLabel("Ratings and reviews")
-            Button {
-                app.navigation.presented = .universalShare(.module(id: moduleID, name: product.name, publisher: product.publisherName))
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 17, weight: .semibold))
-                    Text("Share").font(.caption2.weight(.semibold))
-                }
-                .frame(width: 52, height: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.primary)
-            .accessibilityLabel("Share")
-            Menu {
-                moreMenu(product)
-            } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
-                    Text("More").font(.caption2.weight(.semibold))
-                }
-                .frame(width: 52, height: 44)
-                .contentShape(Rectangle())
-            }
-            .foregroundStyle(.primary)
-            .accessibilityLabel("More")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .modulaGlass(in: Capsule(), interactive: false)
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.bottom, 8)
     }
 
     private func lifecycleNotice(_ message: String) -> some View {
@@ -570,33 +537,9 @@ struct ModuleDetailV2View: View {
         .accessibilityIdentifier("module.lifecycle-error")
     }
 
-    // MARK: Stats
-
-    private struct Stat: Identifiable { let id: String; let caption: String; let value: String; let detail: String; var symbol: String? = nil }
-
-    /// The info card's four stats. Only registry data: rating (when the listing has
-    /// any), age, chart rank, developer. Size, installs and version are not repeated
-    /// here — they already live in Information below.
-    private func statItems(_ product: CatalogueProduct) -> [Stat] {
-        var items: [Stat] = []
-        if let listing, listing.ratingCount > 0, let average = listing.ratingAverage {
-            items.append(Stat(id: "rating", caption: "\(listing.ratingCount) RATINGS", value: String(format: "%.1f", average), detail: stars(average)))
-        } else {
-            items.append(Stat(id: "rating", caption: "RATINGS", value: "—", detail: "Not enough ratings"))
-        }
-        if let age = listing?.ageRating { items.append(Stat(id: "age", caption: "AGE", value: age, detail: "Years Old")) }
-        if let rank = listing?.chartRank, let category = listing?.chartCategory {
-            items.append(Stat(id: "chart", caption: "CHART", value: "#\(rank)", detail: category))
-        } else if let category = listing?.category {
-            items.append(Stat(id: "category", caption: "CATEGORY", value: "", detail: category, symbol: "square.grid.2x2"))
-        }
-        items.append(Stat(id: "developer", caption: "DEVELOPER", value: "", detail: listing?.publisherName ?? product.publisherName, symbol: "person.crop.square"))
-        return items
-    }
-
     private func stars(_ value: Double) -> String {
-        let full = Int(value.rounded())
-        return String(repeating: "★", count: max(0, min(5, full))) + String(repeating: "☆", count: max(0, 5 - full))
+        let full = min(5, max(0, Int(value.rounded())))
+        return String(repeating: "★", count: full) + String(repeating: "☆", count: 5 - full)
     }
 
     private static func size(_ bytes: Int) -> String {
@@ -715,15 +658,19 @@ struct ModuleDetailV2View: View {
         }
     }
 
-    private func about(_ product: CatalogueProduct) -> some View {
-        let text = listing?.description ?? product.description
-        return VStack(alignment: .leading, spacing: 12) {
+    @ViewBuilder private func about(_ product: CatalogueProduct) -> some View {
+        let raw = listing?.description ?? product.description
+        let text = raw.lowercased().contains("placeholder") ? "" : raw
+        if !text.isEmpty || listing?.offlineSupport == true || listing?.syncSupport == true || listing?.trust == "firstParty" {
+        VStack(alignment: .leading, spacing: 12) {
             sectionTitle("About")
+            if !text.isEmpty {
             Text(text)
                 .lineLimit(expandedDescription ? nil : 3)
             if text.count > 140 {
                 Button(expandedDescription ? "less" : "more") { withAnimation(reduceMotion ? nil : .default) { expandedDescription.toggle() } }
                     .font(.subheadline.weight(.semibold))
+            }
             }
             // Feature chips, each backed by a real fact — never a claim the listing
             // doesn't make. Offline only when the listing declares it; "Fully
@@ -732,11 +679,16 @@ struct ModuleDetailV2View: View {
                 if listing?.offlineSupport == true {
                     aboutChip(title: "Offline-capable", subtitle: "Work without internet", symbol: "wifi.slash", tint: .orange)
                 }
-                aboutChip(title: "Your data", subtitle: "Stored in your account", symbol: "lock.fill", tint: .purple)
-                if listing?.trust == "firstParty" || product.publisherName.localizedCaseInsensitiveContains("modula") {
-                    aboutChip(title: "Fully integrated", subtitle: "Built for Modula", symbol: "square.stack.3d.up", tint: .green)
+                if listing?.syncSupport == true {
+                    aboutChip(title: "Syncs", subtitle: "Across your devices", symbol: "arrow.triangle.2.circlepath", tint: .blue)
+                }
+                // First party only when the server says so — a third party
+                // named "Modula Labs" used to earn this chip.
+                if listing?.trust == "firstParty" {
+                    aboutChip(title: "Made by Modula", subtitle: "First party", symbol: "square.stack.3d.up", tint: .green)
                 }
             }
+        }
         }
     }
 
@@ -757,8 +709,8 @@ struct ModuleDetailV2View: View {
 
     private var ratings: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Ratings & Reviews")
-            if let listing, listing.ratingCount > 0, let average = listing.ratingAverage {
+            sectionTitle("Ratings")
+            if let listing, ProductHubHonesty.showsRating(count: listing.ratingCount, average: listing.ratingAverage), let average = listing.ratingAverage {
                 HStack(alignment: .lastTextBaseline, spacing: 12) {
                     Text(String(format: "%.1f", average)).font(.system(size: 52, weight: .bold, design: .rounded))
                     VStack(alignment: .leading) {
@@ -768,28 +720,26 @@ struct ModuleDetailV2View: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Rated \(String(format: "%.1f", average)) out of 5 from \(listing.ratingCount) \(listing.ratingCount == 1 ? "rating" : "ratings")")
-            } else {
-                Text("This module hasn’t received enough ratings yet.").foregroundStyle(.secondary)
             }
         }
     }
 
     private var privacy: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("App Privacy")
+            sectionTitle("Privacy")
             ModulaCard {
                 VStack(alignment: .leading, spacing: 10) {
                     Label(listing?.privacy ?? "Not declared", systemImage: "hand.raised.fill").font(.headline)
                     Text(listing?.privacy == nil
-                         ? "The developer hasn’t published a privacy declaration for this module."
-                         : "Module data is stored with your Modula account and is not shared with other modules unless you allow it.")
+                         ? "The publisher hasn’t published a privacy declaration for this product."
+                         : "Declared by the publisher. What it can access, in plain language, is below.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     if let listing {
                         Divider()
                         feature("Syncs across devices", listing.syncSupport)
                         feature("Works offline", listing.offlineSupport)
-                        feature("In-module purchases", listing.inAppPurchases)
+                        feature("Purchases inside", listing.inAppPurchases)
                     }
                 }
             }
@@ -810,14 +760,21 @@ struct ModuleDetailV2View: View {
         }
     }
 
+    /// What it can access, in human language first. Capabilities are grouped
+    /// by meaning (`ProductHubPermissionLanguage`); raw identifiers live
+    /// only in Technical details. Grant state is the verified installation
+    /// descriptor's, fail-closed on fetch error — a manifest declares and
+    /// requests, it never grants itself anything. No toggles: there is no
+    /// revoke route, and a switch that stops nothing would be a fake.
     private var permissions: some View {
         let server = listing?.permissions ?? []
         let declared = server.isEmpty ? app.catalogue.requestedLocalPermissions(moduleID) : server
         let host = ModuleHostPermissions.records(from: manifest)
         let missing = declared.filter { installationGrants?.contains($0.permission) == false }
+        let groups = ProductHubPermissionLanguage.groups(declared)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                sectionTitle("Permissions")
+                sectionTitle("What it can access")
                 Spacer()
                 if let listing, listing.highRiskCount > 0 {
                     Text("\(listing.highRiskCount) high risk").font(.caption.weight(.semibold)).foregroundStyle(.red)
@@ -852,45 +809,60 @@ struct ModuleDetailV2View: View {
                 .modulaPrimaryCTA()
                 .disabled(allowingPermissions)
                 .accessibilityIdentifier("module.permissions.allow-remaining")
-            } else if !grantFetch.failed(for: moduleID), installationGrants != nil, !declared.isEmpty {
-                Text(declared.count == 1 ? "The 1 permission is granted." : "All \(declared.count) permissions are granted.")
+            } else if !declared.isEmpty {
+                Text(installed
+                     ? "You allowed this when you installed it. Removing the product ends it."
+                     : "Nothing is granted until you install it and confirm.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             if declared.isEmpty && host.isEmpty {
-                Text("This module declares no permissions.").foregroundStyle(.secondary)
+                Text("This product declares no permissions.").foregroundStyle(.secondary)
             }
-            if !declared.isEmpty {
+            if !groups.isEmpty {
                 ModulaCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(showAllPermissions ? declared : Array(declared.prefix(4))) { permission in
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: grantSymbol(permission.permission)).foregroundStyle(grantColor(permission.permission)).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(groups) { group in
+                            HStack(alignment: .top, spacing: 12) {
+                                Image(systemName: group.symbol)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(group.hasHighRisk ? Color.red : Color.secondary)
+                                    .frame(width: 32, height: 32)
+                                    .background(Color.primary.opacity(0.06),
+                                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(permission.reason.isEmpty ? permission.permission : permission.reason).font(.subheadline)
-                                    Text("\(permission.permission) · \(permission.risk.capitalized) risk · \(grantLabel(permission.permission))")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text(group.title).font(.subheadline.weight(.semibold))
+                                    Text(group.line).font(.subheadline).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if let state = groupGrantLine(group) {
+                                        Text(state).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    }
                                 }
                             }
                             .accessibilityElement(children: .combine)
-                        }
-                        if declared.count > 4 {
-                            Button(showAllPermissions ? "Show fewer" : "Show all \(declared.count) permissions") {
-                                withAnimation(reduceMotion ? nil : .default) { showAllPermissions.toggle() }
-                            }
-                            .font(.subheadline.weight(.semibold))
-                            .accessibilityIdentifier("module.permissions.toggle")
+                            .accessibilityIdentifier("module.permissions.group.\(group.id)")
                         }
                     }
                 }
             }
-            if !host.isEmpty {
-                DisclosureGroup("On this device (\(host.count) host actions)") {
+            if !declared.isEmpty || !host.isEmpty {
+                DisclosureGroup("Technical details") {
                     VStack(alignment: .leading, spacing: 8) {
+                        ForEach(declared) { permission in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(permission.permission).font(.caption.monospaced())
+                                Text([permission.risk.capitalized + " risk", grantLabel(permission.permission),
+                                      permission.reason.isEmpty ? nil : permission.reason]
+                                    .compactMap { $0 }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         ForEach(host) { record in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(record.capability).font(.subheadline.monospaced())
-                                Text(record.purpose).font(.caption).foregroundStyle(.secondary)
+                                Text(record.capability).font(.caption.monospaced())
+                                Text("\(record.purpose) \(record.state).")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -898,16 +870,19 @@ struct ModuleDetailV2View: View {
                     .padding(.top, 8)
                 }
                 .font(.subheadline)
+                .accessibilityIdentifier("module.permissions.technical")
             }
         }
     }
 
-    private func riskSymbol(_ risk: String) -> String {
-        switch risk { case "high", "restricted": "exclamationmark.shield.fill"; case "medium": "shield.lefthalf.filled"; default: "checkmark.shield" }
-    }
-
-    private func riskColor(_ risk: String) -> Color {
-        switch risk { case "high", "restricted": .red; case "medium": .orange; default: .green }
+    /// One group's verified grant state, or nil when there is nothing true
+    /// to add (not installed, or grants not yet verified).
+    private func groupGrantLine(_ group: ProductHubPermissionLanguage.Group) -> String? {
+        guard installed, let installationGrants else { return nil }
+        let granted = group.permissions.filter { installationGrants.contains($0.permission) }.count
+        if granted == group.permissions.count { return "Granted" }
+        if granted == 0 { return "Not granted" }
+        return "\(granted) of \(group.permissions.count) granted"
     }
 
     /// Audit 11's one failure shape for the read sections: what could not be
@@ -1044,17 +1019,18 @@ struct ModuleDetailV2View: View {
             sectionTitle("Information")
             ModulaCard {
                 VStack(alignment: .leading, spacing: 10) {
-                    info("Provider", listing?.publisherName ?? product.publisherName)
-                    info("Size", listing?.sizeBytes.map { "\(Self.size($0)) MB" } ?? "Not published")
+                    info("Kind", ProductHubKinds.singular(ProductHubKinds.normalize(product.productKind)))
+                    info("Publisher", listing?.publisherName ?? product.publisherName)
+                    if let bytes = listing?.sizeBytes { info("Size", "\(Self.size(bytes)) MB") }
                     if let category = listing?.category { info("Category", category) }
                     info("Compatibility", compatibility(product))
-                    if let age = listing?.ageRating { info("Age Rating", age) }
-                    info("Version", product.latestVersion ?? "—")
-                    if let installed = state.installation?.version, state.installed { info("Installed", installed) }
-                    if let trust = listing?.trust { info("Trust", trust == "firstParty" ? "First party" : trust.capitalized) }
-                    info("Module ID", product.moduleId)
+                    if let age = listing?.ageRating { info("Age guidance", age) }
+                    if let latest = product.latestVersion { info("Newest version", latest) }
+                    if let installed = state.installation?.version, state.installed { info("Your version", installed) }
+                    if let trust = listing?.trust ?? product.trustLevel { info("Publisher trust", ProductHubHonesty.trustTitle(trust)) }
+                    info("Identifier", product.moduleId)
                     if let website = listing?.publisherWebsite {
-                        Link(destination: website) { Label("Developer Website", systemImage: "safari") }
+                        Link(destination: website) { Label("Publisher website", systemImage: "safari") }
                     }
                     if installed {
                         Button { app.navigation.open(.settings(.modules(.module(moduleID, .general)))) } label: {
@@ -1191,16 +1167,6 @@ struct ModuleDetailV2View: View {
         return grantFetch.failed(for: moduleID)
             ? "Couldn’t verify · \(ModulePolicy.classify(permission))"
             : "Checking…"
-    }
-
-    private func grantSymbol(_ permission: String) -> String {
-        guard let installationGrants else { return "circle" }
-        return installationGrants.contains(permission) ? "checkmark.circle.fill" : "exclamationmark.circle"
-    }
-
-    private func grantColor(_ permission: String) -> Color {
-        guard let installationGrants else { return .secondary }
-        return installationGrants.contains(permission) ? .green : .orange
     }
 
     private func loadVersionsIfInstalled() async {
@@ -1496,7 +1462,6 @@ private struct ModulePermissionReviewSheet: View {
                     .modulaPrimaryCTA()
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .background { ModulaEdgeBlur(edge: .bottom, solid: 0.5).padding(.top, -24) }
                     .accessibilityIdentifier(operation == .download ? "module.download.confirm" : "module.install.confirm")
                     .disabled(!planLoaded || planError != nil)
             }
@@ -1513,30 +1478,56 @@ private struct ModulePermissionReviewSheet: View {
         .accessibilityIdentifier("module.permission-review")
     }
 
+    /// Same human language as the detail: capability groups first, exact
+    /// identifiers in Technical details. Consent is still per permission
+    /// on the server — only the words changed.
     private func permissionGroup(_ heading: String, _ items: [ModuleListing.Permission]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(heading)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-            ForEach(items) { permission in
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(permission.permission).font(.body.weight(.semibold))
-                    Text(riskTitle(permission.risk))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(ModulaColor.accent)
-                    Text(riskDetail(permission.risk))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if !permission.reason.isEmpty {
-                        Text(permission.reason).font(.subheadline)
+            ForEach(ProductHubPermissionLanguage.groups(items)) { group in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: group.symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(group.hasHighRisk ? Color.red : Color.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(Color.primary.opacity(0.06),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(group.title).font(.subheadline.weight(.semibold))
+                        Text(group.line).font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if group.hasHighRisk {
+                            Text("Includes high-risk access. Read this before continuing.")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.red)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("module.permission.\(permission.permission)")
+                .accessibilityIdentifier("module.permission.group.\(group.id)")
             }
+            DisclosureGroup("Technical details") {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(items) { permission in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(permission.permission).font(.caption.monospaced())
+                            Text("\(riskTitle(permission.risk)) · \(riskDetail(permission.risk))")
+                                .font(.caption).foregroundStyle(.secondary)
+                            if !permission.reason.isEmpty {
+                                Text(permission.reason).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("module.permission.\(permission.permission)")
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .font(.subheadline)
         }
     }
 

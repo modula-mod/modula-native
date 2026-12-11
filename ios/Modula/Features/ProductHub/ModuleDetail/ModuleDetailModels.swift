@@ -265,6 +265,8 @@ struct ModuleListing: Equatable, Sendable {
     var installCount: Int?
     var chartRank: Int?
     var chartCategory: String?
+    /// Category size behind the rank; without it a rank means nothing.
+    var chartTotal: Int?
     var publishedAt: Date?
     var sizeBytes: Int?
     var releaseNotes: [String] = []
@@ -301,6 +303,7 @@ struct ModuleListing: Equatable, Sendable {
         installCount = market?["installations"]?["count"]?.int
         chartRank = market?["chart"]?["rank"]?.int
         chartCategory = market?["chart"]?["category"]?.string
+        chartTotal = market?["chart"]?["totalModules"]?.int
         let release = market?["release"]
         publishedAt = Self.date(release?["publishedAt"]?.string ?? json["publishedAt"]?.string)
         sizeBytes = release?["sizeBytes"]?.int ?? json["releaseSizeBytes"]?.int
@@ -508,7 +511,7 @@ enum ModuleHostPermissions {
             ModulePermissionRecord(
                 capability: permission,
                 purpose: purpose(for: permission),
-                state: "Declared · enforced by HostBridge"
+                state: "Declared by the product, enforced by Modula"
             )
         }
     }
@@ -540,9 +543,117 @@ enum ModuleHostPermissions {
         case "backgroundTask":
             return "Run a short background task for this module"
         default:
-            if permission.contains(":read") { return "Read \(permission)" }
-            if permission.contains(":write") { return "Write \(permission)" }
-            return "Requested capability: \(permission)"
+            // Unknown identifiers fail honest, never raw as the main text.
+            return "A capability Modula can't describe yet."
         }
+    }
+}
+
+// MARK: - Permissions in human language
+
+/// People grant; manifests request. Capabilities are grouped by meaning —
+/// "Data in your account", "Your Finance", "Notifications" — with the raw
+/// identifiers kept behind a Technical details disclosure. An identifier
+/// this map does not know fails honest ("a capability Modula can't describe
+/// yet"), never silently hidden and never shown raw as the main text.
+enum ProductHubPermissionLanguage {
+    struct Group: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let symbol: String
+        let line: String
+        let permissions: [ModuleListing.Permission]
+        var hasHighRisk: Bool { permissions.contains { ["high", "restricted"].contains($0.risk.lowercased()) } }
+    }
+
+    private struct Bucket {
+        let id: String
+        let title: String
+        let symbol: String
+        let line: String
+    }
+
+    static func groups(_ permissions: [ModuleListing.Permission]) -> [Group] {
+        var order: [String] = []
+        var buckets: [String: (Bucket, [ModuleListing.Permission])] = [:]
+        for permission in permissions {
+            let bucket = bucket(for: permission.permission)
+            if buckets[bucket.id] == nil { order.append(bucket.id) }
+            buckets[bucket.id, default: (bucket, [])].1.append(permission)
+        }
+        return order.compactMap { id in
+            guard let (bucket, items) = buckets[id] else { return nil }
+            return Group(id: bucket.id, title: bucket.title, symbol: bucket.symbol,
+                         line: id == "records" ? recordsLine(items) : bucket.line,
+                         permissions: items)
+        }
+    }
+
+    /// Verbs from what is actually declared: a read-only product never
+    /// claims it can delete.
+    private static func recordsLine(_ items: [ModuleListing.Permission]) -> String {
+        let ids = items.map { $0.permission.lowercased() }
+        var verbs: [String] = []
+        if ids.contains(where: { $0.contains("list") || $0.contains("get") || $0.contains("read") || $0.contains("records") && !$0.contains(".") }) { verbs.append("read") }
+        if ids.contains(where: { $0.contains("create") }) { verbs.append("create") }
+        if ids.contains(where: { $0.contains("update") || $0.contains("write") }) { verbs.append("change") }
+        if ids.contains(where: { $0.contains("delete") }) { verbs.append("delete") }
+        guard !verbs.isEmpty else { return "Work with the data it stores in your account." }
+        let joined = verbs.count == 1 ? verbs[0]
+            : verbs.dropLast().joined(separator: ", ") + " and " + verbs[verbs.count - 1]
+        return "\(joined.prefix(1).uppercased())\(joined.dropFirst()) the data it stores in your account."
+    }
+
+    private static func bucket(for raw: String) -> Bucket {
+        let id = raw.lowercased()
+        if id.hasPrefix("backend.records") || id.hasPrefix("storage:records") || id.hasPrefix("records") {
+            return Bucket(id: "records", title: "Data in your account", symbol: "tray.full", line: "")
+        }
+        if id.hasPrefix("finance") {
+            return Bucket(id: "finance", title: "Your Finance", symbol: "banknote",
+                          line: "See and work with your Finance overview, entries and invoices.")
+        }
+        if id.contains("notification") {
+            return Bucket(id: "notifications", title: "Notifications", symbol: "bell",
+                          line: "Send you notifications.")
+        }
+        if id.hasPrefix("network") || id.hasPrefix("http") || id.contains("fetch") {
+            return Bucket(id: "network", title: "Network", symbol: "network",
+                          line: "Talk to services outside Modula.")
+        }
+        if id.contains("media") || id.contains("photo") || id.contains("file") {
+            return Bucket(id: "files", title: "Files and photos", symbol: "photo.on.rectangle",
+                          line: "Use files and photos you choose.")
+        }
+        if id.hasPrefix("settings") {
+            return Bucket(id: "settings", title: "Its settings", symbol: "gearshape",
+                          line: "Keep its own settings screens and choices.")
+        }
+        if id.contains("biometric") || id.contains("securestorage") || id.contains("keychain") {
+            return Bucket(id: "security", title: "Security on this iPhone", symbol: "faceid",
+                          line: "Use Face ID or Touch ID, and keep secrets in the Keychain.")
+        }
+        if id.contains("localintelligence") || id.hasPrefix("nodus") || id.hasPrefix("ai.") {
+            return Bucket(id: "intelligence", title: "On-device intelligence", symbol: "brain",
+                          line: "Use Nodus on this iPhone. Content marked local-only never leaves it.")
+        }
+        if id.contains("share") {
+            return Bucket(id: "sharing", title: "Sharing", symbol: "square.and.arrow.up",
+                          line: "Open the system share sheet when you ask.")
+        }
+        if id.contains("background") {
+            return Bucket(id: "background", title: "In the background", symbol: "moon",
+                          line: "Run short tasks while you are not looking at it.")
+        }
+        if id.hasPrefix("browser") || id.contains("website") {
+            return Bucket(id: "websites", title: "Websites", symbol: "safari",
+                          line: "Change pages on sites you approve. Never sign-in or payment pages.")
+        }
+        if id.hasPrefix("navigation") || id.hasPrefix("haptics") || id.hasPrefix("diagnostics") {
+            return Bucket(id: "inside", title: "Inside Modula", symbol: "square.grid.2x2",
+                          line: "Open screens, use gentle haptics, and tell Modula it loaded — or that something failed.")
+        }
+        return Bucket(id: "other", title: "Other capabilities", symbol: "questionmark.circle",
+                      line: "A capability Modula can't describe yet. The exact identifiers are in Technical details.")
     }
 }
