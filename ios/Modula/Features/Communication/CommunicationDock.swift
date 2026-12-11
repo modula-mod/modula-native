@@ -240,7 +240,7 @@ struct CommunicationMailMoreView: View {
         // Every destination and identifier is unchanged; the dock bar itself
         // is untouched.
         List {
-            Section("Account") {
+            Section("Mailbox") {
                 accountRows
             }
             Section {
@@ -323,11 +323,11 @@ struct CommunicationMailMoreView: View {
                     .accessibilityIdentifier("communication.mail.more.account.unavailable")
             }
         case .failed:
-            Text("Couldn't load account info.")
+            Text("Couldn't load your mailbox.")
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("communication.mail.more.account.error")
         case .idle, .loading, .refreshing:
-            ProgressView("Loading account…")
+            ProgressView("Loading mailbox…")
                 .accessibilityIdentifier("communication.mail.more.account.loading")
         }
     }

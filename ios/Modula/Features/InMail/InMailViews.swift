@@ -1666,12 +1666,12 @@ struct InMailComposer: View {
                 case .loaded:
                     if let identity = mail.mailIdentity {
                         field(title: "From") {
-                            Text(identity.address)
+                            Text(identity.status == .active ? identity.address : "\(identity.address) · \(identity.status.label)")
                                 .accessibilityIdentifier("inmail.compose.from")
                         }
                     } else {
                         field(title: "From") {
-                            Text("Your mailbox isn't connected yet — try again shortly.")
+                            Text("No Modula mailbox yet — you can still write to Modula users.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                                 .accessibilityIdentifier("inmail.compose.from.unavailable")
@@ -1679,7 +1679,7 @@ struct InMailComposer: View {
                     }
                 case .failed:
                     field(title: "From") {
-                        Text("Couldn't load account info.")
+                        Text("Couldn't load your mailbox address.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("inmail.compose.from.error")
@@ -1766,7 +1766,7 @@ struct InMailComposer: View {
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.modulaPrimary)
-                .disabled(mail.sendState == .sending || !mail.capabilities.send || !mail.hasSendIdentity)
+                .disabled(mail.sendState == .sending || !mail.capabilities.send || (mail.draft.isExternal && mail.externalSendBlockedByMailbox))
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.vertical, ModulaSpacing.md)

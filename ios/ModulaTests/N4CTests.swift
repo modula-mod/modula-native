@@ -2838,40 +2838,61 @@ final class InMailDomainTests: XCTestCase {
         let store = InMailStore(repository: fake)
         await store.loadMailIdentity()
         XCTAssertNil(store.mailIdentity)
-        XCTAssertEqual(store.mailIdentityState, .failed("Couldn't load account info."))
+        XCTAssertEqual(store.mailIdentityState, .failed("Couldn't load your mailbox."))
     }
 
-    // MARK: A15 — composer From line Send gate
+    // MARK: A15 — composer From line mailbox gate (adapted on port)
 
-    func testSendIdentityReadyWhenLoaded() async {
+    /// Internal compose needs no mailbox on the server; external needs
+    /// an active one. Only a definitively loaded missing-or-inactive
+    /// mailbox blocks, and only external mode reads the gate.
+    func testMailboxGateActiveMissingPendingFailedAndUnloaded() async {
         let fake = FakeInMailRepository()
         fake.mailIdentity = InMailFixtures.mailIdentity
         let store = InMailStore(repository: fake)
+        XCTAssertFalse(store.externalSendBlockedByMailbox, "unloaded: the server stays authoritative")
         await store.loadMailIdentityIfNeeded()
-        XCTAssertTrue(store.hasSendIdentity)
-    }
+        XCTAssertFalse(store.externalSendBlockedByMailbox, "active mailbox")
 
-    func testSendIdentityNotReadyWhenNoMailbox() async {
-        let fake = FakeInMailRepository()
         fake.mailIdentity = nil
-        let store = InMailStore(repository: fake)
         await store.loadMailIdentity()
-        XCTAssertFalse(store.hasSendIdentity)
-    }
+        XCTAssertTrue(store.externalSendBlockedByMailbox, "loaded, no mailbox")
 
-    func testSendIdentityNotReadyWhenLoadFails() async {
-        let fake = FakeInMailRepository()
+        fake.mailIdentity = InMailMailIdentity(
+            id: "mi-pending", address: "you@modula.digital", localPart: "you",
+            domain: "modula.digital", status: .provisioning, provider: nil,
+            providerReference: nil,
+            forwarding: InMailMailForwarding(enabled: false, destination: nil, keepLocalCopy: false),
+            quotaBytes: nil, storageUsedBytes: nil, requiresOperatorAdoption: false,
+            activatedAt: nil, updatedAt: Date()
+        )
+        await store.loadMailIdentity()
+        XCTAssertTrue(store.externalSendBlockedByMailbox, "a pending mailbox cannot send externally")
+
         fake.mailIdentityError = APIError.invalidResponse
-        let store = InMailStore(repository: fake)
         await store.loadMailIdentity()
-        XCTAssertFalse(store.hasSendIdentity)
+        XCTAssertFalse(store.externalSendBlockedByMailbox,
+                       "a transient load failure must not block mail the server would accept")
     }
 
-    func testSendIdentityNotReadyBeforeLoad() {
+    /// The mailbox address is the previous identity's: account change
+    /// clears it, and a slow load publishes nothing afterwards.
+    func testMailIdentityDoesNotCrossAccounts() async {
         let fake = FakeInMailRepository()
         fake.mailIdentity = InMailFixtures.mailIdentity
         let store = InMailStore(repository: fake)
-        XCTAssertFalse(store.hasSendIdentity)
+        await store.loadMailIdentity()
+        XCTAssertNotNil(store.mailIdentity)
+        store.resetForAccountChange()
+        XCTAssertNil(store.mailIdentity)
+        XCTAssertEqual(store.mailIdentityState, .idle)
+        fake.mailIdentityDelayNanoseconds = 300_000_000
+        let loading = Task { await store.loadMailIdentity() }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        store.resetForAccountChange()
+        await loading.value
+        XCTAssertNil(store.mailIdentity, "a slow previous-account load must publish nothing")
+        XCTAssertEqual(store.mailIdentityState, .idle)
     }
 
     // MARK: External mail (server Phase 4 PR 5 read DTOs)
@@ -3672,9 +3693,11 @@ final class FakeInMailRepository: InMailRepository {
     var mailIdentity: InMailMailIdentity?
     var mailIdentityError: Error?
     var mailIdentityCalls = 0
+    var mailIdentityDelayNanoseconds: UInt64 = 0
 
     func mailIdentity() async throws -> InMailMailIdentity? {
         mailIdentityCalls += 1
+        if mailIdentityDelayNanoseconds > 0 { try? await Task.sleep(nanoseconds: mailIdentityDelayNanoseconds) }
         if let mailIdentityError { throw mailIdentityError }
         return mailIdentity
     }
@@ -5667,8 +5690,9 @@ actor ScriptedInMailRepository: InMailRepository {
     func move(thread id: InMailThreadID, to folder: InMailFolderFilter, category: InMailCategory?) async throws -> InMailThreadFolderState { throw APIError.invalidResponse }
     func setImportant(thread id: InMailThreadID, important: Bool) async throws -> Bool { throw APIError.invalidResponse }
     func markRead(thread id: InMailThreadID) async throws { throw APIError.invalidResponse }
-    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }
+    func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }    func mailIdentity() async throws -> InMailMailIdentity? { throw APIError.invalidResponse }
 }
+
 
 /// WRITTEN, NOT EXECUTED on the VPS (no Xcode toolchain); the Mac session
 /// owns the first run.
