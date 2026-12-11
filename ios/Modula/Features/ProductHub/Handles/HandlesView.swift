@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Handles (Product Hub)
 //
@@ -88,6 +89,16 @@ struct HandlesView: View {
     @FocusState private var searchFocused: Bool
 
     private var accountID: String? { app.auth.account?.accountId }
+    /// System Reduce Motion or Modula's own extra reduction — one gate.
+    private var motionReduced: Bool { ModulaEffectGate.reduceMotion(reduceMotion) }
+    /// Cards arrive with a short settle, never a show: the answer is
+    /// readable immediately and nothing is delayed for effect. Reduced
+    /// motion gets a plain fade, no travel.
+    private var cardTransition: AnyTransition {
+        motionReduced ? .opacity
+            : .opacity.combined(with: .offset(y: 8)).combined(with: .scale(scale: 0.99, anchor: .top))
+    }
+    private var cardAnimation: Animation? { motionReduced ? .easeOut(duration: 0.15) : .snappy(duration: 0.3) }
     private var localProblem: String? { query.isEmpty ? nil : UsernameRules.problem(query) }
     private var isCurrentQuery: Bool { !query.isEmpty && query == app.auth.account?.primaryHandle }
 
@@ -106,6 +117,7 @@ struct HandlesView: View {
                         answer(proxy: proxy)
                         if let confirming {
                             confirmation(confirming).id("handles.confirmation")
+                                .transition(cardTransition)
                         }
                         if let claimMessage {
                             Label(claimMessage,
@@ -121,6 +133,11 @@ struct HandlesView: View {
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, ModulaSpacing.sm)
                 .padding(.bottom, shellChromeMetrics.contentBottomInset + 72)
+                .animation(cardAnimation, value: result)
+                .animation(cardAnimation, value: checkFailure)
+                .animation(cardAnimation, value: confirming?.handle)
+                .animation(cardAnimation, value: watchlist?.map(\.handle))
+                .animation(cardAnimation, value: notDeployed)
             }
             .modulaSoftScrollEdge()
             .modulaCanvas()
@@ -277,6 +294,14 @@ struct HandlesView: View {
                        title: "No answer", message: checkFailure.message)
         } else if let result, result.handle == query {
             resultCard(result, proxy: proxy)
+                .transition(cardTransition)
+                // Long-press is a shortcut, never the only path: Use and
+                // Watch stay visible buttons on the card.
+                .contextMenu {
+                    Button("Copy @\(result.handle)", systemImage: "doc.on.doc") {
+                        UIPasteboard.general.string = "@\(result.handle)"
+                    }
+                }
         }
     }
 
@@ -297,7 +322,19 @@ struct HandlesView: View {
                 HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.sm) {
                     Text("@\(item.handle)").font(.title3.bold())
                     Spacer(minLength: 0)
-                    if let rarity = item.rarity { tierBadge(rarity) }
+                    if let rarity = item.rarity {
+                        Button {
+                            withAnimation(motionReduced ? nil : .snappy) { rarityExpanded = true }
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(60))
+                                withAnimation(motionReduced ? nil : .snappy) {
+                                    proxy.scrollTo("handles.rarity.how", anchor: .top)
+                                }
+                            }
+                        } label: { tierBadge(rarity).frame(minHeight: 44) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens how rarity works")
+                    }
                 }
                 Label(item.isCurrent ? "This is you" : item.status.title,
                       systemImage: item.isCurrent ? "at.circle.fill" : item.status.symbol)
@@ -364,6 +401,8 @@ struct HandlesView: View {
                 } label: {
                     Label(item.watching ? "Watching" : "Watch",
                           systemImage: item.watching ? "eye.fill" : "eye")
+                        .contentTransition(motionReduced ? ContentTransition.identity
+                                           : ContentTransition.symbolEffect(.replace))
                         .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44)
                 }
@@ -410,7 +449,7 @@ struct HandlesView: View {
                     .disabled(claimWorking || app.auth.accountChangeInFlight)
                     .accessibilityIdentifier("handles.claim.confirm")
                     Button("Not now") {
-                        withAnimation(reduceMotion ? nil : .snappy) { confirming = nil }
+                        withAnimation(motionReduced ? nil : .snappy) { confirming = nil }
                     }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
@@ -442,7 +481,21 @@ struct HandlesView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                         .accessibilityIdentifier("handles.watchlist.empty")
                 } else {
-                    ForEach(watchlist) { item in watchlistRow(item, proxy: proxy) }
+                    ForEach(watchlist) { item in
+                        watchlistRow(item, proxy: proxy)
+                            .transition(cardTransition)
+                            // Long-press mirrors the visible eye button;
+                            // no swipe-to-delete on a scrolling card, where
+                            // a stray drag could unwatch by accident.
+                            .contextMenu {
+                                Button("Copy @\(item.handle)", systemImage: "doc.on.doc") {
+                                    UIPasteboard.general.string = "@\(item.handle)"
+                                }
+                                Button("Stop watching", systemImage: "eye.slash", role: .destructive) {
+                                    Task { await setWatching(item, watching: false) }
+                                }
+                            }
+                    }
                 }
             } else {
                 HStack(spacing: ModulaSpacing.sm) {
@@ -492,7 +545,7 @@ struct HandlesView: View {
     private var howRarityWorks: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Button {
-                withAnimation(reduceMotion ? nil : .snappy) { rarityExpanded.toggle() }
+                withAnimation(motionReduced ? nil : .snappy) { rarityExpanded.toggle() }
             } label: {
                 HStack {
                     Label("How rarity works", systemImage: "diamond")
@@ -507,6 +560,7 @@ struct HandlesView: View {
             .buttonStyle(.plain)
             .accessibilityValue(rarityExpanded ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("handles.rarity.how")
+            .id("handles.rarity.how")
             if rarityExpanded {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     Text((notDeployed ? "When Handles arrives, Modula’s server will score the shape" : "Modula’s server scores the shape") + " of the name only — length, character mix and patterns. There is no dictionary in it, on purpose: a word list would call English words rarer than Romanian ones, and nobody could explain the result. So a beloved long word is Common, and any clean three letters are Legend, because there are only 17,576 of them. Rarity is never worth, demand or a price, and handles can’t be bought or sold.")
@@ -537,6 +591,7 @@ struct HandlesView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("handles.rarity.explanation")
+                .transition(cardTransition)
             }
         }
     }
@@ -558,7 +613,7 @@ struct HandlesView: View {
     // Text colours, chosen for contrast rather than system brights
     // (system green/orange are ~2.2:1 on white; the first tier teal and
     // gold were 4.06/3.82:1, worse on their own 14% badge tint). Light
-    // values are 6.1–7.4:1 on white and >=5.0:1 on that tint; dark
+    // values are 5.9–6.8:1 on white and >=5.0:1 on that tint; dark
     // values 6.7–9.5:1 on a dark card. Colour still never carries the
     // meaning alone — every state has its icon and words.
     private func adaptive(light: (Double, Double, Double), dark: (Double, Double, Double)) -> Color {
@@ -588,10 +643,10 @@ struct HandlesView: View {
     /// Unfold the confirmation in place, then bring it under the thumb
     /// once it exists in the hierarchy.
     private func presentConfirmation(_ item: HandleResult, proxy: ScrollViewProxy) {
-        withAnimation(reduceMotion ? nil : .snappy) { confirming = item }
+        withAnimation(motionReduced ? nil : .snappy) { confirming = item }
         Task {
             try? await Task.sleep(for: .milliseconds(60))
-            withAnimation(reduceMotion ? nil : .snappy) {
+            withAnimation(motionReduced ? nil : .snappy) {
                 proxy.scrollTo("handles.confirmation", anchor: .center)
             }
         }
